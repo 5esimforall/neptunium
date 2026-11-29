@@ -15,6 +15,8 @@ import {
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryActorLike} FoundryActorLike */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryPackLike} FoundryPackLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
@@ -70,34 +72,46 @@ export function createSpellImporter(deps) {
   const {
     snapshotClient,
     getSettings,
-    getPacks = () => globalThis.game?.packs,
-    getActors = () => globalThis.game?.actors,
-    getUser = () => globalThis.game?.user,
+    getPacks = () => (typeof game !== "undefined" ? game.packs : undefined),
+    getActors = () => (typeof game !== "undefined" ? game.actors : undefined),
+    getUser = () => (typeof game !== "undefined" ? game.user : undefined),
     canCreateWorldItem = () => {
       const user = getUser();
       if (user?.isGM) return true;
-      return Boolean(globalThis.Item?.canUserCreate?.(user));
+      return Boolean(
+        typeof Item !== "undefined"
+        && user
+        && Item.canUserCreate?.(/** @type {User.Internal.Implementation} */ (user)),
+      );
     },
     createItem = (data, context) => {
-      const ItemCls = globalThis.Item;
-      if (!ItemCls?.create) {
+      if (typeof Item === "undefined" || typeof Item.create !== "function") {
         throw new Error("Foundry Item.create API is unavailable.");
       }
-      return ItemCls.create(data, context);
+      return Item.create(
+        /** @type {Item.CreateData} */ (/** @type {unknown} */ (data)),
+        /** @type {Item.Database.CreateDocumentsOperation | undefined} */ (context),
+      );
     },
     canCreateWorldActor = () => {
       const user = getUser();
       if (user?.isGM) return true;
-      return Boolean(globalThis.Actor?.canUserCreate?.(user));
+      return Boolean(
+        typeof Actor !== "undefined"
+        && user
+        && Actor.canUserCreate?.(/** @type {User.Internal.Implementation} */ (user)),
+      );
     },
     createActor = (data, context) => {
-      const ActorCls = globalThis.Actor;
-      if (!ActorCls?.create) {
+      if (typeof Actor === "undefined" || typeof Actor.create !== "function") {
         throw new Error("Foundry Actor.create API is unavailable.");
       }
-      return ActorCls.create(data, context);
+      return Actor.create(
+        /** @type {Actor.CreateData} */ (/** @type {unknown} */ (data)),
+        /** @type {Actor.Database.CreateDocumentsOperation | undefined} */ (context),
+      );
     },
-    localize = key => globalThis.game?.i18n?.localize?.(key) ?? key,
+    localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
   } = deps;
 
   /** @type {Map<string, Map<string, string>>} */

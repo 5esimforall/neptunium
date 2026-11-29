@@ -42,21 +42,25 @@ const snapshotClient = createSnapshotClient();
  * @returns {string}
  */
 function localizeKey(key, data) {
-  if (data && typeof game.i18n?.format === "function") {
-    return game.i18n.format(key, data);
+  const i18n = typeof game !== "undefined" ? game.i18n : undefined;
+  if (data && typeof i18n?.format === "function") {
+    const formatted = Object.fromEntries(
+      Object.entries(data).map(([k, v]) => [k, String(v)]),
+    );
+    return i18n.format(key, formatted);
   }
-  return game.i18n?.localize?.(key) ?? key;
+  return i18n?.localize?.(key) ?? key;
 }
 
 /**
  * Read a world string setting safely if settings have been registered.
- * @param {string} key
+ * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage"} key
  * @param {string | null} fallback
  * @returns {string | null}
  */
 function readStringSetting(key, fallback) {
   try {
-    const value = game.settings?.get(MODULE_ID, key);
+    const value = typeof game !== "undefined" ? game.settings?.get(MODULE_ID, key) : undefined;
     if (typeof value === "string") {
       const trimmed = value.trim();
       return trimmed || fallback;
@@ -69,13 +73,13 @@ function readStringSetting(key, fallback) {
 
 /**
  * Read a boolean setting safely with fallback before registration.
- * @param {string} key
+ * @param {"reuseOfficialSrd" | "allowPlayerBrowse"} key
  * @param {boolean} fallback
  * @returns {boolean}
  */
 function readBooleanSetting(key, fallback) {
   try {
-    const value = game.settings?.get(MODULE_ID, key);
+    const value = typeof game !== "undefined" ? game.settings?.get(MODULE_ID, key) : undefined;
     return typeof value === "boolean" ? value : fallback;
   } catch {
     return fallback;
@@ -307,8 +311,10 @@ export const api = {
   convertMonsterRecord,
 };
 
-const BaseApplicationV2 = /** @type {typeof FoundryApplicationV2} */ (
-  globalThis.foundry?.applications?.api?.ApplicationV2 ?? class {}
+const BaseApplicationV2 = /** @type {typeof foundry.applications.api.ApplicationV2} */ (
+  typeof foundry !== "undefined" && foundry?.applications?.api?.ApplicationV2
+    ? foundry.applications.api.ApplicationV2
+    : class {}
 );
 
 /**
@@ -316,7 +322,7 @@ const BaseApplicationV2 = /** @type {typeof FoundryApplicationV2} */ (
  */
 class NeptuniumMenuLauncher extends BaseApplicationV2 {
   /**
-   * @returns {Promise<unknown>}
+   * @returns {Promise<this>}
    */
   async render() {
     await openBrowser();
@@ -415,8 +421,10 @@ Hooks.once("init", () => {
     type: Boolean,
     default: true,
     onChange: () => {
-      globalThis.ui?.items?.render?.(false);
-      globalThis.ui?.actors?.render?.(false);
+      if (typeof ui !== "undefined") {
+        ui.items?.render?.(false);
+        ui.actors?.render?.(false);
+      }
     },
   });
 

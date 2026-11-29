@@ -20,10 +20,8 @@ const BUCKET_RE = /^[0-9a-f]{2}$/;
  */
 function resolveDataUrl(relPath) {
   const cleaned = relPath.replace(/^\/+/, "");
-  const getRoute = /** @type {{ utils?: { getRoute?: (p: string) => string } } | undefined} */ (globalThis.foundry)
-    ?.utils?.getRoute;
-  if (typeof getRoute === "function") {
-    return getRoute(cleaned);
+  if (typeof foundry !== "undefined" && typeof foundry?.utils?.getRoute === "function") {
+    return foundry.utils.getRoute(cleaned);
   }
   return `/${cleaned}`;
 }

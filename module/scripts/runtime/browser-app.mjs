@@ -33,11 +33,13 @@ function el(tag, text = null, cls = null) {
 
 /**
  * Resolve Foundry ApplicationV2 base class without crashing outside browser globals.
- * @returns {typeof FoundryApplicationV2}
+ * @returns {typeof foundry.applications.api.ApplicationV2}
  */
 function getApplicationV2Base() {
-  return /** @type {typeof FoundryApplicationV2} */ (
-    globalThis.foundry?.applications?.api?.ApplicationV2 ?? class {}
+  return /** @type {typeof foundry.applications.api.ApplicationV2} */ (
+    typeof foundry !== "undefined" && foundry?.applications?.api?.ApplicationV2
+      ? foundry.applications.api.ApplicationV2
+      : class {}
   );
 }
 
@@ -67,15 +69,19 @@ export function createNeptuniumBrowserClass(deps) {
     importer,
     getSettings,
     activateSnapshot,
-    getUser = () => globalThis.game?.user,
-    localize = key => globalThis.game?.i18n?.localize?.(key) ?? key,
+    getUser = () => (typeof game !== "undefined" ? game.user : undefined),
+    localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
     format = (key, data = {}) => {
-      if (typeof globalThis.game?.i18n?.format === "function") {
-        return globalThis.game.i18n.format(key, data);
+      const i18n = typeof game !== "undefined" ? game.i18n : undefined;
+      if (typeof i18n?.format === "function") {
+        const formatted = Object.fromEntries(
+          Object.entries(data).map(([k, v]) => [k, String(v)]),
+        );
+        return i18n.format(key, formatted);
       }
       return localize(key);
     },
-    notify = (level, msg) => globalThis.ui?.notifications?.[level]?.(msg),
+    notify = (level, msg) => (typeof ui !== "undefined" ? ui.notifications?.[level]?.(msg) : undefined),
   } = deps;
 
   const t = (/** @type {string} */ suffix) => localize(`NEPTUNIUM.${suffix}`);
@@ -99,7 +105,7 @@ export function createNeptuniumBrowserClass(deps) {
     };
 
     /**
-     * @param {Record<string, unknown> & { initialTab?: "spells" | "monsters" | "snapshots" }} [options]
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots" }} [options]
      */
     constructor(options = {}) {
       super(options);
@@ -636,8 +642,9 @@ export function createNeptuniumBrowserClass(deps) {
               globalError = null;
               try {
                 await activateSnapshot(item.id);
-                statusBanner = tf("Notice.SnapshotActivated", { id: item.id });
-                notify("info", statusBanner);
+                const okMsg = tf("Notice.SnapshotActivated", { id: item.id });
+                statusBanner = okMsg;
+                notify("info", okMsg);
               } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
                 globalError = msg;
@@ -885,10 +892,10 @@ export function createNeptuniumBrowserClass(deps) {
     }
 
     /**
-     * @param {unknown} [options]
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} [options]
      * @returns {Promise<void>}
      */
-    async _onClose(options) {
+    async _onClose(options = {}) {
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
         this._changeHookId = null;

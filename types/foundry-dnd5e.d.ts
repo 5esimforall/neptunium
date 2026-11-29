@@ -544,119 +544,25 @@ export interface NeptuniumModuleApi {
   convertMonsterRecord(record: MonsterShardRecord, options: MonsterConversionOptions): MonsterConversionResult;
 }
 
-declare global {
-  interface FoundryPackLike {
-    collection: string;
-    documentName: string;
-    locked?: boolean;
-    title?: string;
-    metadata?: {
-      label?: string;
-      packageName?: string;
-      packageType?: string;
-      type?: string;
-    };
-    getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
-    getDocument?(id: string): Promise<SrdSpellLike | null>;
-  }
-
-  interface FoundryActorLike {
-    id: string;
-    name: string;
+export interface FoundryPackLike {
+  collection: string;
+  documentName: string;
+  locked?: boolean;
+  title?: string;
+  metadata?: {
+    label?: string;
+    packageName?: string;
+    packageType?: string;
     type?: string;
-    isOwner: boolean;
-    createEmbeddedDocuments(embeddedName: string, data: Record<string, unknown>[], context?: Record<string, unknown>): Promise<unknown[]>;
-  }
-
-  class FoundryApplicationV2 {
-    constructor(options?: Record<string, unknown>);
-    element?: HTMLElement | null;
-    rendered?: boolean;
-    render(force?: boolean, options?: Record<string, unknown>): Promise<unknown>;
-    close(options?: Record<string, unknown>): Promise<unknown>;
-    _renderHTML(context?: unknown, options?: unknown): Promise<HTMLElement>;
-    _replaceHTML(result: HTMLElement, content: HTMLElement, options?: unknown): void;
-    _onClose(options?: unknown): Promise<void> | void;
-  }
-
-  var Hooks: {
-    on(hook: string, fn: (...args: unknown[]) => unknown): number;
-    once(hook: string, fn: (...args: unknown[]) => unknown): number;
-    off(hook: string, idOrFn: number | ((...args: unknown[]) => unknown)): void;
-    callAll(hook: string, ...args: unknown[]): boolean;
   };
+  getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
+  getDocument?(id: string): Promise<SrdSpellLike | null>;
+}
 
-  var foundry: {
-    applications?: {
-      api?: {
-        ApplicationV2?: typeof FoundryApplicationV2;
-      };
-    };
-    utils?: {
-      deepClone?<T>(value: T): T;
-      getRoute?(path: string): string;
-    };
-  } | undefined;
-
-  var ui: {
-    notifications?: {
-      info?(msg: string): void;
-      warn?(msg: string): void;
-      error?(msg: string): void;
-    };
-    items?: {
-      render?(force?: boolean): unknown;
-    };
-    actors?: {
-      render?(force?: boolean): unknown;
-    };
-  } | undefined;
-
-  var Item: {
-    create(data: Record<string, unknown>, context?: Record<string, unknown>): Promise<unknown>;
-    canUserCreate?(user: unknown): boolean;
-  } | undefined;
-
-  var Actor: {
-    create(data: Record<string, unknown>, context?: Record<string, unknown>): Promise<unknown>;
-    canUserCreate?(user: unknown): boolean;
-  } | undefined;
-
-  var game: {
-    version?: string;
-    system?: { id?: string; version?: string };
-    user?: {
-      id?: string;
-      name?: string;
-      isGM?: boolean;
-    };
-    actors?: {
-      contents?: FoundryActorLike[];
-      get?(id: string): FoundryActorLike | undefined;
-      [Symbol.iterator]?(): IterableIterator<FoundryActorLike>;
-    };
-    packs?: {
-      get?(id: string): FoundryPackLike | undefined;
-      values?(): IterableIterator<FoundryPackLike>;
-      [Symbol.iterator]?(): IterableIterator<FoundryPackLike>;
-    };
-    modules?: {
-      get(id: string): { id: string; version: string; active: boolean; api?: unknown } | undefined;
-    };
-    settings?: {
-      register(namespace: string, key: string, data: Record<string, unknown>): void;
-      registerMenu?(namespace: string, key: string, data: Record<string, unknown>): void;
-      get(namespace: string, key: string): unknown;
-      set(namespace: string, key: string, value: unknown): Promise<unknown>;
-    };
-    i18n?: {
-      lang?: string;
-      has?(key: string): boolean;
-      localize(key: string): string;
-      format(key: string, data?: Record<string, unknown>): string;
-    };
-    keybindings?: {
-      register(namespace: string, key: string, data: Record<string, unknown>): void;
-    };
-  };
+export interface FoundryActorLike {
+  id: string;
+  name: string;
+  type?: string;
+  isOwner: boolean;
+  createEmbeddedDocuments(embeddedName: string, data: Record<string, unknown>[], context?: Record<string, unknown>): Promise<unknown[]>;
 }
