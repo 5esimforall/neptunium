@@ -1,0 +1,240 @@
+// @ts-check
+
+import { computeConversionHash } from "./spell-activities.mjs";
+
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseOptions} SrdReuseOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseResult} SrdReuseResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
+
+const GENERIC_PLACEHOLDER_IMG = "icons/svg/mystery-man.svg";
+
+/** @type {Readonly<Record<"2014" | "2024", readonly string[]>>} */
+export const OFFICIAL_SPELL_PACKS_BY_EDITION = Object.freeze({
+  "2024": Object.freeze(["dnd-players-handbook.spells", "dnd5e.spells24"]),
+  "2014": Object.freeze(["dnd5e.spells"]),
+});
+
+/**
+ * Extract canonical original English name from a compendium index row or document,
+ * supporting read-only Babele `flags.babele.originalName` without requiring Babele.
+ * @param {SrdSpellLike | null | undefined} row
+ * @returns {string}
+ */
+export function resolvePackEntryOriginalName(row) {
+  if (!row || typeof row !== "object") return "";
+  const candidates = [
+    row.flags?.babele?.originalName,
+    row.originalName,
+    row.name,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return "";
+}
+
+/**
+ * Return ordered candidate official compendium pack IDs matching a strict rules edition.
+ * Never crosses between 2014 and 2024; returns `[]` for `"unknown"`.
+ * @param {RulesEdition} rulesEdition
+ * @param {Iterable<string>} availablePackIds
+ * @returns {string[]}
+ */
+export function selectCandidatePackIds(rulesEdition, availablePackIds) {
+  if (rulesEdition !== "2014" && rulesEdition !== "2024") {
+    return [];
+  }
+  const available = new Set(availablePackIds);
+  return OFFICIAL_SPELL_PACKS_BY_EDITION[rulesEdition].filter(packId => available.has(packId));
+}
+
+/**
+ * Unwrap a single activity entry whether plain object or DataModel with `toObject()`.
+ * @param {unknown} entry
+ * @returns {Record<string, unknown> | null}
+ */
+function unwrapActivityEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const maybeModel = /** @type {{ toObject?: () => unknown }} */ (entry);
+  const plain = typeof maybeModel.toObject === "function" ? maybeModel.toObject() : entry;
+  if (!plain || typeof plain !== "object" || Array.isArray(plain)) return null;
+  return structuredClone(/** @type {Record<string, unknown>} */ (plain));
+}
+
+/**
+ * Convert an unknown `activities` collection/map/array/object to a plain keyed object (`{ [id]: activity }`).
+ * Handles Foundry V13 `ActivityCollection.toObject()` returning an Array of activities.
+ * @param {unknown} rawActivities
+ * @returns {Record<string, Dnd5eActivity>}
+ */
+function toPlainActivities(rawActivities) {
+  if (!rawActivities || typeof rawActivities !== "object") return {};
+
+  const maybeCollection = /** @type {{ toObject?: () => unknown }} */ (rawActivities);
+  const source = typeof maybeCollection.toObject === "function"
+    ? maybeCollection.toObject()
+    : rawActivities;
+
+  /** @type {Record<string, Dnd5eActivity>} */
+  const out = {};
+
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      const plain = unwrapActivityEntry(item);
+      const id = plain && typeof plain._id === "string" ? plain._id.trim() : "";
+      if (plain && id) {
+        out[id] = /** @type {Dnd5eActivity} */ (plain);
+      }
+    }
+    return out;
+  }
+
+  if (source instanceof Map) {
+    for (const [k, v] of source.entries()) {
+      const plain = unwrapActivityEntry(v);
+      const id = typeof k === "string" && k.trim() ? k.trim() : (plain && typeof plain._id === "string" ? plain._id.trim() : "");
+      if (plain && id) {
+        out[id] = /** @type {Dnd5eActivity} */ (plain);
+      }
+    }
+    return out;
+  }
+
+  if (source && typeof source === "object") {
+    const iterable = /** @type {{ [Symbol.iterator]?: () => Iterator<unknown> }} */ (source);
+    if (typeof iterable[Symbol.iterator] === "function") {
+      for (const item of /** @type {Iterable<unknown>} */ (source)) {
+        const plain = unwrapActivityEntry(item);
+        const id = plain && typeof plain._id === "string" ? plain._id.trim() : "";
+        if (plain && id) {
+          out[id] = /** @type {Dnd5eActivity} */ (plain);
+        }
+      }
+      return out;
+    }
+
+    for (const [k, v] of Object.entries(source)) {
+      const plain = unwrapActivityEntry(v);
+      const id = k.trim() || (plain && typeof plain._id === "string" ? plain._id.trim() : "");
+      if (plain && id) {
+        out[id] = /** @type {Dnd5eActivity} */ (plain);
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Convert an unknown `effects` array or Foundry `EmbeddedCollection` to plain `Dnd5eActiveEffectData[]`
+ * with `origin: null` so Foundry attaches the created Item's UUID cleanly.
+ * @param {unknown} rawEffects
+ * @returns {Dnd5eActiveEffectData[]}
+ */
+function toPlainEffects(rawEffects) {
+  if (!rawEffects || typeof rawEffects !== "object") return [];
+  const maybeColl = /** @type {{ toObject?: () => unknown, contents?: unknown[], [Symbol.iterator]?: () => Iterator<unknown> }} */ (rawEffects);
+  const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : rawEffects;
+
+  /** @type {unknown[]} */
+  let list = [];
+  if (Array.isArray(unwrapped)) {
+    list = unwrapped;
+  } else if (Array.isArray(maybeColl.contents)) {
+    list = maybeColl.contents;
+  } else if (unwrapped && typeof unwrapped === "object" && typeof (/** @type {Iterable<unknown>} */ (unwrapped))[Symbol.iterator] === "function") {
+    list = [.../** @type {Iterable<unknown>} */ (unwrapped)];
+  } else if (typeof maybeColl[Symbol.iterator] === "function") {
+    list = [.../** @type {Iterable<unknown>} */ (rawEffects)];
+  }
+
+  /** @type {Dnd5eActiveEffectData[]} */
+  const out = [];
+  for (const eff of list) {
+    if (!eff || typeof eff !== "object") continue;
+    const rawEff = typeof /** @type {{ toObject?: () => unknown }} */ (eff)?.toObject === "function"
+      ? /** @type {{ toObject: () => Record<string, unknown> }} */ (eff).toObject()
+      : eff;
+    if (!rawEff || typeof rawEff !== "object" || Array.isArray(rawEff)) continue;
+    const cloned = /** @type {Dnd5eActiveEffectData} */ (/** @type {unknown} */ (structuredClone(rawEff)));
+    cloned.origin = null;
+    out.push(cloned);
+  }
+  return out;
+}
+
+/**
+ * Reuse official SRD icon, native activities, and embedded effects on top of a converted spell
+ * while keeping Neptunium's localized name, description, source metadata, and `flags.neptunium`.
+ * @param {Dnd5eSpellDocumentData} convertedDoc
+ * @param {SrdSpellLike | null | undefined} srdDoc
+ * @param {SrdReuseOptions} [options]
+ * @returns {SrdReuseResult}
+ */
+export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
+  const doc = structuredClone(convertedDoc);
+  if (!srdDoc || typeof srdDoc !== "object") {
+    return {
+      document: doc,
+      reusedIcon: false,
+      reusedActivities: false,
+      srdSourceUuid: null,
+    };
+  }
+
+  const reuseIcon = options.reuseIcon !== false;
+  const reuseActivities = options.reuseActivities !== false && !options.ignoreSrdActivities;
+  const reuseEffects = reuseActivities && !options.ignoreSrdEffects;
+
+  let reusedIcon = false;
+  let reusedActivities = false;
+  const srdSourceUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
+    ? srdDoc.uuid.trim()
+    : null;
+
+  if (reuseIcon && typeof srdDoc.img === "string") {
+    const trimmedImg = srdDoc.img.trim();
+    if (trimmedImg && trimmedImg !== GENERIC_PLACEHOLDER_IMG) {
+      doc.img = trimmedImg;
+      reusedIcon = true;
+    }
+  }
+
+  const srdActivities = toPlainActivities(srdDoc.system?.activities);
+  if (reuseActivities && Object.keys(srdActivities).length > 0) {
+    doc.system.activities = srdActivities;
+    reusedActivities = true;
+
+    if (reuseEffects && srdDoc.effects != null) {
+      doc.effects = toPlainEffects(srdDoc.effects);
+    }
+  }
+
+  if (reusedActivities) {
+    doc.flags.neptunium.automationSource = "srd-reuse";
+  }
+  if (srdSourceUuid) {
+    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
+  }
+
+  doc.flags.neptunium.conversionHash = computeConversionHash({
+    name: doc.name,
+    img: doc.img,
+    system: doc.system,
+    effects: doc.effects,
+  });
+
+  return {
+    document: doc,
+    reusedIcon,
+    reusedActivities,
+    srdSourceUuid,
+  };
+}

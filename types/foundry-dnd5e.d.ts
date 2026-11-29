@@ -1,10 +1,11 @@
 import type { LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
+import type { SnapshotStoreRegistry, SpellIndexEntry, SpellShardRecord } from "./snapshot.d.ts";
 
 export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 
 export type SpellDescriptionLanguage = "zh" | "en" | "bilingual";
 
-export type SpellAutomationSource = "side-data" | "english-structured" | "zh-degraded";
+export type SpellAutomationSource = "srd-reuse" | "side-data" | "english-structured" | "zh-degraded";
 
 export interface Dnd5eDamageScaling {
   mode: "" | "whole" | "half";
@@ -250,6 +251,7 @@ export interface NeptuniumFlags {
   automationSource: SpellAutomationSource;
   degraded: boolean;
   degradationReasons: string[];
+  srdSourceUuid?: string | null;
 }
 
 export interface Dnd5eSpellDocumentData {
@@ -277,20 +279,157 @@ export interface SpellConversionResult {
   degraded: boolean;
 }
 
+export interface SpellIndexFilter {
+  text?: string;
+  level?: number | null;
+  school?: string | null;
+  source?: string | null;
+  rulesEdition?: RulesEdition | null;
+  library?: LibraryKind | null;
+  pairingStatus?: PairingStatus | null;
+  ritualOnly?: boolean;
+  concentrationOnly?: boolean;
+}
+
+export interface SpellIndexFacets {
+  levels: number[];
+  schools: string[];
+  sources: string[];
+  editions: RulesEdition[];
+  libraries: LibraryKind[];
+  pairingStatuses: PairingStatus[];
+}
+
+export interface SrdSpellLike {
+  _id?: string;
+  uuid?: string;
+  name: string;
+  originalName?: string;
+  img?: string;
+  system?: Record<string, unknown>;
+  effects?: Record<string, unknown>[];
+  flags?: {
+    babele?: {
+      originalName?: string;
+    };
+    [moduleId: string]: unknown;
+  };
+}
+
+export interface SrdReuseOptions {
+  reuseIcon?: boolean;
+  reuseActivities?: boolean;
+  ignoreSrdActivities?: boolean;
+  ignoreSrdEffects?: boolean;
+}
+
+export interface SrdReuseResult {
+  document: Dnd5eSpellDocumentData;
+  reusedIcon: boolean;
+  reusedActivities: boolean;
+  srdSourceUuid: string | null;
+}
+
+export interface ImportTargetDescriptor {
+  id: string;
+  kind: "world" | "actor" | "pack";
+  label: string;
+  documentId?: string;
+  packId?: string;
+}
+
+export interface SpellPreviewResult extends SpellConversionResult {
+  srdReused: boolean;
+  srdSourceUuid: string | null;
+}
+
+export interface MetadataGuardResult {
+  protected: boolean;
+  restoredFields: string[];
+}
+
+export interface RegistryFetchResult {
+  ok: boolean;
+  storePath: string;
+  registry: SnapshotStoreRegistry | null;
+  notFound?: boolean;
+  error?: string;
+}
+
+export interface SnapshotClient {
+  clearCache(): void;
+  fetchRegistry(storePath?: string): Promise<RegistryFetchResult>;
+  fetchManifest(storePath: string, snapshotId: string): Promise<import('./snapshot.d.ts').SnapshotManifest>;
+  fetchSpellIndex(storePath: string, snapshotId: string): Promise<SpellIndexEntry[]>;
+  fetchSpellRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<SpellShardRecord | null>;
+}
+
+export interface SpellImporter {
+  resolveActiveContext(): Promise<{ snapshotId: string | null; storePath: string }>;
+  findOfficialSrdSpell(record: SpellShardRecord): Promise<SrdSpellLike | null>;
+  loadRecordForKey(key: string, indexEntry?: SpellIndexEntry | null): Promise<{ record: SpellShardRecord; snapshotId: string }>;
+  prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
+  listImportTargets(): ImportTargetDescriptor[];
+  importSpellData(documentData: Dnd5eSpellDocumentData, targetId?: string): Promise<unknown>;
+}
+
 export interface NeptuniumStatus {
   moduleId: "neptunium";
   version: string;
   ready: boolean;
   activeSnapshotId: string | null;
   snapshotStorePath: string;
+  reuseOfficialSrd: boolean;
+  allowPlayerBrowse: boolean;
 }
 
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
+  openBrowser(options?: { tab?: "spells" | "snapshots" }): Promise<unknown>;
+  listSnapshots(): Promise<RegistryFetchResult>;
+  activateSnapshot(snapshotId: string): Promise<void>;
+  searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
+  previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
+  importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions>): Promise<unknown>;
+  convertSpellRecord(record: SpellShardRecord, options: SpellConversionOptions): SpellConversionResult;
 }
 
 declare global {
+  interface FoundryPackLike {
+    collection: string;
+    documentName: string;
+    locked?: boolean;
+    title?: string;
+    metadata?: {
+      label?: string;
+      packageName?: string;
+      packageType?: string;
+      type?: string;
+    };
+    getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
+    getDocument?(id: string): Promise<SrdSpellLike | null>;
+  }
+
+  interface FoundryActorLike {
+    id: string;
+    name: string;
+    type?: string;
+    isOwner: boolean;
+    createEmbeddedDocuments(embeddedName: string, data: Record<string, unknown>[], context?: Record<string, unknown>): Promise<unknown[]>;
+  }
+
+  class FoundryApplicationV2 {
+    constructor(options?: Record<string, unknown>);
+    element?: HTMLElement | null;
+    rendered?: boolean;
+    render(force?: boolean, options?: Record<string, unknown>): Promise<unknown>;
+    close(options?: Record<string, unknown>): Promise<unknown>;
+    _renderHTML(context?: unknown, options?: unknown): Promise<HTMLElement>;
+    _replaceHTML(result: HTMLElement, content: HTMLElement, options?: unknown): void;
+    _onClose(options?: unknown): Promise<void> | void;
+  }
+
   var Hooks: {
     on(hook: string, fn: (...args: unknown[]) => unknown): number;
     once(hook: string, fn: (...args: unknown[]) => unknown): number;
@@ -298,21 +437,69 @@ declare global {
     callAll(hook: string, ...args: unknown[]): boolean;
   };
 
+  var foundry: {
+    applications?: {
+      api?: {
+        ApplicationV2?: typeof FoundryApplicationV2;
+      };
+    };
+    utils?: {
+      deepClone?<T>(value: T): T;
+      getRoute?(path: string): string;
+    };
+  } | undefined;
+
+  var ui: {
+    notifications?: {
+      info?(msg: string): void;
+      warn?(msg: string): void;
+      error?(msg: string): void;
+    };
+    items?: {
+      render?(force?: boolean): unknown;
+    };
+  } | undefined;
+
+  var Item: {
+    create(data: Record<string, unknown>, context?: Record<string, unknown>): Promise<unknown>;
+    canUserCreate?(user: unknown): boolean;
+  } | undefined;
+
   var game: {
     version?: string;
     system?: { id?: string; version?: string };
+    user?: {
+      id?: string;
+      name?: string;
+      isGM?: boolean;
+    };
+    actors?: {
+      contents?: FoundryActorLike[];
+      get?(id: string): FoundryActorLike | undefined;
+      [Symbol.iterator]?(): IterableIterator<FoundryActorLike>;
+    };
+    packs?: {
+      get?(id: string): FoundryPackLike | undefined;
+      values?(): IterableIterator<FoundryPackLike>;
+      [Symbol.iterator]?(): IterableIterator<FoundryPackLike>;
+    };
     modules?: {
       get(id: string): { id: string; version: string; active: boolean; api?: unknown } | undefined;
     };
     settings?: {
       register(namespace: string, key: string, data: Record<string, unknown>): void;
+      registerMenu?(namespace: string, key: string, data: Record<string, unknown>): void;
       get(namespace: string, key: string): unknown;
       set(namespace: string, key: string, value: unknown): Promise<unknown>;
     };
     i18n?: {
       lang?: string;
+      has?(key: string): boolean;
       localize(key: string): string;
       format(key: string, data?: Record<string, unknown>): string;
+    };
+    keybindings?: {
+      register(namespace: string, key: string, data: Record<string, unknown>): void;
     };
   };
 }

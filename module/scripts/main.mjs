@@ -1,17 +1,51 @@
 // @ts-check
 
+import { isValidSnapshotId } from "./domain/snapshot-contract.mjs";
+import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
+import { convertSpellRecord } from "./domain/spell-converter.mjs";
+import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
+import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
+import { createSpellImporter } from "./runtime/importer.mjs";
+import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
+
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumModuleApi} NeptuniumModuleApi */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumStatus} NeptuniumStatus */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
 
 export const MODULE_ID = "neptunium";
 export const SETTING_ACTIVE_SNAPSHOT_ID = "activeSnapshotId";
 export const SETTING_SNAPSHOT_STORE_PATH = "snapshotStorePath";
-export const DEFAULT_SNAPSHOT_STORE_PATH = "neptunium-snapshots";
+export const SETTING_DEFAULT_NAME_MODE = "defaultNameMode";
+export const SETTING_DEFAULT_DESCRIPTION_LANGUAGE = "defaultDescriptionLanguage";
+export const SETTING_REUSE_OFFICIAL_SRD = "reuseOfficialSrd";
+export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
+
+export { DEFAULT_SNAPSHOT_STORE_PATH };
 
 let isReady = false;
+/** @type {{ tab?: "spells" | "snapshots", rendered?: boolean, setTab?: (t: "spells" | "snapshots") => void, render: (force?: boolean) => Promise<unknown> } | null} */
+let browserInstance = null;
+
+const snapshotClient = createSnapshotClient();
 
 /**
- * Read a world setting safely if settings have been registered.
+ * Localize a message key safely when `game.i18n` is present.
+ * @param {string} key
+ * @param {Record<string, unknown>} [data]
+ * @returns {string}
+ */
+function localizeKey(key, data) {
+  if (data && typeof game.i18n?.format === "function") {
+    return game.i18n.format(key, data);
+  }
+  return game.i18n?.localize?.(key) ?? key;
+}
+
+/**
+ * Read a world string setting safely if settings have been registered.
  * @param {string} key
  * @param {string | null} fallback
  * @returns {string | null}
@@ -30,27 +64,242 @@ function readStringSetting(key, fallback) {
 }
 
 /**
+ * Read a boolean setting safely with fallback before registration.
+ * @param {string} key
+ * @param {boolean} fallback
+ * @returns {boolean}
+ */
+function readBooleanSetting(key, fallback) {
+  try {
+    const value = game.settings?.get(MODULE_ID, key);
+    return typeof value === "boolean" ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Read normalized runtime settings for snapshot fetching and spell conversion.
+ * @returns {{
+ *   activeSnapshotId: string | null,
+ *   snapshotStorePath: string,
+ *   defaultNameMode: SpellDisplayNameMode,
+ *   defaultDescriptionLanguage: SpellDescriptionLanguage,
+ *   reuseOfficialSrd: boolean,
+ *   allowPlayerBrowse: boolean,
+ * }}
+ */
+function getRuntimeSettings() {
+  const rawStore = readStringSetting(SETTING_SNAPSHOT_STORE_PATH, DEFAULT_SNAPSHOT_STORE_PATH);
+  let snapshotStorePath = DEFAULT_SNAPSHOT_STORE_PATH;
+  try {
+    snapshotStorePath = normalizeStoreBasePath(rawStore ?? DEFAULT_SNAPSHOT_STORE_PATH);
+  } catch {
+    snapshotStorePath = DEFAULT_SNAPSHOT_STORE_PATH;
+  }
+
+  const rawNameMode = readStringSetting(SETTING_DEFAULT_NAME_MODE, "zh");
+  const defaultNameMode = rawNameMode === "bilingual" || rawNameMode === "en" ? rawNameMode : "zh";
+
+  const rawDescLang = readStringSetting(SETTING_DEFAULT_DESCRIPTION_LANGUAGE, "zh");
+  const defaultDescriptionLanguage = rawDescLang === "bilingual" || rawDescLang === "en" ? rawDescLang : "zh";
+
+  return {
+    activeSnapshotId: readStringSetting(SETTING_ACTIVE_SNAPSHOT_ID, null),
+    snapshotStorePath,
+    defaultNameMode,
+    defaultDescriptionLanguage,
+    reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
+    allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
+  };
+}
+
+const importer = createSpellImporter({
+  snapshotClient,
+  getSettings: getRuntimeSettings,
+});
+
+/**
  * Build the public read-only status snapshot of the module.
  * @returns {NeptuniumStatus}
  */
 export function getStatus() {
   const mod = game.modules?.get(MODULE_ID);
+  const settings = getRuntimeSettings();
   return {
     moduleId: MODULE_ID,
     version: mod?.version ?? "0.0.0",
     ready: isReady,
-    activeSnapshotId: readStringSetting(SETTING_ACTIVE_SNAPSHOT_ID, null),
-    snapshotStorePath: readStringSetting(SETTING_SNAPSHOT_STORE_PATH, DEFAULT_SNAPSHOT_STORE_PATH) ?? DEFAULT_SNAPSHOT_STORE_PATH,
+    activeSnapshotId: settings.activeSnapshotId,
+    snapshotStorePath: settings.snapshotStorePath,
+    reuseOfficialSrd: settings.reuseOfficialSrd,
+    allowPlayerBrowse: settings.allowPlayerBrowse,
   };
+}
+
+/**
+ * Check if current user is allowed to open the Neptunium browser.
+ * @returns {boolean}
+ */
+function canBrowse() {
+  if (game.user?.isGM) return true;
+  return getRuntimeSettings().allowPlayerBrowse;
+}
+
+/**
+ * Explicitly switch the active snapshot in world settings (GM only) and notify open UIs.
+ * @param {string} snapshotId
+ * @returns {Promise<void>}
+ */
+export async function activateSnapshot(snapshotId) {
+  if (game.user && !game.user.isGM) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.Forbidden"));
+  }
+  if (!isValidSnapshotId(snapshotId)) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.InvalidSnapshot", { id: String(snapshotId) }));
+  }
+
+  const { snapshotStorePath } = getRuntimeSettings();
+  await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
+  snapshotClient.clearCache();
+  await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
+  Hooks.callAll("neptuniumSnapshotChanged", { snapshotId, storePath: snapshotStorePath });
+}
+
+/**
+ * Open (or focus) the singleton Neptunium browser window.
+ * @param {{ tab?: "spells" | "snapshots" }} [options]
+ * @returns {Promise<unknown>}
+ */
+export async function openBrowser(options = {}) {
+  if (game.user && !canBrowse()) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.Forbidden"));
+  }
+
+  if (!browserInstance) {
+    const BrowserCls = createNeptuniumBrowserClass({
+      snapshotClient,
+      importer,
+      getSettings: getRuntimeSettings,
+      activateSnapshot,
+    });
+    browserInstance = /** @type {NonNullable<typeof browserInstance>} */ (
+      /** @type {unknown} */ (new BrowserCls({ initialTab: options.tab ?? "spells" }))
+    );
+  } else if (options.tab && typeof browserInstance.setTab === "function") {
+    browserInstance.setTab(options.tab);
+  }
+
+  await browserInstance.render(true);
+  return browserInstance;
+}
+
+/**
+ * List available local immutable snapshots from the store registry.
+ */
+export async function listSnapshots() {
+  const { snapshotStorePath } = getRuntimeSettings();
+  return snapshotClient.fetchRegistry(snapshotStorePath);
+}
+
+/**
+ * Search spells from the active snapshot's lightweight `index/spell.json` without fetching shards.
+ * @param {SpellIndexFilter} [filter]
+ */
+export async function searchSpells(filter = {}) {
+  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  if (!snapshotId) return [];
+  const entries = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
+  return filterSpellIndex(entries, filter);
+}
+
+/**
+ * Fetch a single shard on demand and convert the spell preview document.
+ * @param {string} key
+ * @param {Partial<SpellConversionOptions>} [options]
+ */
+export async function previewSpell(key, options = {}) {
+  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  if (!snapshotId) {
+    throw new Error(localizeKey("NEPTUNIUM.Snapshot.None"));
+  }
+  const index = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
+  const entry = index.find(item => item.key === key) ?? null;
+  if (!entry) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.SpellNotFound", { key }));
+  }
+  const { record } = await importer.loadRecordForKey(key, entry);
+  return importer.prepareSpellDocument(record, options);
+}
+
+/**
+ * Fetch, convert, and import a single spell by canonical key into World Items, Actor, or Compendium.
+ * @param {string} key
+ * @param {string} [targetId]
+ * @param {Partial<SpellConversionOptions>} [options]
+ * @returns {Promise<unknown>}
+ */
+export async function importSpell(key, targetId = "world", options = {}) {
+  const prepared = await previewSpell(key, options);
+  return importer.importSpellData(prepared.document, targetId);
 }
 
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
   getStatus,
+  openBrowser,
+  listSnapshots,
+  activateSnapshot,
+  searchSpells,
+  previewSpell,
+  importSpell,
+  convertSpellRecord,
 };
 
+const BaseApplicationV2 = /** @type {typeof FoundryApplicationV2} */ (
+  globalThis.foundry?.applications?.api?.ApplicationV2 ?? class {}
+);
+
+/**
+ * Menu launcher shim so opening Neptunium from Foundry Settings always opens the singleton browser.
+ */
+class NeptuniumMenuLauncher extends BaseApplicationV2 {
+  /**
+   * @returns {Promise<unknown>}
+   */
+  async render() {
+    await openBrowser();
+    return this;
+  }
+}
+
+/**
+ * Normalize an ApplicationV2 or jQuery-like `html` parameter into an `HTMLElement`.
+ * @param {unknown} html
+ * @returns {HTMLElement | null}
+ */
+function resolveHtmlElement(html) {
+  if (!html) return null;
+  if (typeof HTMLElement !== "undefined" && html instanceof HTMLElement) return html;
+  const obj = /** @type {Record<string, unknown>} */ (html);
+  if (typeof obj.querySelector === "function") return /** @type {HTMLElement} */ (html);
+  const first = /** @type {unknown[] | undefined} */ (/** @type {unknown} */ (html));
+  if (first?.[0] && typeof (/** @type {Record<string, unknown>} */ (first[0])).querySelector === "function") {
+    return /** @type {HTMLElement} */ (first[0]);
+  }
+  return null;
+}
+
 Hooks.once("init", () => {
+  const onStoreOrSnapshotChange = () => {
+    snapshotClient.clearCache();
+    Hooks.callAll("neptuniumSnapshotChanged", {
+      snapshotId: getRuntimeSettings().activeSnapshotId,
+      storePath: getRuntimeSettings().snapshotStorePath,
+    });
+  };
+
   game.settings?.register(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, {
     name: "NEPTUNIUM.Settings.ActiveSnapshot.Name",
     hint: "NEPTUNIUM.Settings.ActiveSnapshot.Hint",
@@ -58,6 +307,7 @@ Hooks.once("init", () => {
     config: true,
     type: String,
     default: "",
+    onChange: onStoreOrSnapshotChange,
   });
 
   game.settings?.register(MODULE_ID, SETTING_SNAPSHOT_STORE_PATH, {
@@ -67,6 +317,65 @@ Hooks.once("init", () => {
     config: true,
     type: String,
     default: DEFAULT_SNAPSHOT_STORE_PATH,
+    onChange: onStoreOrSnapshotChange,
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_DEFAULT_NAME_MODE, {
+    name: "NEPTUNIUM.Settings.DefaultNameMode.Name",
+    hint: "NEPTUNIUM.Settings.DefaultNameMode.Hint",
+    scope: "client",
+    config: true,
+    type: String,
+    choices: {
+      zh: "NEPTUNIUM.NameMode.zh",
+      bilingual: "NEPTUNIUM.NameMode.bilingual",
+      en: "NEPTUNIUM.NameMode.en",
+    },
+    default: "zh",
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_DEFAULT_DESCRIPTION_LANGUAGE, {
+    name: "NEPTUNIUM.Settings.DefaultDescriptionLanguage.Name",
+    hint: "NEPTUNIUM.Settings.DefaultDescriptionLanguage.Hint",
+    scope: "client",
+    config: true,
+    type: String,
+    choices: {
+      zh: "NEPTUNIUM.DescLang.zh",
+      en: "NEPTUNIUM.DescLang.en",
+      bilingual: "NEPTUNIUM.DescLang.bilingual",
+    },
+    default: "zh",
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_REUSE_OFFICIAL_SRD, {
+    name: "NEPTUNIUM.Settings.ReuseOfficialSrd.Name",
+    hint: "NEPTUNIUM.Settings.ReuseOfficialSrd.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {
+    name: "NEPTUNIUM.Settings.AllowPlayerBrowse.Name",
+    hint: "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    onChange: () => {
+      globalThis.ui?.items?.render?.(false);
+    },
+  });
+
+  game.settings?.registerMenu?.(MODULE_ID, "openBrowser", {
+    name: "NEPTUNIUM.Menu.Open.Name",
+    label: "NEPTUNIUM.Menu.Open.Label",
+    hint: "NEPTUNIUM.Menu.Open.Hint",
+    icon: "fa-solid fa-book-sparkles",
+    type: NeptuniumMenuLauncher,
+    restricted: false,
   });
 
   const mod = game.modules?.get(MODULE_ID);
@@ -78,4 +387,37 @@ Hooks.once("init", () => {
 Hooks.once("ready", () => {
   isReady = true;
   console.info(`${MODULE_ID} | ${game.i18n?.localize("NEPTUNIUM.Status.Ready") ?? "Ready"}`);
+});
+
+Hooks.on("renderItemDirectory", (_app, html) => {
+  if (typeof document === "undefined") return;
+  if (!canBrowse()) return;
+  const rootEl = resolveHtmlElement(html);
+  if (!rootEl || rootEl.querySelector(".neptunium-open-btn")) return;
+
+  const actionsContainer = rootEl.querySelector(".directory-header .header-actions")
+    ?? rootEl.querySelector(".directory-header");
+  if (!actionsContainer) return;
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "neptunium-open-btn";
+  const icon = document.createElement("i");
+  icon.className = "fa-solid fa-book-sparkles";
+  btn.append(icon, ` ${localizeKey("NEPTUNIUM.Browser.OpenButton")}`);
+  btn.addEventListener("click", () => {
+    void openBrowser();
+  });
+  actionsContainer.append(btn);
+});
+
+Hooks.on("preUpdateItem", (doc, changes, options) => {
+  const itemDoc = /** @type {{ flags?: { neptunium?: unknown } } | null | undefined} */ (doc);
+  const existing = itemDoc?.flags?.neptunium;
+  if (!existing) return;
+  preserveNeptuniumFlagsOnUpdate(
+    existing,
+    /** @type {Record<string, unknown>} */ (changes),
+    /** @type {Record<string, unknown>} */ (options ?? {}),
+  );
 });

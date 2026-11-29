@@ -1,0 +1,822 @@
+// @ts-check
+
+import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
+import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
+
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
+/** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
+/** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
+
+const PAGE_SIZE = 50;
+
+/**
+ * Create a minimal DOM element safely with textContent & className.
+ * @param {string} tag
+ * @param {string | null} [text]
+ * @param {string | null} [cls]
+ * @returns {HTMLElement}
+ */
+function el(tag, text = null, cls = null) {
+  const node = document.createElement(tag);
+  if (text !== null && text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+/**
+ * Resolve Foundry ApplicationV2 base class without crashing outside browser globals.
+ * @returns {typeof FoundryApplicationV2}
+ */
+function getApplicationV2Base() {
+  return /** @type {typeof FoundryApplicationV2} */ (
+    globalThis.foundry?.applications?.api?.ApplicationV2 ?? class {}
+  );
+}
+
+/**
+ * Build the restrained Foundry V13 ApplicationV2 class for browsing local snapshots and spells.
+ * @param {{
+ *   snapshotClient: SnapshotClient,
+ *   importer: SpellImporter,
+ *   getSettings: () => {
+ *     activeSnapshotId: string | null,
+ *     snapshotStorePath: string,
+ *     defaultNameMode: SpellDisplayNameMode,
+ *     defaultDescriptionLanguage: SpellDescriptionLanguage,
+ *     reuseOfficialSrd: boolean,
+ *     allowPlayerBrowse: boolean,
+ *   },
+ *   activateSnapshot: (snapshotId: string) => Promise<void>,
+ *   getUser?: () => { isGM?: boolean } | null | undefined,
+ *   localize?: (key: string) => string,
+ *   format?: (key: string, data?: Record<string, unknown>) => string,
+ *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
+ * }} deps
+ */
+export function createNeptuniumBrowserClass(deps) {
+  const {
+    snapshotClient,
+    importer,
+    getSettings,
+    activateSnapshot,
+    getUser = () => globalThis.game?.user,
+    localize = key => globalThis.game?.i18n?.localize?.(key) ?? key,
+    format = (key, data = {}) => {
+      if (typeof globalThis.game?.i18n?.format === "function") {
+        return globalThis.game.i18n.format(key, data);
+      }
+      return localize(key);
+    },
+    notify = (level, msg) => globalThis.ui?.notifications?.[level]?.(msg),
+  } = deps;
+
+  const t = (/** @type {string} */ suffix) => localize(`NEPTUNIUM.${suffix}`);
+  const tf = (/** @type {string} */ suffix, /** @type {Record<string, unknown>} */ data) => format(`NEPTUNIUM.${suffix}`, data);
+
+  const BaseApp = getApplicationV2Base();
+
+  return class NeptuniumBrowserApp extends BaseApp {
+    static DEFAULT_OPTIONS = {
+      id: "neptunium-browser",
+      classes: ["neptunium-app"],
+      window: {
+        title: "NEPTUNIUM.Browser.Title",
+        resizable: true,
+        minimizable: true,
+      },
+      position: {
+        width: 960,
+        height: 680,
+      },
+    };
+
+    /**
+     * @param {Record<string, unknown> & { initialTab?: "spells" | "snapshots" }} [options]
+     */
+    constructor(options = {}) {
+      super(options);
+      /** @type {"spells" | "snapshots"} */
+      this._activeTab = options.initialTab === "snapshots" ? "snapshots" : "spells";
+      /** @type {number | null} */
+      this._changeHookId = null;
+      /** @type {(tab: "spells" | "snapshots") => void} */
+      this._setTabFn = tab => {
+        this._activeTab = tab;
+      };
+    }
+
+    /**
+     * Switch active tab cleanly without rebuilding the whole Application instance.
+     * @param {"spells" | "snapshots"} tab
+     */
+    setTab(tab) {
+      this._setTabFn(tab);
+    }
+
+    /**
+     * @returns {Promise<HTMLElement>}
+     */
+    async _renderHTML() {
+      const root = el("div", null, "np-root");
+
+      /** @type {"spells" | "snapshots"} */
+      let activeTab = this._activeTab;
+      /** @type {RegistryFetchResult | null} */
+      let registryState = null;
+      /** @type {SnapshotManifest | null} */
+      let activeManifest = null;
+      /** @type {string | null} */
+      let resolvedSnapshotId = null;
+      /** @type {SpellIndexEntry[]} */
+      let allEntries = [];
+      /** @type {SpellIndexEntry[]} */
+      let filteredEntries = [];
+      /** @type {string | null} */
+      let selectedKey = null;
+      /** @type {SpellPreviewResult | null} */
+      let previewResult = null;
+      /** @type {string | null} */
+      let previewError = null;
+      let previewLoading = false;
+      let previewSeq = 0;
+      let loadSeq = 0;
+      let page = 0;
+      let busy = false;
+      /** @type {string | null} */
+      let globalError = null;
+      /** @type {string | null} */
+      let statusBanner = null;
+
+      const initSettings = getSettings();
+      /** @type {SpellDisplayNameMode} */
+      let nameMode = initSettings.defaultNameMode;
+      /** @type {SpellDescriptionLanguage} */
+      let descLang = initSettings.defaultDescriptionLanguage;
+
+      /** @type {SpellIndexFilter} */
+      const filterState = {
+        text: "",
+        level: null,
+        school: null,
+        source: null,
+        rulesEdition: null,
+        library: null,
+        pairingStatus: null,
+      };
+
+      // --- Header & Tabs ---
+      const header = el("header", null, "np-header");
+      const tabsNav = el("nav", null, "np-tabs");
+      const spellsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Spells"), "np-tab-btn"));
+      spellsTabBtn.type = "button";
+      const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
+      snapshotsTabBtn.type = "button";
+      tabsNav.append(spellsTabBtn, snapshotsTabBtn);
+
+      const headerRight = el("div", null, "np-header-right");
+      const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
+      const refreshBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Refresh"), "np-btn np-btn-secondary"));
+      refreshBtn.type = "button";
+      headerRight.append(activeBadge, refreshBtn);
+      header.append(tabsNav, headerRight);
+
+      const statusLine = el("p", null, "np-status-banner");
+      statusLine.setAttribute("role", "status");
+      statusLine.hidden = true;
+
+      const errorLine = el("p", null, "np-error-banner");
+      errorLine.setAttribute("role", "alert");
+      errorLine.hidden = true;
+
+      // --- Spells View ---
+      const spellsView = el("section", null, "np-view np-spells-view");
+      const filterBar = el("div", null, "np-filter-bar");
+
+      const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
+      searchInput.type = "search";
+      searchInput.placeholder = t("Filter.SearchPlaceholder");
+      searchInput.setAttribute("aria-label", t("Filter.SearchPlaceholder"));
+
+      const levelSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      levelSelect.setAttribute("aria-label", t("Filter.LevelAll"));
+      const schoolSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      schoolSelect.setAttribute("aria-label", t("Filter.SchoolAll"));
+      const editionSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      editionSelect.setAttribute("aria-label", t("Filter.EditionAll"));
+      const sourceSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      sourceSelect.setAttribute("aria-label", t("Filter.SourceAll"));
+      const librarySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      librarySelect.setAttribute("aria-label", t("Filter.LibraryAll"));
+      const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      pairingSelect.setAttribute("aria-label", t("Filter.PairingAll"));
+      const countSummary = el("span", "", "np-count-summary");
+
+      filterBar.append(
+        searchInput,
+        levelSelect,
+        schoolSelect,
+        editionSelect,
+        sourceSelect,
+        librarySelect,
+        pairingSelect,
+        countSummary,
+      );
+
+      const splitBody = el("div", null, "np-split");
+      const rail = el("aside", null, "np-rail");
+      const listContainer = el("div", null, "np-list");
+      const pagination = el("nav", null, "np-pagination");
+      const prevBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Prev"), "np-btn np-btn-secondary"));
+      prevBtn.type = "button";
+      const pageLabel = el("span", "1 / 1", "np-page-label");
+      const nextBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Next"), "np-btn np-btn-secondary"));
+      nextBtn.type = "button";
+      pagination.append(prevBtn, pageLabel, nextBtn);
+      rail.append(listContainer, pagination);
+
+      const detailPane = el("section", null, "np-detail");
+      detailPane.setAttribute("aria-label", t("Browser.DetailLabel"));
+
+      splitBody.append(rail, detailPane);
+      spellsView.append(filterBar, splitBody);
+
+      // --- Snapshots View ---
+      const snapshotsView = el("section", null, "np-view np-snapshots-view");
+      const snapshotsList = el("div", null, "np-snapshot-list");
+      const snapshotsNote = el("p", t("Snapshot.CliHint"), "np-cli-hint");
+      snapshotsView.append(snapshotsList, snapshotsNote);
+
+      root.append(header, statusLine, errorLine, spellsView, snapshotsView);
+
+      /**
+       * Populate a `<select>` element with localized options while preserving selected value if still valid.
+       * @param {HTMLSelectElement} selectEl
+       * @param {string} allLabel
+       * @param {Array<{ value: string, label: string }>} items
+       * @param {string} currentValue
+       */
+      const fillSelect = (selectEl, allLabel, items, currentValue) => {
+        selectEl.replaceChildren();
+        const allOpt = /** @type {HTMLOptionElement} */ (el("option", allLabel));
+        allOpt.value = "";
+        selectEl.append(allOpt);
+        for (const item of items) {
+          const opt = /** @type {HTMLOptionElement} */ (el("option", item.label));
+          opt.value = item.value;
+          selectEl.append(opt);
+        }
+        selectEl.value = items.some(i => i.value === currentValue) ? currentValue : "";
+      };
+
+      const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
+
+      const schoolLabel = (/** @type {string} */ rawCode) => {
+        const mapped = SPELL_SCHOOL_MAP[rawCode.trim().toUpperCase()];
+        if (mapped) {
+          const localized = t(`School.${mapped}`);
+          if (localized !== `NEPTUNIUM.School.${mapped}`) return localized;
+        }
+        return rawCode || "-";
+      };
+
+      const editionLabel = (/** @type {string} */ edition) => t(`Edition.${edition}`);
+      const libraryLabel = (/** @type {string} */ lib) => t(`Library.${lib}`);
+      const pairingLabel = (/** @type {string} */ status) => t(`Pairing.${status}`);
+
+      const populateFacets = () => {
+        const facets = extractSpellFacets(allEntries);
+        fillSelect(
+          levelSelect,
+          t("Filter.LevelAll"),
+          facets.levels.map(lvl => ({ value: String(lvl), label: levelLabel(lvl) })),
+          filterState.level === null ? "" : String(filterState.level),
+        );
+        fillSelect(
+          schoolSelect,
+          t("Filter.SchoolAll"),
+          facets.schools.map(sc => ({ value: sc, label: schoolLabel(sc) })),
+          filterState.school ?? "",
+        );
+        fillSelect(
+          editionSelect,
+          t("Filter.EditionAll"),
+          facets.editions.map(ed => ({ value: ed, label: editionLabel(ed) })),
+          filterState.rulesEdition ?? "",
+        );
+        fillSelect(
+          sourceSelect,
+          t("Filter.SourceAll"),
+          facets.sources.map(src => ({ value: src, label: src })),
+          filterState.source ?? "",
+        );
+        fillSelect(
+          librarySelect,
+          t("Filter.LibraryAll"),
+          facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })),
+          filterState.library ?? "",
+        );
+        fillSelect(
+          pairingSelect,
+          t("Filter.PairingAll"),
+          facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })),
+          filterState.pairingStatus ?? "",
+        );
+      };
+
+      const renderDetail = () => {
+        detailPane.replaceChildren();
+
+        if (!resolvedSnapshotId) {
+          const empty = el("div", null, "np-empty-state");
+          empty.append(
+            el("h3", t("Snapshot.MissingTitle")),
+            el("p", t("Snapshot.MissingBody")),
+            el("code", `node tools/snapshot.mjs build --store "${getSettings().snapshotStorePath}" --id <snapshot-id>`),
+          );
+          detailPane.append(empty);
+          return;
+        }
+
+        if (previewLoading) {
+          detailPane.append(el("p", t("Browser.LoadingSpell"), "np-muted"));
+          return;
+        }
+
+        if (previewError) {
+          detailPane.append(el("p", previewError, "np-error-inline"));
+          return;
+        }
+
+        if (!previewResult) {
+          detailPane.append(el("p", t("Browser.SelectSpell"), "np-muted"));
+          return;
+        }
+
+        const doc = previewResult.document;
+        const npFlags = doc.flags.neptunium;
+
+        const detailHeader = el("div", null, "np-detail-header");
+        const icon = /** @type {HTMLImageElement} */ (el("img", null, "np-detail-img"));
+        icon.src = doc.img;
+        icon.alt = doc.name;
+        const titleBlock = el("div", null, "np-detail-title-block");
+        const titleH2 = el("h2", doc.name, "np-detail-title");
+        const subtitle = el("p", npFlags.englishName && npFlags.englishName !== doc.name
+          ? npFlags.englishName
+          : `${npFlags.source} · ${levelLabel(doc.system.level)}`, "np-detail-subtitle");
+        titleBlock.append(titleH2, subtitle);
+        detailHeader.append(icon, titleBlock);
+
+        const pills = el("div", null, "np-pills");
+        pills.append(
+          el("span", npFlags.source, "np-pill"),
+          el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
+          el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
+          el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
+          el("span", levelLabel(doc.system.level), "np-pill"),
+          el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school), "np-pill"),
+        );
+
+        const controls = el("div", null, "np-import-controls");
+
+        const nameModeLabel = el("label", t("Controls.NameMode"), "np-control-label");
+        const nameModeSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+        fillSelect(nameModeSel, t("NameMode.zh"), [
+          { value: "bilingual", label: t("NameMode.bilingual") },
+          { value: "en", label: t("NameMode.en") },
+        ], nameMode === "zh" ? "" : nameMode);
+        nameModeSel.firstElementChild?.setAttribute("value", "zh");
+        nameModeSel.value = nameMode;
+        nameModeSel.onchange = () => {
+          nameMode = /** @type {SpellDisplayNameMode} */ (nameModeSel.value || "zh");
+          void loadPreview(npFlags.key);
+        };
+        nameModeLabel.append(nameModeSel);
+
+        const descLangLabel = el("label", t("Controls.DescriptionLanguage"), "np-control-label");
+        const descLangSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+        fillSelect(descLangSel, t("DescLang.zh"), [
+          { value: "en", label: t("DescLang.en") },
+          { value: "bilingual", label: t("DescLang.bilingual") },
+        ], descLang === "zh" ? "" : descLang);
+        descLangSel.firstElementChild?.setAttribute("value", "zh");
+        descLangSel.value = descLang;
+        descLangSel.onchange = () => {
+          descLang = /** @type {SpellDescriptionLanguage} */ (descLangSel.value || "zh");
+          void loadPreview(npFlags.key);
+        };
+        descLangLabel.append(descLangSel);
+
+        /** @type {ImportTargetDescriptor[]} */
+        const targets = importer.listImportTargets();
+        const targetLabel = el("label", t("Controls.Target"), "np-control-label");
+        const targetSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-target-select"));
+        for (const tgt of targets) {
+          const opt = /** @type {HTMLOptionElement} */ (el("option", tgt.label));
+          opt.value = tgt.id;
+          targetSel.append(opt);
+        }
+        targetLabel.append(targetSel);
+
+        const importBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Import"), "np-btn np-btn-primary"));
+        importBtn.type = "button";
+        importBtn.disabled = targets.length === 0 || busy;
+        importBtn.onclick = async () => {
+          if (busy || !previewResult) return;
+          busy = true;
+          importBtn.disabled = true;
+          errorLine.hidden = true;
+          try {
+            await importer.importSpellData(previewResult.document, targetSel.value);
+            const okMsg = tf("Notice.Imported", { name: previewResult.document.name });
+            statusBanner = okMsg;
+            notify("info", okMsg);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            globalError = msg;
+            notify("error", msg);
+          } finally {
+            busy = false;
+            renderAll();
+          }
+        };
+
+        controls.append(nameModeLabel, descLangLabel, targetLabel, importBtn);
+        detailPane.append(detailHeader, pills, controls);
+
+        if (previewResult.degraded || previewResult.warnings.length > 0) {
+          const warnBox = el("div", null, "np-warning-box");
+          warnBox.append(el("strong", t(previewResult.degraded ? "Warning.DegradedTitle" : "Warning.NotesTitle")));
+          const ul = el("ul");
+          for (const msg of previewResult.warnings) {
+            ul.append(el("li", msg));
+          }
+          if (previewResult.warnings.length === 0) {
+            ul.append(el("li", npFlags.degradationReasons.join(", ")));
+          }
+          warnBox.append(ul);
+          detailPane.append(warnBox);
+        }
+
+        const propsGrid = el("dl", null, "np-props-grid");
+        const addProp = (/** @type {string} */ k, /** @type {string} */ v) => {
+          propsGrid.append(el("dt", k), el("dd", v || "-"));
+        };
+        const actLabel = [
+          doc.system.activation.value ?? "",
+          doc.system.activation.type,
+          doc.system.activation.condition ? `(${doc.system.activation.condition})` : "",
+        ].filter(Boolean).join(" ");
+        addProp(t("Field.CastingTime"), actLabel);
+
+        const rangeLabel = doc.system.range.special
+          || [doc.system.range.value, doc.system.range.units].filter(Boolean).join(" ");
+        addProp(t("Field.Range"), rangeLabel);
+
+        const durLabel = doc.system.duration.special
+          || [doc.system.duration.value, doc.system.duration.units].filter(Boolean).join(" ");
+        addProp(t("Field.Duration"), durLabel);
+
+        const compText = [
+          doc.system.properties.join(", "),
+          doc.system.materials.value ? `(${doc.system.materials.value})` : "",
+        ].filter(Boolean).join(" ");
+        addProp(t("Field.Components"), compText);
+
+        const actCount = Object.keys(doc.system.activities).length;
+        const effCount = doc.effects.length;
+        addProp(
+          t("Field.Automation"),
+          tf("Field.AutomationSummary", {
+            source: t(`Automation.${npFlags.automationSource}`),
+            activities: actCount,
+            effects: effCount,
+          }),
+        );
+        detailPane.append(propsGrid);
+
+        const descSection = el("div", null, "np-description");
+        // HTML returned by renderSpellDescription has all untrusted text escaped via escapeHtml().
+        descSection.innerHTML = doc.system.description.value || `<p class="np-muted">-</p>`;
+        detailPane.append(descSection);
+      };
+
+      const renderSpellsList = () => {
+        filteredEntries = filterSpellIndex(allEntries, filterState);
+        const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
+        page = Math.max(0, Math.min(page, totalPages - 1));
+
+        countSummary.textContent = tf("Filter.CountSummary", {
+          shown: filteredEntries.length,
+          total: allEntries.length,
+        });
+
+        listContainer.replaceChildren();
+        const slice = filteredEntries.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+        if (slice.length === 0) {
+          listContainer.append(el("p", resolvedSnapshotId ? t("Browser.NoMatches") : t("Snapshot.None"), "np-muted np-list-empty"));
+        } else {
+          for (const entry of slice) {
+            const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
+            rowBtn.type = "button";
+            rowBtn.dataset.spellKey = entry.key;
+            rowBtn.setAttribute("aria-pressed", String(entry.key === selectedKey));
+
+            const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");
+            const meta = el("span", [
+              levelLabel(entry.level),
+              schoolLabel(entry.school),
+              entry.source,
+              editionLabel(entry.rulesEdition),
+            ].join(" · "), "np-row-meta");
+            rowBtn.append(title, meta);
+            rowBtn.onclick = () => {
+              selectedKey = entry.key;
+              void loadPreview(entry.key);
+              for (const child of listContainer.children) {
+                if (child instanceof HTMLElement && child.dataset.spellKey) {
+                  child.setAttribute("aria-pressed", String(child.dataset.spellKey === entry.key));
+                }
+              }
+            };
+            listContainer.append(rowBtn);
+          }
+        }
+
+        prevBtn.disabled = page === 0;
+        nextBtn.disabled = (page + 1) >= totalPages;
+        pageLabel.textContent = `${page + 1} / ${totalPages}`;
+      };
+
+      const renderSnapshotsTab = () => {
+        snapshotsList.replaceChildren();
+        const isGM = Boolean(getUser()?.isGM);
+
+        if (!registryState?.ok) {
+          const box = el("div", null, "np-empty-state");
+          box.append(
+            el("h3", t("Snapshot.RegistryMissingTitle")),
+            el("p", registryState?.error ?? t("Snapshot.MissingBody")),
+            el("code", `node tools/snapshot.mjs build --store "${getSettings().snapshotStorePath}" --id <snapshot-id>`),
+          );
+          snapshotsList.append(box);
+          return;
+        }
+
+        const list = registryState.registry?.snapshots ?? [];
+        if (list.length === 0) {
+          snapshotsList.append(el("p", t("Snapshot.None"), "np-muted"));
+          return;
+        }
+
+        for (const item of list) {
+          const isActive = item.id === resolvedSnapshotId;
+          const card = el("article", null, `np-snapshot-card${isActive ? " is-active" : ""}`);
+          const top = el("div", null, "np-snapshot-card-head");
+          const title = el("strong", item.id, "np-snapshot-id");
+          top.append(title);
+          if (isActive) {
+            top.append(el("span", t("Snapshot.ActiveBadge"), "np-pill np-pill-active"));
+          } else if (isGM) {
+            const switchBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ActivateButton"), "np-btn np-btn-primary"));
+            switchBtn.type = "button";
+            switchBtn.disabled = busy;
+            switchBtn.onclick = async () => {
+              if (busy) return;
+              busy = true;
+              switchBtn.disabled = true;
+              globalError = null;
+              try {
+                await activateSnapshot(item.id);
+                statusBanner = tf("Notice.SnapshotActivated", { id: item.id });
+                notify("info", statusBanner);
+              } catch (error) {
+                const msg = error instanceof Error ? error.message : String(error);
+                globalError = msg;
+                notify("error", msg);
+              } finally {
+                busy = false;
+                await loadAll();
+              }
+            };
+            top.append(switchBtn);
+          }
+
+          const stats = el(
+            "p",
+            tf("Snapshot.CountsLine", {
+              total: item.counts.total,
+              bilingual: item.counts.bilingual,
+              enOnly: item.counts.enOnly,
+              zhOnly: item.counts.zhOnly,
+            }),
+            "np-snapshot-meta",
+          );
+          const hashInfo = el("p", `${item.createdAt} · sha256:${item.contentHash.slice(0, 12)}`, "np-snapshot-hash");
+
+          card.append(top, stats, hashInfo);
+          snapshotsList.append(card);
+        }
+      };
+
+      const renderAll = () => {
+        spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
+        snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
+        spellsView.hidden = activeTab !== "spells";
+        snapshotsView.hidden = activeTab !== "snapshots";
+
+        activeBadge.textContent = resolvedSnapshotId
+          ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
+          : t("Snapshot.None");
+
+        if (statusBanner) {
+          statusLine.textContent = statusBanner;
+          statusLine.hidden = false;
+        } else {
+          statusLine.hidden = true;
+        }
+
+        if (globalError) {
+          errorLine.textContent = globalError;
+          errorLine.hidden = false;
+        } else {
+          errorLine.hidden = true;
+        }
+
+        renderSpellsList();
+        renderDetail();
+        renderSnapshotsTab();
+      };
+
+      /**
+       * Fetch and render preview conversion for one selected spell key on demand.
+       * @param {string} key
+       */
+      const loadPreview = async key => {
+        const currentSeq = ++previewSeq;
+        previewLoading = true;
+        previewError = null;
+        renderDetail();
+        try {
+          const entry = allEntries.find(e => e.key === key) ?? null;
+          const { record } = await importer.loadRecordForKey(key, entry);
+          const result = await importer.prepareSpellDocument(record, {
+            snapshotId: resolvedSnapshotId ?? undefined,
+            nameMode,
+            descriptionLanguage: descLang,
+          });
+          if (currentSeq !== previewSeq) return;
+          previewResult = result;
+        } catch (error) {
+          if (currentSeq !== previewSeq) return;
+          previewResult = null;
+          previewError = error instanceof Error ? error.message : String(error);
+        } finally {
+          if (currentSeq === previewSeq) {
+            previewLoading = false;
+            renderDetail();
+          }
+        }
+      };
+
+      const loadAll = async () => {
+        const currentLoadSeq = ++loadSeq;
+        globalError = null;
+        const settings = getSettings();
+        const nextRegistry = await snapshotClient.fetchRegistry(settings.snapshotStorePath);
+        const ctx = await importer.resolveActiveContext();
+        if (currentLoadSeq !== loadSeq) return;
+
+        registryState = nextRegistry;
+        resolvedSnapshotId = ctx.snapshotId;
+        activeManifest = null;
+        allEntries = [];
+        previewResult = null;
+        previewError = null;
+
+        if (resolvedSnapshotId) {
+          try {
+            const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
+            const entries = await snapshotClient.fetchSpellIndex(ctx.storePath, manifest.id ?? resolvedSnapshotId);
+            if (currentLoadSeq !== loadSeq) return;
+            activeManifest = manifest;
+            allEntries = entries;
+          } catch (error) {
+            if (currentLoadSeq !== loadSeq) return;
+            globalError = error instanceof Error ? error.message : String(error);
+          }
+        }
+
+        populateFacets();
+        renderAll();
+
+        if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
+          await loadPreview(selectedKey);
+        } else if (filteredEntries.length > 0 && !selectedKey) {
+          selectedKey = filteredEntries[0].key;
+          renderSpellsList();
+          await loadPreview(selectedKey);
+        }
+      };
+
+      this._setTabFn = tab => {
+        activeTab = tab;
+        this._activeTab = tab;
+        renderAll();
+      };
+
+      spellsTabBtn.onclick = () => this._setTabFn("spells");
+      snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
+      refreshBtn.onclick = () => {
+        snapshotClient.clearCache();
+        statusBanner = null;
+        void loadAll();
+      };
+
+      searchInput.oninput = () => {
+        filterState.text = searchInput.value;
+        page = 0;
+        renderAll();
+      };
+      levelSelect.onchange = () => {
+        filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
+        page = 0;
+        renderAll();
+      };
+      schoolSelect.onchange = () => {
+        filterState.school = schoolSelect.value || null;
+        page = 0;
+        renderAll();
+      };
+      editionSelect.onchange = () => {
+        filterState.rulesEdition = /** @type {SpellIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
+        page = 0;
+        renderAll();
+      };
+      sourceSelect.onchange = () => {
+        filterState.source = sourceSelect.value || null;
+        page = 0;
+        renderAll();
+      };
+      librarySelect.onchange = () => {
+        filterState.library = /** @type {SpellIndexFilter["library"]} */ (librarySelect.value || null);
+        page = 0;
+        renderAll();
+      };
+      pairingSelect.onchange = () => {
+        filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
+        page = 0;
+        renderAll();
+      };
+
+      prevBtn.onclick = () => {
+        if (page > 0) {
+          page -= 1;
+          renderSpellsList();
+        }
+      };
+      nextBtn.onclick = () => {
+        page += 1;
+        renderSpellsList();
+      };
+
+      if (this._changeHookId !== null) {
+        Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
+      }
+      this._changeHookId = Hooks.on("neptuniumSnapshotChanged", () => {
+        void loadAll();
+      });
+
+      await loadAll();
+      return root;
+    }
+
+    /**
+     * @param {HTMLElement} result
+     * @param {HTMLElement} host
+     */
+    _replaceHTML(result, host) {
+      host.replaceChildren(result);
+    }
+
+    /**
+     * @param {unknown} [options]
+     * @returns {Promise<void>}
+     */
+    async _onClose(options) {
+      if (this._changeHookId !== null) {
+        Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
+        this._changeHookId = null;
+      }
+      await super._onClose?.(options);
+    }
+  };
+}

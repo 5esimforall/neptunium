@@ -14,6 +14,7 @@ test("module manifest and i18n language files match workspace contract", async (
   assert.equal(manifest.id, "neptunium");
   assert.equal(manifest.compatibility.minimum, "13");
   assert.equal(manifest.compatibility.maximum, "13");
+  assert.deepEqual(manifest.styles, ["styles/neptunium.css"]);
 
   const dnd5eRel = manifest.relationships.systems.find(sys => sys.id === "dnd5e");
   assert.equal(dnd5eRel.compatibility.minimum, "5.3.0");
@@ -37,9 +38,10 @@ test("workspace fvtt-dev launcher discovers neptunium module", async () => {
   assert.equal(record.sourceDir, join(root, "module"));
 });
 
-test("main entrypoint registers settings and exposes apiVersion 1", async () => {
+test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVersion 1", async () => {
   const hooks = new Map();
   const registeredSettings = new Map();
+  const registeredMenus = new Map();
   const storedValues = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
 
@@ -61,11 +63,15 @@ test("main entrypoint registers settings and exposes apiVersion 1", async () => 
     },
   };
   globalThis.game = {
+    user: { id: "gm1", isGM: true },
     modules: { get: id => (id === "neptunium" ? modRecord : undefined) },
     settings: {
       register(ns, key, def) {
         registeredSettings.set(`${ns}.${key}`, def);
         storedValues.set(`${ns}.${key}`, def.default);
+      },
+      registerMenu(ns, key, def) {
+        registeredMenus.set(`${ns}.${key}`, def);
       },
       get(ns, key) {
         return storedValues.get(`${ns}.${key}`);
@@ -81,18 +87,40 @@ test("main entrypoint registers settings and exposes apiVersion 1", async () => 
     const mod = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?t=${Date.now()}`);
     assert.ok(hooks.has("init"));
     assert.ok(hooks.has("ready"));
+    assert.ok(hooks.has("renderItemDirectory"));
+    assert.ok(hooks.has("preUpdateItem"));
 
     for (const fn of hooks.get("init")) fn();
     assert.equal(modRecord.api, mod.api);
     assert.equal(modRecord.api.apiVersion, 1);
-    assert.ok(registeredSettings.has("neptunium.activeSnapshotId"));
-    assert.ok(registeredSettings.has("neptunium.snapshotStorePath"));
+    assert.equal(typeof modRecord.api.openBrowser, "function");
+    assert.equal(typeof modRecord.api.listSnapshots, "function");
+    assert.equal(typeof modRecord.api.activateSnapshot, "function");
+    assert.equal(typeof modRecord.api.searchSpells, "function");
+    assert.equal(typeof modRecord.api.previewSpell, "function");
+    assert.equal(typeof modRecord.api.importSpell, "function");
+    assert.equal(typeof modRecord.api.convertSpellRecord, "function");
+
+    for (const expectedKey of [
+      "neptunium.activeSnapshotId",
+      "neptunium.snapshotStorePath",
+      "neptunium.defaultNameMode",
+      "neptunium.defaultDescriptionLanguage",
+      "neptunium.reuseOfficialSrd",
+      "neptunium.allowPlayerBrowse",
+    ]) {
+      assert.ok(registeredSettings.has(expectedKey), `Missing setting ${expectedKey}`);
+    }
+    assert.ok(registeredMenus.has("neptunium.openBrowser"));
+
     assert.deepEqual(mod.getStatus(), {
       moduleId: "neptunium",
       version: "0.1.0",
       ready: false,
       activeSnapshotId: null,
       snapshotStorePath: "neptunium-snapshots",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
     });
 
     await storedValues.set("neptunium.activeSnapshotId", "snap-2026-11-29");
@@ -103,7 +131,38 @@ test("main entrypoint registers settings and exposes apiVersion 1", async () => 
       ready: true,
       activeSnapshotId: "snap-2026-11-29",
       snapshotStorePath: "neptunium-snapshots",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
     });
+
+    // Verify preUpdateItem protects Neptunium flags on full overwrite
+    const itemDoc = {
+      flags: {
+        neptunium: {
+          schemaVersion: 1,
+          snapshotId: "snap-2026-11-29",
+          key: "spell|phb|fireball",
+          prop: "spell",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "bilingual",
+          englishName: "Fireball",
+          chineseName: "火球术",
+          conversionHash: "abc",
+          textLanguage: "zh",
+          automationSource: "english-structured",
+          degraded: false,
+          degradationReasons: [],
+        },
+      },
+    };
+    const medkitChanges = { flags: { "chris-premades": { updated: true } } };
+    for (const fn of hooks.get("preUpdateItem")) {
+      fn(itemDoc, medkitChanges, { diff: false, recursive: false });
+    }
+    assert.deepEqual(medkitChanges.flags.neptunium, itemDoc.flags.neptunium);
+    assert.deepEqual(medkitChanges.flags["chris-premades"], { updated: true });
   } finally {
     globalThis.Hooks = prevHooks;
     globalThis.game = prevGame;
