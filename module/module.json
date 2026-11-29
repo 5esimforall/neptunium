@@ -1,0 +1,49 @@
+{
+  "id": "neptunium",
+  "title": "Neptunium",
+  "description": "5etools 按需内容桥梁：基于本地不可变双语快照生成标准原生 dnd5e 文档。 On-demand 5etools bridge producing native dnd5e documents from local immutable bilingual snapshots.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "13",
+    "maximum": "13"
+  },
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    },
+    {
+      "lang": "cn",
+      "name": "中文（简体）",
+      "path": "lang/cn.json"
+    },
+    {
+      "lang": "zh-CN",
+      "name": "中文（简体）",
+      "path": "lang/cn.json"
+    },
+    {
+      "lang": "zh-Hans",
+      "name": "中文（简体）",
+      "path": "lang/cn.json"
+    }
+  ],
+  "relationships": {
+    "systems": [
+      {
+        "id": "dnd5e",
+        "type": "system",
+        "compatibility": {
+          "minimum": "5.3.0",
+          "verified": "5.3.3",
+          "maximum": "5.3.999"
+        }
+      }
+    ]
+  }
+}

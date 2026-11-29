@@ -1,0 +1,8 @@
+{
+  "NEPTUNIUM.Title": "Neptunium",
+  "NEPTUNIUM.Settings.ActiveSnapshot.Name": "Active Snapshot ID",
+  "NEPTUNIUM.Settings.ActiveSnapshot.Hint": "Identifier of the immutable local snapshot currently used for browsing and importing.",
+  "NEPTUNIUM.Settings.SnapshotStorePath.Name": "Snapshot Store Path",
+  "NEPTUNIUM.Settings.SnapshotStorePath.Hint": "Relative path under Foundry Data where immutable Neptunium snapshots are stored.",
+  "NEPTUNIUM.Status.Ready": "Neptunium initialized"
+}

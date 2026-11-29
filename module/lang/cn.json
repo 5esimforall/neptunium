@@ -1,0 +1,8 @@
+{
+  "NEPTUNIUM.Title": "Neptunium",
+  "NEPTUNIUM.Settings.ActiveSnapshot.Name": "当前激活快照 ID",
+  "NEPTUNIUM.Settings.ActiveSnapshot.Hint": "当前用于检索与按需导入的本地不可变快照标识。",
+  "NEPTUNIUM.Settings.SnapshotStorePath.Name": "快照存放路径",
+  "NEPTUNIUM.Settings.SnapshotStorePath.Hint": "本地不可变快照在 Foundry Data 目录下的相对路径。",
+  "NEPTUNIUM.Status.Ready": "Neptunium 已就绪"
+}
