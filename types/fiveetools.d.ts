@@ -75,3 +75,10 @@ export interface SpellCanonicalIdentity {
   chineseName: string | null;
   library: LibraryKind;
 }
+
+export interface LoadedSpellRecord {
+  raw: Raw5etoolsSpell;
+  library: LibraryKind | "english";
+  sourceMeta?: Raw5etoolsSourceMeta | null;
+}
+

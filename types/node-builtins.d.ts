@@ -62,7 +62,7 @@ declare module "node:zlib" {
 
 declare module "node:crypto" {
   export interface Hash {
-    update(data: string | Uint8Array): Hash;
+    update(data: string | Uint8Array, inputEncoding?: BufferEncoding): Hash;
     digest(encoding: "hex"): string;
     digest(): Buffer;
   }

@@ -91,3 +91,36 @@ export interface ManifestValidationResult {
   ok: boolean;
   errors: string[];
 }
+
+export interface PairedSpellDataset {
+  index: SpellIndexEntry[];
+  shards: Map<string, Record<string, SpellShardRecord>>;
+  audit: PairingAuditRow[];
+  counts: SnapshotCounts;
+}
+
+export interface SnapshotListItem {
+  id: string;
+  active: boolean;
+  manifest: SnapshotManifest;
+}
+
+export interface SnapshotListResult {
+  storeDir: string;
+  activeSnapshotId: string | null;
+  snapshots: SnapshotListItem[];
+  warnings: string[];
+}
+
+export interface SnapshotInspectResult {
+  storeDir: string;
+  id: string;
+  active: boolean;
+  manifest: SnapshotManifest;
+  shardCount: number;
+  auditCount: number;
+  auditByStatus: Record<string, number>;
+  auditByReason: Record<string, number>;
+  sampleAudit: PairingAuditRow[];
+}
+
