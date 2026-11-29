@@ -1,17 +1,7 @@
 // @ts-check
 
-import {
-  applySpellCantripScaling,
-  applySpellUpcastScaling,
-  buildConditionEffects,
-  extractStandardConditions,
-  getDamageOnSaveMode,
-  parseApproximateTargetInfo,
-  parseDamageBlocks,
-  parseSavingThrowData,
-  partitionSpellEntryStrings,
-  runActivityManager,
-} from "./activity-engine.mjs";
+import { createEmptySemantics, extractSpellSemantics } from "./semantics/index.mjs";
+import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import {
   BOOK_LABEL_MAP,
   DEFAULT_SPELL_IMG,
@@ -47,6 +37,8 @@ export {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellConversionResult} SpellConversionResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/rule-semantics.d.ts').RuleSemanticsIr} RuleSemanticsIr */
+/** @typedef {import('../../../types/rule-semantics.d.ts').TargetAreaIr} TargetAreaIr */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 /**
@@ -123,17 +115,17 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
 }
 
 /**
- * Convert 5etools `range` + English AoE/target prose onto `dnd5e` `system.range` and `system.target`
+ * Convert 5etools `range` + Stage-1 extracted AoE/target semantics onto `dnd5e` `system.range` and `system.target`
  * (`Bundle.js:134533..134728`).
  * @param {Raw5etoolsSpell} structuralSpell
- * @param {Raw5etoolsSpell | null} englishSpell
+ * @param {TargetAreaIr | null} approxTarget
  * @param {string[]} warnings
  * @returns {{
  *   range: { value: string, units: string, special: string },
  *   target: Dnd5eSpellSystemData["target"],
  * }}
  */
-function convertRangeAndTarget(structuralSpell, englishSpell, warnings) {
+function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
   const rawRange = structuralSpell.range && typeof structuralSpell.range === "object" && !Array.isArray(structuralSpell.range)
     ? /** @type {Record<string, unknown>} */ (structuralSpell.range)
     : null;
@@ -199,15 +191,10 @@ function convertRangeAndTarget(structuralSpell, englishSpell, warnings) {
     }
   }
 
-  const foundryAttackType = Array.isArray(englishSpell?.spellAttack)
-    ? (englishSpell.spellAttack.includes("R") ? "rsak" : (englishSpell.spellAttack.includes("M") ? "msak" : null))
-    : null;
-  const approx = englishSpell
-    ? parseApproximateTargetInfo({ entries: englishSpell.entries, foundryAttackType })
-    : {
-        template: { type: "", size: "", width: "", height: "", count: "", contiguous: false, units: "ft" },
-        affects: { count: "", type: "", choice: false, special: "" },
-      };
+  const approx = approxTarget ?? {
+    template: { type: "", size: "", width: "", height: "", count: "", contiguous: false, units: "ft" },
+    affects: { count: "", type: "", choice: false, special: "" },
+  };
 
   if (!template.type && approx.template.type) {
     template.type = approx.template.type;
@@ -357,9 +344,9 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
 }
 
 /**
- * Generate default English-structured activities & status ActiveEffects (`Bundle.js:134056..134942`).
+ * Generate default English-structured activities & status ActiveEffects via Stage-2 mapper.
  * Strictly skips rule extraction on `zh-only` spells so Chinese prose is never guessed.
- * @param {SpellShardRecord} record
+ * @param {RuleSemanticsIr | null} semantics
  * @param {{
  *   level: number,
  *   activation: { type: string, value: number | null, condition: string },
@@ -374,100 +361,39 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   degradationReasons: string[],
  * }}
  */
-function buildGeneratedSpellAutomation(record, ctx) {
+function buildGeneratedSpellAutomation(semantics, ctx) {
   /** @type {string[]} */
   const warnings = [];
-  const englishSpell = record.english;
   const spellSlot = ctx.level > 0 && ctx.activation.type !== "";
 
-  if (!englishSpell) {
+  if (!semantics) {
     warnings.push("Spell is missing English structural source; degraded safely to a utility activity without text rule guessing.");
+    const mapped = mapSemanticsToActivities(createEmptySemantics("spell"), {
+      canonicalSeed: `${ctx.canonicalKey}|zh-degraded`,
+      activation: ctx.activation,
+      spellSlot,
+      fallbackEffectImg: DEFAULT_SPELL_IMG,
+    });
     return {
-      activities: runActivityManager({
-        canonicalSeed: `${ctx.canonicalKey}|zh-degraded`,
-        activation: ctx.activation,
-        spellSlot,
-        damageBlocks: [],
-      }),
-      effects: [],
+      activities: mapped.activities,
+      effects: mapped.effects,
       warnings,
       degraded: true,
       degradationReasons: ["zh-only-no-english-structure"],
     };
   }
 
-  const { strsMain, strCantripScaling } = partitionSpellEntryStrings(englishSpell.entries);
-  const entityDamageTypes = Array.isArray(englishSpell.damageInflict)
-    ? englishSpell.damageInflict.filter(t => typeof t === "string" && t.length > 0)
-    : [];
-
-  const damageBlocks = parseDamageBlocks({
-    strs: strsMain,
-    mode: "player",
-    isSpell: true,
-    entityDamageTypes,
-  });
-
-  if (ctx.level === 0) {
-    applySpellCantripScaling({
-      strCantripScaling,
-      scalingLevelDice: englishSpell.scalingLevelDice,
-      damageBlocks,
-    });
-  } else if (englishSpell.entriesHigherLevel) {
-    const joinedMain = strsMain.join(" ");
-    applySpellUpcastScaling({
-      entriesHigherLevel: englishSpell.entriesHigherLevel,
-      damageBlocks,
-      damageTypesApprox: entityDamageTypes,
-      onSaveMode: getDamageOnSaveMode(joinedMain),
-      isRelaxedDamageAdding: !englishSpell.miscTags?.includes("HL"),
-    });
-  }
-
-  const attackTags = Array.isArray(englishSpell.spellAttack) ? englishSpell.spellAttack : [];
-  const hasAttackTag = attackTags.length > 0;
-  const attackTypeValue = attackTags.includes("R") ? "ranged" : "melee";
-
-  const saveMeta = parseSavingThrowData({
-    entries: strsMain,
-    isSpell: true,
-    fallbackSaveAbilities: Array.isArray(englishSpell.savingThrow) ? englishSpell.savingThrow : null,
-  });
-
-  const conditions = extractStandardConditions(strsMain.join(" "), englishSpell.conditionInflict);
-  const effects = buildConditionEffects({
-    conditions,
-    canonicalKey: ctx.canonicalKey,
-    durationSeconds: ctx.spellDurationSeconds,
-    fallbackImg: DEFAULT_SPELL_IMG,
-  });
-
-  const isSummonSpell = Boolean(englishSpell.miscTags?.includes("SMN"));
-
-  const activities = runActivityManager({
+  const mapped = mapSemanticsToActivities(semantics, {
     canonicalSeed: ctx.canonicalKey,
     activation: ctx.activation,
     spellSlot,
-    isSummonSpell,
-    attackMeta: hasAttackTag
-      ? {
-          isAttack: true,
-          attackTypeValue,
-          attackTypeClassification: "spell",
-          attackAbility: "",
-          attackBonus: "",
-          attackFlat: false,
-        }
-      : null,
-    saveMeta,
-    damageBlocks,
-    effectIds: effects.map(e => e._id),
+    durationSeconds: ctx.spellDurationSeconds,
+    fallbackEffectImg: DEFAULT_SPELL_IMG,
   });
 
   return {
-    activities,
-    effects,
+    activities: mapped.activities,
+    effects: mapped.effects,
     warnings,
     degraded: false,
     degradationReasons: [],
@@ -534,8 +460,9 @@ export function convertSpellRecord(record, options) {
     throw new Error(`Spell "${record.identity.key}" produced an empty display name.`);
   }
 
+  const semantics = record.english ? extractSpellSemantics(record.english, { level }) : null;
   const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
-  const { range, target } = convertRangeAndTarget(structuralSpell, record.english, warnings);
+  const { range, target } = convertRangeAndTarget(structuralSpell, semantics?.target ?? null, warnings);
   const { duration, concentration, seconds } = convertDuration(structuralSpell, warnings);
   const materials = convertMaterials(structuralSpell, record.chinese, descriptionLanguage);
   const sourceMeta = convertSourceMeta(record.identity, structuralSpell);
@@ -556,7 +483,7 @@ export function convertSpellRecord(record, options) {
     || options.defaultImg
     || DEFAULT_SPELL_IMG;
 
-  const generated = buildGeneratedSpellAutomation(record, {
+  const generated = buildGeneratedSpellAutomation(semantics, {
     level,
     activation,
     spellDurationSeconds: seconds,

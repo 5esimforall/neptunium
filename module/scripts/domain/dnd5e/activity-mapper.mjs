@@ -1,0 +1,631 @@
+// @ts-check
+
+import {
+  DEFAULT_SPELL_IMG,
+  STANDARD_DAMAGE_SET,
+  STANDARD_DND5E_CONDITIONS,
+  createBaseActivity,
+  deterministicFoundryId,
+} from "../conversion-utils.mjs";
+import { resolveCreatureAttack, resolveSavingThrow } from "./creature-math.mjs";
+import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
+
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').ActivityMappingOptions} ActivityMappingOptions */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').MappedAutomationResult} MappedAutomationResult */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').ResolvedCreatureAttack} ResolvedCreatureAttack */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').ResolvedDamageBlock} ResolvedDamageBlock */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').RuleSemanticsIr} RuleSemanticsIr */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').TargetAreaIr} TargetAreaIr */
+
+/**
+ * Build native Foundry `ActiveEffect` definitions for detected standard conditions.
+ * @param {{
+ *   conditions: string[],
+ *   canonicalKey: string,
+ *   durationSeconds?: number | null,
+ *   fallbackImg?: string,
+ * }} params
+ * @returns {Dnd5eActiveEffectData[]}
+ */
+export function buildConditionEffects({
+  conditions,
+  canonicalKey,
+  durationSeconds = null,
+  fallbackImg = DEFAULT_SPELL_IMG,
+}) {
+  return conditions.map((cond, idx) => {
+    const label = `${cond[0].toUpperCase()}${cond.slice(1)}`;
+    const icon = STANDARD_DND5E_CONDITIONS.has(cond)
+      ? `systems/dnd5e/icons/svg/statuses/${cond}.svg`
+      : fallbackImg;
+    return {
+      _id: deterministicFoundryId(`${canonicalKey}|cond-effect|${cond}`),
+      name: label,
+      img: icon,
+      type: "base",
+      origin: null,
+      transfer: false,
+      disabled: false,
+      duration: {
+        startTime: null,
+        seconds: durationSeconds,
+        combat: null,
+        rounds: null,
+        turns: null,
+        startRound: null,
+        startTurn: null,
+      },
+      changes: [],
+      statuses: [cond],
+      description: "",
+      tint: "#ffffff",
+      sort: idx * 10,
+      flags: {},
+      system: {},
+    };
+  });
+}
+
+/**
+ * Compute an approximate suffix name for forked activities when multiple variants are emitted.
+ * @param {ResolvedDamageBlock} block
+ * @param {number} idx
+ * @returns {string}
+ */
+function formatDamageBlockLabel(block, idx) {
+  if (block.label) return block.label;
+  const p = block.parts[0];
+  if (!p) return idx > 0 ? `Variant ${idx + 1}` : "";
+  const dieText = p.number && p.denomination
+    ? `${p.number}d${p.denomination}`
+    : (p.custom.enabled ? p.custom.formula : p.bonus);
+  const dmgTypes = p.types.filter(t => STANDARD_DAMAGE_SET.has(t)).join("/");
+  return [dieText, dmgTypes].filter(Boolean).join(" ").trim() || (idx > 0 ? `Variant ${idx + 1}` : "");
+}
+
+/**
+ * Build a `save` activity from immutable descriptors.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   name?: string,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   saveAbility: string[],
+ *   saveDc: { calculation: string, formula: string },
+ *   damageBlock?: ResolvedDamageBlock | null,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildSaveActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "save",
+    sort: p.sort,
+    name: p.name ?? "",
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  act.save = {
+    ability: [...p.saveAbility],
+    dc: {
+      calculation: p.saveDc.calculation,
+      formula: p.saveDc.formula,
+    },
+  };
+  act.damage = {
+    onSave: p.damageBlock?.onSave ?? "none",
+    parts: p.damageBlock ? structuredClone(p.damageBlock.parts) : [],
+    ...(p.damageBlock?.allowCritical ? { critical: { allow: true } } : {}),
+  };
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Build an `attack` activity from immutable descriptors.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   name?: string,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   attackTypeValue: "melee" | "ranged",
+ *   attackTypeClassification: "weapon" | "spell",
+ *   attackAbility: string,
+ *   attackBonus: string,
+ *   attackFlat: boolean,
+ *   damageBlock?: ResolvedDamageBlock | null,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildAttackActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "attack",
+    sort: p.sort,
+    name: p.name ?? "",
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  act.attack = {
+    ability: p.attackAbility,
+    bonus: p.attackBonus,
+    critical: { threshold: null },
+    flat: p.attackFlat,
+    type: {
+      value: p.attackTypeValue,
+      classification: p.attackTypeClassification,
+    },
+  };
+  act.damage = {
+    critical: { bonus: "" },
+    includeBase: false,
+    parts: p.damageBlock ? structuredClone(p.damageBlock.parts) : [],
+  };
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Build a `heal` activity from immutable descriptors.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   name?: string,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   damageBlock: ResolvedDamageBlock,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildHealActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "heal",
+    sort: p.sort,
+    name: p.name ?? "",
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  act.healing = structuredClone(p.damageBlock.parts[0]);
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Build a standalone `damage` activity from immutable descriptors.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   name?: string,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   damageBlock: ResolvedDamageBlock,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildDamageActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "damage",
+    sort: p.sort,
+    name: p.name ?? "",
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  act.damage = {
+    critical: { allow: p.damageBlock.allowCritical },
+    parts: structuredClone(p.damageBlock.parts),
+  };
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Build a `summon` activity.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildSummonActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "summon",
+    sort: p.sort,
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  act.profiles = [];
+  act.summon = { prompt: true };
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Build a fallback `utility` activity.
+ * @param {{
+ *   id: string,
+ *   sort: number,
+ *   activation: { type: string, value: number | null, condition: string, override?: boolean },
+ *   spellSlot: boolean,
+ *   effects?: Array<{ _id: string }>,
+ *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   consumptionTargets?: Record<string, unknown>[],
+ *   range?: { value?: string, units?: string, special?: string, override?: boolean },
+ *   target?: TargetAreaIr | Record<string, unknown>,
+ * }} p
+ * @returns {Dnd5eActivity}
+ */
+function buildUtilityActivity(p) {
+  const act = createBaseActivity({
+    id: p.id,
+    type: "utility",
+    sort: p.sort,
+    activation: p.activation,
+    spellSlot: p.spellSlot,
+    uses: p.uses,
+    range: p.range,
+    target: /** @type {Record<string, unknown> | undefined} */ (p.target),
+  });
+  if (p.consumptionTargets?.length) {
+    act.consumption.targets = structuredClone(p.consumptionTargets);
+  }
+  if (p.effects?.length) act.effects = structuredClone(p.effects);
+  return act;
+}
+
+/**
+ * Partition resolved damage blocks into attack, save, heal, and standalone damage queues.
+ * @param {ResolvedDamageBlock[]} blocks
+ * @param {{ hasAttack: boolean, hasSave: boolean }} state
+ * @returns {{
+ *   attackBlocks: ResolvedDamageBlock[],
+ *   saveBlocks: ResolvedDamageBlock[],
+ *   healBlocks: ResolvedDamageBlock[],
+ *   leftoverDamageBlocks: ResolvedDamageBlock[],
+ * }}
+ */
+export function assignClausesToRoles(blocks, { hasAttack, hasSave }) {
+  const healBlocks = blocks.filter(b => b.role === "heal");
+  const assignedAttack = blocks.filter(b => b.role === "attack");
+  const assignedSave = blocks.filter(b => b.role === "save");
+  const explicitDamageBlocks = blocks.filter(b => b.role === "damage");
+  const uncategorized = blocks.filter(b => b.role === null);
+
+  const damageAcceptingTypes = [];
+  if (hasAttack) damageAcceptingTypes.push("attack");
+  if (hasSave) damageAcceptingTypes.push("save");
+
+  if (damageAcceptingTypes.length === 1 && uncategorized.length > 0) {
+    if (hasAttack) assignedAttack.push(...uncategorized.splice(0, uncategorized.length));
+    else if (hasSave) assignedSave.push(...uncategorized.splice(0, uncategorized.length));
+  } else if (damageAcceptingTypes.length === 2 && uncategorized.length > 0) {
+    const attackHas = assignedAttack.length > 0;
+    const saveHas = assignedSave.length > 0;
+    if (attackHas && !saveHas) {
+      assignedSave.push(...uncategorized.splice(0, uncategorized.length));
+    } else if (!attackHas && saveHas) {
+      assignedAttack.push(...uncategorized.splice(0, uncategorized.length));
+    } else if (!attackHas && !saveHas) {
+      const b0 = uncategorized.shift();
+      const b1 = uncategorized.shift();
+      if (b0) assignedAttack.push(b0);
+      if (b1) assignedSave.push(b1);
+    }
+  }
+
+  return {
+    attackBlocks: assignedAttack,
+    saveBlocks: assignedSave,
+    healBlocks,
+    leftoverDamageBlocks: [...explicitDamageBlocks, ...uncategorized],
+  };
+}
+
+/**
+ * Stage 2 entry point: map immutable Stage-1 `RuleSemanticsIr` + resolution context onto native `dnd5e` `5.3.x` activities & effects.
+ * @param {RuleSemanticsIr} ir
+ * @param {ActivityMappingOptions} options
+ * @returns {MappedAutomationResult}
+ */
+export function mapSemanticsToActivities(ir, options) {
+  const isCreature = Boolean(options.creature);
+  const creatureCtx = options.creature ?? null;
+
+  /** @type {ResolvedCreatureAttack | null} */
+  let resolvedAttack = null;
+  if (creatureCtx) {
+    resolvedAttack = resolveCreatureAttack(ir.attack, ir.clauses, creatureCtx);
+  } else if (ir.attack) {
+    resolvedAttack = {
+      isAttack: true,
+      isWeaponItem: false,
+      attackTypeValue: ir.attack.delivery,
+      attackTypeClassification: ir.attack.classification,
+      rangeShort: ir.attack.rangeShort,
+      rangeLong: ir.attack.rangeLong,
+      rangeUnits: ir.attack.rangeUnits,
+      hasReach: ir.attack.hasReach,
+      proficient: 1,
+      offensiveAbility: "",
+      offensiveAbilityModifier: null,
+      attackBonus: "",
+      attackFlat: false,
+      enchantmentBonus: 0,
+    };
+  }
+
+  const resolvedSave = resolveSavingThrow(ir.save, {
+    isSpell: !isCreature && ir.sourceKind === "spell",
+    abilities: creatureCtx?.abilities ?? null,
+    pb: creatureCtx?.pb ?? null,
+    spellAbility: creatureCtx?.spellAbility ?? null,
+    preferFlatDc: creatureCtx?.preferFlatDc ?? false,
+    summonSpellLevel: creatureCtx?.summonSpellLevel ?? options.summonSpellLevel ?? null,
+  });
+
+  const damageBlocks = mapClausesToDamageBlocks(ir, {
+    mode: isCreature ? "nonplayer" : "player",
+    offensiveAbilityModifier: resolvedAttack?.offensiveAbilityModifier ?? null,
+    summonSpellLevel: creatureCtx?.summonSpellLevel ?? options.summonSpellLevel ?? null,
+  });
+
+  const effects = buildConditionEffects({
+    conditions: ir.conditions,
+    canonicalKey: options.canonicalSeed,
+    durationSeconds: options.durationSeconds ?? null,
+    fallbackImg: options.fallbackEffectImg ?? DEFAULT_SPELL_IMG,
+  });
+
+  const effRefs = effects.map(e => ({ _id: e._id }));
+  const hasAttackState = Boolean(resolvedAttack?.isAttack);
+  const hasSaveState = Boolean(resolvedSave && resolvedSave.ability.length > 0);
+
+  const {
+    attackBlocks,
+    saveBlocks,
+    healBlocks,
+    leftoverDamageBlocks,
+  } = assignClausesToRoles(damageBlocks, {
+    hasAttack: hasAttackState,
+    hasSave: hasSaveState,
+  });
+
+  const hasHealState = healBlocks.length > 0;
+  const hasSummonState = ir.isSummon;
+  const totalBlockCount = damageBlocks.length;
+
+  const activityRange = options.rangeOverride ?? (
+    creatureCtx && resolvedAttack?.isAttack && !resolvedAttack.isWeaponItem && resolvedAttack.rangeShort
+      ? { value: String(resolvedAttack.rangeShort), units: resolvedAttack.rangeUnits ?? "ft", override: true }
+      : undefined
+  );
+
+  const activityTarget = options.includeTargetOnActivity
+    && (ir.target.template.type || ir.target.affects.type || ir.target.affects.count)
+    ? ir.target
+    : undefined;
+
+  /** @type {Dnd5eActivity[]} */
+  const built = [];
+  const nextId = (/** @type {string} */ tag) => deterministicFoundryId(`${options.canonicalSeed}|act|${tag}`);
+
+  if (hasAttackState && resolvedAttack) {
+    if (attackBlocks.length <= 1) {
+      built.push(buildAttackActivity({
+        id: nextId("attack:0"),
+        sort: (built.length + 1) * 100000,
+        activation: options.activation,
+        spellSlot: options.spellSlot,
+        attackTypeValue: resolvedAttack.attackTypeValue,
+        attackTypeClassification: resolvedAttack.attackTypeClassification,
+        attackAbility: resolvedAttack.offensiveAbility ?? (resolvedAttack.attackTypeClassification === "spell" ? "" : "str"),
+        attackBonus: resolvedAttack.attackBonus ?? "",
+        attackFlat: resolvedAttack.attackFlat,
+        damageBlock: attackBlocks[0] ?? null,
+        effects: !hasSaveState ? effRefs : [],
+        uses: options.uses,
+        consumptionTargets: options.consumptionTargets,
+        range: activityRange,
+        target: activityTarget,
+      }));
+    } else {
+      for (let i = 0; i < attackBlocks.length; i += 1) {
+        const blk = attackBlocks[i];
+        built.push(buildAttackActivity({
+          id: nextId(`attack:${i}`),
+          sort: (built.length + 1) * 100000,
+          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
+          activation: options.activation,
+          spellSlot: options.spellSlot,
+          attackTypeValue: resolvedAttack.attackTypeValue,
+          attackTypeClassification: resolvedAttack.attackTypeClassification,
+          attackAbility: resolvedAttack.offensiveAbility ?? (resolvedAttack.attackTypeClassification === "spell" ? "" : "str"),
+          attackBonus: resolvedAttack.attackBonus ?? "",
+          attackFlat: resolvedAttack.attackFlat,
+          damageBlock: blk,
+          effects: i === 0 && !hasSaveState ? effRefs : [],
+          uses: options.uses,
+          consumptionTargets: options.consumptionTargets,
+          range: activityRange,
+          target: activityTarget,
+        }));
+      }
+    }
+  }
+
+  if (hasSaveState && resolvedSave) {
+    if (saveBlocks.length <= 1) {
+      built.push(buildSaveActivity({
+        id: nextId("save:0"),
+        sort: (built.length + 1) * 100000,
+        activation: options.activation,
+        spellSlot: options.spellSlot,
+        saveAbility: resolvedSave.ability,
+        saveDc: resolvedSave.dc,
+        damageBlock: saveBlocks[0] ?? null,
+        effects: effRefs,
+        uses: options.uses,
+        consumptionTargets: options.consumptionTargets,
+        range: activityRange,
+        target: activityTarget,
+      }));
+    } else {
+      for (let i = 0; i < saveBlocks.length; i += 1) {
+        const blk = saveBlocks[i];
+        built.push(buildSaveActivity({
+          id: nextId(`save:${i}`),
+          sort: (built.length + 1) * 100000,
+          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
+          activation: options.activation,
+          spellSlot: options.spellSlot,
+          saveAbility: resolvedSave.ability,
+          saveDc: resolvedSave.dc,
+          damageBlock: blk,
+          effects: i === 0 ? effRefs : [],
+          uses: options.uses,
+          consumptionTargets: options.consumptionTargets,
+          range: activityRange,
+          target: activityTarget,
+        }));
+      }
+    }
+  }
+
+  for (let i = 0; i < healBlocks.length; i += 1) {
+    built.push(buildHealActivity({
+      id: nextId(`heal:${i}`),
+      sort: (built.length + 1) * 100000,
+      name: healBlocks.length > 1 ? formatDamageBlockLabel(healBlocks[i], i) : "",
+      activation: options.activation,
+      spellSlot: options.spellSlot,
+      damageBlock: healBlocks[i],
+      effects: !hasAttackState && !hasSaveState && i === 0 ? effRefs : [],
+      uses: options.uses,
+      consumptionTargets: options.consumptionTargets,
+      range: activityRange,
+      target: activityTarget,
+    }));
+  }
+
+  if (hasSummonState && !hasAttackState && !hasSaveState && !hasHealState) {
+    built.push(buildSummonActivity({
+      id: nextId("summon:0"),
+      sort: (built.length + 1) * 100000,
+      activation: options.activation,
+      spellSlot: options.spellSlot,
+      effects: effRefs,
+      uses: options.uses,
+      consumptionTargets: options.consumptionTargets,
+      range: activityRange,
+      target: activityTarget,
+    }));
+  }
+
+  for (let i = 0; i < leftoverDamageBlocks.length; i += 1) {
+    const blk = leftoverDamageBlocks[i];
+    built.push(buildDamageActivity({
+      id: nextId(`damage:${i}`),
+      sort: (built.length + 1) * 100000,
+      name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
+      activation: options.activation,
+      spellSlot: options.spellSlot,
+      damageBlock: blk,
+      effects: built.length === 0 && i === 0 ? effRefs : [],
+      uses: options.uses,
+      consumptionTargets: options.consumptionTargets,
+      range: activityRange,
+      target: activityTarget,
+    }));
+  }
+
+  const emitUtilityFallback = options.emitUtilityFallback ?? true;
+  if (!built.length && emitUtilityFallback) {
+    built.push(buildUtilityActivity({
+      id: nextId("utility:0"),
+      sort: 100000,
+      activation: options.activation,
+      spellSlot: options.spellSlot,
+      effects: effRefs,
+      uses: options.uses,
+      consumptionTargets: options.consumptionTargets,
+      range: activityRange,
+      target: activityTarget,
+    }));
+  }
+
+  /** @type {Record<string, Dnd5eActivity>} */
+  const activities = {};
+  for (const act of built) {
+    activities[act._id] = act;
+  }
+
+  return {
+    activities,
+    effects,
+    resolvedAttack,
+    resolvedSave,
+  };
+}

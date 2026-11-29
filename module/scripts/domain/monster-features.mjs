@@ -1,21 +1,13 @@
 // @ts-check
 
-import {
-  buildConditionEffects,
-  extractStandardConditions,
-  parseApproximateTargetInfo,
-  parseDamageBlocks,
-  parseNonPlayerAttackMeta,
-  parseSavingThrowData,
-  runActivityManager,
-} from "./activity-engine.mjs";
+import { createEmptySemantics, extractCreatureFeatureSemantics } from "./semantics/index.mjs";
+import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import {
   ABILITY_CODE_MAP,
   DEFAULT_FEAT_IMG,
   DEFAULT_RANGED_IMG,
   DEFAULT_WEAPON_IMG,
   deterministicFoundryId,
-  flattenEntryStrings,
   flattenEntryText,
   formatDisplayName,
 } from "./conversion-utils.mjs";
@@ -681,16 +673,16 @@ function convertSingleCreatureFeature({
   if (!enEntry) {
     // Strictly avoid guessing rules from Chinese prose; only explicit uses/consumption + utility
     const needsUtil = section !== "trait" || Boolean(uses.max) || isLegRes;
-    const activities = needsUtil
-      ? runActivityManager({
-          canonicalSeed: itemSeed,
-          activation,
-          spellSlot: false,
-          damageBlocks: [],
-          uses: uses.max ? uses : undefined,
-          consumptionTargets,
-        })
-      : {};
+    const mappedZhOnly = mapSemanticsToActivities(createEmptySemantics("creature-feature"), {
+      canonicalSeed: itemSeed,
+      activation,
+      spellSlot: false,
+      fallbackEffectImg: DEFAULT_FEAT_IMG,
+      uses: uses.max ? uses : undefined,
+      consumptionTargets,
+      emitUtilityFallback: needsUtil,
+    });
+    const activities = mappedZhOnly.activities;
 
     if (hasEnglishMonster) {
       warnings.push(`Entry "${displayName}" is missing an English counterpart; skipped prose rule extraction.`);
@@ -728,110 +720,41 @@ function convertSingleCreatureFeature({
     };
   }
 
-  const enStrs = flattenEntryStrings(enEntry.entries);
-  const preBlocks = parseDamageBlocks({
-    strs: enStrs,
-    mode: "nonplayer",
-    isSpell: false,
-  });
-
-  const preliminaryAttack = parseNonPlayerAttackMeta({
-    entryName: rawEnName,
-    entries: enEntry.entries,
-    abilities,
-    pb,
-    isWeaponItem: false,
-    damageBlocks: preBlocks,
-  });
-
-  const isWeaponType = preliminaryAttack.isAttack
-    && section !== "legendary"
-    && section !== "mythic"
-    && section !== "lair"
-    && preliminaryAttack.attackTypeClassification !== "spell";
-
-  const attackMeta = parseNonPlayerAttackMeta({
-    entryName: rawEnName,
-    entries: enEntry.entries,
-    abilities,
-    pb,
-    isWeaponItem: isWeaponType,
-    damageBlocks: preBlocks,
-  });
-
-  const damageBlocks = parseDamageBlocks({
-    strs: enStrs,
-    mode: "nonplayer",
-    isSpell: false,
-    offensiveAbilityModifier: attackMeta.offensiveAbilityModifier,
-  });
-
-  const saveMeta = parseSavingThrowData({
-    entries: enStrs,
-    isSpell: false,
-    abilities,
-    pb,
-    spellAbility,
-    preferFlat: false,
-  });
-
-  const approxTarget = parseApproximateTargetInfo({
-    entries: enEntry.entries,
-    foundryAttackType: attackMeta.isAttack
-      ? (attackMeta.attackTypeValue === "ranged"
-        ? (attackMeta.attackTypeClassification === "spell" ? "rsak" : "rwak")
-        : (attackMeta.attackTypeClassification === "spell" ? "msak" : "mwak"))
-      : null,
-  });
-
-  const conditions = extractStandardConditions(enStrs.join(" "));
-  const effects = buildConditionEffects({
-    conditions,
-    canonicalKey: itemSeed,
-    durationSeconds: null,
-    fallbackImg: DEFAULT_FEAT_IMG,
-  });
-
-  const hasAnyAutomation = attackMeta.isAttack
-    || saveMeta.isFound
-    || damageBlocks.length > 0
+  const semantics = extractCreatureFeatureSemantics(enEntry);
+  const hasAnyAutomation = Boolean(
+    semantics.attack
+    || semantics.save
+    || semantics.clauses.length > 0
     || Boolean(uses.max)
     || isLegRes
-    || effects.length > 0
-    || section !== "trait";
+    || semantics.conditions.length > 0
+    || section !== "trait",
+  );
 
-  const activities = hasAnyAutomation
-    ? runActivityManager({
-        canonicalSeed: itemSeed,
-        activation,
-        spellSlot: false,
-        attackMeta: attackMeta.isAttack
-          ? {
-              isAttack: true,
-              attackTypeValue: attackMeta.attackTypeValue,
-              attackTypeClassification: attackMeta.attackTypeClassification,
-              attackAbility: attackMeta.offensiveAbility,
-              attackBonus: attackMeta.attackBonus,
-              attackFlat: attackMeta.attackFlat,
-            }
-          : null,
-        saveMeta,
-        damageBlocks,
-        effectIds: effects.map(e => e._id),
-        uses: uses.max ? uses : undefined,
-        consumptionTargets,
-        range: !isWeaponType && attackMeta.rangeShort
-          ? { value: String(attackMeta.rangeShort), units: attackMeta.rangeUnits ?? "ft", override: true }
-          : undefined,
-        target: approxTarget.template.type || approxTarget.affects.type || approxTarget.affects.count
-          ? approxTarget
-          : undefined,
-      })
-    : {};
+  const mapped = mapSemanticsToActivities(semantics, {
+    canonicalSeed: itemSeed,
+    activation,
+    spellSlot: false,
+    creature: {
+      abilities,
+      pb,
+      spellAbility,
+      section,
+    },
+    fallbackEffectImg: DEFAULT_FEAT_IMG,
+    uses: uses.max ? uses : undefined,
+    consumptionTargets,
+    includeTargetOnActivity: true,
+    emitUtilityFallback: hasAnyAutomation,
+  });
 
-  const emitWeapon = isWeaponType;
-  const img = emitWeapon
-    ? (attackMeta.attackTypeValue === "ranged" && !enStrs.some(s => /\breach\s+\d+\s+ft/i.test(s))
+  const resolvedAttack = mapped.resolvedAttack;
+  const activities = mapped.activities;
+  const effects = mapped.effects;
+
+  const emitWeapon = Boolean(resolvedAttack?.isWeaponItem);
+  const img = emitWeapon && resolvedAttack
+    ? (resolvedAttack.attackTypeValue === "ranged" && !resolvedAttack.hasReach
       ? DEFAULT_RANGED_IMG
       : DEFAULT_WEAPON_IMG)
     : DEFAULT_FEAT_IMG;
@@ -840,24 +763,24 @@ function convertSingleCreatureFeature({
   const weaponProps = [];
   if (emitWeapon && hasMagicWeapons) weaponProps.push("mgc");
 
-  const system = emitWeapon
+  const system = emitWeapon && resolvedAttack
     ? {
         identifier: "",
         source: structuredClone(sourceMeta),
         description: { value: descriptionHtml, chat: "" },
         type: { value: "natural", baseItem: "" },
         properties: weaponProps,
-        proficient: attackMeta.proficient,
+        proficient: resolvedAttack.proficient,
         equipped: true,
         identified: true,
         quantity: 1,
         weight: { value: 0, units: "lb" },
         price: { value: 0, denomination: "gp" },
         range: {
-          value: attackMeta.rangeShort,
-          long: attackMeta.rangeLong,
-          units: attackMeta.rangeUnits ?? "ft",
-          reach: attackMeta.attackTypeValue === "melee" ? attackMeta.rangeShort : null,
+          value: resolvedAttack.rangeShort,
+          long: resolvedAttack.rangeLong,
+          units: resolvedAttack.rangeUnits ?? "ft",
+          reach: resolvedAttack.attackTypeValue === "melee" ? resolvedAttack.rangeShort : null,
         },
         damage: {
           base: {
