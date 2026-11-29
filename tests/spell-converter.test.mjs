@@ -1,0 +1,622 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildSpellIdentifier,
+  convertSpellRecord,
+  formatSpellDisplayName,
+} from "../module/scripts/domain/spell-converter.mjs";
+
+function makeRecord({
+  source = "PHB",
+  rulesEdition = "2014",
+  library = "official",
+  pairingStatus = "bilingual",
+  englishName = "Test Spell",
+  chineseName = "测试法术",
+  english = null,
+  chinese = null,
+  sideData = null,
+}) {
+  const enPart = englishName ? englishName.toLowerCase() : `zh:${chineseName}`;
+  return {
+    identity: {
+      key: `spell|${source.toLowerCase()}|${enPart}`,
+      prop: "spell",
+      source,
+      rulesEdition,
+      englishName,
+      chineseName,
+      library,
+    },
+    pairingStatus,
+    english,
+    chinese,
+    sideData,
+    auditNotes: [],
+  };
+}
+
+test("display name formatting and Truesight-compatible identifiers work cleanly", () => {
+  assert.equal(formatSpellDisplayName({ englishName: "Fireball", chineseName: "火球术", nameMode: "zh" }), "火球术");
+  assert.equal(formatSpellDisplayName({ englishName: "Fireball", chineseName: "火球术", nameMode: "en" }), "Fireball");
+  assert.equal(formatSpellDisplayName({ englishName: "Fireball", chineseName: "火球术", nameMode: "bilingual" }), "火球术 Fireball");
+  assert.equal(formatSpellDisplayName({ englishName: "Fireball", chineseName: null, nameMode: "bilingual" }), "Fireball");
+
+  assert.equal(buildSpellIdentifier("Melf's Acid Arrow"), "melfs-acid-arrow");
+  assert.equal(buildSpellIdentifier("Hunter’s Mark"), "hunters-mark");
+  assert.equal(buildSpellIdentifier("Spell"), "");
+  assert.equal(buildSpellIdentifier("构造体法术"), "");
+});
+
+test("isolates 2014 vs 2024 same-name spells and converts save/half AoE/upcast accurately", () => {
+  const fireballRecord = makeRecord({
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Fireball",
+    chineseName: "火球术",
+    english: {
+      name: "Fireball",
+      source: "PHB",
+      page: 241,
+      level: 3,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 150 } },
+      components: { v: true, s: true, m: "a tiny ball of bat guano and sulfur" },
+      duration: [{ type: "instant" }],
+      damageInflict: ["fire"],
+      savingThrow: ["dexterity"],
+      areaTags: ["S"],
+      entries: [
+        "A target takes {@damage 8d6} fire damage on a failed save in a 20-foot-radius sphere centered on that point, or half as much damage on a successful one.",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "At Higher Levels", entries: ["The damage increases by {@scaledamage 8d6|3-9|1d6}."] },
+      ],
+    },
+    chinese: {
+      name: "火球术",
+      ENG_name: "Fireball",
+      source: "PHB",
+      level: 3,
+      school: "V",
+      components: { v: true, s: true, m: "一小球蝙蝠粪及硫磺" },
+      entries: ["目标点周围半径 20 尺球状区域内的每个生物造成 {@damage 8d6} 点火焰伤害。"],
+      entriesHigherLevel: [{ type: "entries", name: "升环施法", entries: ["增加 {@scaledamage 8d6|3-9|1d6}。"] }],
+    },
+  });
+
+  const fireball = convertSpellRecord(fireballRecord, { snapshotId: "snap-v1" }).document;
+  assert.equal(fireball.name, "火球术");
+  assert.equal(fireball.type, "spell");
+  assert.equal(fireball.system.identifier, "fireball");
+  assert.equal(fireball.system.level, 3);
+  assert.equal(fireball.system.school, "evo");
+  assert.equal(fireball.system.source.book, "PHB 2014");
+  assert.equal(fireball.system.source.rules, "2014");
+  assert.equal(fireball.system.range.value, "150");
+  assert.equal(fireball.system.range.units, "ft");
+  assert.deepEqual(fireball.system.target.template, {
+    count: "",
+    contiguous: false,
+    type: "sphere",
+    size: "20",
+    width: "",
+    height: "",
+    units: "ft",
+  });
+  assert.equal(fireball.system.materials.value, "一小球蝙蝠粪及硫磺");
+  assert.deepEqual(fireball.system.properties, ["vocal", "somatic", "material"]);
+
+  const acts = Object.values(fireball.system.activities);
+  assert.equal(acts.length, 1);
+  assert.match(acts[0]._id, /^[A-Za-z0-9]{16}$/);
+  assert.equal(acts[0].type, "save");
+  assert.deepEqual(acts[0].save?.ability, ["dex"]);
+  assert.equal(acts[0].damage?.onSave, "half");
+  assert.equal(acts[0].damage?.parts[0].number, 8);
+  assert.equal(acts[0].damage?.parts[0].denomination, 6);
+  assert.deepEqual(acts[0].damage?.parts[0].types, ["fire"]);
+  assert.deepEqual(acts[0].damage?.parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+  assert.equal(acts[0].consumption.spellSlot, true);
+
+  // PHB 2014 vs XPHB 2024 Cure Wounds remain distinct
+  const cure2014 = convertSpellRecord(makeRecord({
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Cure Wounds",
+    chineseName: "疗伤术",
+    english: {
+      name: "Cure Wounds",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      miscTags: ["HL"],
+      areaTags: ["ST"],
+      entries: ["A creature you touch regains a number of hit points equal to {@dice 1d8} + your spellcasting ability modifier."],
+      entriesHigherLevel: [{ type: "entries", name: "At Higher Levels", entries: ["Increases by {@scaledice 1d8|1-9|1d8}."] }],
+    },
+    chinese: { name: "疗伤术", source: "PHB", level: 1, school: "V", entries: ["恢复 {@dice 1d8} + 施法调整值。"] },
+  }), { snapshotId: "snap-v1" }).document;
+
+  const cure2024 = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Cure Wounds",
+    chineseName: "疗伤术",
+    english: {
+      name: "Cure Wounds",
+      source: "XPHB",
+      level: 1,
+      school: "A",
+      edition: "one",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      miscTags: ["HL"],
+      areaTags: ["ST"],
+      entries: ["A creature you touch regains Hit Points equal to {@dice 2d8} plus your spellcasting ability modifier."],
+      entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: ["Increases by {@scaledice 2d8|1-9|2d8}."] }],
+    },
+    chinese: { name: "疗伤术", source: "XPHB", level: 1, school: "A", entries: ["恢复 {@dice 2d8} + 施法调整值。"] },
+  }), { snapshotId: "snap-v1" }).document;
+
+  assert.equal(cure2014.system.school, "evo");
+  assert.equal(cure2014.system.source.rules, "2014");
+  assert.equal(Object.values(cure2014.system.activities)[0].healing?.number, 1);
+  assert.equal(Object.values(cure2014.system.activities)[0].healing?.bonus, "@mod");
+  assert.equal(Object.values(cure2014.system.activities)[0].healing?.scaling.number, 1);
+
+  assert.equal(cure2024.system.school, "abj");
+  assert.equal(cure2024.system.source.rules, "2024");
+  assert.equal(cure2024.system.source.book, "PHB 2024");
+  assert.equal(Object.values(cure2024.system.activities)[0].healing?.number, 2);
+  assert.equal(Object.values(cure2024.system.activities)[0].healing?.scaling.number, 2);
+  assert.notEqual(cure2014.flags.neptunium.key, cure2024.flags.neptunium.key);
+});
+
+test("handles self-origin cone, cantrip attack scaling, multi-variant cantrip, temp HP, and materials", () => {
+  // Self-origin cone: Burning Hands
+  const burning = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Burning Hands",
+    chineseName: "燃烧之手",
+    english: {
+      name: "Burning Hands",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "cone", distance: { type: "feet", amount: 15 } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      damageInflict: ["fire"],
+      savingThrow: ["dexterity"],
+      areaTags: ["N"],
+      entries: ["Each creature in a 15-foot cone makes a Dexterity save, taking {@damage 3d6} fire damage on a failed save, or half as much damage on a successful one."],
+    },
+    chinese: { name: "燃烧之手", source: "PHB", level: 1, school: "V", entries: ["15尺锥状火焰。"] },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(burning.system.range.units, "self");
+  assert.equal(burning.system.target.template.type, "cone");
+  assert.equal(burning.system.target.template.size, "15");
+
+  // Cantrip ranged attack: Fire Bolt (must NOT duplicate 2d10/3d10/4d10 from 2014 scaling sentence)
+  const fireBolt = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Fire Bolt",
+    chineseName: "火焰箭",
+    english: {
+      name: "Fire Bolt",
+      source: "PHB",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 120 } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      damageInflict: ["fire"],
+      spellAttack: ["R"],
+      areaTags: ["ST"],
+      scalingLevelDice: { label: "fire damage", scaling: { 1: "1d10", 5: "2d10", 11: "3d10", 17: "4d10" } },
+      entries: [
+        "Make a ranged spell attack. On a hit, the target takes {@damage 1d10} fire damage.",
+        "This spell's damage increases by {@damage 1d10} when you reach 5th level ({@damage 2d10}), 11th level ({@damage 3d10}), and 17th level ({@damage 4d10}).",
+      ],
+    },
+    chinese: { name: "火焰箭", source: "PHB", level: 0, school: "V", entries: ["造成 {@damage 1d10} 点火焰伤害。"] },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(fireBolt.system.prepared, 2);
+  const fbAct = Object.values(fireBolt.system.activities)[0];
+  assert.equal(fbAct.type, "attack");
+  assert.equal(fbAct.consumption.spellSlot, false);
+  assert.equal(fbAct.damage?.parts.length, 1);
+  assert.equal(fbAct.damage?.parts[0].number, 1);
+  assert.equal(fbAct.damage?.parts[0].denomination, 10);
+  assert.deepEqual(fbAct.damage?.parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+
+  // Multi-variant cantrip: Toll the Dead
+  const toll = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Toll the Dead",
+    chineseName: "亡者丧钟",
+    english: {
+      name: "Toll the Dead",
+      source: "PHB",
+      level: 0,
+      school: "N",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      damageInflict: ["necrotic"],
+      savingThrow: ["wisdom"],
+      scalingLevelDice: [
+        { label: "Necrotic damage", scaling: { 1: "1d8", 5: "2d8", 11: "3d8", 17: "4d8" } },
+        { label: "Wounded creature", scaling: { 1: "1d12", 5: "2d12", 11: "3d12", 17: "4d12" } },
+      ],
+      entries: ["Takes {@damage 1d8} necrotic damage, or {@damage 1d12} if wounded."],
+    },
+    chinese: { name: "亡者丧钟", source: "PHB", level: 0, school: "N", entries: ["{@damage 1d8} 或 {@damage 1d12}。"] },
+  }), { snapshotId: "snap-v1" }).document;
+  const tollActs = Object.values(toll.system.activities);
+  assert.equal(tollActs.length, 2);
+  assert.equal(tollActs[0].damage?.parts[0].denomination, 8);
+  assert.equal(tollActs[1].damage?.parts[0].denomination, 12);
+
+  // Temp HP + material cost cp->gp + consumed
+  const falseLife = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "False Life",
+    chineseName: "虚假生命",
+    english: {
+      name: "False Life",
+      source: "PHB",
+      level: 1,
+      school: "N",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      components: { v: true, s: true, m: { text: "a diamond worth 50 gp", cost: 5000, consume: true } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 } }],
+      miscTags: ["THP"],
+      entries: ["You gain {@dice 1d4 + 4} temporary hit points for the duration."],
+    },
+    chinese: { name: "虚假生命", source: "PHB", level: 1, school: "N", components: { v: true, s: true, m: "一颗价值50gp的钻石" }, entries: ["获得临时生命值。"] },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(falseLife.system.materials.cost, 50);
+  assert.equal(falseLife.system.materials.consumed, true);
+  assert.equal(falseLife.system.materials.value, "一颗价值50gp的钻石");
+  const flAct = Object.values(falseLife.system.activities)[0];
+  assert.equal(flAct.type, "heal");
+  assert.deepEqual(flAct.healing?.types, ["temphp"]);
+  assert.equal(flAct.healing?.number, 1);
+  assert.equal(flAct.healing?.denomination, 4);
+  assert.equal(flAct.healing?.bonus, "4");
+});
+
+test("generates native status ActiveEffects and merges all side-data edge cases cleanly", () => {
+  // Condition without side-data -> Paralyzed ActiveEffect
+  const holdPerson = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Hold Person",
+    chineseName: "定身类人",
+    english: {
+      name: "Hold Person",
+      source: "PHB",
+      level: 2,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["wisdom"],
+      conditionInflict: ["paralyzed"],
+      entries: ["Target is {@condition paralyzed} on a failed Wisdom save."],
+    },
+    chinese: { name: "定身类人", source: "PHB", level: 2, school: "E", entries: ["目标陷入{@condition 麻痹}。"] },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(holdPerson.effects.length, 1);
+  assert.deepEqual(holdPerson.effects[0].statuses, ["paralyzed"]);
+  assert.equal(holdPerson.effects[0].duration.seconds, 60);
+  const hpAct = Object.values(holdPerson.system.activities)[0];
+  assert.equal(hpAct.effects[0]._id, holdPerson.effects[0]._id);
+
+  // Side-data Shield (reaction preserved + descriptionEntries rendered + ADD -> 2)
+  const shield = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Shield",
+    chineseName: "护盾术",
+    english: {
+      name: "Shield",
+      source: "XPHB",
+      level: 1,
+      school: "A",
+      time: [{ number: 1, unit: "reaction", condition: "when hit" }],
+      range: { type: "point", distance: { type: "self" } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      entries: ["+5 AC."],
+    },
+    chinese: {
+      name: "护盾术",
+      source: "XPHB",
+      level: 1,
+      school: "A",
+      time: [{ number: 1, unit: "reaction", condition: "当你被攻击命中时" }],
+      entries: ["+5 AC。"],
+    },
+    sideData: {
+      name: "Shield",
+      source: "XPHB",
+      activities: [{ type: "utility", activation: { type: "action" }, effects: [{ foundryId: "shield" }] }],
+      effects: [{
+        foundryId: "shield",
+        name: "Imperceptible Barrier",
+        disabled: true,
+        duration: { rounds: 1 },
+        changes: [{ key: "system.attributes.ac.bonus", mode: "ADD", value: 5 }],
+        descriptionEntries: ["+5 bonus to AC and immune to {@i Magic Missile}."],
+      }],
+    },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(shield.flags.neptunium.automationSource, "side-data");
+  assert.equal(shield.system.activation.condition, "当你被攻击命中时");
+  const shAct = Object.values(shield.system.activities)[0];
+  assert.equal(shAct.activation.type, "reaction");
+  assert.equal(shAct.activation.override, false);
+  assert.equal(shield.effects[0].changes[0].mode, 2);
+  assert.equal(shield.effects[0].changes[0].value, "5");
+  assert.match(shield.effects[0].description, /<em>Magic Missile<\/em>/);
+
+  // Hex rider + Spirit Guardians MULTIPLY + Bless system override + Elemental Weapon array change value
+  const hex = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Hex",
+    chineseName: "脆弱诅咒",
+    english: {
+      name: "Hex",
+      source: "XPHB",
+      level: 1,
+      school: "E",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "feet", amount: 90 } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }],
+      entries: ["Extra necrotic damage."],
+    },
+    chinese: { name: "脆弱诅咒", source: "XPHB", level: 1, school: "E", entries: ["额外黯蚀伤害。"] },
+    sideData: {
+      name: "Hex",
+      source: "XPHB",
+      activities: [
+        { name: "Bonus Hex Damage", type: "damage", activation: { type: "", condition: "when you hit" }, range: { units: "any" }, damage: { parts: [{ number: 1, denomination: 6, types: ["necrotic"], scaling: { number: 1 } }] } },
+        { name: "Place Curse", type: "utility", activation: { type: "action" }, effects: [{ foundryId: "hex" }] },
+      ],
+      effects: [{ foundryId: "hex", name: "Hexed Strength", statuses: ["cursed"], changes: [{ key: "system.abilities.str.check.roll.mode", mode: "ADD", value: -1 }] }],
+    },
+  }), { snapshotId: "snap-v1" }).document;
+  const hexActs = Object.values(hex.system.activities);
+  assert.equal(hexActs[0].activation.override, true);
+  assert.equal(hexActs[0].activation.type, "");
+  assert.equal(hexActs[0].consumption.spellSlot, false);
+  assert.equal(hexActs[0].range.override, true);
+  assert.equal(hexActs[0].damage?.parts[0].scaling.mode, "");
+
+  // Effects-only side-data (Blade Ward) + system-only side-data (Lightning Lure) + unresolved foundryId (Witch Bolt)
+  const bladeWard = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Blade Ward",
+    chineseName: "剑刃防护",
+    english: {
+      name: "Blade Ward",
+      source: "PHB",
+      level: 0,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      entries: ["Resistance to weapon damage."],
+    },
+    chinese: { name: "剑刃防护", source: "PHB", level: 0, school: "A", entries: ["抗性。"] },
+    sideData: {
+      name: "Blade Ward",
+      source: "PHB",
+      effects: [{ changes: [{ key: "system.traits.dr.value", mode: "CUSTOM", value: "slashing" }] }],
+    },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(bladeWard.flags.neptunium.automationSource, "side-data");
+  assert.equal(bladeWard.effects.length, 1);
+  assert.equal(bladeWard.effects[0].changes[0].mode, 0);
+  assert.equal(Object.values(bladeWard.system.activities)[0].effects[0]._id, bladeWard.effects[0]._id);
+
+  const lightningLure = convertSpellRecord(makeRecord({
+    source: "TCE",
+    englishName: "Lightning Lure",
+    chineseName: "闪电牵引",
+    english: {
+      name: "Lightning Lure",
+      source: "TCE",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "radius", distance: { type: "feet", amount: 15 } },
+      components: { v: true },
+      duration: [{ type: "instant" }],
+      savingThrow: ["strength"],
+      damageInflict: ["lightning"],
+      entries: ["Must succeed on a Strength saving throw or take {@damage 1d8} lightning damage."],
+    },
+    chinese: { name: "闪电牵引", source: "TCE", level: 0, school: "V", entries: ["闪电伤害。"] },
+    sideData: {
+      name: "Lightning Lure",
+      source: "TCE",
+      system: { "range.value": 15, "range.units": "ft", "target.template.type": "" },
+    },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(lightningLure.flags.neptunium.automationSource, "english-structured");
+  assert.equal(lightningLure.system.range.value, "15");
+  assert.equal(lightningLure.system.range.units, "ft");
+  assert.equal(lightningLure.system.target.template.type, "");
+  assert.equal(lightningLure.system.target.template.size, "");
+
+  const witchBoltRes = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Witch Bolt",
+    chineseName: "巫术箭",
+    english: {
+      name: "Witch Bolt",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: ["Sustained lightning."],
+    },
+    chinese: { name: "巫术箭", source: "PHB", level: 1, school: "V", entries: ["闪电。"] },
+    sideData: {
+      name: "Witch Bolt",
+      source: "PHB",
+      activities: [{ type: "attack", effects: [{ foundryId: "missingId" }] }],
+    },
+  }), { snapshotId: "snap-v1" });
+  assert.equal(Object.values(witchBoltRes.document.system.activities)[0].effects.length, 0);
+  assert.ok(witchBoltRes.warnings.some(w => w.includes("missingId")));
+
+  const guardians = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Spirit Guardians",
+    chineseName: "灵体卫士",
+    english: {
+      name: "Spirit Guardians",
+      source: "XPHB",
+      level: 3,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "emanation", distance: { type: "feet", amount: 15 } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }],
+      entries: ["Speed halved."],
+    },
+    chinese: { name: "灵体卫士", source: "XPHB", level: 3, school: "C", entries: ["速度减半。"] },
+    sideData: {
+      name: "Spirit Guardians",
+      source: "XPHB",
+      system: { "target.affects.count": "1", "target.affects.type": "creature" },
+      activities: [{ type: "save", effects: [{ foundryId: "sg" }] }],
+      effects: [{ foundryId: "sg", name: "Half Speed", changes: [{ key: "system.attributes.movement.walk", mode: "MULTIPLY", value: 0.5 }, { key: "system.damage.parts", mode: "ADD", value: [["1d4", "acid"]] }] }],
+    },
+  }), { snapshotId: "snap-v1" }).document;
+  assert.equal(guardians.effects[0].changes[0].mode, 1);
+  assert.equal(guardians.effects[0].changes[0].value, "0.5");
+  assert.equal(guardians.effects[0].changes[1].value, '[["1d4","acid"]]');
+});
+
+test("handles tri-state degradation, epic level clamping, validation errors, and deterministic output", () => {
+  // zh-only refuses to parse Chinese prose for damage dice or half-save
+  const zhOnly = convertSpellRecord(makeRecord({
+    source: "OursCotO",
+    rulesEdition: "unknown",
+    library: "ours",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "构装体瘫痪术",
+    chinese: {
+      name: "构装体瘫痪术",
+      source: "OursCotO",
+      level: 4,
+      school: "T",
+      time: [{ number: 1, unit: "Bonus" }],
+      range: { type: "point", distance: { type: "squares", amount: 6 } },
+      components: { v: true },
+      duration: [{ type: "timed", duration: { type: "week", amount: 1 } }],
+      entries: ["目标必须进行敏捷豁免，豁免失败受 {@damage 8d6} 点伤害，成功减半。"],
+    },
+  }), { snapshotId: "snap-v1" });
+
+  assert.equal(zhOnly.degraded, true);
+  assert.equal(zhOnly.document.flags.neptunium.automationSource, "zh-degraded");
+  assert.deepEqual(zhOnly.document.flags.neptunium.degradationReasons, ["zh-only-no-english-structure"]);
+  assert.equal(zhOnly.document.system.activation.type, "bonus");
+  assert.equal(zhOnly.document.system.duration.units, "day");
+  assert.equal(zhOnly.document.system.duration.value, "7");
+  assert.equal(zhOnly.document.system.range.units, "spec");
+  assert.equal(zhOnly.document.system.source.custom, "OursCotO");
+  assert.equal(Object.values(zhOnly.document.system.activities)[0].type, "utility");
+
+  // Epic level > 9 clamped safely with warning and degraded flag
+  const epic = convertSpellRecord(makeRecord({
+    source: "EmperrorsNewGroove",
+    rulesEdition: "unknown",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: "Karsus's Avatar",
+    chineseName: "卡尔萨斯化身",
+    chinese: {
+      name: "卡尔萨斯化身",
+      ENG_name: "Karsus's Avatar",
+      source: "EmperrorsNewGroove",
+      level: 12,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      components: { v: true },
+      duration: [{ type: "instant" }],
+      entries: ["十一环以上奥术。"],
+    },
+  }), { snapshotId: "snap-v1" });
+  assert.equal(epic.document.system.level, 9);
+  assert.equal(epic.degraded, true);
+  assert.ok(epic.document.flags.neptunium.degradationReasons.includes("epic-level-clamped"));
+
+  // Deterministic across repeated conversions
+  const second = convertSpellRecord(makeRecord({
+    source: "OursCotO",
+    rulesEdition: "unknown",
+    library: "ours",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "构装体瘫痪术",
+    chinese: {
+      name: "构装体瘫痪术",
+      source: "OursCotO",
+      level: 4,
+      school: "T",
+      time: [{ number: 1, unit: "Bonus" }],
+      range: { type: "point", distance: { type: "squares", amount: 6 } },
+      components: { v: true },
+      duration: [{ type: "timed", duration: { type: "week", amount: 1 } }],
+      entries: ["目标必须进行敏捷豁免，豁免失败受 {@damage 8d6} 点伤害，成功减半。"],
+    },
+  }), { snapshotId: "snap-v1" });
+  assert.equal(JSON.stringify(zhOnly.document), JSON.stringify(second.document));
+
+  // Reject invalid snapshotId, negative/float level, and prototype pollution paths
+  assert.throws(() => convertSpellRecord(zhOnly.document, { snapshotId: "" }), /requires a valid SpellShardRecord/i);
+  const validRec = makeRecord({
+    source: "PHB",
+    englishName: "Invalid",
+    chineseName: "无效",
+    english: { name: "Invalid", source: "PHB", level: -1, school: "V", entries: [] },
+  });
+  assert.throws(() => convertSpellRecord(validRec, { snapshotId: "" }), /snapshotId/i);
+  assert.throws(() => convertSpellRecord(validRec, { snapshotId: "snap-v1" }), /invalid spell level/i);
+  assert.throws(() => convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Pollute",
+    chineseName: "污染",
+    english: { name: "Pollute", source: "PHB", level: 1, school: "V", entries: ["Hi"] },
+    sideData: { name: "Pollute", source: "PHB", system: { "__proto__.polluted": true } },
+  }), { snapshotId: "snap-v1" }), /Unsafe sideData\.system/i);
+});
