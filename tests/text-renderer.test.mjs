@@ -6,6 +6,7 @@ import {
   renderEntries,
   renderInlineText,
   renderSpellDescription,
+  stripTags,
 } from "../module/scripts/domain/text-renderer.mjs";
 
 test("escapeHtml escapes HTML meta-characters cleanly", () => {
@@ -140,5 +141,13 @@ test("renderInlineText formats monster action tags in both EN and ZH modes", () 
   assert.equal(
     renderInlineText("吐息 {@recharge} {@actSave dex} {@dc 20} {@actSaveFail} 伤 {@actSaveFailBy 5} 毒 {@actSaveSuccess} 半伤 {@actSaveSuccessOrFail} 结局 {@actTrigger} 命中 {@actResponse d}", { lang: "zh" }),
     "吐息 (充能 6) <em>敏捷豁免：</em> DC 20 <em>失败：</em> 伤 <em>失败且差值达 5 或以上：</em> 毒 <em>成功：</em> 半伤 <em>失败或成功：</em> 结局 <em>触发：</em> 命中 <em>响应：</em>",
+  );
+  assert.equal(
+    renderInlineText("{@bold Bold} {@italic Ital} {@footnote note|cite} {@hitYourSpellAttack} {@dcYourSpellSave} {@skillCheck stealth 12}", { lang: "en" }),
+    "<strong>Bold</strong> <em>Ital</em> note your spell attack modifier your spell save DC Stealth (+12)",
+  );
+  assert.equal(
+    stripTags("{@atk mw} {@hit 14} to hit. {@h}19 ({@damage 2d10 + 8}) piercing {@variantrule Bloodied|XPHB}"),
+    "mw +14 to hit. Hit: 19 (2d10 + 8) piercing Bloodied",
   );
 });

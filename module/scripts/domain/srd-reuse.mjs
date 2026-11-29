@@ -1,6 +1,6 @@
 // @ts-check
 
-import { computeConversionHash } from "./spell-activities.mjs";
+import { computeConversionHash } from "./conversion-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */

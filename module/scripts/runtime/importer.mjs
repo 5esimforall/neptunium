@@ -2,7 +2,7 @@
 
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
-import { deterministicFoundryId } from "../domain/spell-activities.mjs";
+import { deterministicFoundryId } from "../domain/conversion-utils.mjs";
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
 import {
   applyMonsterSrdPortraitReuse,

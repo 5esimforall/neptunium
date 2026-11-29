@@ -378,13 +378,14 @@ export interface Dnd5eNpcSystemData {
   abilities: Record<string, { value: number; proficient: number; bonuses: { save: string; check: string } }>;
   skills: Record<string, { value: number; bonuses: { check: string; passive: string } }>;
   attributes: {
-    ac: { calc: string; flat: number | null; formula?: string };
+    ac: { calc: string; flat: number | null; formula?: string | null };
     hp: { value: number; max: number; temp: number; formula: string };
     init: { ability: string; bonus: string };
     movement: Record<string, unknown>;
     senses: { ranges: Record<string, number>; units: string; special: string };
     spellcasting: string;
     spell: { level: number };
+    concentration?: { limit?: number; roll?: { mode?: number } };
   };
   details: {
     type: { value: string; subtype: string; swarm: string; custom: string };
@@ -399,7 +400,11 @@ export interface Dnd5eNpcSystemData {
     dr: { value: string[]; custom: string; bypasses: string[] };
     dv: { value: string[]; custom: string; bypasses: string[] };
     ci: { value: string[]; custom: string };
-    languages: { value: string[]; custom: string };
+    languages: {
+      value: string[];
+      custom: string;
+      communication?: Record<string, { value: number; units: string }>;
+    };
   };
   resources: {
     legact: { value: number; max: number; spent?: number };

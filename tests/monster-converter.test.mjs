@@ -7,6 +7,7 @@ import {
   convertMonsterRecord,
   parseChallengeRating,
 } from "../module/scripts/domain/monster-converter.mjs";
+import { parseCreatureFeatureUses } from "../module/scripts/domain/monster-features.mjs";
 
 test("parseChallengeRating and computeProficiencyBonus handle fractions, objects, and brew fallbacks", () => {
   assert.equal(parseChallengeRating(17), 17);
@@ -130,11 +131,15 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
   const bite = doc.items.find(i => i.name.includes("Bite"));
   assert.equal(bite?.type, "weapon");
   assert.equal(bite?.system.type.value, "natural");
+  assert.equal(bite?.system.proficient, 1);
   const biteActs = Object.values(bite.system.activities);
   assert.equal(Array.isArray(bite.system.activities), false);
   assert.equal(biteActs[0].type, "attack");
-  assert.equal(biteActs[0].attack.bonus, "14");
+  assert.equal(biteActs[0].attack.ability, "str");
+  assert.equal(biteActs[0].attack.flat, false);
+  assert.equal(biteActs[0].attack.bonus, "");
   assert.equal(biteActs[0].damage.parts.length, 2);
+  assert.equal(biteActs[0].damage.parts[0].bonus, "@mod");
   assert.deepEqual(biteActs[0].damage.parts[0].types, ["piercing"]);
   assert.deepEqual(biteActs[0].damage.parts[1].types, ["fire"]);
 
@@ -146,10 +151,15 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
   const breathAct = Object.values(breath.system.activities)[0];
   assert.equal(breathAct.type, "save");
   assert.deepEqual(breathAct.save.ability, ["dex"]);
-  assert.equal(breathAct.save.dc.formula, "21");
+  assert.equal(breathAct.save.dc.calculation, "con");
+  assert.equal(breathAct.save.dc.formula, "");
   assert.equal(breathAct.damage.onSave, "half");
   assert.equal(breathAct.target.template.type, "cone");
   assert.equal(breathAct.target.template.size, "60");
+
+  const lairItem = doc.items.find(i => i.flags?.neptunium?.section === "lair");
+  assert.equal(lairItem?.type, "feat");
+  assert.equal(Object.values(lairItem.system.activities)[0].activation.type, "lair");
 
   const wing = doc.items.find(i => i.name.includes("Wing Attack"));
   assert.equal(wing?.type, "feat");
@@ -256,5 +266,83 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
   assert.equal(zhOnly.document.system.details.cr, null);
   const strike = zhOnly.document.items[0];
   assert.equal(strike.system.uses.max, "2");
-  assert.equal(strike.system.uses.recovery[0].period, "lr");
+  assert.equal(strike.system.uses.recovery[0].period, "day");
+});
+
+test("convertMonsterRecord handles Plutonium AC formulas, flat damage attacks, non-proficient attacks, bypasses, telepathy, Magic Weapons, and Pact slots", () => {
+  const beast = convertMonsterRecord({
+    identity: {
+      key: "monster|xphb|en:beast-of-the-land",
+      prop: "monster",
+      source: "XPHB",
+      rulesEdition: "2024",
+      englishName: "Beast of the Land",
+      chineseName: "大地野兽",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Beast of the Land",
+      source: "XPHB",
+      size: ["M"],
+      type: "beast",
+      ac: [{ special: "13 + PB (natural armor)" }],
+      hp: { average: 25 },
+      speed: { walk: 40, climb: true },
+      str: 14,
+      dex: 14,
+      con: 15,
+      int: 8,
+      wis: 14,
+      cha: 11,
+      senses: ["darkvision 60 ft."],
+      languages: ["Telepathy 120 ft.", "Common"],
+      resist: [{ resist: ["bludgeoning", "piercing", "slashing"], note: "from nonmagical attacks that aren't silvered", cond: true }],
+      trait: [
+        { name: "Magic Weapons", entries: ["The beast's weapon attacks are magical."] },
+      ],
+      action: [
+        { name: "Pinch", entries: ["{@atk mw} {@hit 0} to hit, reach 5 ft., one target. {@h}1 bludgeoning damage."] },
+        { name: "Ghast Bite", entries: ["{@atk mw} {@hit 2} to hit, reach 5 ft., one target. {@h}12 ({@damage 2d8 + 2}) piercing damage."] },
+        { name: "Bestial Strike", entries: ["{@atk mw} {@hitYourSpellAttack} to hit, reach 5 ft., one target. {@h}{@damage 1d8} + your Wisdom modifier slashing damage."] },
+      ],
+      spellcasting: [
+        {
+          name: "Pact Magic",
+          ability: "cha",
+          spells: { "3": { slots: 2, lower: 1, spells: ["{@spell fireball}"] } },
+        },
+      ],
+    },
+    chinese: null,
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-m4" }).document;
+
+  assert.equal(beast.system.attributes.ac.calc, "custom");
+  assert.equal(beast.system.attributes.ac.formula, "13 + @attributes.prof");
+  assert.equal(beast.system.attributes.movement.climb, 40);
+  assert.deepEqual(beast.system.traits.dr.value, ["bludgeoning", "piercing", "slashing"]);
+  assert.deepEqual(beast.system.traits.dr.bypasses, ["mgc", "sil"]);
+  assert.equal(beast.system.traits.languages.communication?.telepathy?.value, 120);
+  assert.equal(beast.system.spells.pact.max, 2);
+  assert.equal(beast.system.spells.pact.level, 3);
+
+  const pinch = beast.items.find(i => i.name.includes("Pinch"));
+  assert.ok(pinch?.system.properties.includes("mgc"));
+  const pinchAct = Object.values(pinch.system.activities)[0];
+  assert.equal(pinchAct.attack.flat, true);
+  assert.equal(pinchAct.attack.ability, "none");
+  assert.equal(pinchAct.attack.bonus, "0");
+
+  const ghastBite = beast.items.find(i => i.name.includes("Ghast Bite"));
+  assert.equal(ghastBite?.system.proficient, 0);
+  const ghastAct = Object.values(ghastBite.system.activities)[0];
+  assert.equal(ghastAct.attack.ability, "str");
+  assert.equal(ghastAct.attack.flat, false);
+
+  const zhLair = parseCreatureFeatureUses("传奇抗性（3/日，或巢穴内4/日）", true);
+  assert.equal(zhLair.cleanName, "传奇抗性");
+  assert.equal(zhLair.uses.max, "");
 });

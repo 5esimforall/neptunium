@@ -131,3 +131,95 @@ test("expandMonsterCopies detects copy cycles and missing parents cleanly", () =
   assert.ok(skipped.some(r => r.reason === "copy-cycle-detected"));
   assert.ok(skipped.some(r => r.reason === "copy-parent-not-found"));
 });
+
+test("expandMonsterCopies resolves Plutonium variable templates, MERGE_REQUIRES_PRESERVE_BASE, null deletion, and advanced _mod modes", () => {
+  const { expanded, skipped } = expandMonsterCopies([
+    {
+      library: "official",
+      raw: {
+        name: "Ancient Red Dragon, The Dread",
+        shortName: "the dread dragon",
+        source: "MM",
+        size: ["G"],
+        cr: "24",
+        str: 30,
+        dex: 10,
+        con: 29,
+        int: 18,
+        wis: 15,
+        cha: 23,
+        xp: 62000,
+        variant: [{ name: "Variant Rule", entries: ["Optional."] }],
+        legendaryGroup: { name: "Red Dragon", source: "MM" },
+        soundClip: { type: "internal", path: "bestiary/red-dragon.mp3" },
+        legendary: [{ name: "Tail", entries: ["Tail strike {@dc 20}."] }],
+        action: [
+          { name: "Claw", entries: ["{@atk mw} {@hit 17} to hit. {@h}{@damage 2d6 + 10} slashing."] },
+          { name: "OldAction", entries: ["Deprecated."] },
+        ],
+        spellcasting: [
+          {
+            name: "Spellcasting",
+            daily: { "1": ["{@spell fireball}", "{@spell darkness}"] },
+          },
+        ],
+      },
+    },
+    {
+      library: "official",
+      raw: {
+        name: "Lesser Ember Drake",
+        shortName: true,
+        source: "TEST",
+        cr: "5",
+        con: 16,
+        variant: null,
+        _copy: {
+          name: "Ancient Red Dragon, The Dread",
+          source: "MM",
+          _mod: {
+            "*": { mode: "replaceTxt", replace: "Ancient Red Dragon", with: "<$title_short_name$>" },
+            "_": [
+              { mode: "setProp", prop: "alignment", value: ["C", "N"] },
+              { mode: "calculateProp", prop: "hpMaxCalc", formula: "10 + <$con_mod$>" },
+              { mode: "scalarMultProp", prop: "int", scalar: 0.5, floor: true },
+              { mode: "prefixSuffixStringProp", prop: "source", prefix: "X", suffix: "!" },
+              { mode: "addAllSaves", saves: 1 },
+              { mode: "addAllSkills", skills: 0.5 },
+              { mode: "scalarMultXp", scalar: 0.5, floor: true },
+            ],
+            action: [
+              { mode: "removeArr", names: "OldAction" },
+              { mode: "replaceName", replace: "Claw", with: "Talon <$dc__con$> / <$to_hit__str$> (<$damage_avg__2*3.5 + str$>)" },
+              { mode: "scalarAddDc", scalar: 1 },
+            ],
+            spellcasting: [
+              { mode: "replaceSpells", daily: { "1": [{ replace: "{@spell fireball}", with: "{@spell lightning bolt}" }] } },
+              { mode: "removeSpells", daily: { "1": ["{@spell darkness}"] } },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+
+  assert.equal(skipped.length, 0);
+  assert.equal(expanded.length, 2);
+
+  const drake = expanded[1].raw;
+  // MERGE_REQUIRES_PRESERVE_BASE: legendaryGroup & soundClip dropped when not in _preserve; variant explicit null removed
+  assert.equal(drake.legendaryGroup, undefined);
+  assert.equal(drake.soundClip, undefined);
+  assert.equal(drake.variant, undefined);
+  assert.equal(drake.legendary.length, 1);
+
+  assert.deepEqual(drake.alignment, ["C", "N"]);
+  assert.equal(drake.hpMaxCalc, 13);
+  assert.equal(drake.int, 9);
+  assert.equal(drake.source, "XTEST!");
+  assert.equal(drake.save.con, "+6"); // PB 3 + CON +3
+  assert.equal(drake.skill.stealth, "+1"); // floor(0.5*3)=1 + DEX 0
+  assert.equal(drake.cr.xp, 900); // CR 5 base XP 1800 * 0.5
+  assert.equal(drake.action[0].name, "Talon 14 / +13 (17)");
+  assert.deepEqual(drake.spellcasting[0].daily["1"], ["{@spell lightning bolt}"]);
+});

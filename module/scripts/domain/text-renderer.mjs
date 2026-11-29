@@ -162,8 +162,10 @@ function formatTag(tag, body, options = {}) {
   const parts = body ? splitTopLevelPipes(body) : [""];
   switch (tag) {
     case "b":
+    case "bold":
       return `<strong>${renderInlineText(body, options)}</strong>`;
     case "i":
+    case "italic":
       return `<em>${renderInlineText(body, options)}</em>`;
     case "u":
       return `<u>${renderInlineText(body, options)}</u>`;
@@ -173,6 +175,22 @@ function formatTag(tag, body, options = {}) {
       return `<code>${escapeHtml(body)}</code>`;
     case "note":
       return `<em>(${renderInlineText(body, options)})</em>`;
+    case "footnote":
+      return renderInlineText(parts[0] ?? "", options);
+    case "hitYourSpellAttack":
+      return escapeHtml(parts[0]?.trim() || (lang === "zh" ? "你的法术攻击加值" : "your spell attack modifier"));
+    case "dcYourSpellSave":
+      return escapeHtml(parts[0]?.trim() || (lang === "zh" ? "你的法术豁免 DC" : "your spell save DC"));
+    case "skillCheck": {
+      if (parts[2]?.trim()) return escapeHtml(parts[2].trim());
+      const tokens = (parts[0] ?? "").trim().split(/\s+/).filter(Boolean);
+      const rawBonus = tokens.length > 1 ? tokens.pop() : "";
+      const skillRaw = tokens.join(" ");
+      const skillLabel = skillRaw.replace(/\b[a-z]/g, ch => ch.toUpperCase());
+      return rawBonus
+        ? `${escapeHtml(skillLabel)} (${escapeHtml(formatSignedModifier(rawBonus))})`
+        : escapeHtml(skillLabel);
+    }
     case "damage":
     case "dice": {
       const expr = parts[0]?.trim() ?? "";
@@ -332,6 +350,117 @@ export function renderInlineText(input, options = {}) {
       out += escapeHtml(text.slice(tagStart, closeIdx + 1));
     } else {
       out += formatTag(tag, body, options);
+    }
+
+    cursor = closeIdx + 1;
+  }
+
+  return out;
+}
+
+/**
+ * Strip 5etools `{@tag ...}` inline markup into plain readable text without HTML wrappers or inline roll brackets.
+ * @param {unknown} input
+ * @returns {string}
+ */
+export function stripTags(input) {
+  const text = typeof input === "string" ? input : String(input ?? "");
+  if (!text) return "";
+
+  let out = "";
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const tagStart = text.indexOf("{@", cursor);
+    if (tagStart === -1) {
+      out += text.slice(cursor);
+      break;
+    }
+
+    if (tagStart > cursor) {
+      out += text.slice(cursor, tagStart);
+    }
+
+    const closeIdx = findClosingBrace(text, tagStart);
+    if (closeIdx === -1) {
+      out += text.slice(tagStart);
+      break;
+    }
+
+    const inner = text.slice(tagStart + 2, closeIdx);
+    const spaceMatch = /\s/.exec(inner);
+    const tag = spaceMatch ? inner.slice(0, spaceMatch.index) : inner.trim();
+    const body = spaceMatch ? inner.slice(spaceMatch.index + 1) : "";
+
+    if (!tag || !/^[a-zA-Z0-9_]+$/.test(tag)) {
+      out += text.slice(tagStart, closeIdx + 1);
+      cursor = closeIdx + 1;
+      continue;
+    }
+
+    const parts = splitTopLevelPipes(body);
+    switch (tag) {
+      case "damage":
+      case "dice":
+      case "d20":
+        out += stripTags((parts[1] || parts[0] || "").trim());
+        break;
+      case "scaledamage":
+      case "scaledice":
+        out += stripTags((parts[2] || parts[0] || "").trim());
+        break;
+      case "hit":
+        out += formatSignedModifier((parts[0] || "").trim());
+        break;
+      case "hitYourSpellAttack":
+        out += (parts[0] || "your spell attack modifier").trim();
+        break;
+      case "dc":
+        out += `DC ${(parts[0] || "").trim()}`.trim();
+        break;
+      case "dcYourSpellSave":
+        out += (parts[0] || "your spell save DC").trim();
+        break;
+      case "h":
+        out += "Hit: ";
+        break;
+      case "hom":
+        out += "Hit or Miss: ";
+        break;
+      case "recharge": {
+        const threshold = parts[0]?.trim() || "6";
+        const minimal = (parts[1]?.trim() ?? "") === "m";
+        const rangeText = threshold === "6" ? "6" : `${threshold}–6`;
+        out += minimal ? `Recharge ${rangeText}` : `(Recharge ${rangeText})`;
+        break;
+      }
+      case "b":
+      case "bold":
+      case "i":
+      case "italic":
+      case "s":
+      case "strike":
+      case "u":
+      case "underline":
+      case "note":
+      case "footnote":
+        out += stripTags(parts[0] ?? "");
+        break;
+      case "quickref":
+        out += stripTags((parts[4] || parts[0] || "").trim());
+        break;
+      case "book":
+      case "adventure":
+      case "filter":
+        out += stripTags((parts[0] || "").trim());
+        break;
+      case "classFeature":
+      case "subclassFeature":
+        out += stripTags((parts[5] || parts[0] || "").trim());
+        break;
+      default:
+        out += stripTags((parts[2] || parts[0] || "").trim());
+        break;
     }
 
     cursor = closeIdx + 1;
