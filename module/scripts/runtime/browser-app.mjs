@@ -2,6 +2,7 @@
 
 import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
 import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
+import { createMonsterTabController } from "./monster-tab.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
@@ -98,15 +99,17 @@ export function createNeptuniumBrowserClass(deps) {
     };
 
     /**
-     * @param {Record<string, unknown> & { initialTab?: "spells" | "snapshots" }} [options]
+     * @param {Record<string, unknown> & { initialTab?: "spells" | "monsters" | "snapshots" }} [options]
      */
     constructor(options = {}) {
       super(options);
-      /** @type {"spells" | "snapshots"} */
-      this._activeTab = options.initialTab === "snapshots" ? "snapshots" : "spells";
+      /** @type {"spells" | "monsters" | "snapshots"} */
+      this._activeTab = options.initialTab === "snapshots" || options.initialTab === "monsters"
+        ? options.initialTab
+        : "spells";
       /** @type {number | null} */
       this._changeHookId = null;
-      /** @type {(tab: "spells" | "snapshots") => void} */
+      /** @type {(tab: "spells" | "monsters" | "snapshots") => void} */
       this._setTabFn = tab => {
         this._activeTab = tab;
       };
@@ -114,7 +117,7 @@ export function createNeptuniumBrowserClass(deps) {
 
     /**
      * Switch active tab cleanly without rebuilding the whole Application instance.
-     * @param {"spells" | "snapshots"} tab
+     * @param {"spells" | "monsters" | "snapshots"} tab
      */
     setTab(tab) {
       this._setTabFn(tab);
@@ -126,7 +129,7 @@ export function createNeptuniumBrowserClass(deps) {
     async _renderHTML() {
       const root = el("div", null, "np-root");
 
-      /** @type {"spells" | "snapshots"} */
+      /** @type {"spells" | "monsters" | "snapshots"} */
       let activeTab = this._activeTab;
       /** @type {RegistryFetchResult | null} */
       let registryState = null;
@@ -176,9 +179,11 @@ export function createNeptuniumBrowserClass(deps) {
       const tabsNav = el("nav", null, "np-tabs");
       const spellsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Spells"), "np-tab-btn"));
       spellsTabBtn.type = "button";
+      const monstersTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Monsters"), "np-tab-btn"));
+      monstersTabBtn.type = "button";
       const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
       snapshotsTabBtn.type = "button";
-      tabsNav.append(spellsTabBtn, snapshotsTabBtn);
+      tabsNav.append(spellsTabBtn, monstersTabBtn, snapshotsTabBtn);
 
       const headerRight = el("div", null, "np-header-right");
       const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
@@ -253,7 +258,9 @@ export function createNeptuniumBrowserClass(deps) {
       const snapshotsNote = el("p", t("Snapshot.CliHint"), "np-cli-hint");
       snapshotsView.append(snapshotsList, snapshotsNote);
 
-      root.append(header, statusLine, errorLine, spellsView, snapshotsView);
+      const editionLabel = (/** @type {string} */ edition) => t(`Edition.${edition}`);
+      const libraryLabel = (/** @type {string} */ lib) => t(`Library.${lib}`);
+      const pairingLabel = (/** @type {string} */ status) => t(`Pairing.${status}`);
 
       /**
        * Populate a `<select>` element with localized options while preserving selected value if still valid.
@@ -275,6 +282,43 @@ export function createNeptuniumBrowserClass(deps) {
         selectEl.value = items.some(i => i.value === currentValue) ? currentValue : "";
       };
 
+      const monsterTab = createMonsterTabController({
+        el,
+        fillSelect,
+        t,
+        tf,
+        editionLabel,
+        libraryLabel,
+        pairingLabel,
+        importer,
+        notify,
+        getSnapshotId: () => resolvedSnapshotId,
+        getStorePath: () => getSettings().snapshotStorePath,
+        getNameMode: () => nameMode,
+        setNameMode: mode => {
+          nameMode = mode;
+        },
+        getDescLang: () => descLang,
+        setDescLang: lang => {
+          descLang = lang;
+        },
+        getBusy: () => busy,
+        setBusy: value => {
+          busy = value;
+        },
+        setStatusBanner: msg => {
+          statusBanner = msg;
+        },
+        setGlobalError: msg => {
+          globalError = msg;
+        },
+        onMutationComplete: () => {
+          renderAll();
+        },
+      });
+
+      root.append(header, statusLine, errorLine, spellsView, monsterTab.element, snapshotsView);
+
       const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
       const schoolLabel = (/** @type {string} */ rawCode) => {
@@ -285,10 +329,6 @@ export function createNeptuniumBrowserClass(deps) {
         }
         return rawCode || "-";
       };
-
-      const editionLabel = (/** @type {string} */ edition) => t(`Edition.${edition}`);
-      const libraryLabel = (/** @type {string} */ lib) => t(`Library.${lib}`);
-      const pairingLabel = (/** @type {string} */ status) => t(`Pairing.${status}`);
 
       const populateFacets = () => {
         const facets = extractSpellFacets(allEntries);
@@ -610,27 +650,45 @@ export function createNeptuniumBrowserClass(deps) {
             top.append(switchBtn);
           }
 
+          const spellCounts = item.countsByType?.spell ?? item.counts;
           const stats = el(
             "p",
             tf("Snapshot.CountsLine", {
-              total: item.counts.total,
-              bilingual: item.counts.bilingual,
-              enOnly: item.counts.enOnly,
-              zhOnly: item.counts.zhOnly,
+              total: spellCounts.total,
+              bilingual: spellCounts.bilingual,
+              enOnly: spellCounts.enOnly,
+              zhOnly: spellCounts.zhOnly,
             }),
             "np-snapshot-meta",
           );
+          const monsterCounts = item.countsByType?.monster;
+          const monsterStats = monsterCounts && monsterCounts.total > 0
+            ? el(
+                "p",
+                tf("Snapshot.MonsterCountsLine", {
+                  total: monsterCounts.total,
+                  bilingual: monsterCounts.bilingual,
+                  enOnly: monsterCounts.enOnly,
+                  zhOnly: monsterCounts.zhOnly,
+                }),
+                "np-snapshot-meta",
+              )
+            : null;
           const hashInfo = el("p", `${item.createdAt} · sha256:${item.contentHash.slice(0, 12)}`, "np-snapshot-hash");
 
-          card.append(top, stats, hashInfo);
+          card.append(top, stats);
+          if (monsterStats) card.append(monsterStats);
+          card.append(hashInfo);
           snapshotsList.append(card);
         }
       };
 
       const renderAll = () => {
         spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
+        monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
         spellsView.hidden = activeTab !== "spells";
+        monsterTab.element.hidden = activeTab !== "monsters";
         snapshotsView.hidden = activeTab !== "snapshots";
 
         activeBadge.textContent = resolvedSnapshotId
@@ -653,6 +711,7 @@ export function createNeptuniumBrowserClass(deps) {
 
         renderSpellsList();
         renderDetail();
+        monsterTab.render();
         renderSnapshotsTab();
       };
 
@@ -699,16 +758,23 @@ export function createNeptuniumBrowserClass(deps) {
         resolvedSnapshotId = ctx.snapshotId;
         activeManifest = null;
         allEntries = [];
+        /** @type {import('../../../types/snapshot.d.ts').MonsterIndexEntry[]} */
+        let monsterEntries = [];
         previewResult = null;
         previewError = null;
 
         if (resolvedSnapshotId) {
           try {
             const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
-            const entries = await snapshotClient.fetchSpellIndex(ctx.storePath, manifest.id ?? resolvedSnapshotId);
+            const targetId = manifest.id ?? resolvedSnapshotId;
+            const [entries, mEntries] = await Promise.all([
+              snapshotClient.fetchSpellIndex(ctx.storePath, targetId),
+              snapshotClient.fetchMonsterIndex(ctx.storePath, targetId),
+            ]);
             if (currentLoadSeq !== loadSeq) return;
             activeManifest = manifest;
             allEntries = entries;
+            monsterEntries = mEntries;
           } catch (error) {
             if (currentLoadSeq !== loadSeq) return;
             globalError = error instanceof Error ? error.message : String(error);
@@ -716,11 +782,14 @@ export function createNeptuniumBrowserClass(deps) {
         }
 
         populateFacets();
+        monsterTab.setEntries(monsterEntries, activeTab === "monsters");
         renderAll();
 
         if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
-          await loadPreview(selectedKey);
-        } else if (filteredEntries.length > 0 && !selectedKey) {
+          if (activeTab === "spells") {
+            await loadPreview(selectedKey);
+          }
+        } else if (filteredEntries.length > 0 && !selectedKey && activeTab === "spells") {
           selectedKey = filteredEntries[0].key;
           renderSpellsList();
           await loadPreview(selectedKey);
@@ -731,9 +800,17 @@ export function createNeptuniumBrowserClass(deps) {
         activeTab = tab;
         this._activeTab = tab;
         renderAll();
+        if (tab === "monsters") {
+          void monsterTab.onActivate();
+        } else if (tab === "spells" && !selectedKey && filteredEntries.length > 0) {
+          selectedKey = filteredEntries[0].key;
+          renderSpellsList();
+          void loadPreview(selectedKey);
+        }
       };
 
       spellsTabBtn.onclick = () => this._setTabFn("spells");
+      monstersTabBtn.onclick = () => this._setTabFn("monsters");
       snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
       refreshBtn.onclick = () => {
         snapshotClient.clearCache();

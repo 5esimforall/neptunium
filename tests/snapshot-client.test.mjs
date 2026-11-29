@@ -72,3 +72,36 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
   assert.equal(missingReg.ok, false);
   assert.equal(missingReg.notFound, true);
 });
+
+test("snapshot-client fetches monster index/shards lazily and returns [] on 404 for legacy spell-only snapshots", async () => {
+  const fetchCalls = [];
+  const monsterIndex = [{ key: "monster|mm|en:goblin", bucket: "1f", source: "MM" }];
+  const monsterShard = {
+    "monster|mm|en:goblin": { identity: { key: "monster|mm|en:goblin" }, english: { name: "Goblin" } },
+  };
+
+  /** @param {string} url */
+  async function mockFetch(url) {
+    fetchCalls.push(url);
+    if (url === "/neptunium-snapshots/snap-m4/index/monster.json") {
+      return { ok: true, status: 200, async json() { return monsterIndex; } };
+    }
+    if (url === "/neptunium-snapshots/snap-m4/shards/monster/1f.json") {
+      return { ok: true, status: 200, async json() { return monsterShard; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  }
+
+  const client = createSnapshotClient({ fetchImpl: /** @type {typeof fetch} */ (mockFetch) });
+  const legacyMonsters = await client.fetchMonsterIndex("neptunium-snapshots", "snap-legacy");
+  assert.deepEqual(legacyMonsters, []);
+
+  const loadedIndex = await client.fetchMonsterIndex("neptunium-snapshots", "snap-m4");
+  assert.equal(loadedIndex.length, 1);
+
+  const goblin1 = await client.fetchMonsterRecord("neptunium-snapshots", "snap-m4", "monster|mm|en:goblin", "1f");
+  const goblin2 = await client.fetchMonsterRecord("neptunium-snapshots", "snap-m4", "monster|mm|en:goblin", "1f");
+  assert.equal(goblin1?.english?.name, "Goblin");
+  assert.equal(goblin2?.english?.name, "Goblin");
+  assert.equal(fetchCalls.filter(u => u.endsWith("/shards/monster/1f.json")).length, 1);
+});

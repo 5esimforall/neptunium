@@ -30,7 +30,7 @@ export const ACTIVE_EFFECT_MODE_MAP = Object.freeze({
 });
 
 /** @type {Readonly<Record<string, string>>} */
-const ABILITY_CODE_MAP = Object.freeze({
+export const ABILITY_CODE_MAP = Object.freeze({
   str: "str",
   strength: "str",
   dex: "dex",
@@ -45,7 +45,7 @@ const ABILITY_CODE_MAP = Object.freeze({
   charisma: "cha",
 });
 
-const STANDARD_DND5E_CONDITIONS = new Set([
+export const STANDARD_DND5E_CONDITIONS = new Set([
   "blinded",
   "charmed",
   "deafened",
@@ -63,7 +63,7 @@ const STANDARD_DND5E_CONDITIONS = new Set([
   "unconscious",
 ]);
 
-const DAMAGE_TYPES = [
+export const DAMAGE_TYPES = [
   "acid",
   "bludgeoning",
   "cold",
@@ -269,7 +269,7 @@ function normalizeRawDamagePart(raw) {
  * }} base
  * @returns {Dnd5eActivity}
  */
-function createBaseActivity(base) {
+export function createBaseActivity(base) {
   return {
     _id: base.id,
     type: base.type,
@@ -323,9 +323,10 @@ function stringifyChangeValue(value) {
  * @param {unknown[]} rawEffects
  * @param {string} canonicalKey
  * @param {string[]} warnings
+ * @param {string} [fallbackImg]
  * @returns {{ effects: Dnd5eActiveEffectData[], idByFoundryId: Map<string, string> }}
  */
-function convertSideDataEffects(rawEffects, canonicalKey, warnings) {
+export function convertSideDataEffects(rawEffects, canonicalKey, warnings, fallbackImg = DEFAULT_SPELL_IMG) {
   /** @type {Dnd5eActiveEffectData[]} */
   const effects = [];
   /** @type {Map<string, string>} */
@@ -358,7 +359,7 @@ function convertSideDataEffects(rawEffects, canonicalKey, warnings) {
     if (!img) {
       img = statuses.length === 1 && STANDARD_DND5E_CONDITIONS.has(statuses[0])
         ? `systems/dnd5e/icons/svg/statuses/${statuses[0]}.svg`
-        : DEFAULT_SPELL_IMG;
+        : fallbackImg;
     }
 
     const rawDur = raw.duration && typeof raw.duration === "object" && !Array.isArray(raw.duration)

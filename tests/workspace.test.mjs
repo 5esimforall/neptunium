@@ -88,7 +88,9 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("init"));
     assert.ok(hooks.has("ready"));
     assert.ok(hooks.has("renderItemDirectory"));
+    assert.ok(hooks.has("renderActorDirectory"));
     assert.ok(hooks.has("preUpdateItem"));
+    assert.ok(hooks.has("preUpdateActor"));
 
     for (const fn of hooks.get("init")) fn();
     assert.equal(modRecord.api, mod.api);
@@ -100,6 +102,10 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.equal(typeof modRecord.api.previewSpell, "function");
     assert.equal(typeof modRecord.api.importSpell, "function");
     assert.equal(typeof modRecord.api.convertSpellRecord, "function");
+    assert.equal(typeof modRecord.api.searchMonsters, "function");
+    assert.equal(typeof modRecord.api.previewMonster, "function");
+    assert.equal(typeof modRecord.api.importMonster, "function");
+    assert.equal(typeof modRecord.api.convertMonsterRecord, "function");
 
     for (const expectedKey of [
       "neptunium.activeSnapshotId",
@@ -163,6 +169,21 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     }
     assert.deepEqual(medkitChanges.flags.neptunium, itemDoc.flags.neptunium);
     assert.deepEqual(medkitChanges.flags["chris-premades"], { updated: true });
+
+    const actorDoc = {
+      flags: {
+        neptunium: {
+          ...itemDoc.flags.neptunium,
+          key: "monster|mm|en:goblin",
+          prop: "monster",
+        },
+      },
+    };
+    const actorChanges = { flags: { neptunium: null } };
+    for (const fn of hooks.get("preUpdateActor")) {
+      fn(actorDoc, actorChanges, { diff: false, recursive: false });
+    }
+    assert.deepEqual(actorChanges.flags.neptunium, actorDoc.flags.neptunium);
   } finally {
     globalThis.Hooks = prevHooks;
     globalThis.game = prevGame;

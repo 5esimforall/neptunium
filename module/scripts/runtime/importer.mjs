@@ -1,17 +1,32 @@
 // @ts-check
 
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
+import { convertMonsterRecord } from "../domain/monster-converter.mjs";
+import { deterministicFoundryId } from "../domain/spell-activities.mjs";
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
-import { applySrdReuse, resolvePackEntryOriginalName, selectCandidatePackIds } from "../domain/srd-reuse.mjs";
+import {
+  applyMonsterSrdPortraitReuse,
+  applySrdReuse,
+  resolvePackEntryOriginalName,
+  selectCandidateMonsterPackIds,
+  selectCandidatePackIds,
+} from "../domain/srd-reuse.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
@@ -46,6 +61,8 @@ function collectionValues(collection) {
  *   getUser?: () => { id?: string, isGM?: boolean } | null | undefined,
  *   canCreateWorldItem?: () => boolean,
  *   createItem?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
+ *   canCreateWorldActor?: () => boolean,
+ *   createActor?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
  *   localize?: (key: string) => string,
  * }} deps
  */
@@ -67,6 +84,18 @@ export function createSpellImporter(deps) {
         throw new Error("Foundry Item.create API is unavailable.");
       }
       return ItemCls.create(data, context);
+    },
+    canCreateWorldActor = () => {
+      const user = getUser();
+      if (user?.isGM) return true;
+      return Boolean(globalThis.Actor?.canUserCreate?.(user));
+    },
+    createActor = (data, context) => {
+      const ActorCls = globalThis.Actor;
+      if (!ActorCls?.create) {
+        throw new Error("Foundry Actor.create API is unavailable.");
+      }
+      return ActorCls.create(data, context);
     },
     localize = key => globalThis.game?.i18n?.localize?.(key) ?? key,
   } = deps;
@@ -119,14 +148,17 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Find an official SRD compendium spell matching `record.identity.rulesEdition` and `englishName`.
+   * Shared strict edition pack lookup for Item spells or Actor monsters.
    * Fetches only the matched single compendium document on hit.
-   * @param {SpellShardRecord} record
+   * @param {"Item" | "Actor"} documentName
+   * @param {RulesEdition} rulesEdition
+   * @param {string | null} rawEnglishName
+   * @param {(rulesEdition: RulesEdition, availablePackIds: Iterable<string>) => string[]} selectFn
    * @returns {Promise<SrdSpellLike | null>}
    */
-  async function findOfficialSrdSpell(record) {
-    const englishName = normalizeKeyPart(record.identity.englishName);
-    if (!englishName || record.identity.rulesEdition === "unknown") {
+  async function findOfficialSrdEntity(documentName, rulesEdition, rawEnglishName, selectFn) {
+    const englishName = normalizeKeyPart(rawEnglishName);
+    if (!englishName || rulesEdition === "unknown") {
       return null;
     }
 
@@ -134,12 +166,12 @@ export function createSpellImporter(deps) {
     /** @type {Map<string, FoundryPackLike>} */
     const packMap = new Map();
     for (const pack of packs) {
-      if (pack?.collection && pack.documentName === "Item") {
+      if (pack?.collection && pack.documentName === documentName) {
         packMap.set(pack.collection, /** @type {FoundryPackLike} */ (pack));
       }
     }
 
-    const candidates = selectCandidatePackIds(record.identity.rulesEdition, packMap.keys());
+    const candidates = selectFn(rulesEdition, packMap.keys());
     for (const packId of candidates) {
       const pack = packMap.get(packId);
       if (!pack || typeof pack.getDocument !== "function") continue;
@@ -150,6 +182,29 @@ export function createSpellImporter(deps) {
       if (doc) return doc;
     }
     return null;
+  }
+
+  /**
+   * Find an official SRD compendium spell matching `record.identity.rulesEdition` and `englishName`.
+   * @param {SpellShardRecord} record
+   * @returns {Promise<SrdSpellLike | null>}
+   */
+  async function findOfficialSrdSpell(record) {
+    return findOfficialSrdEntity("Item", record.identity.rulesEdition, record.identity.englishName, selectCandidatePackIds);
+  }
+
+  /**
+   * Find an official SRD compendium monster matching `record.identity.rulesEdition` and `englishName`.
+   * @param {MonsterShardRecord} record
+   * @returns {Promise<SrdSpellLike | null>}
+   */
+  async function findOfficialSrdMonster(record) {
+    return findOfficialSrdEntity(
+      "Actor",
+      record.identity.rulesEdition,
+      record.identity.englishName,
+      selectCandidateMonsterPackIds,
+    );
   }
 
   /**
@@ -317,6 +372,242 @@ export function createSpellImporter(deps) {
     throw new Error(`Unsupported import target "${targetId}".`);
   }
 
+  /**
+   * Load the monster shard record for `key` from the active snapshot on demand.
+   * @param {string} key
+   * @param {MonsterIndexEntry | null} [indexEntry]
+   * @returns {Promise<{ record: MonsterShardRecord, snapshotId: string }>}
+   */
+  async function loadMonsterRecordForKey(key, indexEntry = null) {
+    const { snapshotId, storePath } = await resolveActiveContext();
+    if (!snapshotId) {
+      throw new Error("No active Neptunium snapshot is configured.");
+    }
+    const bucket = indexEntry?.bucket ?? shardBucket(key);
+    const record = await snapshotClient.fetchMonsterRecord(storePath, snapshotId, key, bucket);
+    if (!record) {
+      throw new Error(`Monster "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
+    }
+    return { record, snapshotId };
+  }
+
+  /**
+   * Convert a monster shard record and optionally reuse ONLY official SRD portrait & token texture.
+   * @param {MonsterShardRecord} record
+   * @param {Partial<MonsterConversionOptions>} [overrides]
+   * @returns {Promise<MonsterPreviewResult>}
+   */
+  async function prepareMonsterDocument(record, overrides = {}) {
+    const settings = getSettings();
+    const { snapshotId } = overrides.snapshotId
+      ? { snapshotId: overrides.snapshotId }
+      : await resolveActiveContext();
+    if (!snapshotId) {
+      throw new Error("No active Neptunium snapshot is configured.");
+    }
+
+    const converted = convertMonsterRecord(record, {
+      snapshotId,
+      nameMode: overrides.nameMode ?? settings.defaultNameMode,
+      descriptionLanguage: overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage,
+      defaultImg: overrides.defaultImg,
+    });
+
+    if (!settings.reuseOfficialSrd) {
+      return {
+        ...converted,
+        srdReused: false,
+        srdSourceUuid: null,
+      };
+    }
+
+    const srdDoc = await findOfficialSrdMonster(record);
+    if (!srdDoc) {
+      return {
+        ...converted,
+        srdReused: false,
+        srdSourceUuid: null,
+      };
+    }
+
+    const reused = applyMonsterSrdPortraitReuse(
+      converted.document,
+      /** @type {SrdSpellLike & { prototypeToken?: { texture?: { src?: string } } }} */ (srdDoc),
+    );
+
+    return {
+      document: reused.document,
+      spellReferences: converted.spellReferences,
+      warnings: converted.warnings,
+      degraded: converted.degraded,
+      srdReused: reused.reusedPortrait,
+      srdSourceUuid: reused.srdSourceUuid,
+    };
+  }
+
+  /**
+   * Enumerate available monster Actor import destinations (`world` Actors and unlocked GM Actor packs).
+   * @returns {ImportTargetDescriptor[]}
+   */
+  function listMonsterImportTargets() {
+    /** @type {ImportTargetDescriptor[]} */
+    const targets = [];
+    const user = getUser();
+
+    if (canCreateWorldActor()) {
+      targets.push({
+        id: "world",
+        kind: "world",
+        label: localize("NEPTUNIUM.Target.WorldActors"),
+      });
+    }
+
+    if (user?.isGM) {
+      const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
+      const unlockedPacks = packs
+        .filter(pack => pack?.collection && pack.documentName === "Actor" && !pack.locked)
+        .sort((a, b) => String(a.metadata?.label ?? a.title ?? a.collection)
+          .localeCompare(String(b.metadata?.label ?? b.title ?? b.collection)));
+      for (const pack of unlockedPacks) {
+        const packLabel = pack.metadata?.label ?? pack.title ?? pack.collection;
+        targets.push({
+          id: `pack:${pack.collection}`,
+          kind: "pack",
+          packId: pack.collection,
+          label: `${localize("NEPTUNIUM.Target.PackPrefix")}: ${packLabel}`,
+        });
+      }
+    }
+
+    return targets;
+  }
+
+  /**
+   * Select best matching `SpellIndexEntry` for a monster's spellcasting reference.
+   * @param {MonsterSpellReference} ref
+   * @param {readonly SpellIndexEntry[]} spellIndex
+   * @param {RulesEdition} monsterEdition
+   * @returns {SpellIndexEntry | null}
+   */
+  function selectMatchingSpellEntry(ref, spellIndex, monsterEdition) {
+    const normName = normalizeKeyPart(ref.englishName);
+    if (!normName) return null;
+    const candidates = spellIndex.filter(entry => (
+      normalizeKeyPart(entry.englishName) === normName
+      || normalizeKeyPart(entry.chineseName) === normName
+    ));
+    if (candidates.length === 0) return null;
+
+    if (ref.source) {
+      const normSource = normalizeKeyPart(ref.source);
+      const exactSource = candidates.find(e => normalizeKeyPart(e.source) === normSource);
+      if (exactSource) return exactSource;
+    }
+
+    if (monsterEdition === "2014" || monsterEdition === "2024") {
+      const sameEditionOfficial = candidates.find(e => e.rulesEdition === monsterEdition && e.library === "official");
+      if (sameEditionOfficial) return sameEditionOfficial;
+      const sameEdition = candidates.find(e => e.rulesEdition === monsterEdition);
+      if (sameEdition) return sameEdition;
+    }
+
+    const officialFallback = candidates.find(e => e.library === "official");
+    return officialFallback ?? candidates[0];
+  }
+
+  /**
+   * Materialize converted NPC Actor data into World Actors or unlocked Actor Compendium,
+   * lazily fetching and embedding referenced spells from the active snapshot.
+   * @param {Dnd5eNpcDocumentData} documentData
+   * @param {string} [targetId]
+   * @param {readonly MonsterSpellReference[]} [spellReferences]
+   * @param {Partial<MonsterConversionOptions>} [options]
+   * @returns {Promise<unknown>}
+   */
+  async function importMonsterData(
+    documentData,
+    targetId = "world",
+    spellReferences = [],
+    options = {},
+  ) {
+    const finalDoc = structuredClone(documentData);
+
+    if (Array.isArray(spellReferences) && spellReferences.length > 0) {
+      const ctx = await resolveActiveContext();
+      const effectiveSnapshotId = options.snapshotId ?? finalDoc.flags?.neptunium?.snapshotId ?? ctx.snapshotId;
+      if (effectiveSnapshotId && ctx.storePath) {
+        try {
+          const spellIndex = await snapshotClient.fetchSpellIndex(ctx.storePath, effectiveSnapshotId);
+          const monsterEdition = finalDoc.flags?.neptunium?.rulesEdition ?? "unknown";
+          const monsterKey = finalDoc.flags?.neptunium?.key ?? finalDoc.name;
+
+          for (const ref of spellReferences) {
+            const matchedEntry = selectMatchingSpellEntry(ref, spellIndex, monsterEdition);
+            if (!matchedEntry) {
+              console.warn(`neptunium | Could not resolve monster spell "${ref.englishName}" in snapshot "${effectiveSnapshotId}".`);
+              continue;
+            }
+            try {
+              const { record } = await loadRecordForKey(matchedEntry.key, matchedEntry);
+              const prepared = await prepareSpellDocument(record, {
+                snapshotId: effectiveSnapshotId,
+                nameMode: options.nameMode,
+                descriptionLanguage: options.descriptionLanguage,
+              });
+              const spellDoc = prepared.document;
+              spellDoc.system.method = ref.method;
+              spellDoc.system.prepared = ref.prepared;
+              if (ref.usesMax) {
+                spellDoc.system.uses = {
+                  spent: 0,
+                  max: ref.usesMax,
+                  recovery: ref.recoveryPeriod ? [{ period: ref.recoveryPeriod, type: "recoverAll" }] : [],
+                };
+              }
+              finalDoc.items.push({
+                _id: deterministicFoundryId(`${monsterKey}|spell|${ref.method}|${matchedEntry.key}`),
+                name: spellDoc.name,
+                type: "spell",
+                img: spellDoc.img,
+                system: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (spellDoc.system)),
+                effects: spellDoc.effects,
+                flags: spellDoc.flags,
+              });
+            } catch (spellError) {
+              console.warn(`neptunium | Failed to embed spell "${ref.englishName}" on monster:`, spellError);
+            }
+          }
+        } catch (indexError) {
+          console.warn("neptunium | Failed to load spell index while resolving NPC spellcasting:", indexError);
+        }
+      }
+    }
+
+    const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (finalDoc));
+
+    if (!targetId || targetId === "world") {
+      if (!canCreateWorldActor()) {
+        throw new Error("Current user does not have permission to create world Actors.");
+      }
+      return createActor(payload, { keepEmbeddedIds: true });
+    }
+
+    if (targetId.startsWith("pack:")) {
+      if (!getUser()?.isGM) {
+        throw new Error("Only GMs may import monsters into a compendium pack.");
+      }
+      const packId = targetId.slice("pack:".length);
+      const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
+      const pack = packs.find(entry => entry?.collection === packId);
+      if (!pack || pack.documentName !== "Actor" || pack.locked) {
+        throw new Error(`Unlocked Actor compendium "${packId}" is unavailable.`);
+      }
+      return createActor(payload, { pack: packId, keepEmbeddedIds: true });
+    }
+
+    throw new Error(`Unsupported monster import target "${targetId}".`);
+  }
+
   return {
     resolveActiveContext,
     findOfficialSrdSpell,
@@ -324,5 +615,10 @@ export function createSpellImporter(deps) {
     prepareSpellDocument,
     listImportTargets,
     importSpellData,
+    findOfficialSrdMonster,
+    loadMonsterRecordForKey,
+    prepareMonsterDocument,
+    listMonsterImportTargets,
+    importMonsterData,
   };
 }

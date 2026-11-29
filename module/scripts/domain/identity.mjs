@@ -105,20 +105,48 @@ export function resolveRulesEdition({ entry = null, sourceMeta = null, bookMeta 
  * @returns {string}
  */
 export function buildSpellCanonicalKey({ source, englishName = null, chineseName = null }) {
+  return buildEntityCanonicalKey("spell", { source, englishName, chineseName });
+}
+
+/**
+ * Build a stable canonical identity key for a monster record.
+ * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew.
+ * @param {{
+ *   source: string,
+ *   englishName?: string | null,
+ *   chineseName?: string | null,
+ * }} params
+ * @returns {string}
+ */
+export function buildMonsterCanonicalKey({ source, englishName = null, chineseName = null }) {
+  return buildEntityCanonicalKey("monster", { source, englishName, chineseName });
+}
+
+/**
+ * Build a stable canonical key `<prop>|<source>|<name>` for a rule entity.
+ * @param {"spell" | "monster"} prop
+ * @param {{
+ *   source: string,
+ *   englishName?: string | null,
+ *   chineseName?: string | null,
+ * }} params
+ * @returns {string}
+ */
+function buildEntityCanonicalKey(prop, { source, englishName = null, chineseName = null }) {
   const sourceNorm = normalizeKeyPart(source);
   if (!sourceNorm) {
-    throw new Error("Spell source is required to build a canonical key.");
+    throw new Error(`${prop} source is required to build a canonical key.`);
   }
 
   const enNorm = normalizeKeyPart(englishName);
   if (enNorm) {
-    return `spell|${sourceNorm}|${enNorm}`;
+    return `${prop}|${sourceNorm}|${enNorm}`;
   }
 
   const zhNorm = normalizeKeyPart(chineseName);
   if (zhNorm) {
-    return `spell|${sourceNorm}|zh:${zhNorm}`;
+    return `${prop}|${sourceNorm}|zh:${zhNorm}`;
   }
 
-  throw new Error(`Spell from source "${source}" is missing both englishName and chineseName.`);
+  throw new Error(`${prop} from source "${source}" is missing both englishName and chineseName.`);
 }

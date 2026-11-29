@@ -123,3 +123,22 @@ test("renderSpellDescription handles zh, en, and bilingual modes plus clean fall
   assert.equal(enFallback.usedLanguage, "en");
   assert.match(enFallback.html, /Deals \[\[\/r 8d6\]\] fire damage/);
 });
+
+test("renderInlineText formats monster action tags in both EN and ZH modes", () => {
+  assert.equal(
+    renderInlineText("{@atk mw} {@hit 14}, {@h}19 ({@damage 2d10 + 8}) piercing", { lang: "en" }),
+    "<em>Melee Weapon Attack:</em> +14, <em>Hit:</em> 19 ([[/r 2d10 + 8]]) piercing",
+  );
+  assert.equal(
+    renderInlineText("{@atk mw} 命中{@hit 14}。{@h}19（{@damage 2d10 + 8}）", { lang: "zh" }),
+    "<em>近战武器攻击：</em> 命中+14。<em>命中：</em>19（[[/r 2d10 + 8]]）",
+  );
+  assert.equal(
+    renderInlineText("{@atkr m,r} {@hit 5} {@hom}Returns. Breath {@recharge 5}", { lang: "en" }),
+    "<em>Melee or Ranged Attack Roll:</em> +5 <em>Hit or Miss:</em> Returns. Breath (Recharge 5–6)",
+  );
+  assert.equal(
+    renderInlineText("吐息 {@recharge} {@actSave dex} {@dc 20} {@actSaveFail} 伤 {@actSaveFailBy 5} 毒 {@actSaveSuccess} 半伤 {@actSaveSuccessOrFail} 结局 {@actTrigger} 命中 {@actResponse d}", { lang: "zh" }),
+    "吐息 (充能 6) <em>敏捷豁免：</em> DC 20 <em>失败：</em> 伤 <em>失败且差值达 5 或以上：</em> 毒 <em>成功：</em> 半伤 <em>失败或成功：</em> 结局 <em>触发：</em> 命中 <em>响应：</em>",
+  );
+});

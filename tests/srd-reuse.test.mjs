@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import {
+  applyMonsterSrdPortraitReuse,
   applySrdReuse,
   resolvePackEntryOriginalName,
+  selectCandidateMonsterPackIds,
   selectCandidatePackIds,
 } from "../module/scripts/domain/srd-reuse.mjs";
 
@@ -143,4 +146,53 @@ test("applySrdReuse adopts SRD icon/activities while preserving Chinese display,
   assert.equal(iconOnly.reusedActivities, false);
   assert.equal(iconOnly.document.flags.neptunium.automationSource, "english-structured");
   assert.ok(!Object.hasOwn(iconOnly.document.system.activities, "srdAct0000000001"));
+});
+
+test("selectCandidateMonsterPackIds and applyMonsterSrdPortraitReuse enforce edition isolation and preserve converted stats", () => {
+  const packs = ["dnd5e.monsters", "dnd5e.actors24", "dnd-monster-manual.actors", "custom.actors"];
+  assert.deepEqual(selectCandidateMonsterPackIds("2014", packs), ["dnd5e.monsters"]);
+  assert.deepEqual(selectCandidateMonsterPackIds("2024", packs), ["dnd-monster-manual.actors", "dnd5e.actors24"]);
+  assert.deepEqual(selectCandidateMonsterPackIds("unknown", packs), []);
+
+  const npcDoc = convertMonsterRecord({
+    identity: {
+      key: "monster|mm|en:goblin",
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      englishName: "Goblin",
+      chineseName: "地精",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Goblin",
+      source: "MM",
+      cr: "1/4",
+      ac: [15],
+      hp: { average: 7, formula: "2d6" },
+      action: [{ name: "Scimitar", entries: ["{@atk mw} {@hit 4}, {@h}5 ({@damage 1d6 + 2}) slashing damage."] }],
+    },
+    chinese: { name: "地精", ENG_name: "Goblin", source: "MM" },
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-m4" }).document;
+
+  const reused = applyMonsterSrdPortraitReuse(npcDoc, {
+    uuid: "Compendium.dnd5e.monsters.Actor.goblin123",
+    name: "地精",
+    img: "tokens/monsters/goblin.webp",
+    prototypeToken: { texture: { src: "tokens/monsters/goblin-token.webp" } },
+    system: { attributes: { hp: { max: 999 } } },
+  });
+
+  assert.equal(reused.reusedPortrait, true);
+  assert.equal(reused.srdSourceUuid, "Compendium.dnd5e.monsters.Actor.goblin123");
+  assert.equal(reused.document.img, "tokens/monsters/goblin.webp");
+  assert.equal(reused.document.prototypeToken.texture.src, "tokens/monsters/goblin-token.webp");
+  // Converted stats & items must never be overwritten by SRD doc
+  assert.equal(reused.document.system.attributes.hp.max, 7);
+  assert.equal(reused.document.items.length, 1);
+  assert.notEqual(reused.document.flags.neptunium.conversionHash, npcDoc.flags.neptunium.conversionHash);
 });

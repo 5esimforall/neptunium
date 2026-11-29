@@ -4,9 +4,12 @@ import { pathToFileURL } from "node:url";
 import {
   DEFAULT_ENGLISH_REPO,
   DEFAULT_ENGLISH_REV,
+  loadChineseBestiarySource,
   loadChineseSpellSource,
+  loadEnglishBestiarySource,
   loadEnglishSpellSource,
 } from "./lib/sources.mjs";
+import { pairMonsterDataset } from "./lib/monster-pairing.mjs";
 import { pairSpellDataset } from "./lib/spell-pairing.mjs";
 import {
   deleteSnapshot,
@@ -19,8 +22,8 @@ import {
 const USAGE = `Neptunium Snapshot CLI
 
 Usage:
-  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>]
-  node tools/snapshot.mjs fetch --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>]
+  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>] [--entities spell,monster]
+  node tools/snapshot.mjs fetch --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>] [--entities spell,monster]
   node tools/snapshot.mjs list --store <dir> [--json]
   node tools/snapshot.mjs inspect --store <dir> --id <snapshot-id> [--json]
   node tools/snapshot.mjs activate --store <dir> --id <snapshot-id>
@@ -118,9 +121,29 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         throw new Error('Flags "--english-zip" and "--english-repo/--english-rev" are mutually exclusive.');
       }
 
-      const [english, chinese] = await Promise.all([
+      const rawEntities = optionalFlag(flags, "entities") ?? "spell,monster";
+      const entitySet = new Set(
+        rawEntities.split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
+      );
+      for (const ent of entitySet) {
+        if (ent !== "spell" && ent !== "monster") {
+          throw new Error(`Unsupported entity type "${ent}" in --entities (supported: spell, monster).`);
+        }
+      }
+      if (!entitySet.has("spell")) {
+        throw new Error('The "--entities" flag must include "spell".');
+      }
+
+      const includeMonsters = entitySet.has("monster");
+      const [english, chinese, englishBestiary, chineseBestiary] = await Promise.all([
         loadEnglishSpellSource({ zipPath: englishZip, repo: englishRepo, rev: englishRev, fetchImpl }),
         loadChineseSpellSource({ chineseDir }),
+        includeMonsters
+          ? loadEnglishBestiarySource({ zipPath: englishZip, repo: englishRepo, rev: englishRev, fetchImpl })
+          : Promise.resolve(null),
+        includeMonsters
+          ? loadChineseBestiarySource({ chineseDir })
+          : Promise.resolve(null),
       ]);
 
       const paired = pairSpellDataset({
@@ -130,6 +153,20 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         books: [...english.books, ...chinese.books],
       });
 
+      const pairedMonsters = (includeMonsters && englishBestiary && chineseBestiary
+        && (englishBestiary.entries.length > 0 || chineseBestiary.entries.length > 0))
+        ? pairMonsterDataset({
+          englishEntries: englishBestiary.entries,
+          chineseEntries: chineseBestiary.entries,
+          englishTemplates: englishBestiary.templates,
+          chineseTemplates: chineseBestiary.templates,
+          englishLegendaryGroups: englishBestiary.legendaryGroups,
+          chineseLegendaryGroups: chineseBestiary.legendaryGroups,
+          sideDataEntries: englishBestiary.sideData,
+          books: [...english.books, ...chinese.books, ...englishBestiary.books, ...chineseBestiary.books],
+        })
+        : null;
+
       const manifest = await writeImmutableSnapshot({
         storeDir,
         snapshotId,
@@ -138,14 +175,16 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
           chinese: chinese.meta,
         },
         paired,
+        pairedMonsters,
       });
 
       if (flags.json) {
         stdout(JSON.stringify(manifest, null, 2));
       } else {
         const c = manifest.counts;
+        const typesNote = manifest.entityTypes.join(",");
         stdout(
-          `Built snapshot "${manifest.id}" (${manifest.contentHash.slice(0, 12)}): total=${c.total}, bilingual=${c.bilingual}, enOnly=${c.enOnly}, zhOnly=${c.zhOnly}, conflicts=${c.conflicts}, withSideData=${c.withSideData}`,
+          `Built snapshot "${manifest.id}" [${typesNote}] (${manifest.contentHash.slice(0, 12)}): total=${c.total}, bilingual=${c.bilingual}, enOnly=${c.enOnly}, zhOnly=${c.zhOnly}, conflicts=${c.conflicts}, withSideData=${c.withSideData}`,
         );
       }
       return 0;
@@ -161,8 +200,13 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         for (const item of res.snapshots) {
           const marker = item.active ? "*" : " ";
           const c = item.manifest.counts;
+          const spellCounts = item.manifest.countsByType?.spell ?? c;
+          const monsterCounts = item.manifest.countsByType?.monster;
+          const monsterSuffix = monsterCounts
+            ? `  monsters=${monsterCounts.total} (bilingual=${monsterCounts.bilingual}, en=${monsterCounts.enOnly}, zh=${monsterCounts.zhOnly})`
+            : "";
           stdout(
-            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  spells=${c.total} (bilingual=${c.bilingual}, en=${c.enOnly}, zh=${c.zhOnly}, conflicts=${c.conflicts})`,
+            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  spells=${spellCounts.total} (bilingual=${spellCounts.bilingual}, en=${spellCounts.enOnly}, zh=${spellCounts.zhOnly}, conflicts=${spellCounts.conflicts})${monsterSuffix}`,
           );
         }
         for (const warning of res.warnings) {

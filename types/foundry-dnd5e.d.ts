@@ -1,5 +1,11 @@
 import type { LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
-import type { SnapshotStoreRegistry, SpellIndexEntry, SpellShardRecord } from "./snapshot.d.ts";
+import type {
+  MonsterIndexEntry,
+  MonsterShardRecord,
+  SnapshotStoreRegistry,
+  SpellIndexEntry,
+  SpellShardRecord,
+} from "./snapshot.d.ts";
 
 export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 
@@ -239,7 +245,7 @@ export interface NeptuniumFlags {
   schemaVersion: 1;
   snapshotId: string;
   key: string;
-  prop: "spell";
+  prop: "spell" | "monster";
   source: string;
   rulesEdition: RulesEdition;
   library: LibraryKind;
@@ -356,12 +362,136 @@ export interface RegistryFetchResult {
   error?: string;
 }
 
+export interface Dnd5eNpcEmbeddedItem {
+  _id: string;
+  name: string;
+  type: "weapon" | "feat" | "spell" | string;
+  img: string;
+  system: Record<string, unknown>;
+  effects: Dnd5eActiveEffectData[];
+  flags: Record<string, unknown>;
+}
+
+export interface Dnd5eNpcSystemData {
+  identifier: string;
+  source: Dnd5eSpellSource;
+  abilities: Record<string, { value: number; proficient: number; bonuses: { save: string; check: string } }>;
+  skills: Record<string, { value: number; bonuses: { check: string; passive: string } }>;
+  attributes: {
+    ac: { calc: string; flat: number | null; formula?: string };
+    hp: { value: number; max: number; temp: number; formula: string };
+    init: { ability: string; bonus: string };
+    movement: Record<string, unknown>;
+    senses: { ranges: Record<string, number>; units: string; special: string };
+    spellcasting: string;
+    spell: { level: number };
+  };
+  details: {
+    type: { value: string; subtype: string; swarm: string; custom: string };
+    alignment: string;
+    cr: number | null;
+    spellLevel: number;
+    biography: { value: string; public: string };
+  };
+  traits: {
+    size: string;
+    di: { value: string[]; custom: string; bypasses: string[] };
+    dr: { value: string[]; custom: string; bypasses: string[] };
+    dv: { value: string[]; custom: string; bypasses: string[] };
+    ci: { value: string[]; custom: string };
+    languages: { value: string[]; custom: string };
+  };
+  resources: {
+    legact: { value: number; max: number; spent?: number };
+    legres: { value: number; max: number; spent?: number };
+    lair: { value: boolean; initiative: number | null; inside?: boolean };
+  };
+  spells: Record<string, { value: number; max?: number; override?: number | null }>;
+}
+
+export interface Dnd5eNpcDocumentData {
+  name: string;
+  type: "npc";
+  img: string;
+  prototypeToken: {
+    name: string;
+    width: number;
+    height: number;
+    texture: { src: string };
+    actorLink: boolean;
+    disposition: number;
+  };
+  system: Dnd5eNpcSystemData;
+  items: Dnd5eNpcEmbeddedItem[];
+  effects: Dnd5eActiveEffectData[];
+  flags: {
+    neptunium: NeptuniumFlags;
+    [moduleId: string]: unknown;
+  };
+}
+
+export interface MonsterSpellReference {
+  englishName: string;
+  source: string | null;
+  method: "spell" | "innate" | "atwill";
+  prepared: number;
+  usesMax: string;
+  recoveryPeriod: string;
+  frequencyLabel: string;
+}
+
+export interface MonsterConversionOptions {
+  snapshotId: string;
+  nameMode?: SpellDisplayNameMode;
+  descriptionLanguage?: SpellDescriptionLanguage;
+  defaultImg?: string;
+}
+
+export interface MonsterConversionResult {
+  document: Dnd5eNpcDocumentData;
+  spellReferences: MonsterSpellReference[];
+  warnings: string[];
+  degraded: boolean;
+}
+
+export interface MonsterPreviewResult extends MonsterConversionResult {
+  srdReused: boolean;
+  srdSourceUuid: string | null;
+}
+
+export interface MonsterIndexFilter {
+  text?: string;
+  cr?: string | null;
+  minCr?: number | null;
+  maxCr?: number | null;
+  type?: string | null;
+  size?: string | null;
+  source?: string | null;
+  rulesEdition?: RulesEdition | null;
+  library?: LibraryKind | null;
+  pairingStatus?: PairingStatus | null;
+  spellcasterOnly?: boolean;
+  legendaryOnly?: boolean;
+}
+
+export interface MonsterIndexFacets {
+  crs: string[];
+  types: string[];
+  sizes: string[];
+  sources: string[];
+  editions: RulesEdition[];
+  libraries: LibraryKind[];
+  pairingStatuses: PairingStatus[];
+}
+
 export interface SnapshotClient {
   clearCache(): void;
   fetchRegistry(storePath?: string): Promise<RegistryFetchResult>;
   fetchManifest(storePath: string, snapshotId: string): Promise<import('./snapshot.d.ts').SnapshotManifest>;
   fetchSpellIndex(storePath: string, snapshotId: string): Promise<SpellIndexEntry[]>;
   fetchSpellRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<SpellShardRecord | null>;
+  fetchMonsterIndex(storePath: string, snapshotId: string): Promise<MonsterIndexEntry[]>;
+  fetchMonsterRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<MonsterShardRecord | null>;
 }
 
 export interface SpellImporter {
@@ -371,6 +501,16 @@ export interface SpellImporter {
   prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   listImportTargets(): ImportTargetDescriptor[];
   importSpellData(documentData: Dnd5eSpellDocumentData, targetId?: string): Promise<unknown>;
+  findOfficialSrdMonster(record: MonsterShardRecord): Promise<SrdSpellLike | null>;
+  loadMonsterRecordForKey(key: string, indexEntry?: MonsterIndexEntry | null): Promise<{ record: MonsterShardRecord; snapshotId: string }>;
+  prepareMonsterDocument(record: MonsterShardRecord, overrides?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
+  listMonsterImportTargets(): ImportTargetDescriptor[];
+  importMonsterData(
+    documentData: Dnd5eNpcDocumentData,
+    targetId?: string,
+    spellReferences?: readonly MonsterSpellReference[],
+    options?: Partial<MonsterConversionOptions>,
+  ): Promise<unknown>;
 }
 
 export interface NeptuniumStatus {
@@ -386,13 +526,17 @@ export interface NeptuniumStatus {
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
-  openBrowser(options?: { tab?: "spells" | "snapshots" }): Promise<unknown>;
+  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots" }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions>): Promise<unknown>;
   convertSpellRecord(record: SpellShardRecord, options: SpellConversionOptions): SpellConversionResult;
+  searchMonsters(filter?: MonsterIndexFilter): Promise<MonsterIndexEntry[]>;
+  previewMonster(key: string, options?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
+  importMonster(key: string, targetId?: string, options?: Partial<MonsterConversionOptions>): Promise<unknown>;
+  convertMonsterRecord(record: MonsterShardRecord, options: MonsterConversionOptions): MonsterConversionResult;
 }
 
 declare global {
@@ -458,9 +602,17 @@ declare global {
     items?: {
       render?(force?: boolean): unknown;
     };
+    actors?: {
+      render?(force?: boolean): unknown;
+    };
   } | undefined;
 
   var Item: {
+    create(data: Record<string, unknown>, context?: Record<string, unknown>): Promise<unknown>;
+    canUserCreate?(user: unknown): boolean;
+  } | undefined;
+
+  var Actor: {
     create(data: Record<string, unknown>, context?: Record<string, unknown>): Promise<unknown>;
     canUserCreate?(user: unknown): boolean;
   } | undefined;

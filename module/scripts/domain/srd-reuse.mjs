@@ -5,6 +5,7 @@ import { computeConversionHash } from "./spell-activities.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseOptions} SrdReuseOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseResult} SrdReuseResult */
@@ -17,6 +18,27 @@ export const OFFICIAL_SPELL_PACKS_BY_EDITION = Object.freeze({
   "2024": Object.freeze(["dnd-players-handbook.spells", "dnd5e.spells24"]),
   "2014": Object.freeze(["dnd5e.spells"]),
 });
+
+/** @type {Readonly<Record<"2014" | "2024", readonly string[]>>} */
+export const OFFICIAL_MONSTER_PACKS_BY_EDITION = Object.freeze({
+  "2024": Object.freeze(["dnd-monster-manual.actors", "dnd5e.actors24"]),
+  "2014": Object.freeze(["dnd5e.monsters"]),
+});
+
+/**
+ * Shared strict edition pack filter helper.
+ * @param {Readonly<Record<"2014" | "2024", readonly string[]>>} packTable
+ * @param {RulesEdition} rulesEdition
+ * @param {Iterable<string>} availablePackIds
+ * @returns {string[]}
+ */
+function selectPacksByEditionTable(packTable, rulesEdition, availablePackIds) {
+  if (rulesEdition !== "2014" && rulesEdition !== "2024") {
+    return [];
+  }
+  const available = new Set(availablePackIds);
+  return packTable[rulesEdition].filter(packId => available.has(packId));
+}
 
 /**
  * Extract canonical original English name from a compendium index row or document,
@@ -41,18 +63,25 @@ export function resolvePackEntryOriginalName(row) {
 }
 
 /**
- * Return ordered candidate official compendium pack IDs matching a strict rules edition.
+ * Return ordered candidate official compendium spell pack IDs matching a strict rules edition.
  * Never crosses between 2014 and 2024; returns `[]` for `"unknown"`.
  * @param {RulesEdition} rulesEdition
  * @param {Iterable<string>} availablePackIds
  * @returns {string[]}
  */
 export function selectCandidatePackIds(rulesEdition, availablePackIds) {
-  if (rulesEdition !== "2014" && rulesEdition !== "2024") {
-    return [];
-  }
-  const available = new Set(availablePackIds);
-  return OFFICIAL_SPELL_PACKS_BY_EDITION[rulesEdition].filter(packId => available.has(packId));
+  return selectPacksByEditionTable(OFFICIAL_SPELL_PACKS_BY_EDITION, rulesEdition, availablePackIds);
+}
+
+/**
+ * Return ordered candidate official compendium monster pack IDs matching a strict rules edition.
+ * Never crosses between 2014 and 2024; returns `[]` for `"unknown"`.
+ * @param {RulesEdition} rulesEdition
+ * @param {Iterable<string>} availablePackIds
+ * @returns {string[]}
+ */
+export function selectCandidateMonsterPackIds(rulesEdition, availablePackIds) {
+  return selectPacksByEditionTable(OFFICIAL_MONSTER_PACKS_BY_EDITION, rulesEdition, availablePackIds);
 }
 
 /**
@@ -235,6 +264,68 @@ export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
     document: doc,
     reusedIcon,
     reusedActivities,
+    srdSourceUuid,
+  };
+}
+
+/**
+ * Reuse official SRD portrait and token texture ONLY on top of a converted monster NPC,
+ * never overwriting converted stats, actions, traits, spells, or `flags.neptunium`.
+ * @param {Dnd5eNpcDocumentData} convertedDoc
+ * @param {(SrdSpellLike & { prototypeToken?: { texture?: { src?: string } } }) | null | undefined} srdDoc
+ * @returns {{ document: Dnd5eNpcDocumentData, reusedPortrait: boolean, srdSourceUuid: string | null }}
+ */
+export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc) {
+  const doc = structuredClone(convertedDoc);
+  if (!srdDoc || typeof srdDoc !== "object") {
+    return {
+      document: doc,
+      reusedPortrait: false,
+      srdSourceUuid: null,
+    };
+  }
+
+  let reusedImg = false;
+  let reusedToken = false;
+  const srdSourceUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
+    ? srdDoc.uuid.trim()
+    : null;
+
+  if (typeof srdDoc.img === "string") {
+    const trimmed = srdDoc.img.trim();
+    if (trimmed && trimmed !== GENERIC_PLACEHOLDER_IMG) {
+      doc.img = trimmed;
+      reusedImg = true;
+    }
+  }
+
+  const tokenSrc = typeof srdDoc.prototypeToken?.texture?.src === "string"
+    ? srdDoc.prototypeToken.texture.src.trim()
+    : "";
+  if (tokenSrc && tokenSrc !== GENERIC_PLACEHOLDER_IMG) {
+    doc.prototypeToken.texture.src = tokenSrc;
+    reusedToken = true;
+  } else if (reusedImg && doc.prototypeToken.texture.src === GENERIC_PLACEHOLDER_IMG) {
+    doc.prototypeToken.texture.src = doc.img;
+    reusedToken = true;
+  }
+
+  if (srdSourceUuid) {
+    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
+  }
+
+  doc.flags.neptunium.conversionHash = computeConversionHash({
+    name: doc.name,
+    img: doc.img,
+    prototypeToken: doc.prototypeToken,
+    system: doc.system,
+    items: doc.items,
+    effects: doc.effects,
+  });
+
+  return {
+    document: doc,
+    reusedPortrait: reusedImg || reusedToken,
     srdSourceUuid,
   };
 }

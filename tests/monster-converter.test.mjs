@@ -1,0 +1,260 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildMonsterIdentifier,
+  computeProficiencyBonus,
+  convertMonsterRecord,
+  parseChallengeRating,
+} from "../module/scripts/domain/monster-converter.mjs";
+
+test("parseChallengeRating and computeProficiencyBonus handle fractions, objects, and brew fallbacks", () => {
+  assert.equal(parseChallengeRating(17), 17);
+  assert.equal(parseChallengeRating("1/8"), 0.125);
+  assert.equal(parseChallengeRating("1/4"), 0.25);
+  assert.equal(parseChallengeRating("1/2"), 0.5);
+  assert.equal(parseChallengeRating({ cr: "21", lair: "22" }), 21);
+
+  const warnings = [];
+  assert.equal(parseChallengeRating("—", warnings), null);
+  assert.equal(warnings.length, 1);
+
+  assert.equal(computeProficiencyBonus(null), 2);
+  assert.equal(computeProficiencyBonus(0.25), 2);
+  assert.equal(computeProficiencyBonus(12), 4);
+  assert.equal(computeProficiencyBonus(17), 6);
+  assert.equal(buildMonsterIdentifier("Adult Red Dragon"), "adult-red-dragon");
+});
+
+test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, multi-damage weapon, recharge breath, legendary resources, and lair bio", () => {
+  const dragonRecord = {
+    identity: {
+      key: "monster|mm|en:adult-red-dragon",
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      englishName: "Adult Red Dragon",
+      chineseName: "成年红龙",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Adult Red Dragon",
+      source: "MM",
+      page: 98,
+      size: ["H"],
+      type: "dragon",
+      alignment: ["C", "E"],
+      ac: [{ ac: 19, from: ["natural armor"] }],
+      hp: { average: 256, formula: "19d12 + 133" },
+      speed: { walk: 40, climb: 40, fly: 80 },
+      str: 27,
+      dex: 10,
+      con: 25,
+      int: 16,
+      wis: 13,
+      cha: 21,
+      save: { dex: "+6", con: "+13", wis: "+7", cha: "+11" },
+      skill: { perception: "+13", stealth: "+6" },
+      passive: 23,
+      senses: ["blindsight 60 ft.", "darkvision 120 ft."],
+      immune: ["fire"],
+      languages: ["Common", "Draconic"],
+      cr: "17",
+      trait: [
+        { name: "Legendary Resistance (3/Day)", entries: ["If the dragon fails a saving throw, it can choose to succeed instead."] },
+      ],
+      action: [
+        { name: "Bite", entries: ["{@atk mw} {@hit 14} to hit, reach 10 ft., one target. {@h}19 ({@damage 2d10 + 8}) piercing damage plus 7 ({@damage 2d6}) fire damage."] },
+        { name: "Fire Breath {@recharge 5}", entries: ["The dragon exhales fire in a 60-foot cone. Each creature in that area must make a {@dc 21} Dexterity saving throw, taking 63 ({@damage 18d6}) fire damage on a failed save, or half as much damage on a successful one."] },
+      ],
+      legendary: [
+        { name: "Tail Attack", entries: ["{@atk mw} {@hit 14} to hit, reach 15 ft., one target. {@h}17 ({@damage 2d8 + 8}) bludgeoning damage."] },
+        { name: "Wing Attack (Costs 2 Actions)", entries: ["The dragon beats its wings. Each creature within 10 feet must succeed on a {@dc 22} Dexterity saving throw or take 15 ({@damage 2d6 + 8}) bludgeoning damage and be knocked {@condition prone}."] },
+      ],
+    },
+    chinese: {
+      name: "成年红龙",
+      ENG_name: "Adult Red Dragon",
+      source: "MM",
+      alignment: ["C", "E"],
+      trait: [
+        { name: "传奇抗性（3/日）", ENG_name: "Legendary Resistance (3/Day)", entries: ["若红龙豁免失败，可选择改为成功。"] },
+      ],
+      action: [
+        { name: "啃咬", ENG_name: "Bite", entries: ["{@atk mw} 命中{@hit 14}，触及10尺。{@h}19（{@damage 2d10 + 8}）点穿刺伤害加7（{@damage 2d6}）点火焰伤害。"] },
+        { name: "火焰吐息 {@recharge 5}", ENG_name: "Fire Breath", entries: ["60尺锥形。{@dc 21}敏捷豁免。"] },
+      ],
+      legendary: [
+        { name: "尾击", ENG_name: "Tail Attack", entries: ["{@atk mw} 命中{@hit 14}。"] },
+        { name: "翼击（消耗2动作）", ENG_name: "Wing Attack (Costs 2 Actions)", entries: ["DC 22敏捷豁免并陷入{@condition 倒地}。"] },
+      ],
+    },
+    legendaryGroup: {
+      english: { name: "Red Dragon", source: "MM", lairActions: ["Magma erupts from a point."] },
+      chinese: { name: "红龙", ENG_name: "Red Dragon", source: "MM", lairActions: ["岩浆自一点喷发。"] },
+    },
+    sideData: null,
+    auditNotes: [],
+  };
+
+  const res = convertMonsterRecord(dragonRecord, { snapshotId: "snap-m4", nameMode: "bilingual", descriptionLanguage: "zh" });
+  assert.equal(res.degraded, false);
+  const doc = res.document;
+  assert.equal(doc.type, "npc");
+  assert.equal(doc.name, "成年红龙 Adult Red Dragon");
+  assert.equal(doc.system.details.cr, 17);
+  assert.equal(doc.system.details.alignment, "混乱邪恶");
+  assert.equal(doc.system.attributes.ac.flat, 19);
+  assert.equal(doc.system.attributes.hp.max, 256);
+  assert.equal(doc.system.traits.size, "huge");
+  assert.equal(doc.prototypeToken.width, 3);
+  assert.deepEqual(doc.system.attributes.senses.ranges, { blindsight: 60, darkvision: 120 });
+  assert.deepEqual(doc.system.traits.di.value, ["fire"]);
+  assert.deepEqual(doc.system.traits.languages.value, ["common", "draconic"]);
+
+  // Saves & Skills math vs CR 17 (PB = +6)
+  assert.equal(doc.system.abilities.dex.proficient, 1);
+  assert.equal(doc.system.abilities.dex.bonuses.save, "");
+  assert.equal(doc.system.abilities.con.proficient, 1);
+  assert.equal(doc.system.skills.prc.value, 2); // +13 = +1 wis + 2*6
+  assert.equal(doc.system.skills.ste.value, 1); // +6 = +0 dex + 6
+
+  // Resources
+  assert.equal(doc.system.resources.legact.max, 3);
+  assert.equal(doc.system.resources.legres.max, 3);
+  assert.equal(doc.system.resources.lair.value, true);
+  assert.match(doc.system.details.biography.value, /岩浆自一点喷发/);
+
+  // Items: Legendary Resistance (feat), Bite (weapon), Fire Breath (feat recharge), Tail Attack (feat legendary), Wing Attack (feat legendary cost 2 + prone effect)
+  const bite = doc.items.find(i => i.name.includes("Bite"));
+  assert.equal(bite?.type, "weapon");
+  assert.equal(bite?.system.type.value, "natural");
+  const biteActs = Object.values(bite.system.activities);
+  assert.equal(Array.isArray(bite.system.activities), false);
+  assert.equal(biteActs[0].type, "attack");
+  assert.equal(biteActs[0].attack.bonus, "14");
+  assert.equal(biteActs[0].damage.parts.length, 2);
+  assert.deepEqual(biteActs[0].damage.parts[0].types, ["piercing"]);
+  assert.deepEqual(biteActs[0].damage.parts[1].types, ["fire"]);
+
+  const breath = doc.items.find(i => i.name.includes("Fire Breath"));
+  assert.equal(breath?.type, "feat");
+  assert.equal(breath?.system.uses.max, "1");
+  assert.equal(breath?.system.uses.recovery[0].period, "recharge");
+  assert.equal(breath?.system.uses.recovery[0].formula, "5");
+  const breathAct = Object.values(breath.system.activities)[0];
+  assert.equal(breathAct.type, "save");
+  assert.deepEqual(breathAct.save.ability, ["dex"]);
+  assert.equal(breathAct.save.dc.formula, "21");
+  assert.equal(breathAct.damage.onSave, "half");
+  assert.equal(breathAct.target.template.type, "cone");
+  assert.equal(breathAct.target.template.size, "60");
+
+  const wing = doc.items.find(i => i.name.includes("Wing Attack"));
+  assert.equal(wing?.type, "feat");
+  const wingAct = Object.values(wing.system.activities)[0];
+  assert.equal(wingAct.activation.type, "legendary");
+  assert.equal(wingAct.activation.value, 2);
+  assert.equal(wingAct.consumption.targets[0].target, "resources.legact.value");
+  assert.equal(wingAct.consumption.targets[0].value, "2");
+  assert.ok(wing.effects.some(e => e.statuses.includes("prone")));
+});
+
+test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only safe degradation", () => {
+  const archmageRecord = {
+    identity: {
+      key: "monster|mm|en:archmage",
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      englishName: "Archmage",
+      chineseName: "大法师",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Archmage",
+      source: "MM",
+      cr: "12",
+      ac: [12],
+      hp: { average: 99, formula: "18d8 + 18" },
+      int: 20,
+      resist: [{ resist: ["bludgeoning", "piercing", "slashing"], note: "(from stoneskin)", cond: true, preNote: "nonmagical" }],
+      spellcasting: [
+        {
+          name: "Spellcasting",
+          ability: "int",
+          headerEntries: ["The archmage is an 18th-level spellcaster."],
+          will: ["{@spell disguise self}", "{@spell invisibility}"],
+          spells: {
+            "0": { spells: ["{@spell fire bolt}"] },
+            "1": { slots: 4, spells: ["{@spell mage armor}"] },
+            "9": { slots: 1, spells: ["{@spell time stop}"] },
+          },
+        },
+      ],
+    },
+    chinese: {
+      name: "大法师",
+      ENG_name: "Archmage",
+      source: "MM",
+      spellcasting: [{ name: "施法", ENG_name: "Spellcasting", headerEntries: ["大法师是18级施法者。"] }],
+    },
+    legendaryGroup: null,
+    sideData: {
+      name: "Archmage",
+      source: "MM",
+      system: { "details.type.subtype": "any race" },
+      effects: [{ foundryId: "eff1", name: "Shielded", mode: "ADD", changes: [] }],
+    },
+    auditNotes: [],
+  };
+
+  const converted = convertMonsterRecord(archmageRecord, { snapshotId: "snap-m4" });
+  assert.equal(converted.document.system.attributes.spellcasting, "int");
+  assert.equal(converted.document.system.details.spellLevel, 18);
+  assert.equal(converted.document.system.spells.spell1.max, 4);
+  assert.equal(converted.document.system.spells.spell9.max, 1);
+  assert.equal(converted.document.system.details.type.subtype, "any race");
+  assert.equal(converted.document.flags.neptunium.automationSource, "side-data");
+  assert.equal(converted.document.effects.length, 1);
+  assert.equal(converted.document.system.traits.dr.value.length, 0); // cond:true placed in custom
+  assert.match(converted.document.system.traits.dr.custom, /stoneskin/);
+  assert.ok(converted.spellReferences.some(r => r.englishName === "fire bolt" && r.method === "atwill"));
+  assert.ok(converted.spellReferences.some(r => r.englishName === "time stop" && r.method === "spell"));
+
+  const zhOnly = convertMonsterRecord({
+    identity: {
+      key: "monster|hb|zh:自制首领",
+      prop: "monster",
+      source: "HB",
+      rulesEdition: "unknown",
+      englishName: null,
+      chineseName: "自制首领",
+      library: "ours",
+    },
+    pairingStatus: "zh-only",
+    english: null,
+    chinese: {
+      name: "自制首领",
+      source: "HB",
+      cr: "不详",
+      ac: [16],
+      hp: { average: 80 },
+      action: [
+        { name: "烈焰重击（2/日）", entries: ["命中后造成 {@damage 3d8} 火焰伤害并附加效果，豁免成功减半伤害。"] },
+      ],
+    },
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-m4" });
+
+  assert.equal(zhOnly.degraded, true);
+  assert.equal(zhOnly.document.flags.neptunium.automationSource, "zh-degraded");
+  assert.equal(zhOnly.document.system.details.cr, null);
+  const strike = zhOnly.document.items[0];
+  assert.equal(strike.system.uses.max, "2");
+  assert.equal(strike.system.uses.recovery[0].period, "lr");
+});

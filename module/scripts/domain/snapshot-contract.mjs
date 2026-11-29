@@ -82,14 +82,16 @@ export function validateSnapshotManifest(raw) {
   }
 
   const counts = manifest.counts;
-  if (!counts || typeof counts !== "object" || Array.isArray(counts)) {
-    errors.push("Manifest counts must be an object.");
-  } else {
-    const countRecord = /** @type {Record<string, unknown>} */ (counts);
+  const validateCountBlock = (/** @type {unknown} */ rawCounts, /** @type {string} */ label) => {
+    if (!rawCounts || typeof rawCounts !== "object" || Array.isArray(rawCounts)) {
+      errors.push(`${label} must be an object.`);
+      return;
+    }
+    const countRecord = /** @type {Record<string, unknown>} */ (rawCounts);
     const countKeys = ["total", "bilingual", "enOnly", "zhOnly", "conflicts", "withSideData"];
     for (const key of countKeys) {
       if (!isNonNegativeInt(countRecord[key])) {
-        errors.push(`Manifest counts.${key} must be a non-negative integer.`);
+        errors.push(`${label}.${key} must be a non-negative integer.`);
       }
     }
     if (
@@ -99,7 +101,19 @@ export function validateSnapshotManifest(raw) {
       && isNonNegativeInt(countRecord.zhOnly)
       && countRecord.bilingual + countRecord.enOnly + countRecord.zhOnly !== countRecord.total
     ) {
-      errors.push("Manifest counts.bilingual + counts.enOnly + counts.zhOnly must equal counts.total.");
+      errors.push(`${label}.bilingual + ${label}.enOnly + ${label}.zhOnly must equal ${label}.total.`);
+    }
+  };
+
+  validateCountBlock(counts, "Manifest counts");
+
+  if (manifest.countsByType !== undefined) {
+    if (!manifest.countsByType || typeof manifest.countsByType !== "object" || Array.isArray(manifest.countsByType)) {
+      errors.push("Manifest countsByType must be an object when present.");
+    } else {
+      for (const [entityType, subCounts] of Object.entries(/** @type {Record<string, unknown>} */ (manifest.countsByType))) {
+        validateCountBlock(subCounts, `Manifest countsByType.${entityType}`);
+      }
     }
   }
 

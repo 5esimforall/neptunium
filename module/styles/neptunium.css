@@ -280,3 +280,71 @@
 .neptunium-open-btn {
   flex: 0 0 auto;
 }
+
+.neptunium-app .np-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.neptunium-app .np-abilities-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.neptunium-app .np-ability-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.35rem 0.25rem;
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border-radius: 4px;
+  font-size: 0.82rem;
+}
+
+.neptunium-app .np-ability-label {
+  font-size: 0.72rem;
+  opacity: 0.75;
+}
+
+.neptunium-app .np-section-heading {
+  margin: 0.35rem 0 0.25rem;
+  font-size: 0.96rem;
+  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  padding-bottom: 0.2rem;
+}
+
+.neptunium-app .np-monster-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.neptunium-app .np-monster-item {
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.28));
+  border-radius: 4px;
+  padding: 0.45rem 0.6rem;
+}
+
+.neptunium-app .np-monster-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.25rem;
+}
+
+.neptunium-app .np-monster-item-desc p {
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.neptunium-app .np-spell-ref-list {
+  margin: 0.2rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+}

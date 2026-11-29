@@ -2,12 +2,16 @@
 
 import { isValidSnapshotId } from "./domain/snapshot-contract.mjs";
 import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
+import { convertMonsterRecord } from "./domain/monster-converter.mjs";
+import { filterMonsterIndex } from "./domain/monster-index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumModuleApi} NeptuniumModuleApi */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumStatus} NeptuniumStatus */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
@@ -26,7 +30,7 @@ export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 export { DEFAULT_SNAPSHOT_STORE_PATH };
 
 let isReady = false;
-/** @type {{ tab?: "spells" | "snapshots", rendered?: boolean, setTab?: (t: "spells" | "snapshots") => void, render: (force?: boolean) => Promise<unknown> } | null} */
+/** @type {{ tab?: "spells" | "monsters" | "snapshots", rendered?: boolean, setTab?: (t: "spells" | "monsters" | "snapshots") => void, render: (force?: boolean) => Promise<unknown> } | null} */
 let browserInstance = null;
 
 const snapshotClient = createSnapshotClient();
@@ -168,7 +172,7 @@ export async function activateSnapshot(snapshotId) {
 
 /**
  * Open (or focus) the singleton Neptunium browser window.
- * @param {{ tab?: "spells" | "snapshots" }} [options]
+ * @param {{ tab?: "spells" | "monsters" | "snapshots" }} [options]
  * @returns {Promise<unknown>}
  */
 export async function openBrowser(options = {}) {
@@ -244,6 +248,48 @@ export async function importSpell(key, targetId = "world", options = {}) {
   return importer.importSpellData(prepared.document, targetId);
 }
 
+/**
+ * Search monsters from the active snapshot's lightweight `index/monster.json` without fetching shards.
+ * @param {MonsterIndexFilter} [filter]
+ */
+export async function searchMonsters(filter = {}) {
+  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  if (!snapshotId) return [];
+  const entries = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
+  return filterMonsterIndex(entries, filter);
+}
+
+/**
+ * Fetch a single monster shard on demand and convert the NPC preview document.
+ * @param {string} key
+ * @param {Partial<MonsterConversionOptions>} [options]
+ */
+export async function previewMonster(key, options = {}) {
+  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  if (!snapshotId) {
+    throw new Error(localizeKey("NEPTUNIUM.Snapshot.None"));
+  }
+  const index = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
+  const entry = index.find(item => item.key === key) ?? null;
+  if (!entry) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.MonsterNotFound", { key }));
+  }
+  const { record } = await importer.loadMonsterRecordForKey(key, entry);
+  return importer.prepareMonsterDocument(record, options);
+}
+
+/**
+ * Fetch, convert, lazily resolve referenced spells, and import an NPC Actor into World or Compendium.
+ * @param {string} key
+ * @param {string} [targetId]
+ * @param {Partial<MonsterConversionOptions>} [options]
+ * @returns {Promise<unknown>}
+ */
+export async function importMonster(key, targetId = "world", options = {}) {
+  const prepared = await previewMonster(key, options);
+  return importer.importMonsterData(prepared.document, targetId, prepared.spellReferences, options);
+}
+
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
@@ -255,6 +301,10 @@ export const api = {
   previewSpell,
   importSpell,
   convertSpellRecord,
+  searchMonsters,
+  previewMonster,
+  importMonster,
+  convertMonsterRecord,
 };
 
 const BaseApplicationV2 = /** @type {typeof FoundryApplicationV2} */ (
@@ -366,6 +416,7 @@ Hooks.once("init", () => {
     default: true,
     onChange: () => {
       globalThis.ui?.items?.render?.(false);
+      globalThis.ui?.actors?.render?.(false);
     },
   });
 
@@ -389,7 +440,13 @@ Hooks.once("ready", () => {
   console.info(`${MODULE_ID} | ${game.i18n?.localize("NEPTUNIUM.Status.Ready") ?? "Ready"}`);
 });
 
-Hooks.on("renderItemDirectory", (_app, html) => {
+/**
+ * Attach a Neptunium browser trigger button to a Foundry sidebar directory header.
+ * @param {unknown} html
+ * @param {"spells" | "monsters"} tab
+ * @param {string} labelKey
+ */
+function attachDirectoryOpenButton(html, tab, labelKey) {
   if (typeof document === "undefined") return;
   if (!canBrowse()) return;
   const rootEl = resolveHtmlElement(html);
@@ -403,21 +460,42 @@ Hooks.on("renderItemDirectory", (_app, html) => {
   btn.type = "button";
   btn.className = "neptunium-open-btn";
   const icon = document.createElement("i");
-  icon.className = "fa-solid fa-book-sparkles";
-  btn.append(icon, ` ${localizeKey("NEPTUNIUM.Browser.OpenButton")}`);
+  icon.className = tab === "monsters" ? "fa-solid fa-dragon" : "fa-solid fa-book-sparkles";
+  btn.append(icon, ` ${localizeKey(labelKey)}`);
   btn.addEventListener("click", () => {
-    void openBrowser();
+    void openBrowser({ tab });
   });
   actionsContainer.append(btn);
-});
+}
 
-Hooks.on("preUpdateItem", (doc, changes, options) => {
-  const itemDoc = /** @type {{ flags?: { neptunium?: unknown } } | null | undefined} */ (doc);
-  const existing = itemDoc?.flags?.neptunium;
+/**
+ * Guard `flags.neptunium` metadata on full-overwrite `preUpdateItem` / `preUpdateActor` updates.
+ * @param {unknown} doc
+ * @param {unknown} changes
+ * @param {unknown} options
+ */
+function guardNeptuniumFlags(doc, changes, options) {
+  const existing = /** @type {{ flags?: { neptunium?: unknown } } | null | undefined} */ (doc)?.flags?.neptunium;
   if (!existing) return;
   preserveNeptuniumFlagsOnUpdate(
     existing,
     /** @type {Record<string, unknown>} */ (changes),
     /** @type {Record<string, unknown>} */ (options ?? {}),
   );
+}
+
+Hooks.on("renderItemDirectory", (_app, html) => {
+  attachDirectoryOpenButton(html, "spells", "NEPTUNIUM.Browser.OpenButton");
+});
+
+Hooks.on("renderActorDirectory", (_app, html) => {
+  attachDirectoryOpenButton(html, "monsters", "NEPTUNIUM.Browser.OpenMonstersButton");
+});
+
+Hooks.on("preUpdateItem", (doc, changes, options) => {
+  guardNeptuniumFlags(doc, changes, options);
+});
+
+Hooks.on("preUpdateActor", (doc, changes, options) => {
+  guardNeptuniumFlags(doc, changes, options);
 });

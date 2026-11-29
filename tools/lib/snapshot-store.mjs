@@ -9,8 +9,10 @@ import {
   validateSnapshotManifest,
 } from "../../module/scripts/domain/snapshot-contract.mjs";
 
+/** @typedef {import('../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
 /** @typedef {import('../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
 /** @typedef {import('../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
+/** @typedef {import('../../types/snapshot.d.ts').SnapshotCounts} SnapshotCounts */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotInspectResult} SnapshotInspectResult */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotListItem} SnapshotListItem */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotListResult} SnapshotListResult */
@@ -170,6 +172,7 @@ async function syncRegistry(storeDir, activeSnapshotId) {
       createdAt: item.manifest.createdAt,
       contentHash: item.manifest.contentHash,
       counts: item.manifest.counts,
+      ...(item.manifest.countsByType ? { countsByType: item.manifest.countsByType } : {}),
     })),
   };
   await writeRegistry(storeDir, next);
@@ -231,14 +234,32 @@ async function scanSnapshots(storeDir, activeSnapshotId) {
 }
 
 /**
+ * Compare two audit rows deterministically by code points.
+ * @param {PairingAuditRow} a
+ * @param {PairingAuditRow} b
+ * @returns {number}
+ */
+function compareAuditRows(a, b) {
+  const cmp = (/** @type {string} */ x, /** @type {string} */ y) => (x < y ? -1 : x > y ? 1 : 0);
+  return cmp(a.library, b.library)
+    || cmp(a.source, b.source)
+    || cmp(a.prop, b.prop)
+    || cmp(a.status, b.status)
+    || cmp(a.englishName, b.englishName)
+    || cmp(a.chineseName, b.chineseName);
+}
+
+/**
  * Write a strictly immutable snapshot directory into `storeDir`.
  * Refuses to overwrite an existing snapshot with the same ID.
+ * Supports spell-only snapshots (M1 compatible) as well as multi-entity `spell + monster` snapshots.
  * @param {{
  *   storeDir: string,
  *   snapshotId: string,
  *   createdAt?: string,
  *   sourcesMeta: { english: SnapshotSourceInfo, chinese: SnapshotSourceInfo },
  *   paired: PairedSpellDataset,
+ *   pairedMonsters?: PairedMonsterDataset | null,
  * }} params
  * @returns {Promise<SnapshotManifest>}
  */
@@ -248,6 +269,7 @@ export async function writeImmutableSnapshot({
   createdAt = new Date().toISOString(),
   sourcesMeta,
   paired,
+  pairedMonsters = null,
 }) {
   if (!isValidSnapshotId(snapshotId)) {
     throw new Error(`Invalid snapshot ID "${snapshotId}".`);
@@ -278,6 +300,45 @@ export async function writeImmutableSnapshot({
       hash.update(`shards/spell/${bucket}.json\n${shardJson}`);
     }
 
+    const hasMonsters = Boolean(
+      pairedMonsters && (pairedMonsters.index.length > 0 || pairedMonsters.audit.length > 0),
+    );
+    const entityTypes = hasMonsters ? ["spell", "monster"] : ["spell"];
+    /** @type {SnapshotCounts} */
+    let aggregateCounts = paired.counts;
+    /** @type {Record<string, SnapshotCounts> | undefined} */
+    let countsByType;
+    /** @type {PairingAuditRow[]} */
+    let combinedAudit = paired.audit;
+
+    if (hasMonsters && pairedMonsters) {
+      await mkdir(join(tmpDir, "shards", "monster"), { recursive: true });
+      const monsterIndexJson = `${JSON.stringify(pairedMonsters.index, null, 2)}\n`;
+      await writeFile(join(tmpDir, "index", "monster.json"), monsterIndexJson, "utf8");
+      hash.update(`index/monster.json\n${monsterIndexJson}`);
+
+      const sortedMonsterBuckets = [...pairedMonsters.shards.keys()].sort();
+      for (const bucket of sortedMonsterBuckets) {
+        const shardJson = `${JSON.stringify(pairedMonsters.shards.get(bucket), null, 2)}\n`;
+        await writeFile(join(tmpDir, "shards", "monster", `${bucket}.json`), shardJson, "utf8");
+        hash.update(`shards/monster/${bucket}.json\n${shardJson}`);
+      }
+
+      aggregateCounts = {
+        total: paired.counts.total + pairedMonsters.counts.total,
+        bilingual: paired.counts.bilingual + pairedMonsters.counts.bilingual,
+        enOnly: paired.counts.enOnly + pairedMonsters.counts.enOnly,
+        zhOnly: paired.counts.zhOnly + pairedMonsters.counts.zhOnly,
+        conflicts: paired.counts.conflicts + pairedMonsters.counts.conflicts,
+        withSideData: paired.counts.withSideData + pairedMonsters.counts.withSideData,
+      };
+      countsByType = {
+        spell: paired.counts,
+        monster: pairedMonsters.counts,
+      };
+      combinedAudit = [...paired.audit, ...pairedMonsters.audit].sort(compareAuditRows);
+    }
+
     const contentHash = hash.digest("hex");
 
     /** @type {SnapshotManifest} */
@@ -285,10 +346,11 @@ export async function writeImmutableSnapshot({
       schemaVersion: SNAPSHOT_SCHEMA_VERSION,
       id: snapshotId,
       createdAt,
-      entityTypes: ["spell"],
+      entityTypes,
       contentHash,
       sources: sourcesMeta,
-      counts: paired.counts,
+      counts: aggregateCounts,
+      ...(countsByType ? { countsByType } : {}),
     };
 
     const validation = validateSnapshotManifest(manifest);
@@ -297,7 +359,7 @@ export async function writeImmutableSnapshot({
     }
 
     await writeFile(join(tmpDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-    await writeFile(join(tmpDir, "audit", "skipped.csv"), formatAuditCsv(paired.audit), "utf8");
+    await writeFile(join(tmpDir, "audit", "skipped.csv"), formatAuditCsv(combinedAudit), "utf8");
 
     await rename(tmpDir, targetDir);
 
@@ -373,7 +435,11 @@ export async function inspectSnapshot(storeDir, snapshotId, { sampleLimit = 20 }
   }
 
   const registry = await readRegistry(storeDir);
-  const shardFiles = (await readdir(join(snapDir, "shards", "spell"))).filter(f => f.endsWith(".json"));
+  let shardCount = (await readdir(join(snapDir, "shards", "spell"))).filter(f => f.endsWith(".json")).length;
+  const monsterShardsDir = join(snapDir, "shards", "monster");
+  if (await exists(monsterShardsDir)) {
+    shardCount += (await readdir(monsterShardsDir)).filter(f => f.endsWith(".json")).length;
+  }
 
   const auditPath = join(snapDir, "audit", "skipped.csv");
   const auditRows = (await exists(auditPath))
@@ -394,7 +460,7 @@ export async function inspectSnapshot(storeDir, snapshotId, { sampleLimit = 20 }
     id: snapshotId,
     active: registry.activeSnapshotId === snapshotId,
     manifest,
-    shardCount: shardFiles.length,
+    shardCount,
     auditCount: auditRows.length,
     auditByStatus,
     auditByReason,

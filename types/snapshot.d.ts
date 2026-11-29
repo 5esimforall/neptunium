@@ -1,6 +1,10 @@
 import type {
   LibraryKind,
+  MonsterCanonicalIdentity,
   PairingStatus,
+  Raw5etoolsLegendaryGroup,
+  Raw5etoolsMonster,
+  Raw5etoolsSideDataMonster,
   Raw5etoolsSideDataSpell,
   Raw5etoolsSpell,
   RulesEdition,
@@ -37,6 +41,7 @@ export interface SnapshotManifest {
     chinese: SnapshotSourceInfo;
   };
   counts: SnapshotCounts;
+  countsByType?: Record<string, SnapshotCounts>;
 }
 
 export interface SpellIndexEntry {
@@ -79,6 +84,7 @@ export interface SnapshotRegistryEntry {
   createdAt: string;
   contentHash: string;
   counts: SnapshotCounts;
+  countsByType?: Record<string, SnapshotCounts>;
 }
 
 export interface SnapshotStoreRegistry {
@@ -95,6 +101,44 @@ export interface ManifestValidationResult {
 export interface PairedSpellDataset {
   index: SpellIndexEntry[];
   shards: Map<string, Record<string, SpellShardRecord>>;
+  audit: PairingAuditRow[];
+  counts: SnapshotCounts;
+}
+
+export interface MonsterIndexEntry {
+  key: string;
+  bucket: string;
+  source: string;
+  rulesEdition: RulesEdition;
+  library: LibraryKind;
+  pairingStatus: PairingStatus;
+  englishName: string | null;
+  chineseName: string | null;
+  cr: string;
+  crNumeric: number | null;
+  type: string;
+  size: string;
+  hasSpellcasting: boolean;
+  hasLegendary: boolean;
+  hasSideData: boolean;
+}
+
+export interface MonsterShardRecord {
+  identity: MonsterCanonicalIdentity;
+  pairingStatus: PairingStatus;
+  english: Raw5etoolsMonster | null;
+  chinese: Raw5etoolsMonster | null;
+  legendaryGroup: {
+    english: Raw5etoolsLegendaryGroup | null;
+    chinese: Raw5etoolsLegendaryGroup | null;
+  } | null;
+  sideData: Raw5etoolsSideDataMonster | null;
+  auditNotes: string[];
+}
+
+export interface PairedMonsterDataset {
+  index: MonsterIndexEntry[];
+  shards: Map<string, Record<string, MonsterShardRecord>>;
   audit: PairingAuditRow[];
   counts: SnapshotCounts;
 }

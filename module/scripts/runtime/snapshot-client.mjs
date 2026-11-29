@@ -4,6 +4,8 @@ import { isValidSnapshotId, validateSnapshotManifest } from "../domain/snapshot-
 import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/spell-index.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotStoreRegistry} SnapshotStoreRegistry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -39,6 +41,10 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
   const indexCache = new Map();
   /** @type {Map<string, Record<string, SpellShardRecord>>} */
   const shardCache = new Map();
+  /** @type {Map<string, MonsterIndexEntry[]>} */
+  const monsterIndexCache = new Map();
+  /** @type {Map<string, Record<string, MonsterShardRecord>>} */
+  const monsterShardCache = new Map();
   /** @type {Map<string, Promise<unknown>>} */
   const inflight = new Map();
 
@@ -90,6 +96,8 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     manifestCache.clear();
     indexCache.clear();
     shardCache.clear();
+    monsterIndexCache.clear();
+    monsterShardCache.clear();
     inflight.clear();
   }
 
@@ -234,11 +242,77 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     return shardMap[key] ?? null;
   }
 
+  /**
+   * Fetch lightweight monster index (`index/monster.json`) for a snapshot (cached).
+   * Returns `[]` cleanly when a legacy spell-only snapshot returns HTTP 404.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @returns {Promise<MonsterIndexEntry[]>}
+   */
+  async function fetchMonsterIndex(storePath, snapshotId) {
+    const base = normalizeStoreBasePath(storePath);
+    if (!isValidSnapshotId(snapshotId)) {
+      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
+    }
+    const cacheKey = `${base}|${snapshotId}`;
+    const cached = monsterIndexCache.get(cacheKey);
+    if (cached) return cached;
+
+    const res = await getJson(`${base}/${snapshotId}/index/monster.json`, { cache: "default" });
+    if (!res.ok) {
+      if (res.status === 404) {
+        monsterIndexCache.set(cacheKey, []);
+        return [];
+      }
+      throw new Error(res.error);
+    }
+    if (!Array.isArray(res.data)) {
+      throw new Error(`Monster index for "${snapshotId}" must be a JSON array.`);
+    }
+    const entries = /** @type {MonsterIndexEntry[]} */ (res.data);
+    monsterIndexCache.set(cacheKey, entries);
+    return entries;
+  }
+
+  /**
+   * Fetch a single 256-bucket monster shard on demand and return the record matching `key`.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {string} key
+   * @param {string} bucket
+   * @returns {Promise<MonsterShardRecord | null>}
+   */
+  async function fetchMonsterRecord(storePath, snapshotId, key, bucket) {
+    const base = normalizeStoreBasePath(storePath);
+    if (!isValidSnapshotId(snapshotId)) {
+      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
+    }
+    if (!BUCKET_RE.test(bucket)) {
+      throw new Error(`Invalid shard bucket "${bucket}".`);
+    }
+    const shardKey = `${base}|${snapshotId}|${bucket}`;
+    let shardMap = monsterShardCache.get(shardKey);
+    if (!shardMap) {
+      const res = await getJson(`${base}/${snapshotId}/shards/monster/${bucket}.json`, { cache: "default" });
+      if (!res.ok) {
+        throw new Error(res.error);
+      }
+      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
+        throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/monster/${bucket}.json".`);
+      }
+      shardMap = /** @type {Record<string, MonsterShardRecord>} */ (res.data);
+      monsterShardCache.set(shardKey, shardMap);
+    }
+    return shardMap[key] ?? null;
+  }
+
   return {
     clearCache,
     fetchRegistry,
     fetchManifest,
     fetchSpellIndex,
     fetchSpellRecord,
+    fetchMonsterIndex,
+    fetchMonsterRecord,
   };
 }

@@ -4,12 +4,48 @@
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
+/** @typedef {"en" | "zh"} RenderLanguage */
+
 const SAFE_ROLL_FORMULA_RE = /^[0-9dDkKhHlLrRxXoO+\-*/().\s@a-zA-Z]+$/;
 
 const REFERENCE_STYLE_TAGS = {
   spell: /** @param {string} text */ text => `<em>${text}</em>`,
   condition: /** @param {string} text */ text => `<strong>${text}</strong>`,
   status: /** @param {string} text */ text => `<strong>${text}</strong>`,
+};
+
+const ABILITY_LABELS = {
+  str: { en: "Strength", zh: "力量" },
+  dex: { en: "Dexterity", zh: "敏捷" },
+  con: { en: "Constitution", zh: "体质" },
+  int: { en: "Intelligence", zh: "智力" },
+  wis: { en: "Wisdom", zh: "感知" },
+  cha: { en: "Charisma", zh: "魅力" },
+};
+
+const ATK_COMBO_LABELS = {
+  mw: { en: "Melee Weapon Attack:", zh: "近战武器攻击：" },
+  rw: { en: "Ranged Weapon Attack:", zh: "远程武器攻击：" },
+  ms: { en: "Melee Spell Attack:", zh: "近战法术攻击：" },
+  rs: { en: "Ranged Spell Attack:", zh: "远程法术攻击：" },
+  m: { en: "Melee Attack:", zh: "近战攻击：" },
+  r: { en: "Ranged Attack:", zh: "远程攻击：" },
+  a: { en: "Area Attack:", zh: "区域攻击：" },
+  "mw,rw": { en: "Melee or Ranged Weapon Attack:", zh: "近战或远程武器攻击：" },
+  "ms,rs": { en: "Melee or Ranged Spell Attack:", zh: "近战或远程法术攻击：" },
+  "m,r": { en: "Melee or Ranged Attack:", zh: "近战或远程攻击：" },
+};
+
+const ATKR_COMBO_LABELS = {
+  m: { en: "Melee Attack Roll:", zh: "近战攻击检定：" },
+  r: { en: "Ranged Attack Roll:", zh: "远程攻击检定：" },
+  mw: { en: "Melee Weapon Attack Roll:", zh: "近战武器攻击检定：" },
+  rw: { en: "Ranged Weapon Attack Roll:", zh: "远程武器攻击检定：" },
+  ms: { en: "Melee Spell Attack Roll:", zh: "近战法术攻击检定：" },
+  rs: { en: "Ranged Spell Attack Roll:", zh: "远程法术攻击检定：" },
+  "m,r": { en: "Melee or Ranged Attack Roll:", zh: "近战或远程攻击检定：" },
+  "mw,rw": { en: "Melee or Ranged Weapon Attack Roll:", zh: "近战或远程武器攻击检定：" },
+  "ms,rs": { en: "Melee or Ranged Spell Attack Roll:", zh: "近战或远程法术攻击检定：" },
 };
 
 /**
@@ -76,26 +112,67 @@ function formatSignedModifier(rawValue) {
 }
 
 /**
+ * Normalize tag rendering language to `"en"` or `"zh"`.
+ * @param {{ lang?: RenderLanguage }} [options]
+ * @returns {RenderLanguage}
+ */
+function resolveRenderLanguage(options) {
+  return options?.lang === "zh" ? "zh" : "en";
+}
+
+/**
+ * Format 5etools `{@atk ...}` / `{@atkr ...}` shorthand code.
+ * @param {string} rawCode
+ * @param {Record<string, { en: string, zh: string }>} table
+ * @param {RenderLanguage} lang
+ * @param {string} fallbackPrefix
+ * @returns {string}
+ */
+function formatAttackTagCode(rawCode, table, lang, fallbackPrefix) {
+  const normalized = rawCode
+    .split(",")
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean)
+    .join(",");
+  const mapped = table[normalized];
+  if (mapped) {
+    return `<em>${mapped[lang]}</em>`;
+  }
+  const tokens = normalized
+    .split(",")
+    .map(code => table[code]?.[lang]?.replace(/[:：]$/, "") || code)
+    .filter(Boolean);
+  if (!tokens.length) {
+    return `<em>${fallbackPrefix}</em>`;
+  }
+  const joiner = lang === "zh" ? "或" : " or ";
+  const suffix = lang === "zh" ? "：" : ":";
+  return `<em>${tokens.join(joiner)}${suffix}</em>`;
+}
+
+/**
  * Convert a single `{@tag body}` sequence into Foundry HTML / inline roll text.
  * @param {string} tag
  * @param {string} body
+ * @param {{ lang?: RenderLanguage }} [options]
  * @returns {string}
  */
-function formatTag(tag, body) {
+function formatTag(tag, body, options = {}) {
+  const lang = resolveRenderLanguage(options);
   const parts = body ? splitTopLevelPipes(body) : [""];
   switch (tag) {
     case "b":
-      return `<strong>${renderInlineText(body)}</strong>`;
+      return `<strong>${renderInlineText(body, options)}</strong>`;
     case "i":
-      return `<em>${renderInlineText(body)}</em>`;
+      return `<em>${renderInlineText(body, options)}</em>`;
     case "u":
-      return `<u>${renderInlineText(body)}</u>`;
+      return `<u>${renderInlineText(body, options)}</u>`;
     case "s":
-      return `<s>${renderInlineText(body)}</s>`;
+      return `<s>${renderInlineText(body, options)}</s>`;
     case "code":
       return `<code>${escapeHtml(body)}</code>`;
     case "note":
-      return `<em>(${renderInlineText(body)})</em>`;
+      return `<em>(${renderInlineText(body, options)})</em>`;
     case "damage":
     case "dice": {
       const expr = parts[0]?.trim() ?? "";
@@ -133,6 +210,48 @@ function formatTag(tag, body) {
       const display = parts[1]?.trim() || (pct ? `${pct}%` : "");
       return escapeHtml(display);
     }
+    case "atk":
+      return formatAttackTagCode(parts[0] ?? "", ATK_COMBO_LABELS, lang, lang === "zh" ? "攻击：" : "Attack:");
+    case "atkr":
+      return formatAttackTagCode(parts[0] ?? "", ATKR_COMBO_LABELS, lang, lang === "zh" ? "攻击检定：" : "Attack Roll:");
+    case "h":
+      return lang === "zh" ? "<em>命中：</em>" : "<em>Hit:</em> ";
+    case "hom":
+      return lang === "zh" ? "<em>命中或失手：</em>" : "<em>Hit or Miss:</em> ";
+    case "recharge": {
+      const threshold = parts[0]?.trim() || "6";
+      const minimal = (parts[1]?.trim() ?? "") === "m";
+      const rangeText = threshold === "6" ? "6" : `${threshold}–6`;
+      const core = lang === "zh" ? `充能 ${rangeText}` : `Recharge ${rangeText}`;
+      return minimal ? escapeHtml(core) : escapeHtml(`(${core})`);
+    }
+    case "actSave": {
+      const abilityKey = (parts[0]?.trim() ?? "").toLowerCase();
+      const ability = ABILITY_LABELS[/** @type {keyof typeof ABILITY_LABELS} */ (abilityKey)];
+      const label = ability ? ability[lang] : escapeHtml(parts[0]?.trim() || "");
+      return lang === "zh" ? `<em>${label}豁免：</em>` : `<em>${label} Saving Throw:</em>`;
+    }
+    case "actSaveFail": {
+      const ordinal = parts[0]?.trim();
+      if (ordinal) {
+        return lang === "zh"
+          ? `<em>失败（${escapeHtml(ordinal)}）：</em>`
+          : `<em>Failure (${escapeHtml(ordinal)}):</em>`;
+      }
+      return lang === "zh" ? "<em>失败：</em>" : "<em>Failure:</em>";
+    }
+    case "actSaveFailBy": {
+      const diff = escapeHtml(parts[0]?.trim() || "5");
+      return lang === "zh" ? `<em>失败且差值达 ${diff} 或以上：</em>` : `<em>Failure by ${diff} or More:</em>`;
+    }
+    case "actSaveSuccess":
+      return lang === "zh" ? "<em>成功：</em>" : "<em>Success:</em>";
+    case "actSaveSuccessOrFail":
+      return lang === "zh" ? "<em>失败或成功：</em>" : "<em>Failure or Success:</em>";
+    case "actTrigger":
+      return lang === "zh" ? "<em>触发：</em>" : "<em>Trigger:</em>";
+    case "actResponse":
+      return lang === "zh" ? "<em>响应：</em>" : "<em>Response:</em>";
     case "quickref":
       return escapeHtml((parts[4] || parts[0] || "").trim());
     case "book":
@@ -177,9 +296,10 @@ function findClosingBrace(text, openIndex) {
  * Render inline 5etools markup (`{@damage ...}`, `{@b ...}`, etc.) into safe HTML.
  * Uses balanced brace scanning so nested tags never trigger fragile regex backtracking.
  * @param {unknown} input
+ * @param {{ lang?: RenderLanguage }} [options]
  * @returns {string}
  */
-export function renderInlineText(input) {
+export function renderInlineText(input, options = {}) {
   const text = typeof input === "string" ? input : String(input ?? "");
   if (!text) return "";
 
@@ -211,7 +331,7 @@ export function renderInlineText(input) {
     if (!tag || !/^[a-zA-Z0-9_]+$/.test(tag)) {
       out += escapeHtml(text.slice(tagStart, closeIdx + 1));
     } else {
-      out += formatTag(tag, body);
+      out += formatTag(tag, body, options);
     }
 
     cursor = closeIdx + 1;
@@ -246,11 +366,12 @@ function formatTableRollCell(roll) {
  * Render a single table cell value (string, number, `cell` object, or nested entry).
  * @param {unknown} cell
  * @param {number} headingLevel
+ * @param {{ lang?: RenderLanguage }} [options]
  * @returns {string}
  */
-function renderTableCell(cell, headingLevel) {
+function renderTableCell(cell, headingLevel, options = {}) {
   if (cell === null || cell === undefined) return "";
-  if (typeof cell === "string") return renderInlineText(cell);
+  if (typeof cell === "string") return renderInlineText(cell, options);
   if (typeof cell === "number" || typeof cell === "boolean") return escapeHtml(String(cell));
   if (typeof cell === "object" && !Array.isArray(cell)) {
     const obj = /** @type {Record<string, unknown>} */ (cell);
@@ -262,51 +383,52 @@ function renderTableCell(cell, headingLevel) {
         if (formatted) chunks.push(formatted);
       }
       if (typeof obj.entry === "string") {
-        chunks.push(renderInlineText(obj.entry));
+        chunks.push(renderInlineText(obj.entry, options));
       } else if (obj.entry) {
-        chunks.push(renderEntryNode(obj.entry, headingLevel));
+        chunks.push(renderEntryNode(obj.entry, headingLevel, options));
       }
       if (Array.isArray(obj.entries)) {
-        chunks.push(renderEntries(obj.entries, { headingLevel }));
+        chunks.push(renderEntries(obj.entries, { headingLevel, lang: options.lang }));
       }
       return chunks.join(" ").trim();
     }
-    return renderEntryNode(obj, headingLevel);
+    return renderEntryNode(obj, headingLevel, options);
   }
-  return renderEntries(cell, { headingLevel });
+  return renderEntries(cell, { headingLevel, lang: options.lang });
 }
 
 /**
  * Render a single `list` item into an `<li>...</li>` string.
  * @param {unknown} item
  * @param {number} headingLevel
+ * @param {{ lang?: RenderLanguage }} [options]
  * @returns {string}
  */
-function renderListItem(item, headingLevel) {
+function renderListItem(item, headingLevel, options = {}) {
   if (typeof item === "string") {
-    return `<li>${renderInlineText(item)}</li>`;
+    return `<li>${renderInlineText(item, options)}</li>`;
   }
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     return "";
   }
   const obj = /** @type {Record<string, unknown>} */ (item);
   if (obj.type === "list") {
-    return `<li>${renderEntryNode(obj, headingLevel)}</li>`;
+    return `<li>${renderEntryNode(obj, headingLevel, options)}</li>`;
   }
   const nameHtml = typeof obj.name === "string" && obj.name.trim()
-    ? `<strong>${renderInlineText(obj.name.trim())}</strong> `
+    ? `<strong>${renderInlineText(obj.name.trim(), options)}</strong> `
     : "";
 
   let bodyHtml = "";
   if (typeof obj.entry === "string") {
-    bodyHtml = renderInlineText(obj.entry);
+    bodyHtml = renderInlineText(obj.entry, options);
   } else if (obj.entry) {
-    bodyHtml = renderEntryNode(obj.entry, headingLevel);
+    bodyHtml = renderEntryNode(obj.entry, headingLevel, options);
   } else if (Array.isArray(obj.entries)) {
     if (obj.entries.length === 1 && typeof obj.entries[0] === "string") {
-      bodyHtml = renderInlineText(obj.entries[0]);
+      bodyHtml = renderInlineText(obj.entries[0], options);
     } else {
-      bodyHtml = renderEntries(obj.entries, { headingLevel });
+      bodyHtml = renderEntries(obj.entries, { headingLevel, lang: options.lang });
     }
   }
   return `<li>${nameHtml}${bodyHtml}</li>`;
@@ -325,16 +447,17 @@ function clampHeadingLevel(level) {
  * Render a single 5etools entry node into HTML.
  * @param {unknown} node
  * @param {number} headingLevel
+ * @param {{ lang?: RenderLanguage }} [options]
  * @returns {string}
  */
-function renderEntryNode(node, headingLevel) {
+function renderEntryNode(node, headingLevel, options = {}) {
   if (node === null || node === undefined) return "";
   if (typeof node === "string") {
     const trimmed = node.trim();
-    return trimmed ? `<p>${renderInlineText(node)}</p>` : "";
+    return trimmed ? `<p>${renderInlineText(node, options)}</p>` : "";
   }
   if (Array.isArray(node)) {
-    return node.map(child => renderEntryNode(child, headingLevel)).join("");
+    return node.map(child => renderEntryNode(child, headingLevel, options)).join("");
   }
   if (typeof node !== "object") {
     return `<p>${escapeHtml(String(node))}</p>`;
@@ -348,28 +471,28 @@ function renderEntryNode(node, headingLevel) {
   switch (type) {
     case "entries": {
       const heading = typeof obj.name === "string" && obj.name.trim()
-        ? `<h${hLevel}>${renderInlineText(obj.name.trim())}</h${hLevel}>`
+        ? `<h${hLevel}>${renderInlineText(obj.name.trim(), options)}</h${hLevel}>`
         : "";
-      const body = renderEntries(obj.entries, { headingLevel: nextHeading });
+      const body = renderEntries(obj.entries, { headingLevel: nextHeading, lang: options.lang });
       return `${heading}${body}`;
     }
     case "list": {
       const style = typeof obj.style === "string" ? obj.style.toLowerCase() : "";
       const tag = style.includes("decimal") || style.includes("ordered") || style.includes("numbered") ? "ol" : "ul";
       const items = Array.isArray(obj.items)
-        ? obj.items.map(item => renderListItem(item, nextHeading)).join("")
+        ? obj.items.map(item => renderListItem(item, nextHeading, options)).join("")
         : "";
       return items ? `<${tag}>${items}</${tag}>` : "";
     }
     case "item":
-      return `<ul>${renderListItem(obj, nextHeading)}</ul>`;
+      return `<ul>${renderListItem(obj, nextHeading, options)}</ul>`;
     case "table": {
       const caption = typeof obj.caption === "string" && obj.caption.trim()
-        ? `<caption>${renderInlineText(obj.caption.trim())}</caption>`
+        ? `<caption>${renderInlineText(obj.caption.trim(), options)}</caption>`
         : "";
       const colLabels = Array.isArray(obj.colLabels) ? obj.colLabels : [];
       const thead = colLabels.length
-        ? `<thead><tr>${colLabels.map(lbl => `<th>${renderInlineText(lbl)}</th>`).join("")}</tr></thead>`
+        ? `<thead><tr>${colLabels.map(lbl => `<th>${renderInlineText(lbl, options)}</th>`).join("")}</tr></thead>`
         : "";
       const rows = Array.isArray(obj.rows) ? obj.rows : [];
       const tbody = rows.length
@@ -379,24 +502,24 @@ function renderEntryNode(node, headingLevel) {
             : (row && typeof row === "object" && Array.isArray(/** @type {Record<string, unknown>} */ (row).row)
               ? /** @type {unknown[]} */ (/** @type {Record<string, unknown>} */ (row).row)
               : []);
-          return `<tr>${cells.map(cell => `<td>${renderTableCell(cell, nextHeading)}</td>`).join("")}</tr>`;
+          return `<tr>${cells.map(cell => `<td>${renderTableCell(cell, nextHeading, options)}</td>`).join("")}</tr>`;
         }).join("")}</tbody>`
         : "";
       return `<table>${caption}${thead}${tbody}</table>`;
     }
     case "quote": {
-      const body = renderEntries(obj.entries, { headingLevel: nextHeading });
+      const body = renderEntries(obj.entries, { headingLevel: nextHeading, lang: options.lang });
       const by = typeof obj.by === "string" && obj.by.trim()
-        ? `<footer>— <cite>${renderInlineText(obj.by.trim())}</cite></footer>`
+        ? `<footer>— <cite>${renderInlineText(obj.by.trim(), options)}</cite></footer>`
         : "";
       return `<blockquote>${body}${by}</blockquote>`;
     }
     case "inset":
     case "insetReadaloud": {
       const heading = typeof obj.name === "string" && obj.name.trim()
-        ? `<h${hLevel}>${renderInlineText(obj.name.trim())}</h${hLevel}>`
+        ? `<h${hLevel}>${renderInlineText(obj.name.trim(), options)}</h${hLevel}>`
         : "";
-      const body = renderEntries(obj.entries, { headingLevel: nextHeading });
+      const body = renderEntries(obj.entries, { headingLevel: nextHeading, lang: options.lang });
       return `<aside class="neptunium-inset">${heading}${body}</aside>`;
     }
     case "statblock": {
@@ -410,18 +533,18 @@ function renderEntryNode(node, headingLevel) {
       /** @type {string[]} */
       const parts = [];
       if (typeof obj.name === "string" && obj.name.trim()) {
-        parts.push(`<h${hLevel}>${renderInlineText(obj.name.trim())}</h${hLevel}>`);
+        parts.push(`<h${hLevel}>${renderInlineText(obj.name.trim(), options)}</h${hLevel}>`);
       }
       if (typeof obj.entry === "string") {
-        parts.push(`<p>${renderInlineText(obj.entry)}</p>`);
+        parts.push(`<p>${renderInlineText(obj.entry, options)}</p>`);
       } else if (obj.entry) {
-        parts.push(renderEntryNode(obj.entry, nextHeading));
+        parts.push(renderEntryNode(obj.entry, nextHeading, options));
       }
       if (Array.isArray(obj.entries)) {
-        parts.push(renderEntries(obj.entries, { headingLevel: nextHeading }));
+        parts.push(renderEntries(obj.entries, { headingLevel: nextHeading, lang: options.lang }));
       }
       if (Array.isArray(obj.items)) {
-        parts.push(`<ul>${obj.items.map(item => renderListItem(item, nextHeading)).join("")}</ul>`);
+        parts.push(`<ul>${obj.items.map(item => renderListItem(item, nextHeading, options)).join("")}</ul>`);
       }
       return parts.join("");
     }
@@ -431,41 +554,40 @@ function renderEntryNode(node, headingLevel) {
 /**
  * Render a 5etools `entries` / `entriesHigherLevel` array into Foundry HTML.
  * @param {unknown} entries
- * @param {{ headingLevel?: number }} [options]
+ * @param {{ headingLevel?: number, lang?: RenderLanguage }} [options]
  * @returns {string}
  */
 export function renderEntries(entries, options = {}) {
   if (entries === null || entries === undefined) return "";
   const headingLevel = options.headingLevel ?? 4;
+  const inlineOptions = { lang: options.lang };
   if (Array.isArray(entries)) {
-    return entries.map(node => renderEntryNode(node, headingLevel)).join("");
+    return entries.map(node => renderEntryNode(node, headingLevel, inlineOptions)).join("");
   }
-  return renderEntryNode(entries, headingLevel);
+  return renderEntryNode(entries, headingLevel, inlineOptions);
 }
 
 /**
  * Render one language side of a 5etools spell (`entries` + `entriesHigherLevel`).
  * @param {Raw5etoolsSpell | null | undefined} spell
+ * @param {RenderLanguage} lang
  * @returns {string}
  */
-function renderSingleSpellHtml(spell) {
+function renderSingleSpellHtml(spell, lang) {
   if (!spell) return "";
-  const mainHtml = renderEntries(spell.entries, { headingLevel: 4 });
-  const higherHtml = renderEntries(spell.entriesHigherLevel, { headingLevel: 4 });
+  const mainHtml = renderEntries(spell.entries, { headingLevel: 4, lang });
+  const higherHtml = renderEntries(spell.entriesHigherLevel, { headingLevel: 4, lang });
   return `${mainHtml}${higherHtml}`;
 }
 
 /**
- * Render spell HTML description according to requested language preference with clean fallback.
- * @param {Pick<SpellShardRecord, "english" | "chinese">} record
- * @param {{ descriptionLanguage?: SpellDescriptionLanguage }} [options]
+ * Select rendered HTML according to requested language preference with clean fallback.
+ * @param {string} enHtml
+ * @param {string} zhHtml
+ * @param {SpellDescriptionLanguage} [requested]
  * @returns {{ html: string, usedLanguage: SpellDescriptionLanguage }}
  */
-export function renderSpellDescription(record, options = {}) {
-  const requested = options.descriptionLanguage ?? "zh";
-  const zhHtml = renderSingleSpellHtml(record?.chinese);
-  const enHtml = renderSingleSpellHtml(record?.english);
-
+export function selectBilingualHtml(enHtml, zhHtml, requested = "zh") {
   if (requested === "bilingual") {
     if (zhHtml && enHtml) {
       return {
@@ -487,4 +609,17 @@ export function renderSpellDescription(record, options = {}) {
   if (zhHtml) return { html: zhHtml, usedLanguage: "zh" };
   if (enHtml) return { html: enHtml, usedLanguage: "en" };
   return { html: "", usedLanguage: "zh" };
+}
+
+/**
+ * Render spell HTML description according to requested language preference with clean fallback.
+ * @param {Pick<SpellShardRecord, "english" | "chinese">} record
+ * @param {{ descriptionLanguage?: SpellDescriptionLanguage }} [options]
+ * @returns {{ html: string, usedLanguage: SpellDescriptionLanguage }}
+ */
+export function renderSpellDescription(record, options = {}) {
+  const requested = options.descriptionLanguage ?? "zh";
+  const zhHtml = renderSingleSpellHtml(record?.chinese, "zh");
+  const enHtml = renderSingleSpellHtml(record?.english, "en");
+  return selectBilingualHtml(enHtml, zhHtml, requested);
 }

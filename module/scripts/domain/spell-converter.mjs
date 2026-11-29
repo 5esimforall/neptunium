@@ -27,7 +27,7 @@ export const SPELL_SCHOOL_MAP = Object.freeze({
 });
 
 /** @type {Readonly<Record<string, string>>} */
-const BOOK_LABEL_MAP = Object.freeze({
+export const BOOK_LABEL_MAP = Object.freeze({
   PHB: "PHB 2014",
   XPHB: "PHB 2024",
   DMG: "DMG 2014",
@@ -122,12 +122,13 @@ export function formatSpellDisplayName({ englishName = null, chineseName = null,
 }
 
 /**
- * Build a Truesight-compatible ASCII kebab-case `system.identifier` from the English spell name.
+ * Build a Truesight-compatible ASCII kebab-case `system.identifier` from an English entity name.
  * Returns `""` when no valid lowercase ASCII identifier can be derived.
  * @param {unknown} englishName
+ * @param {Set<string> | null} [extraReserved]
  * @returns {string}
  */
-export function buildSpellIdentifier(englishName) {
+export function buildAsciiIdentifier(englishName, extraReserved = null) {
   if (typeof englishName !== "string") return "";
   const cleaned = englishName
     .normalize("NFKD")
@@ -137,13 +138,23 @@ export function buildSpellIdentifier(englishName) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-  if (!cleaned || RESERVED_IDENTIFIERS.has(cleaned)) {
+  if (!cleaned || RESERVED_IDENTIFIERS.has(cleaned) || extraReserved?.has(cleaned)) {
     return "";
   }
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(cleaned)) {
     return "";
   }
   return cleaned;
+}
+
+/**
+ * Build a Truesight-compatible ASCII kebab-case `system.identifier` from the English spell name.
+ * Returns `""` when no valid lowercase ASCII identifier can be derived.
+ * @param {unknown} englishName
+ * @returns {string}
+ */
+export function buildSpellIdentifier(englishName) {
+  return buildAsciiIdentifier(englishName);
 }
 
 /**
@@ -509,11 +520,11 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
 
 /**
  * Build `dnd5e` `system.source` object from canonical identity + page number.
- * @param {SpellShardRecord["identity"]} identity
- * @param {Raw5etoolsSpell} structuralSpell
+ * @param {Pick<SpellShardRecord["identity"], "library" | "rulesEdition" | "source">} identity
+ * @param {{ page?: number }} structuralEntity
  * @returns {Dnd5eSpellSource}
  */
-function convertSourceMeta(identity, structuralSpell) {
+export function convertSourceMeta(identity, structuralEntity) {
   const isOfficial = identity.library === "official";
   const rules = identity.rulesEdition === "2014" || identity.rulesEdition === "2024"
     ? identity.rulesEdition
@@ -521,7 +532,7 @@ function convertSourceMeta(identity, structuralSpell) {
 
   return {
     book: isOfficial ? (BOOK_LABEL_MAP[identity.source] ?? identity.source) : "",
-    page: structuralSpell.page != null ? String(structuralSpell.page) : "",
+    page: structuralEntity?.page != null ? String(structuralEntity.page) : "",
     custom: isOfficial ? "" : identity.source,
     license: "",
     rules,
@@ -534,7 +545,7 @@ function convertSourceMeta(identity, structuralSpell) {
  * @param {Record<string, unknown>} rootObj
  * @param {Record<string, unknown>} overrides
  */
-function applySystemDotOverrides(rootObj, overrides) {
+export function applySystemDotOverrides(rootObj, overrides) {
   for (const [dotPath, rawValue] of Object.entries(overrides)) {
     if (!dotPath) continue;
     const segments = dotPath.split(".");

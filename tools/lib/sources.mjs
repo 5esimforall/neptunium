@@ -5,8 +5,13 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { openZipArchive } from "./zip-reader.mjs";
 
+/** @typedef {import('../../types/fiveetools.d.ts').LoadedMonsterRecord} LoadedMonsterRecord */
 /** @typedef {import('../../types/fiveetools.d.ts').LoadedSpellRecord} LoadedSpellRecord */
 /** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
+/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
+/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
+/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsMonsterTemplate} Raw5etoolsMonsterTemplate */
+/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
 /** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
 /** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
 /** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
@@ -38,20 +43,26 @@ async function sha256File(filePath) {
 }
 
 /**
- * Detect logical prefix inside a ZIP archive containing `data/spells/index.json`.
+ * Detect logical prefix inside a ZIP archive containing `relIndexPath` (e.g. `data/spells/index.json`).
  * Supports flat 5etools archives, GitHub archive roots (`5etools-src-<rev>/`), or `plutonium/`.
  * @param {string[]} entryNames
- * @returns {string}
+ * @param {string} [relIndexPath]
+ * @param {boolean} [required]
+ * @returns {string | null}
  */
-function detectSpellZipPrefix(entryNames) {
+function detectDataZipPrefix(entryNames, relIndexPath = "data/spells/index.json", required = true) {
+  const suffix = `/${relIndexPath}`;
   const candidates = entryNames
-    .filter(name => name === "data/spells/index.json" || name.endsWith("/data/spells/index.json"))
+    .filter(name => name === relIndexPath || name.endsWith(suffix))
     .sort((a, b) => a.length - b.length);
   if (!candidates.length) {
-    throw new Error('Could not locate "data/spells/index.json" inside ZIP archive.');
+    if (required) {
+      throw new Error(`Could not locate "${relIndexPath}" inside ZIP archive.`);
+    }
+    return null;
   }
   const match = candidates[0];
-  return match.slice(0, match.length - "data/spells/index.json".length);
+  return match.slice(0, match.length - relIndexPath.length);
 }
 
 /**
@@ -132,7 +143,7 @@ export async function loadEnglishSpellSource({
     const archiveSha256 = await sha256File(zipPath);
     const archive = await openZipArchive(zipPath);
     try {
-      const prefix = detectSpellZipPrefix(archive.listEntries());
+      const prefix = /** @type {string} */ (detectDataZipPrefix(archive.listEntries(), "data/spells/index.json", true));
       const booksDoc = archive.has(`${prefix}data/books.json`)
         ? await archive.readJson(`${prefix}data/books.json`)
         : { book: [] };
@@ -272,7 +283,7 @@ export async function loadChineseSpellSource({ chineseDir }) {
 
   const siteArchive = await openZipArchive(siteZipPath);
   try {
-    const prefix = detectSpellZipPrefix(siteArchive.listEntries());
+    const prefix = /** @type {string} */ (detectDataZipPrefix(siteArchive.listEntries(), "data/spells/index.json", true));
     const booksDoc = siteArchive.has(`${prefix}data/books.json`)
       ? await siteArchive.readJson(`${prefix}data/books.json`)
       : { book: [] };
@@ -345,6 +356,281 @@ export async function loadChineseSpellSource({ chineseDir }) {
 
   return {
     entries,
+    books,
+    meta: {
+      kind: "local-5etools-zh",
+      dirPath: chineseDir,
+      inputSignature: sigHash.digest("hex"),
+    },
+  };
+}
+
+/**
+ * Load English 5etools bestiary monsters, templates, legendaryGroups, and optional Foundry side-data
+ * from either a local ZIP archive or a pinned GitHub repo/rev.
+ * Returns empty collections gracefully if bestiary files are absent in minimal spell fixtures.
+ * @param {{
+ *   zipPath?: string | null,
+ *   repo?: string,
+ *   rev?: string,
+ *   fetchImpl?: typeof fetch,
+ *   concurrency?: number,
+ * }} [options]
+ * @returns {Promise<{
+ *   entries: LoadedMonsterRecord[],
+ *   templates: Raw5etoolsMonsterTemplate[],
+ *   legendaryGroups: Raw5etoolsLegendaryGroup[],
+ *   sideData: Raw5etoolsSideDataMonster[],
+ *   books: Raw5etoolsBookMeta[],
+ *   meta: SnapshotSourceInfo,
+ * }>}
+ */
+export async function loadEnglishBestiarySource({
+  zipPath = null,
+  repo = DEFAULT_ENGLISH_REPO,
+  rev = DEFAULT_ENGLISH_REV,
+  fetchImpl = fetch,
+  concurrency = 6,
+} = {}) {
+  if (zipPath) {
+    const archiveSha256 = await sha256File(zipPath);
+    const archive = await openZipArchive(zipPath);
+    try {
+      const prefix = detectDataZipPrefix(archive.listEntries(), "data/bestiary/index.json", false);
+      if (prefix === null) {
+        return {
+          entries: [],
+          templates: [],
+          legendaryGroups: [],
+          sideData: [],
+          books: [],
+          meta: { kind: "local-zip", archivePath: zipPath, archiveSha256 },
+        };
+      }
+
+      const booksDoc = archive.has(`${prefix}data/books.json`)
+        ? await archive.readJson(`${prefix}data/books.json`)
+        : { book: [] };
+      const bestiaryIndex = /** @type {Record<string, string>} */ (
+        await archive.readJson(`${prefix}data/bestiary/index.json`)
+      );
+      const fileNames = [...new Set(Object.values(bestiaryIndex))].sort();
+      /** @type {LoadedMonsterRecord[]} */
+      const entries = [];
+      for (const fileName of fileNames) {
+        const doc = await archive.readJson(`${prefix}data/bestiary/${fileName}`);
+        for (const raw of doc?.monster ?? []) {
+          entries.push({ raw, library: "english", sourceMeta: null });
+        }
+      }
+
+      const tplDoc = archive.has(`${prefix}data/bestiary/template.json`)
+        ? await archive.readJson(`${prefix}data/bestiary/template.json`)
+        : null;
+      const legDoc = archive.has(`${prefix}data/bestiary/legendarygroups.json`)
+        ? await archive.readJson(`${prefix}data/bestiary/legendarygroups.json`)
+        : null;
+      const sideDoc = archive.has(`${prefix}data/bestiary/foundry.json`)
+        ? await archive.readJson(`${prefix}data/bestiary/foundry.json`)
+        : null;
+
+      return {
+        entries,
+        templates: /** @type {Raw5etoolsMonsterTemplate[]} */ (tplDoc?.monsterTemplate ?? []),
+        legendaryGroups: /** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? []),
+        sideData: /** @type {Raw5etoolsSideDataMonster[]} */ (sideDoc?.monster ?? []),
+        books: /** @type {Raw5etoolsBookMeta[]} */ (booksDoc?.book ?? []),
+        meta: {
+          kind: "local-zip",
+          archivePath: zipPath,
+          archiveSha256,
+        },
+      };
+    } finally {
+      await archive.close();
+    }
+  }
+
+  if (!VALID_REPO_RE.test(repo)) {
+    throw new Error(`Invalid GitHub repository "${repo}". Expected "owner/repo".`);
+  }
+  if (!VALID_REV_RE.test(rev)) {
+    throw new Error(`Invalid GitHub revision "${rev}".`);
+  }
+
+  const baseUrl = `https://raw.githubusercontent.com/${repo}/${rev}`;
+  const bestiaryIndex = await fetchJson(`${baseUrl}/data/bestiary/index.json`, fetchImpl, true);
+  if (!bestiaryIndex || typeof bestiaryIndex !== "object") {
+    return {
+      entries: [],
+      templates: [],
+      legendaryGroups: [],
+      sideData: [],
+      books: [],
+      meta: { kind: "github-pinned", repo, rev },
+    };
+  }
+
+  const [booksDoc, tplDoc, legDoc, sideDoc] = await Promise.all([
+    fetchJson(`${baseUrl}/data/books.json`, fetchImpl, true),
+    fetchJson(`${baseUrl}/data/bestiary/template.json`, fetchImpl, true),
+    fetchJson(`${baseUrl}/data/bestiary/legendarygroups.json`, fetchImpl, true),
+    fetchJson(`${baseUrl}/data/bestiary/foundry.json`, fetchImpl, true),
+  ]);
+
+  const fileNames = [...new Set(Object.values(/** @type {Record<string, string>} */ (bestiaryIndex)))].sort();
+  const docs = await mapWithConcurrency(fileNames, concurrency, fileName =>
+    fetchJson(`${baseUrl}/data/bestiary/${fileName}`, fetchImpl, false),
+  );
+
+  /** @type {LoadedMonsterRecord[]} */
+  const entries = [];
+  for (const doc of docs) {
+    for (const raw of doc?.monster ?? []) {
+      entries.push({ raw, library: "english", sourceMeta: null });
+    }
+  }
+
+  return {
+    entries,
+    templates: /** @type {Raw5etoolsMonsterTemplate[]} */ (tplDoc?.monsterTemplate ?? []),
+    legendaryGroups: /** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? []),
+    sideData: /** @type {Raw5etoolsSideDataMonster[]} */ (sideDoc?.monster ?? []),
+    books: /** @type {Raw5etoolsBookMeta[]} */ (booksDoc?.book ?? []),
+    meta: {
+      kind: "github-pinned",
+      repo,
+      rev,
+    },
+  };
+}
+
+/**
+ * Load local Chinese 5etools bestiary monsters, templates, and legendaryGroups
+ * from `site.zip`, `brew/monster/`, and `ours/brew/`.
+ * @param {{ chineseDir: string }} options
+ * @returns {Promise<{
+ *   entries: LoadedMonsterRecord[],
+ *   templates: Raw5etoolsMonsterTemplate[],
+ *   legendaryGroups: Raw5etoolsLegendaryGroup[],
+ *   books: Raw5etoolsBookMeta[],
+ *   meta: SnapshotSourceInfo,
+ * }>}
+ */
+export async function loadChineseBestiarySource({ chineseDir }) {
+  const siteZipPath = join(chineseDir, "site.zip");
+  if ((await pathKind(siteZipPath)) !== "file") {
+    throw new Error(`Missing Chinese site archive at "${siteZipPath}".`);
+  }
+
+  /** @type {Array<{ label: string, sha256: string }>} */
+  const signatureParts = [];
+  signatureParts.push({ label: "site.zip", sha256: await sha256File(siteZipPath) });
+
+  /** @type {LoadedMonsterRecord[]} */
+  const entries = [];
+  /** @type {Raw5etoolsMonsterTemplate[]} */
+  const templates = [];
+  /** @type {Raw5etoolsLegendaryGroup[]} */
+  const legendaryGroups = [];
+  /** @type {Raw5etoolsBookMeta[]} */
+  let books = [];
+
+  const siteArchive = await openZipArchive(siteZipPath);
+  try {
+    const prefix = detectDataZipPrefix(siteArchive.listEntries(), "data/bestiary/index.json", false);
+    if (prefix !== null) {
+      const booksDoc = siteArchive.has(`${prefix}data/books.json`)
+        ? await siteArchive.readJson(`${prefix}data/books.json`)
+        : { book: [] };
+      books = /** @type {Raw5etoolsBookMeta[]} */ (booksDoc?.book ?? []);
+
+      const bestiaryIndex = /** @type {Record<string, string>} */ (
+        await siteArchive.readJson(`${prefix}data/bestiary/index.json`)
+      );
+      const fileNames = [...new Set(Object.values(bestiaryIndex))].sort();
+      for (const fileName of fileNames) {
+        const doc = await siteArchive.readJson(`${prefix}data/bestiary/${fileName}`);
+        for (const raw of doc?.monster ?? []) {
+          entries.push({ raw, library: "official", sourceMeta: null });
+        }
+      }
+
+      if (siteArchive.has(`${prefix}data/bestiary/template.json`)) {
+        const tplDoc = await siteArchive.readJson(`${prefix}data/bestiary/template.json`);
+        templates.push(...(/** @type {Raw5etoolsMonsterTemplate[]} */ (tplDoc?.monsterTemplate ?? [])));
+      }
+      if (siteArchive.has(`${prefix}data/bestiary/legendarygroups.json`)) {
+        const legDoc = await siteArchive.readJson(`${prefix}data/bestiary/legendarygroups.json`);
+        legendaryGroups.push(...(/** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? [])));
+      }
+    }
+  } finally {
+    await siteArchive.close();
+  }
+
+  const brewDir = join(chineseDir, "brew");
+  const brewManifestPath = join(brewDir, "manifest.json");
+  if ((await pathKind(brewManifestPath)) === "file") {
+    signatureParts.push({ label: "brew/manifest.json", sha256: await sha256File(brewManifestPath) });
+    const manifest = parseJsonText(await readFile(brewManifestPath, "utf8"));
+    for (const fileMeta of manifest?.files ?? []) {
+      if (fileMeta?.ours) continue;
+      if (!Array.isArray(fileMeta?.groups) || !fileMeta.groups.includes("monster")) continue;
+      const chunkPath = join(brewDir, "monster", String(fileMeta.id));
+      if ((await pathKind(chunkPath)) !== "file") continue;
+      const chunkText = (await readFile(chunkPath, "utf8")).replace(/^\uFEFF/, "");
+      signatureParts.push({
+        label: `brew/monster/${String(fileMeta.id)}`,
+        sha256: createHash("sha256").update(chunkText, "utf8").digest("hex"),
+      });
+      const doc = JSON.parse(`{${chunkText}}`);
+      for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
+        entries.push({
+          raw,
+          library: "third-party",
+          sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
+        });
+      }
+      for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
+        legendaryGroups.push(lg);
+      }
+    }
+  }
+
+  const oursDir = join(chineseDir, "ours", "brew");
+  if ((await pathKind(oursDir)) === "dir") {
+    const fileNames = (await readdir(oursDir))
+      .filter(name => name.endsWith(".json"))
+      .sort();
+    for (const fileName of fileNames) {
+      const fullPath = join(oursDir, fileName);
+      signatureParts.push({ label: `ours/brew/${fileName}`, sha256: await sha256File(fullPath) });
+      const doc = parseJsonText(await readFile(fullPath, "utf8"));
+      const sourcesList = doc?._meta?.sources;
+      for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
+        entries.push({
+          raw,
+          library: "ours",
+          sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
+        });
+      }
+      for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
+        legendaryGroups.push(lg);
+      }
+    }
+  }
+
+  const sigHash = createHash("sha256");
+  signatureParts.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  for (const part of signatureParts) {
+    sigHash.update(`${part.label}:${part.sha256}\n`);
+  }
+
+  return {
+    entries,
+    templates,
+    legendaryGroups,
     books,
     meta: {
       kind: "local-5etools-zh",

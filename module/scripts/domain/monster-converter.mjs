@@ -1,0 +1,1079 @@
+// @ts-check
+
+import { buildMonsterEmbeddedItems, extractSpellcastingData } from "./monster-actions.mjs";
+import {
+  DAMAGE_TYPES,
+  STANDARD_DND5E_CONDITIONS,
+  computeConversionHash,
+  convertSideDataEffects,
+} from "./spell-activities.mjs";
+import {
+  applySystemDotOverrides,
+  buildAsciiIdentifier,
+  convertSourceMeta,
+  formatSpellDisplayName,
+} from "./spell-converter.mjs";
+import { renderEntries, renderInlineText, selectBilingualHtml } from "./text-renderer.mjs";
+
+/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
+/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcSystemData} Dnd5eNpcSystemData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionResult} MonsterConversionResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellAutomationSource} SpellAutomationSource */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
+
+const DEFAULT_MONSTER_IMG = "icons/svg/mystery-man.svg";
+const EXTRA_MONSTER_RESERVED = new Set(["monster", "npc", "actor", "creature"]);
+const STANDARD_DAMAGE_SET = new Set(DAMAGE_TYPES);
+
+/** @type {Readonly<Record<string, { size: string, tokenDim: number }>>} */
+const SIZE_MAP = Object.freeze({
+  T: { size: "tiny", tokenDim: 0.5 },
+  S: { size: "sm", tokenDim: 1 },
+  M: { size: "med", tokenDim: 1 },
+  L: { size: "lg", tokenDim: 2 },
+  H: { size: "huge", tokenDim: 3 },
+  G: { size: "grg", tokenDim: 4 },
+});
+
+const STANDARD_MONSTER_TYPES = new Set([
+  "aberration",
+  "beast",
+  "celestial",
+  "construct",
+  "dragon",
+  "elemental",
+  "fey",
+  "fiend",
+  "giant",
+  "humanoid",
+  "monstrosity",
+  "ooze",
+  "plant",
+  "undead",
+]);
+
+/** @type {Readonly<Record<string, { key: string, ability: string }>>} */
+const SKILL_MAP = Object.freeze({
+  acrobatics: { key: "acr", ability: "dex" },
+  "animal handling": { key: "ani", ability: "wis" },
+  arcana: { key: "arc", ability: "int" },
+  athletics: { key: "ath", ability: "str" },
+  deception: { key: "dec", ability: "cha" },
+  history: { key: "his", ability: "int" },
+  insight: { key: "ins", ability: "wis" },
+  intimidation: { key: "itm", ability: "cha" },
+  investigation: { key: "inv", ability: "int" },
+  medicine: { key: "med", ability: "wis" },
+  nature: { key: "nat", ability: "int" },
+  perception: { key: "prc", ability: "wis" },
+  performance: { key: "prf", ability: "cha" },
+  persuasion: { key: "per", ability: "cha" },
+  religion: { key: "rel", ability: "int" },
+  "sleight of hand": { key: "slt", ability: "dex" },
+  stealth: { key: "ste", ability: "dex" },
+  survival: { key: "sur", ability: "wis" },
+});
+
+/** @type {Readonly<Record<string, string>>} */
+const LANGUAGE_MAP = Object.freeze({
+  common: "common",
+  draconic: "draconic",
+  dwarvish: "dwarvish",
+  elvish: "elvish",
+  giant: "giant",
+  gnomish: "gnomish",
+  goblin: "goblin",
+  halfling: "halfling",
+  orc: "orc",
+  abyssal: "abyssal",
+  celestial: "celestial",
+  "deep speech": "deep",
+  infernal: "infernal",
+  primordial: "primordial",
+  aquan: "aquan",
+  auran: "auran",
+  ignan: "ignan",
+  terran: "terran",
+  sylvan: "sylvan",
+  undercommon: "undercommon",
+  druidic: "druidic",
+  "thieves' cant": "cant",
+  aarakocra: "aarakocra",
+  gith: "gith",
+  gnoll: "gnoll",
+});
+
+/** @type {Readonly<Record<string, { en: string, zh: string }>>} */
+const ALIGNMENT_CODE_LABELS = Object.freeze({
+  L: { en: "Lawful", zh: "守序" },
+  N: { en: "Neutral", zh: "中立" },
+  C: { en: "Chaotic", zh: "混乱" },
+  G: { en: "Good", zh: "善良" },
+  E: { en: "Evil", zh: "邪恶" },
+  U: { en: "Unaligned", zh: "无阵营" },
+  A: { en: "Any Alignment", zh: "任意阵营" },
+  NX: { en: "Neutral", zh: "中立" },
+  NY: { en: "Neutral", zh: "中立" },
+});
+
+const ABILITY_KEYS = ["str", "dex", "con", "int", "wis", "cha"];
+
+/**
+ * Parse a numeric ability/save/skill bonus string such as `"+13"` or `"-1"`.
+ * Returns `null` when missing or non-numeric.
+ * @param {unknown} raw
+ * @returns {number | null}
+ */
+function parseSignedBonus(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = /^([+-]?\d+)$/.exec(trimmed);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Compute standard 5e ability modifier (`floor((score - 10) / 2)`).
+ * @param {number} score
+ * @returns {number}
+ */
+function abilityMod(score) {
+  return Math.floor((score - 10) / 2);
+}
+
+/**
+ * Format signed bonus string cleanly for Foundry `bonuses.save` / `bonuses.check`.
+ * Zero returns `""`; non-zero returns e.g. `"+2"` or `"-1"`.
+ * @param {number} delta
+ * @returns {string}
+ */
+function formatResidualBonus(delta) {
+  if (!delta) return "";
+  return delta > 0 ? `+${delta}` : String(delta);
+}
+
+/**
+ * Parse 5etools `cr` (number, `"1/8"`, `"1/4"`, `"1/2"`, numeric string, or `{ cr, lair, coven }`).
+ * Returns `null` cleanly for missing or unstated (`"—"`, `"Unknown"`) third-party brew CRs.
+ * @param {unknown} rawCr
+ * @param {string[]} [warnings]
+ * @returns {number | null}
+ */
+export function parseChallengeRating(rawCr, warnings = []) {
+  let target = rawCr;
+  if (target && typeof target === "object" && !Array.isArray(target)) {
+    target = /** @type {Record<string, unknown>} */ (target).cr;
+  }
+
+  if (typeof target === "number") {
+    if (Number.isFinite(target) && target >= 0) return target;
+    warnings.push(`Invalid numeric challenge rating "${target}"; defaulted to null.`);
+    return null;
+  }
+
+  if (typeof target !== "string") {
+    warnings.push("Monster is missing a numeric challenge rating; defaulted CR to null (PB 2).");
+    return null;
+  }
+
+  const trimmed = target.trim();
+  if (!trimmed || trimmed === "—" || trimmed === "-" || trimmed.toLowerCase() === "unknown" || trimmed.toLowerCase() === "varies") {
+    warnings.push(`Unstated challenge rating "${trimmed || "empty"}"; defaulted CR to null (PB 2).`);
+    return null;
+  }
+
+  const fracMatch = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmed);
+  if (fracMatch) {
+    const den = Number(fracMatch[2]);
+    if (den > 0) return Number(fracMatch[1]) / den;
+  }
+
+  const num = Number(trimmed);
+  if (Number.isFinite(num) && num >= 0) {
+    return num;
+  }
+
+  warnings.push(`Unrecognized challenge rating "${trimmed}"; defaulted CR to null (PB 2).`);
+  return null;
+}
+
+/**
+ * Compute NPC proficiency bonus from CR (`max(2, floor((cr - 1) / 4) + 2)`).
+ * @param {number | null | undefined} cr
+ * @returns {number}
+ */
+export function computeProficiencyBonus(cr) {
+  if (cr === null || cr === undefined || !Number.isFinite(cr) || cr < 1) {
+    return 2;
+  }
+  return Math.max(2, Math.floor((cr - 1) / 4) + 2);
+}
+
+/**
+ * Format monster display name according to requested `nameMode`.
+ * @param {{
+ *   englishName?: string | null,
+ *   chineseName?: string | null,
+ *   nameMode?: SpellDisplayNameMode,
+ * }} params
+ * @returns {string}
+ */
+export function formatMonsterDisplayName({ englishName = null, chineseName = null, nameMode = "zh" }) {
+  return formatSpellDisplayName({ englishName, chineseName, nameMode });
+}
+
+/**
+ * Build a Truesight-compatible ASCII kebab-case `system.identifier` from an English monster name.
+ * @param {unknown} englishName
+ * @returns {string}
+ */
+export function buildMonsterIdentifier(englishName) {
+  return buildAsciiIdentifier(englishName, EXTRA_MONSTER_RESERVED);
+}
+
+/**
+ * Convert 5etools ability scores & saving throws so Foundry's computed save total always matches 5etools.
+ * @param {Raw5etoolsMonster} monster
+ * @param {number} pb
+ * @param {string[]} warnings
+ * @returns {Dnd5eNpcSystemData["abilities"]}
+ */
+function convertAbilities(monster, pb, warnings) {
+  /** @type {Dnd5eNpcSystemData["abilities"]} */
+  const out = {};
+  const saveMap = monster.save && typeof monster.save === "object" ? monster.save : {};
+
+  for (const ab of ABILITY_KEYS) {
+    const rawScore = /** @type {unknown} */ (monster[ab]);
+    let value = 10;
+    if (typeof rawScore === "number" && Number.isFinite(rawScore) && rawScore >= 1) {
+      value = Math.trunc(rawScore);
+    } else if (rawScore !== undefined && rawScore !== null) {
+      const parsed = Number(rawScore);
+      if (Number.isFinite(parsed) && parsed >= 1) {
+        value = Math.trunc(parsed);
+      } else {
+        warnings.push(`Ability "${ab}" has invalid value "${String(rawScore)}"; defaulted to 10.`);
+      }
+    }
+
+    const mod = abilityMod(value);
+    const targetSave = parseSignedBonus(/** @type {Record<string, unknown>} */ (saveMap)[ab]);
+    let proficient = 0;
+    let saveBonus = "";
+
+    if (targetSave !== null) {
+      if (targetSave >= mod + pb) {
+        proficient = 1;
+        saveBonus = formatResidualBonus(targetSave - (mod + pb));
+      } else {
+        proficient = 0;
+        saveBonus = formatResidualBonus(targetSave - mod);
+      }
+    }
+
+    out[ab] = {
+      value,
+      proficient,
+      bonuses: {
+        save: saveBonus,
+        check: "",
+      },
+    };
+  }
+
+  return out;
+}
+
+/**
+ * Convert 5etools monster `skill` map so Foundry's computed skill check total matches 5etools.
+ * @param {Raw5etoolsMonster} monster
+ * @param {Dnd5eNpcSystemData["abilities"]} abilities
+ * @param {number} pb
+ * @returns {Dnd5eNpcSystemData["skills"]}
+ */
+function convertSkills(monster, abilities, pb) {
+  /** @type {Dnd5eNpcSystemData["skills"]} */
+  const out = {};
+  const rawSkills = monster.skill && typeof monster.skill === "object" ? monster.skill : {};
+
+  for (const [rawName, rawVal] of Object.entries(rawSkills)) {
+    const meta = SKILL_MAP[rawName.trim().toLowerCase()];
+    if (!meta) continue;
+    const targetTotal = parseSignedBonus(rawVal);
+    if (targetTotal === null) continue;
+
+    const score = abilities[meta.ability]?.value ?? 10;
+    const mod = abilityMod(score);
+
+    let profLevel = 0;
+    let checkBonus = "";
+
+    if (targetTotal === mod + pb) {
+      profLevel = 1;
+    } else if (targetTotal === mod + 2 * pb) {
+      profLevel = 2;
+    } else if (targetTotal > mod + pb) {
+      profLevel = 1;
+      checkBonus = formatResidualBonus(targetTotal - (mod + pb));
+    } else {
+      profLevel = 0;
+      checkBonus = formatResidualBonus(targetTotal - mod);
+    }
+
+    out[meta.key] = {
+      value: profLevel,
+      bonuses: {
+        check: checkBonus,
+        passive: "",
+      },
+    };
+  }
+
+  if (typeof monster.passive === "number" && Number.isFinite(monster.passive)) {
+    const wisMod = abilityMod(abilities.wis?.value ?? 10);
+    const prcEntry = out.prc;
+    const prcProfBonus = prcEntry ? prcEntry.value * pb : 0;
+    const prcCustom = prcEntry?.bonuses.check ? Number(prcEntry.bonuses.check) : 0;
+    const expectedPassive = 10 + wisMod + prcProfBonus + (Number.isFinite(prcCustom) ? prcCustom : 0);
+    const diff = Math.trunc(monster.passive) - expectedPassive;
+    if (diff !== 0) {
+      if (!out.prc) {
+        out.prc = { value: 0, bonuses: { check: "", passive: "" } };
+      }
+      out.prc.bonuses.passive = formatResidualBonus(diff);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Extract numeric AC (`calc: "flat"`) from 5etools `ac[]`.
+ * @param {Raw5etoolsMonster} monster
+ * @param {string[]} warnings
+ * @returns {number}
+ */
+function extractArmorClass(monster, warnings) {
+  const list = Array.isArray(monster.ac) ? monster.ac : [];
+  for (const entry of list) {
+    if (typeof entry === "number" && Number.isFinite(entry)) {
+      return Math.trunc(entry);
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const acNum = /** @type {Record<string, unknown>} */ (entry).ac;
+      if (typeof acNum === "number" && Number.isFinite(acNum)) {
+        return Math.trunc(acNum);
+      }
+    }
+  }
+  warnings.push("Monster is missing numeric AC; defaulted AC to 10.");
+  return 10;
+}
+
+/**
+ * Extract numeric speed from 5etools speed value (`number` or `{ number, condition }`).
+ * @param {unknown} rawVal
+ * @returns {number | null}
+ */
+function readSpeedNumber(rawVal) {
+  if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+    return rawVal;
+  }
+  if (rawVal && typeof rawVal === "object" && !Array.isArray(rawVal)) {
+    const inner = /** @type {Record<string, unknown>} */ (rawVal).number;
+    if (typeof inner === "number" && Number.isFinite(inner)) {
+      return inner;
+    }
+  }
+  return null;
+}
+
+/**
+ * Convert 5etools `speed` onto `dnd5e` `attributes.movement`.
+ * @param {Raw5etoolsMonster} monster
+ * @returns {Record<string, unknown>}
+ */
+function convertMovement(monster) {
+  const raw = monster.speed;
+  /** @type {Record<string, unknown>} */
+  const movement = {
+    walk: 0,
+    burrow: 0,
+    climb: 0,
+    fly: 0,
+    swim: 0,
+    units: "ft",
+    hover: false,
+  };
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    movement.walk = raw;
+    return movement;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return movement;
+  }
+
+  for (const mode of ["walk", "burrow", "climb", "fly", "swim"]) {
+    const num = readSpeedNumber(raw[mode]);
+    if (num !== null) {
+      movement[mode] = num;
+    }
+  }
+  if (typeof raw.canHover === "boolean") {
+    movement.hover = raw.canHover;
+  } else if (raw.fly && typeof raw.fly === "object" && !Array.isArray(raw.fly)) {
+    const flyCond = /** @type {Record<string, unknown>} */ (raw.fly).condition;
+    if (typeof flyCond === "string" && /\bhover\b/i.test(flyCond)) {
+      movement.hover = true;
+    }
+  }
+  return movement;
+}
+
+/**
+ * Parse 5etools `senses` strings into `dnd5e` `attributes.senses`.
+ * @param {Raw5etoolsMonster} monster
+ * @returns {{ ranges: Record<string, number>, units: string, special: string }}
+ */
+function convertSenses(monster) {
+  /** @type {Record<string, number>} */
+  const ranges = {};
+  /** @type {string[]} */
+  const specialParts = [];
+  const rawList = Array.isArray(monster.senses)
+    ? monster.senses
+    : (typeof monster.senses === "string" ? [monster.senses] : []);
+
+  for (const entry of rawList) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const match = /^(blindsight|darkvision|tremorsense|truesight)\s+(\d+)\s*ft\.?(?:\s*\(([^)]+)\))?$/i.exec(trimmed);
+    if (match) {
+      const senseKey = match[1].toLowerCase();
+      ranges[senseKey] = Math.max(ranges[senseKey] ?? 0, Number(match[2]));
+      if (match[3]) {
+        specialParts.push(`${senseKey}: ${match[3].trim()}`);
+      }
+    } else {
+      specialParts.push(trimmed);
+    }
+  }
+
+  return {
+    ranges,
+    units: "ft",
+    special: specialParts.join("; "),
+  };
+}
+
+/**
+ * Parse damage resistance/immunity/vulnerability arrays including bypass conditions (`mgc`, `sil`, `ada`).
+ * Conditional entries (`cond: true` or `{ special }`) are placed into `custom` rather than permanent `value`.
+ * @param {unknown[] | undefined} rawList
+ * @param {"resist" | "immune" | "vulnerable"} nestedField
+ * @returns {{ value: string[], custom: string, bypasses: string[] }}
+ */
+function convertDamageTraits(rawList, nestedField) {
+  const values = new Set();
+  const bypasses = new Set();
+  /** @type {string[]} */
+  const customParts = [];
+
+  /** @param {string} noteText */
+  const recordBypasses = noteText => {
+    const lower = noteText.toLowerCase();
+    if (lower.includes("nonmagical") || lower.includes("magic")) {
+      bypasses.add("mgc");
+    }
+    if (lower.includes("silver")) {
+      bypasses.add("sil");
+    }
+    if (lower.includes("adamantine")) {
+      bypasses.add("ada");
+    }
+  };
+
+  /**
+   * @param {unknown} item
+   * @param {boolean} conditionalParent
+   */
+  const visit = (item, conditionalParent) => {
+    if (!item) return;
+    if (typeof item === "string") {
+      const clean = item.trim().toLowerCase();
+      if (!clean) return;
+      if (!conditionalParent && STANDARD_DAMAGE_SET.has(clean)) {
+        values.add(clean);
+      } else {
+        customParts.push(item.trim());
+      }
+      return;
+    }
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child, conditionalParent);
+      return;
+    }
+    if (typeof item !== "object") return;
+
+    const obj = /** @type {Record<string, unknown>} */ (item);
+    if (typeof obj.special === "string" && obj.special.trim()) {
+      customParts.push(obj.special.trim());
+    }
+
+    const note = typeof obj.note === "string" ? obj.note.trim() : "";
+    const preNote = typeof obj.preNote === "string" ? obj.preNote.trim() : "";
+    const combinedNote = [preNote, note].filter(Boolean).join(" ");
+    const isConditional = conditionalParent || Boolean(obj.cond);
+
+    if (combinedNote) {
+      recordBypasses(combinedNote);
+    }
+
+    const nested = obj[nestedField];
+    if (nested !== undefined) {
+      if (isConditional) {
+        const listText = Array.isArray(nested) ? nested.filter(v => typeof v === "string").join(", ") : String(nested);
+        customParts.push([preNote, listText, note].filter(Boolean).join(" ").trim());
+      } else {
+        visit(nested, false);
+        if (combinedNote && !/\b(nonmagical|silver|adamantine)\b/i.test(combinedNote)) {
+          customParts.push(combinedNote);
+        }
+      }
+    }
+  };
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) visit(item, false);
+  }
+
+  return {
+    value: [...values],
+    custom: customParts.filter(Boolean).join("; "),
+    bypasses: [...bypasses],
+  };
+}
+
+/**
+ * Parse 5etools `conditionImmune[]` into Foundry `traits.ci`.
+ * @param {unknown[] | undefined} rawList
+ * @returns {{ value: string[], custom: string }}
+ */
+function convertConditionImmunities(rawList) {
+  const values = new Set();
+  /** @type {string[]} */
+  const customParts = [];
+
+  /**
+   * @param {unknown} item
+   * @param {boolean} conditionalParent
+   */
+  const visit = (item, conditionalParent) => {
+    if (!item) return;
+    if (typeof item === "string") {
+      const clean = item.trim().toLowerCase();
+      if (!clean) return;
+      if (!conditionalParent && STANDARD_DND5E_CONDITIONS.has(clean)) {
+        values.add(clean);
+      } else {
+        customParts.push(item.trim());
+      }
+      return;
+    }
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child, conditionalParent);
+      return;
+    }
+    if (typeof item !== "object") return;
+
+    const obj = /** @type {Record<string, unknown>} */ (item);
+    if (typeof obj.special === "string" && obj.special.trim()) {
+      customParts.push(obj.special.trim());
+    }
+    const isCond = conditionalParent || Boolean(obj.cond);
+    if (obj.conditionImmune !== undefined) {
+      if (isCond) {
+        const inner = Array.isArray(obj.conditionImmune)
+          ? obj.conditionImmune.filter(x => typeof x === "string").join(", ")
+          : String(obj.conditionImmune);
+        const note = typeof obj.note === "string" ? obj.note.trim() : "";
+        customParts.push([inner, note].filter(Boolean).join(" ").trim());
+      } else {
+        visit(obj.conditionImmune, false);
+      }
+    }
+  };
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) visit(item, false);
+  }
+
+  return {
+    value: [...values],
+    custom: customParts.filter(Boolean).join("; "),
+  };
+}
+
+/**
+ * Parse 5etools `languages[]` onto `traits.languages`.
+ * @param {unknown[] | undefined} rawList
+ * @returns {{ value: string[], custom: string }}
+ */
+function convertLanguages(rawList) {
+  const values = new Set();
+  /** @type {string[]} */
+  const customParts = [];
+
+  if (Array.isArray(rawList)) {
+    for (const rawItem of rawList) {
+      if (typeof rawItem !== "string") continue;
+      const trimmed = rawItem.trim();
+      if (!trimmed) continue;
+      const mapped = LANGUAGE_MAP[trimmed.toLowerCase()];
+      if (mapped) {
+        values.add(mapped);
+      } else {
+        customParts.push(trimmed);
+      }
+    }
+  }
+
+  return {
+    value: [...values],
+    custom: customParts.join("; "),
+  };
+}
+
+/**
+ * Resolve creature size code (`"M"`, `"H"`, etc.) and prototype token dimensions.
+ * @param {Raw5etoolsMonster} monster
+ * @returns {{ size: string, tokenDim: number }}
+ */
+function convertSize(monster) {
+  const rawSizes = Array.isArray(monster.size)
+    ? monster.size
+    : (typeof monster.size === "string" ? [monster.size] : []);
+  for (const s of rawSizes) {
+    if (typeof s !== "string") continue;
+    const hit = SIZE_MAP[s.trim().toUpperCase()];
+    if (hit) return hit;
+  }
+  return SIZE_MAP.M;
+}
+
+/**
+ * Parse 5etools `type` (`string`, `{ type, tags, swarmSize }`, or `{ choose }`) into `details.type`.
+ * @param {Raw5etoolsMonster} monster
+ * @returns {{ value: string, subtype: string, swarm: string, custom: string }}
+ */
+function convertCreatureType(monster) {
+  const rawType = monster.type;
+  if (!rawType) {
+    return { value: "", subtype: "", swarm: "", custom: "" };
+  }
+  if (typeof rawType === "string") {
+    const clean = rawType.trim().toLowerCase();
+    return STANDARD_MONSTER_TYPES.has(clean)
+      ? { value: clean, subtype: "", swarm: "", custom: "" }
+      : { value: "", subtype: "", swarm: "", custom: rawType.trim() };
+  }
+  if (typeof rawType !== "object" || Array.isArray(rawType)) {
+    return { value: "", subtype: "", swarm: "", custom: "" };
+  }
+
+  const typeField = rawType.type;
+  let value = "";
+  let custom = "";
+  if (typeof typeField === "string") {
+    const clean = typeField.trim().toLowerCase();
+    if (STANDARD_MONSTER_TYPES.has(clean)) {
+      value = clean;
+    } else {
+      custom = typeField.trim();
+    }
+  } else if (typeField && typeof typeField === "object" && !Array.isArray(typeField)) {
+    const chooseList = Array.isArray(/** @type {Record<string, unknown>} */ (typeField).choose)
+      ? /** @type {unknown[]} */ (/** @type {Record<string, unknown>} */ (typeField).choose).filter(x => typeof x === "string")
+      : [];
+    if (chooseList.length > 0) {
+      const firstClean = String(chooseList[0]).trim().toLowerCase();
+      if (STANDARD_MONSTER_TYPES.has(firstClean)) {
+        value = firstClean;
+      }
+      custom = chooseList.join(" / ");
+    }
+  }
+
+  const tags = Array.isArray(rawType.tags) ? rawType.tags : [];
+  const subtype = tags
+    .map(tag => {
+      if (typeof tag === "string") return tag.trim();
+      if (tag && typeof tag === "object" && !Array.isArray(tag)) {
+        const obj = /** @type {Record<string, unknown>} */ (tag);
+        const baseTag = typeof obj.tag === "string" ? obj.tag.trim() : "";
+        const prefix = typeof obj.prefix === "string" ? obj.prefix.trim() : "";
+        return [prefix, baseTag].filter(Boolean).join(" ");
+      }
+      return "";
+    })
+    .filter(Boolean)
+    .join(", ");
+
+  const swarmSizeCode = typeof rawType.swarmSize === "string" ? rawType.swarmSize.trim().toUpperCase() : "";
+  const swarm = swarmSizeCode && SIZE_MAP[swarmSizeCode] ? SIZE_MAP[swarmSizeCode].size : "";
+
+  return { value, subtype, swarm, custom };
+}
+
+/**
+ * Format 5etools `alignment[]` array into human-readable localized alignment text.
+ * @param {Raw5etoolsMonster} monster
+ * @param {"en" | "zh"} lang
+ * @returns {string}
+ */
+function formatAlignmentSide(monster, lang) {
+  const raw = monster.alignment;
+  if (!Array.isArray(raw) || raw.length === 0) return "";
+
+  /** @param {unknown[]} codes */
+  const mapCodes = codes => {
+    const tokens = codes
+      .map(c => (typeof c === "string" ? (ALIGNMENT_CODE_LABELS[c.trim().toUpperCase()]?.[lang] ?? c) : ""))
+      .filter(Boolean);
+    return lang === "zh" ? tokens.join("") : tokens.join(" ");
+  };
+
+  if (raw.every(item => typeof item === "string")) {
+    return mapCodes(raw);
+  }
+
+  /** @type {string[]} */
+  const parts = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      parts.push(mapCodes([item]));
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      const obj = /** @type {Record<string, unknown>} */ (item);
+      if (typeof obj.special === "string" && obj.special.trim()) {
+        parts.push(obj.special.trim());
+      } else if (Array.isArray(obj.alignment)) {
+        const base = mapCodes(obj.alignment);
+        if (typeof obj.chance === "number") {
+          parts.push(`${base} (${obj.chance}%)`);
+        } else if (base) {
+          parts.push(base);
+        }
+      }
+    }
+  }
+  return parts.join(lang === "zh" ? " 或 " : " or ");
+}
+
+/**
+ * Render one language side of monster biography (`legendaryGroup` lair/regional/mythic sections + headers).
+ * @param {Raw5etoolsMonster | null | undefined} monster
+ * @param {Raw5etoolsLegendaryGroup | null | undefined} lg
+ * @param {"en" | "zh"} lang
+ * @returns {string}
+ */
+function renderBiographySide(monster, lg, lang) {
+  /** @type {string[]} */
+  const parts = [];
+  const headings = lang === "zh"
+    ? {
+        legendary: "传奇动作",
+        mythic: "神话动作",
+        lair: "巢穴动作",
+        regional: "区域效应",
+        note: "动作附注",
+      }
+    : {
+        legendary: "Legendary Actions",
+        mythic: "Mythic Actions",
+        lair: "Lair Actions",
+        regional: "Regional Effects",
+        note: "Action Note",
+      };
+
+  if (monster?.actionNote && typeof monster.actionNote === "string" && monster.actionNote.trim()) {
+    parts.push(`<p><strong>${headings.note}:</strong> ${renderInlineText(monster.actionNote.trim(), { lang })}</p>`);
+  }
+  if (Array.isArray(monster?.legendaryHeader) && monster.legendaryHeader.length > 0) {
+    parts.push(`<h3>${headings.legendary}</h3>${renderEntries(monster.legendaryHeader, { headingLevel: 4, lang })}`);
+  }
+  if (Array.isArray(monster?.mythicHeader) && monster.mythicHeader.length > 0) {
+    parts.push(`<h3>${headings.mythic}</h3>${renderEntries(monster.mythicHeader, { headingLevel: 4, lang })}`);
+  }
+  if (lg) {
+    if (Array.isArray(lg.lairActions) && lg.lairActions.length > 0) {
+      parts.push(`<h3>${headings.lair}</h3>${renderEntries(lg.lairActions, { headingLevel: 4, lang })}`);
+    }
+    if (Array.isArray(lg.regionalEffects) && lg.regionalEffects.length > 0) {
+      parts.push(`<h3>${headings.regional}</h3>${renderEntries(lg.regionalEffects, { headingLevel: 4, lang })}`);
+    }
+    if (lg.mythicEncounter && Array.isArray(lg.mythicEncounter) && lg.mythicEncounter.length > 0) {
+      parts.push(`<h3>${headings.mythic}</h3>${renderEntries(lg.mythicEncounter, { headingLevel: 4, lang })}`);
+    }
+  }
+  return parts.join("");
+}
+
+/**
+ * Convert a paired `MonsterShardRecord` into a native Foundry V13 / `dnd5e` `5.3.x` NPC actor document.
+ * Pure domain function with zero Node or Foundry global dependencies.
+ * @param {MonsterShardRecord} record
+ * @param {MonsterConversionOptions} options
+ * @returns {MonsterConversionResult}
+ */
+export function convertMonsterRecord(record, options) {
+  if (!record || typeof record !== "object" || !record.identity) {
+    throw new Error("convertMonsterRecord requires a valid MonsterShardRecord with identity.");
+  }
+  const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
+  if (!snapshotId) {
+    throw new Error("convertMonsterRecord requires a non-empty options.snapshotId.");
+  }
+
+  const structuralMonster = record.english ?? record.chinese;
+  if (!structuralMonster || typeof structuralMonster !== "object") {
+    throw new Error(`Monster "${record.identity.key}" has neither English nor Chinese data.`);
+  }
+
+  const nameMode = options.nameMode ?? "zh";
+  const descriptionLanguage = options.descriptionLanguage ?? "zh";
+  const defaultImg = typeof options.defaultImg === "string" && options.defaultImg.trim()
+    ? options.defaultImg.trim()
+    : DEFAULT_MONSTER_IMG;
+
+  /** @type {string[]} */
+  const warnings = [];
+  /** @type {string[]} */
+  const degradationReasons = [];
+  let degraded = !record.english;
+
+  if (!record.english) {
+    degradationReasons.push("zh-only");
+    warnings.push("Monster lacks an English upstream statblock; combat item rules are parsed conservatively from explicit tags.");
+  }
+
+  const displayName = formatMonsterDisplayName({
+    englishName: record.identity.englishName,
+    chineseName: record.identity.chineseName,
+    nameMode,
+  }) || structuralMonster.name || "Unnamed Monster";
+
+  const sourceMeta = convertSourceMeta(record.identity, structuralMonster);
+  const cr = parseChallengeRating(structuralMonster.cr, warnings);
+  const pb = computeProficiencyBonus(cr);
+  const abilities = convertAbilities(structuralMonster, pb, warnings);
+  const skills = convertSkills(structuralMonster, abilities, pb);
+
+  const acFlat = extractArmorClass(structuralMonster, warnings);
+  const hpObj = structuralMonster.hp && typeof structuralMonster.hp === "object" ? structuralMonster.hp : null;
+  let hpMax = typeof hpObj?.average === "number" && Number.isFinite(hpObj.average) ? Math.max(0, Math.round(hpObj.average)) : 10;
+  if (!hpObj || typeof hpObj.average !== "number") {
+    if (hpObj?.special && typeof hpObj.special === "string") {
+      warnings.push(`Monster HP uses special value "${hpObj.special}"; defaulted HP max to 10.`);
+    } else {
+      warnings.push("Monster is missing numeric average HP; defaulted HP max to 10.");
+    }
+  }
+  const hpFormula = typeof hpObj?.formula === "string" ? hpObj.formula.trim() : "";
+
+  const dexMod = abilityMod(abilities.dex?.value ?? 10);
+  let initBonus = "";
+  const rawInit = /** @type {unknown} */ (structuralMonster.initiative);
+  if (typeof rawInit === "number" && Number.isFinite(rawInit)) {
+    initBonus = formatResidualBonus(rawInit - dexMod);
+  } else if (rawInit && typeof rawInit === "object" && !Array.isArray(rawInit)) {
+    const initObj = /** @type {Record<string, unknown>} */ (rawInit);
+    if (typeof initObj.initiative === "number" && Number.isFinite(initObj.initiative)) {
+      initBonus = formatResidualBonus(initObj.initiative - dexMod);
+    } else if (typeof initObj.proficiency === "number" && Number.isFinite(initObj.proficiency)) {
+      initBonus = formatResidualBonus(initObj.proficiency * pb);
+    }
+  }
+
+  const movement = convertMovement(structuralMonster);
+  const senses = convertSenses(structuralMonster);
+  const sizeInfo = convertSize(structuralMonster);
+  const di = convertDamageTraits(structuralMonster.immune, "immune");
+  const dr = convertDamageTraits(structuralMonster.resist, "resist");
+  const dv = convertDamageTraits(structuralMonster.vulnerable, "vulnerable");
+  const ci = convertConditionImmunities(structuralMonster.conditionImmune);
+  const languages = convertLanguages(structuralMonster.languages);
+  const creatureType = convertCreatureType(structuralMonster);
+
+  const enAlign = record.english ? formatAlignmentSide(record.english, "en") : "";
+  const zhAlign = record.chinese ? formatAlignmentSide(record.chinese, "zh") : "";
+  let alignment = "";
+  if (descriptionLanguage === "en") {
+    alignment = enAlign || zhAlign;
+  } else if (descriptionLanguage === "bilingual" && zhAlign && enAlign && zhAlign !== enAlign) {
+    alignment = `${zhAlign} (${enAlign})`;
+  } else {
+    alignment = zhAlign || enAlign;
+  }
+
+  const embedded = buildMonsterEmbeddedItems(record, {
+    canonicalKey: record.identity.key,
+    nameMode,
+    descriptionLanguage,
+    sourceMeta,
+  });
+  warnings.push(...embedded.warnings);
+  if (embedded.degraded) {
+    degraded = true;
+  }
+
+  const scData = extractSpellcastingData(structuralMonster);
+  const hasExplicitLegActions = typeof structuralMonster.legendaryActions === "number" && Number.isFinite(structuralMonster.legendaryActions);
+  const legActMax = hasExplicitLegActions
+    ? Math.max(0, Math.trunc(/** @type {number} */ (structuralMonster.legendaryActions)))
+    : (Array.isArray(structuralMonster.legendary) && structuralMonster.legendary.length > 0 ? 3 : 0);
+  const legResMax = embedded.legendaryResistanceMax;
+
+  const rawCrObj = structuralMonster.cr && typeof structuralMonster.cr === "object" && !Array.isArray(structuralMonster.cr)
+    ? /** @type {Record<string, unknown>} */ (structuralMonster.cr)
+    : null;
+  const hasLair = Boolean(
+    record.legendaryGroup?.english?.lairActions?.length
+    || record.legendaryGroup?.chinese?.lairActions?.length
+    || structuralMonster.legendaryActionsLair
+    || rawCrObj?.lair
+    || rawCrObj?.xpLair,
+  );
+
+  const enBioHtml = renderBiographySide(record.english, record.legendaryGroup?.english, "en");
+  const zhBioHtml = renderBiographySide(record.chinese, record.legendaryGroup?.chinese, "zh");
+  const { html: biographyHtml, usedLanguage } = selectBilingualHtml(enBioHtml, zhBioHtml, descriptionLanguage);
+
+  /** @type {Dnd5eNpcSystemData} */
+  const system = {
+    identifier: buildMonsterIdentifier(record.identity.englishName),
+    source: sourceMeta,
+    abilities,
+    skills,
+    attributes: {
+      ac: { calc: "flat", flat: acFlat },
+      hp: { value: hpMax, max: hpMax, temp: 0, formula: hpFormula },
+      init: { ability: "", bonus: initBonus },
+      movement,
+      senses,
+      spellcasting: scData.ability,
+      spell: { level: scData.spellLevel },
+    },
+    details: {
+      type: creatureType,
+      alignment,
+      cr,
+      spellLevel: scData.spellLevel,
+      biography: {
+        value: biographyHtml,
+        public: "",
+      },
+    },
+    traits: {
+      size: sizeInfo.size,
+      di,
+      dr,
+      dv,
+      ci,
+      languages,
+    },
+    resources: {
+      legact: { value: legActMax, max: legActMax, spent: 0 },
+      legres: { value: legResMax, max: legResMax, spent: 0 },
+      lair: { value: hasLair, initiative: hasLair ? 20 : null, inside: false },
+    },
+    spells: scData.slots,
+  };
+
+  /** @type {Dnd5eNpcDocumentData["prototypeToken"]} */
+  const prototypeToken = {
+    name: displayName,
+    width: sizeInfo.tokenDim,
+    height: sizeInfo.tokenDim,
+    texture: { src: defaultImg },
+    actorLink: false,
+    disposition: -1,
+  };
+
+  /** @type {Dnd5eActiveEffectData[]} */
+  let actorEffects = [];
+  /** @type {SpellAutomationSource} */
+  let automationSource = degraded ? "zh-degraded" : "english-structured";
+
+  if (record.sideData && typeof record.sideData === "object") {
+    automationSource = degraded ? "zh-degraded" : "side-data";
+    if (record.sideData.system && typeof record.sideData.system === "object" && !Array.isArray(record.sideData.system)) {
+      applySystemDotOverrides(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (system)), record.sideData.system);
+    }
+    if (record.sideData.prototypeToken && typeof record.sideData.prototypeToken === "object") {
+      Object.assign(prototypeToken, structuredClone(record.sideData.prototypeToken), { name: displayName });
+    }
+    if (Array.isArray(record.sideData.effects) && record.sideData.effects.length > 0) {
+      actorEffects = convertSideDataEffects(
+        record.sideData.effects,
+        record.identity.key,
+        warnings,
+        defaultImg,
+      ).effects;
+    }
+  }
+
+  /** @type {Omit<Dnd5eNpcDocumentData, "flags"> & { flags: { neptunium: Omit<Dnd5eNpcDocumentData["flags"]["neptunium"], "conversionHash"> & { conversionHash: string } } }} */
+  const doc = {
+    name: displayName,
+    type: "npc",
+    img: defaultImg,
+    prototypeToken,
+    system,
+    items: embedded.items,
+    effects: actorEffects,
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId,
+        key: record.identity.key,
+        prop: "monster",
+        source: record.identity.source,
+        rulesEdition: record.identity.rulesEdition,
+        library: record.identity.library,
+        pairingStatus: record.pairingStatus,
+        englishName: record.identity.englishName,
+        chineseName: record.identity.chineseName,
+        conversionHash: "",
+        textLanguage: biographyHtml ? usedLanguage : descriptionLanguage,
+        automationSource,
+        degraded,
+        degradationReasons,
+        srdSourceUuid: null,
+      },
+    },
+  };
+
+  doc.flags.neptunium.conversionHash = computeConversionHash({
+    name: doc.name,
+    img: doc.img,
+    prototypeToken: doc.prototypeToken,
+    system: doc.system,
+    items: doc.items,
+    effects: doc.effects,
+  });
+
+  return {
+    document: doc,
+    spellReferences: embedded.spellReferences,
+    warnings,
+    degraded,
+  };
+}
