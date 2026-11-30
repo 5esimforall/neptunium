@@ -1,0 +1,884 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { register as registerLoader } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { root } from "../tools/workspace.mjs";
+import {
+  NEPTUNIUM_MONSTER_PACK_ID,
+  NEPTUNIUM_SPELL_PACK_ID,
+  buildNeptuniumDragData,
+  buildNeptuniumTruesightPublications,
+  buildVirtualCompendiumUuid,
+  buildVirtualEntryId,
+  parseGlobalSearchScope,
+  parseNeptuniumDropPayload,
+  parseVirtualCompendiumUuid,
+  reconstructMonsterIndexShape,
+  reconstructSpellIndexShape,
+} from "../module/scripts/domain/ecosystem.mjs";
+import { createSourceCatalogLookup } from "../module/scripts/domain/source-catalog.mjs";
+import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosystem-bridge.mjs";
+import { installDocumentDropInterceptor } from "../module/scripts/shared/drop-interceptor.mjs";
+
+const SIBLING_TRUESIGHT_PUBLICATIONS = join(root, "../truesight/module/scripts/catalog/publications.mjs");
+const SIBLING_TRUESIGHT_IDENTITY = join(root, "../truesight/module/scripts/catalog/identity.mjs");
+const SIBLING_SLOW_INSERT_FILTERS = join(root, "../slow-insert/module/scripts/filters.mjs");
+const SIBLING_SLOW_INSERT_LOADER = join(root, "../slow-insert/tools/dependency-loader.mjs");
+const HAS_SIBLINGS =
+  existsSync(SIBLING_TRUESIGHT_PUBLICATIONS)
+  && existsSync(SIBLING_TRUESIGHT_IDENTITY)
+  && existsSync(SIBLING_SLOW_INSERT_FILTERS)
+  && existsSync(SIBLING_SLOW_INSERT_LOADER);
+
+class CompendiumSearchItem {
+  constructor(pack, item) {
+    this.package = pack?.collection ?? "";
+    this.packageId = pack?.metadata?.name ?? "";
+    this.packageName = pack?.title ?? pack?.metadata?.label ?? "";
+    this.id = item?._id ?? "";
+    this.uuid = pack?.collection ? `Compendium.${pack.collection}.${item?._id ?? ""}` : "";
+    this.name = item?.name ?? "";
+    this.img = item?.img;
+    this.documentType = pack?.metadata?.type ?? "Item";
+    this.subType = item?.type ?? "";
+    this.system = item?.system;
+  }
+}
+
+function createFakeQuickInsert(seedForeignItems = []) {
+  const byUuid = new Map();
+  const everything = [];
+  for (const item of seedForeignItems) {
+    if (item?.uuid) byUuid.set(item.uuid, item);
+    everything.push({ item });
+  }
+  const searchLib = {
+    index: { everything },
+    addItem(item) {
+      byUuid.set(item.uuid, item);
+      everything.push({ item });
+    },
+    removeItem(uuid) {
+      byUuid.delete(uuid);
+      for (let i = everything.length - 1; i >= 0; i -= 1) {
+        if (everything[i]?.item?.uuid === uuid) {
+          everything.splice(i, 1);
+        }
+      }
+    },
+  };
+  return {
+    api: { searchLib },
+    byUuid,
+    rebuild(newSeedForeign = []) {
+      byUuid.clear();
+      const freshEverything = [];
+      for (const item of newSeedForeign) {
+        if (item?.uuid) byUuid.set(item.uuid, item);
+        freshEverything.push({ item });
+      }
+      searchLib.index = { everything: freshEverything };
+    },
+  };
+}
+
+function createFakeTruesightApi() {
+  const packs = new Map();
+  const publications = new Map();
+  return {
+    api: {
+      sources: {
+        DEFAULT_PUBLICATION_CATALOG: {
+          lookup(term) {
+            const norm = String(term ?? "").trim().toUpperCase();
+            if (norm === "PHB" || norm === "XPHB" || norm === "TCE" || norm === "MM" || norm === "XMM") {
+              return [{ id: norm.toLowerCase(), label: norm, title: norm }];
+            }
+            return [];
+          },
+        },
+      },
+      catalog: {
+        registerPublications(id, records) {
+          publications.set(id, records);
+          return () => publications.delete(id);
+        },
+        unregisterPublications(id) {
+          return publications.delete(id);
+        },
+        registerPackProvider(id, specs) {
+          packs.set(id, specs);
+          return () => packs.delete(id);
+        },
+        unregisterPackProvider(id) {
+          return packs.delete(id);
+        },
+      },
+    },
+    packs,
+    publications,
+  };
+}
+
+function makeFixtureData() {
+  const fireballEntry = {
+    key: "spell|phb|fireball",
+    bucket: "0a",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Fireball",
+    chineseName: "火球术",
+    level: 3,
+    school: "V",
+    ritual: false,
+    concentration: false,
+    activationType: "action",
+    components: ["vocal", "somatic", "material"],
+    materialCost: 0,
+    materialConsumed: false,
+    hasSideData: false,
+  };
+  const customSpellEntry = {
+    key: "spell|kccc|clockwork-bolt",
+    bucket: "0b",
+    source: "KCCC",
+    rulesEdition: "2014",
+    library: "third-party",
+    pairingStatus: "bilingual",
+    englishName: "Clockwork Bolt",
+    chineseName: "发条箭",
+    level: 1,
+    school: "T",
+    ritual: true,
+    concentration: true,
+    activationType: "bonus",
+    components: ["vocal", "material"],
+    materialCost: 50,
+    materialConsumed: true,
+    hasSideData: false,
+  };
+  const goblinEntry = {
+    key: "monster|xmm|goblin",
+    bucket: "1a",
+    source: "XMM",
+    rulesEdition: "2024",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Goblin",
+    chineseName: "地精",
+    cr: "1/4",
+    crNumeric: 0.25,
+    type: "humanoid",
+    size: "S",
+    hasSpellcasting: false,
+    hasLegendary: false,
+    hasSideData: false,
+  };
+  const dragonEntry = {
+    key: "monster|kccc|clockwork-wyrm",
+    bucket: "1b",
+    source: "KCCC",
+    rulesEdition: "2014",
+    library: "third-party",
+    pairingStatus: "bilingual",
+    englishName: "Clockwork Wyrm",
+    chineseName: "发条亚龙",
+    cr: "10",
+    crNumeric: 10,
+    type: "construct",
+    size: "H",
+    hasSpellcasting: true,
+    hasLegendary: true,
+    hasSideData: false,
+  };
+  const sourceCatalogEntries = [
+    {
+      source: "KCCC",
+      abbreviation: "KCCC",
+      chineseName: "基布勒工艺法典",
+      englishName: "Kibbles' Compendium of Craft and Creation",
+      library: "third-party",
+    },
+  ];
+  return {
+    fireballEntry,
+    customSpellEntry,
+    goblinEntry,
+    dragonEntry,
+    spellEntries: [fireballEntry, customSpellEntry],
+    monsterEntries: [goblinEntry, dragonEntry],
+    sourceCatalogEntries,
+  };
+}
+
+test("domain ecosystem helpers construct deterministic virtual IDs, index shapes, drop payloads, and collision-safe publications", () => {
+  assert.deepEqual(
+    {
+      ...parseGlobalSearchScope("spells", "official+ours"),
+      libraries: [...parseGlobalSearchScope("spells", "official+ours").libraries],
+    },
+    {
+      entitiesMode: "spells",
+      librariesMode: "official+ours",
+      enabled: true,
+      includeSpells: true,
+      includeMonsters: false,
+      libraries: ["official", "ours"],
+    },
+  );
+  assert.equal(parseGlobalSearchScope("none", "all").enabled, false);
+
+  const spellId = buildVirtualEntryId("spell|phb|fireball");
+  assert.equal(spellId.length, 16);
+  assert.equal(buildVirtualCompendiumUuid("spell", "spell|phb|fireball"), `Compendium.${NEPTUNIUM_SPELL_PACK_ID}.Item.${spellId}`);
+  assert.deepEqual(parseVirtualCompendiumUuid(`Compendium.${NEPTUNIUM_SPELL_PACK_ID}.Item.${spellId}`), {
+    collection: NEPTUNIUM_SPELL_PACK_ID,
+    prop: "spell",
+    docType: "Item",
+    docId: spellId,
+  });
+  assert.deepEqual(parseVirtualCompendiumUuid(`Compendium.${NEPTUNIUM_MONSTER_PACK_ID}.${spellId}`), {
+    collection: NEPTUNIUM_MONSTER_PACK_ID,
+    prop: "monster",
+    docType: "Actor",
+    docId: spellId,
+  });
+
+  const { fireballEntry, customSpellEntry, goblinEntry, dragonEntry, sourceCatalogEntries } = makeFixtureData();
+
+  // Rich spell index entry
+  const fireballShape = reconstructSpellIndexShape(fireballEntry, { nameMode: "zh" });
+  assert.equal(fireballShape.name, "火球术");
+  assert.equal(fireballShape.system.identifier, "fireball");
+  assert.equal(fireballShape.system.level, 3);
+  assert.equal(fireballShape.system.school, "evo");
+  assert.equal(fireballShape.system.activation.type, "action");
+  assert.deepEqual(fireballShape.system.properties, ["vocal", "somatic", "material"]);
+  assert.deepEqual(fireballShape.system.materials, { cost: 0, consumed: false });
+  assert.equal(fireballShape.system.source.rules, "2014");
+
+  const customSpellShape = reconstructSpellIndexShape(customSpellEntry, { nameMode: "bilingual" });
+  assert.equal(customSpellShape.name, "发条箭 Clockwork Bolt");
+  assert.ok(customSpellShape.system.properties.includes("concentration"));
+  assert.ok(customSpellShape.system.properties.includes("ritual"));
+  assert.equal(customSpellShape.system.materials.cost, 50);
+  assert.equal(customSpellShape.system.materials.consumed, true);
+
+  // Legacy spell index entry without components / activationType / materialCost
+  const legacySpellShape = reconstructSpellIndexShape({
+    key: "spell|phb|alarm",
+    bucket: "0c",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "en-only",
+    englishName: "Alarm",
+    chineseName: null,
+    level: 1,
+    school: "A",
+    ritual: true,
+    concentration: false,
+    hasSideData: false,
+  }, { nameMode: "zh" });
+  assert.equal(legacySpellShape.name, "Alarm");
+  assert.deepEqual(legacySpellShape.system.properties, ["ritual"]);
+  assert.equal(legacySpellShape.system.activation, undefined);
+
+  // Monster index shapes
+  const goblinShape = reconstructMonsterIndexShape(goblinEntry, { nameMode: "zh" });
+  assert.equal(goblinShape.name, "地精");
+  assert.equal(goblinShape.type, "npc");
+  assert.equal(goblinShape.system.details.cr, 0.25);
+  assert.equal(goblinShape.system.details.type.value, "humanoid");
+  assert.equal(goblinShape.system.traits.size, "sm");
+  assert.equal(goblinShape.system.resources.legact.max, 0);
+
+  const dragonShape = reconstructMonsterIndexShape(dragonEntry, { nameMode: "en" });
+  assert.equal(dragonShape.name, "Clockwork Wyrm");
+  assert.equal(dragonShape.system.traits.size, "huge");
+  assert.equal(dragonShape.system.resources.legact.max, 3);
+
+  // Drag payload & drop parsing (explicit + stripped)
+  const spellDrag = buildNeptuniumDragData({
+    prop: "spell",
+    key: fireballEntry.key,
+    uuid: fireballShape.uuid,
+    snapshotId: "snap-1",
+  });
+  assert.equal(spellDrag.neptunium, true);
+  assert.deepEqual(parseNeptuniumDropPayload(spellDrag, null), {
+    prop: "spell",
+    key: fireballEntry.key,
+    uuid: fireballShape.uuid,
+    snapshotId: "snap-1",
+  });
+
+  const uuidMap = new Map([[fireballShape.uuid, { prop: /** @type {const} */ ("spell"), key: fireballEntry.key }]]);
+  assert.deepEqual(
+    parseNeptuniumDropPayload({ type: "Item", uuid: fireballShape.uuid }, uuidMap),
+    { prop: "spell", key: fireballEntry.key, uuid: fireballShape.uuid, snapshotId: null },
+  );
+  assert.deepEqual(
+    buildNeptuniumDragData({
+      prop: "monster",
+      key: goblinEntry.key,
+      uuid: goblinShape.uuid,
+      snapshotId: "snap-1",
+      existingWorldActorUuid: "Actor.existingGoblin1",
+    }),
+    { type: "Actor", uuid: "Actor.existingGoblin1" },
+  );
+
+  // Publication filtering avoids built-ins and collisions
+  const pubs = buildNeptuniumTruesightPublications(
+    [
+      { source: "PHB", library: "official" },
+      { source: "TCE", library: "official" },
+      { source: "KCCC", library: "third-party" },
+      { source: "KCCC", library: "third-party" },
+      { source: "OursVer", library: "ours" },
+    ],
+    createSourceCatalogLookup([
+      ...sourceCatalogEntries,
+      { source: "OursVer", abbreviation: "1.0.0", chineseName: "v1.0.0", englishName: null, library: "ours" },
+    ]),
+    {
+      lang: "cn",
+      isKnownTerm: term => term === "PHB" || term === "TCE",
+    },
+  );
+  assert.equal(pubs.length, 2);
+  const kcccPub = pubs.find(p => p.aliases.includes("KCCC"));
+  assert.ok(kcccPub);
+  assert.equal(kcccPub.family, kcccPub.id);
+  assert.equal(kcccPub.category, "third-party");
+  const verPub = pubs.find(p => p.aliases.includes("OursVer"));
+  assert.ok(verPub);
+  assert.equal(verPub.label, "OursVer");
+});
+
+test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and keeps zero overhead when disabled", async () => {
+  const { spellEntries, monsterEntries, sourceCatalogEntries } = makeFixtureData();
+  const fakeQi = createFakeQuickInsert([
+    { __virtualBridge: true, coldFish: true, uuid: "Compendium.cold-fish.spells.Item.foreign", name: "Cold Fish Foreign" },
+    new CompendiumSearchItem(
+      { collection: "dnd5e.spells24", title: "SRD Spells", metadata: { id: "dnd5e.spells24", name: "spells24", type: "Item" } },
+      { _id: "native1", name: "Magic Missile", type: "spell", system: {} },
+    ),
+  ]);
+  const fakeTs = createFakeTruesightApi();
+
+  let fetchCalls = 0;
+  let browseAllowed = true;
+  let nameMode = "zh";
+  let entitiesMode = "all";
+  let librariesMode = "all";
+  let activeSnapshotId = null;
+  const openedBrowsers = [];
+  const worldActors = [];
+
+  const bridge = createNeptuniumEcosystemBridge({
+    snapshotClient: /** @type {any} */ ({
+      async fetchSpellIndex() { fetchCalls += 1; return spellEntries; },
+      async fetchMonsterIndex() { fetchCalls += 1; return monsterEntries; },
+      async fetchSourceCatalog() { fetchCalls += 1; return sourceCatalogEntries; },
+    }),
+    importer: /** @type {any} */ ({
+      async resolveActiveContext() {
+        return { snapshotId: activeSnapshotId, storePath: "neptunium-snapshots" };
+      },
+      async loadRecordForKey(key) {
+        return { record: { key }, snapshotId: activeSnapshotId };
+      },
+      async prepareSpellDocument(record) {
+        return {
+          document: {
+            _id: "tmpSpell1",
+            name: "火球术",
+            type: "spell",
+            img: "icons/fireball.webp",
+            _stats: { compendiumSource: buildVirtualCompendiumUuid("spell", record.key) },
+            system: { identifier: "fireball", source: { book: "PHB", rules: "2014" } },
+            flags: { neptunium: { key: record.key, prop: "spell" } },
+          },
+        };
+      },
+      async loadMonsterRecordForKey(key) {
+        return { record: { key }, snapshotId: activeSnapshotId };
+      },
+      async prepareMonsterDocument(record) {
+        return {
+          document: {
+            name: "地精",
+            type: "npc",
+            img: "icons/goblin.webp",
+            _stats: { compendiumSource: buildVirtualCompendiumUuid("monster", record.key) },
+            system: { identifier: "goblin", source: { book: "MM", rules: "2024" } },
+            flags: { neptunium: { key: record.key, prop: "monster" } },
+          },
+          spellReferences: [],
+        };
+      },
+    }),
+    getSettings: () => ({
+      activeSnapshotId,
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: /** @type {any} */ (nameMode),
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+      globalSearchEntities: /** @type {any} */ (entitiesMode),
+      globalSearchLibraries: /** @type {any} */ (librariesMode),
+    }),
+    canBrowse: () => browseAllowed,
+    canCreateWorldActor: () => true,
+    openBrowser: async opts => { openedBrowsers.push(opts); },
+    localize: key => key,
+    getQuickInsert: () => /** @type {any} */ (fakeQi.api),
+    getTruesightApi: () => fakeTs.api,
+    getWorldCollection: docType => (docType === "Actor" ? worldActors : []),
+    getLang: () => "cn",
+  });
+
+  // 1. No active snapshot -> 0 fetches, 0 injections
+  const emptySummary = await bridge.syncEcosystem();
+  assert.equal(fetchCalls, 0);
+  assert.equal(emptySummary.quickInsertCount, 0);
+  assert.equal(emptySummary.truesightRegistered, false);
+
+  // 2. Activate snapshot -> fetches indexes once and injects 4 items (2 spells + 2 monsters)
+  activeSnapshotId = "snap-eco";
+  const readySummary = await bridge.syncEcosystem();
+  assert.equal(fetchCalls, 3);
+  assert.equal(readySummary.quickInsertCount, 4);
+  assert.equal(readySummary.truesightRegistered, true);
+  assert.equal(readySummary.publicationCount, 1);
+
+  const fireballQiUuid = buildVirtualCompendiumUuid("spell", "spell|phb|fireball");
+  const fireballQiItem = fakeQi.byUuid.get(fireballQiUuid);
+  assert.ok(fireballQiItem);
+  assert.equal(fireballQiItem instanceof CompendiumSearchItem, true);
+  assert.equal(fireballQiItem.neptunium, true);
+  assert.equal(fireballQiItem.__virtualBridge, true);
+  assert.equal(fireballQiItem.name, "火球术");
+  // Unimported entry never leaks dangling virtual UUID in journalLink
+  assert.equal(fireballQiItem.journalLink, "火球术");
+  assert.ok(fireballQiItem.tagline.includes("PHB'14"));
+  assert.ok(fireballQiItem.tagline.includes("Fireball"));
+  await fireballQiItem.show();
+  assert.deepEqual(openedBrowsers.pop(), { tab: "spells", key: "spell|phb|fireball" });
+
+  // Monster journalLink & dragData reuse visible world actor once imported
+  const goblinQiUuid = buildVirtualCompendiumUuid("monster", "monster|xmm|goblin");
+  const goblinQiItem = fakeQi.byUuid.get(goblinQiUuid);
+  assert.equal(goblinQiItem.journalLink, "地精");
+  assert.equal(goblinQiItem.dragData.neptunium, true);
+  worldActors.push({
+    id: "worldGoblin1",
+    uuid: "Actor.worldGoblin1",
+    name: "地精",
+    visible: true,
+    flags: { neptunium: { prop: "monster", key: "monster|xmm|goblin", snapshotId: "snap-eco" } },
+  });
+  assert.equal(goblinQiItem.journalLink, "@UUID[Actor.worldGoblin1]{地精}");
+  assert.deepEqual(goblinQiItem.dragData, { type: "Actor", uuid: "Actor.worldGoblin1" });
+  await goblinQiItem.show();
+  assert.deepEqual(openedBrowsers.pop(), { tab: "monsters", key: "monster|xmm|goblin" });
+
+  // Truesight pack specs & getDocument strips virtual provenance
+  const tsPacks = fakeTs.packs.get("neptunium");
+  assert.equal(tsPacks.size, 2);
+  const tsSpellPack = tsPacks.get(NEPTUNIUM_SPELL_PACK_ID);
+  assert.ok(tsSpellPack);
+  assert.equal(tsSpellPack.visible, true);
+  browseAllowed = false;
+  assert.equal(tsSpellPack.visible, false);
+  browseAllowed = true;
+  const fireballDoc = await tsSpellPack.getDocument(buildVirtualEntryId("spell|phb|fireball"));
+  assert.equal(fireballDoc._stats?.compendiumSource, undefined);
+
+  // 3. Name mode change triggers revisionKey update without refetching if cached or updates QI item name
+  nameMode = "bilingual";
+  await bridge.syncEcosystem();
+  assert.equal(fakeQi.byUuid.get(fireballQiUuid).name, "火球术 Fireball");
+
+  // 4. Quick Insert index rebuild -> onQuickInsertIndexCompleted re-injects synchronously
+  fakeQi.rebuild([
+    new CompendiumSearchItem(
+      { collection: "dnd5e.spells24", title: "SRD Spells", metadata: { id: "dnd5e.spells24", name: "spells24", type: "Item" } },
+      { _id: "native1", name: "Magic Missile", type: "spell", system: {} },
+    ),
+  ]);
+  assert.equal(fakeQi.byUuid.has(fireballQiUuid), false);
+  const reInjected = bridge.onQuickInsertIndexCompleted(/** @type {any} */ (fakeQi.api));
+  assert.equal(reInjected, 4);
+  assert.equal(fakeQi.byUuid.get(fireballQiUuid)?.name, "火球术 Fireball");
+
+  // 5. Scope narrowing to spells+official filters out monsters and KCCC, removes stale Truesight pub
+  entitiesMode = "spells";
+  librariesMode = "official";
+  const narrowed = await bridge.syncEcosystem();
+  assert.equal(narrowed.quickInsertCount, 1);
+  assert.equal(fakeTs.packs.get("neptunium").size, 1);
+  assert.equal(narrowed.publicationCount, 0);
+
+  // 6. Disabling clears Quick Insert & unregisters Truesight cleanly
+  entitiesMode = "none";
+  const disabled = await bridge.syncEcosystem();
+  assert.equal(disabled.quickInsertCount, 0);
+  assert.equal(disabled.truesightRegistered, false);
+  assert.equal(fakeTs.packs.has("neptunium"), false);
+  assert.equal(fakeTs.publications.has("neptunium"), false);
+});
+
+test("drop interceptors handle transient spells, monster world reuse + concurrency dedupe, permissions, and Cold Fish coexistence", async () => {
+  const { spellEntries, monsterEntries } = makeFixtureData();
+
+  class MockItem {
+    constructor(data) {
+      this.data = data;
+      this.name = data.name;
+      this.type = data.type;
+    }
+    static async fromDropData(data) {
+      return { fallbackItem: true, data };
+    }
+  }
+
+  class MockActor {
+    constructor(data) {
+      this.data = data;
+      this.name = data.name;
+      this.type = data.type;
+    }
+    static async fromDropData(data) {
+      return { fallbackActor: true, data };
+    }
+  }
+
+  // Install a Cold Fish-like drop interceptor first to prove coexistence on the same Document classes
+  installDocumentDropInterceptor({
+    symbolKey: "coldFish.wrappedFromDropData",
+    documentTypes: ["Item", "Actor"],
+    getTargets: docType => (docType === "Item" ? [MockItem] : [MockActor]),
+    match: data => (data && data.coldFish === true ? data : null),
+    handle: async ({ matched }) => ({ coldFishHandled: true, id: matched.id }),
+  });
+
+  const worldActors = [];
+  const notifications = [];
+  let canCreateActor = true;
+  let monsterImportCalls = 0;
+
+  const bridge = createNeptuniumEcosystemBridge({
+    snapshotClient: /** @type {any} */ ({
+      async fetchSpellIndex() { return spellEntries; },
+      async fetchMonsterIndex() { return monsterEntries; },
+      async fetchSourceCatalog() { return []; },
+    }),
+    importer: /** @type {any} */ ({
+      async resolveActiveContext() {
+        return { snapshotId: "snap-drop", storePath: "neptunium-snapshots" };
+      },
+      async loadRecordForKey(key) {
+        return { record: { key }, snapshotId: "snap-drop" };
+      },
+      async prepareSpellDocument(record, { snapshotId }) {
+        return {
+          document: {
+            name: "火球术",
+            type: "spell",
+            img: "icons/fireball.webp",
+            _stats: { compendiumSource: buildVirtualCompendiumUuid("spell", record.key) },
+            system: { identifier: "fireball", source: { book: "PHB", rules: "2014" } },
+            flags: { neptunium: { prop: "spell", key: record.key, snapshotId } },
+          },
+        };
+      },
+      async loadMonsterRecordForKey(key) {
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return { record: { key }, snapshotId: "snap-drop" };
+      },
+      async prepareMonsterDocument(record, { snapshotId }) {
+        return {
+          document: {
+            name: "地精",
+            type: "npc",
+            img: "icons/goblin.webp",
+            _stats: { compendiumSource: buildVirtualCompendiumUuid("monster", record.key) },
+            system: { identifier: "goblin", source: { book: "XMM", rules: "2024" } },
+            flags: { neptunium: { prop: "monster", key: record.key, snapshotId } },
+          },
+          spellReferences: ["spell|xphb|fireball"],
+        };
+      },
+      async importMonsterData(doc, targetId, spellRefs, { snapshotId }) {
+        assert.equal(targetId, "world");
+        assert.deepEqual(spellRefs, ["spell|xphb|fireball"]);
+        assert.equal(doc._stats?.compendiumSource, undefined);
+        monsterImportCalls += 1;
+        const created = {
+          id: `actor-${monsterImportCalls}`,
+          uuid: `Actor.actor-${monsterImportCalls}`,
+          visible: true,
+          ...doc,
+          flags: {
+            neptunium: { prop: "monster", key: doc.flags.neptunium.key, snapshotId },
+          },
+        };
+        worldActors.push(created);
+        return created;
+      },
+    }),
+    getSettings: () => ({
+      activeSnapshotId: "snap-drop",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+      globalSearchEntities: "all",
+      globalSearchLibraries: "all",
+    }),
+    canBrowse: () => true,
+    canCreateWorldActor: () => canCreateActor,
+    openBrowser: async () => {},
+    localize: key => key,
+    notify: (level, msg) => notifications.push({ level, msg }),
+    getQuickInsert: () => /** @type {any} */ ({ searchLib: { index: { everything: [] }, addItem() {}, removeItem() {} } }),
+    getTruesightApi: () => undefined,
+    getWorldCollection: docType => (docType === "Actor" ? worldActors : []),
+    getDocumentDropTargets: docType => (docType === "Item" ? [MockItem] : [MockActor]),
+  });
+
+  await bridge.syncEcosystem();
+  bridge.installDropInterceptors();
+
+  // 1. Player without world Actor creation permission can STILL drop a spell cleanly onto their sheet (transient Item)
+  canCreateActor = false;
+  const transientSpell = await MockItem.fromDropData({
+    type: "Item",
+    uuid: buildVirtualCompendiumUuid("spell", "spell|phb|fireball"),
+  });
+  assert.ok(transientSpell instanceof MockItem);
+  assert.equal(transientSpell.name, "火球术");
+  assert.equal(transientSpell.data._stats?.compendiumSource, undefined);
+
+  // 2. Dropping a monster without permission warns & returns null
+  const deniedActor = await MockActor.fromDropData(buildNeptuniumDragData({
+    prop: "monster",
+    key: "monster|xmm|goblin",
+    uuid: buildVirtualCompendiumUuid("monster", "monster|xmm|goblin"),
+    snapshotId: "snap-drop",
+  }));
+  assert.equal(deniedActor, null);
+  assert.equal(notifications[0]?.level, "warn");
+  assert.equal(notifications[0]?.msg, "NEPTUNIUM.Error.ActorCreateDenied");
+
+  // 3. Concurrent monster drops deduplicate into a SINGLE world Actor creation
+  canCreateActor = true;
+  const monsterPayload = buildNeptuniumDragData({
+    prop: "monster",
+    key: "monster|xmm|goblin",
+    uuid: buildVirtualCompendiumUuid("monster", "monster|xmm|goblin"),
+    snapshotId: "snap-drop",
+  });
+  const [dropA, dropB] = await Promise.all([
+    MockActor.fromDropData(monsterPayload),
+    MockActor.fromDropData(monsterPayload),
+  ]);
+  assert.equal(monsterImportCalls, 1);
+  assert.equal(dropA.uuid, "Actor.actor-1");
+  assert.equal(dropB.uuid, "Actor.actor-1");
+
+  // 4. Subsequent drop reuses existing visible world Actor without re-importing
+  const dropC = await MockActor.fromDropData(monsterPayload);
+  assert.equal(monsterImportCalls, 1);
+  assert.equal(dropC.uuid, "Actor.actor-1");
+
+  // 5. Cold Fish and normal Foundry payloads still pass cleanly through the shared chain
+  const cfRes = await MockItem.fromDropData({ coldFish: true, type: "Item", id: "cf-1" });
+  assert.deepEqual(cfRes, { coldFishHandled: true, id: "cf-1" });
+  const foundryRes = await MockItem.fromDropData({ type: "Item", uuid: "Compendium.dnd5e.spells24.Item.native1" });
+  assert.equal(foundryRes.fallbackItem, true);
+});
+
+test(
+  "real Truesight and Slow Insert sibling modules resolve Neptunium publications, grouping, and filters cleanly",
+  { skip: !HAS_SIBLINGS },
+  async () => {
+    registerLoader(pathToFileURL(SIBLING_SLOW_INSERT_LOADER).href);
+    const { buildPublicationCatalog } = await import(pathToFileURL(SIBLING_TRUESIGHT_PUBLICATIONS).href);
+    const { calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
+    const { filterItemData } = await import(pathToFileURL(SIBLING_SLOW_INSERT_FILTERS).href);
+
+    const { fireballEntry, customSpellEntry, goblinEntry, dragonEntry, sourceCatalogEntries } = makeFixtureData();
+    const xphbFireballEntry = {
+      ...fireballEntry,
+      key: "spell|xphb|fireball",
+      source: "XPHB",
+      rulesEdition: "2024",
+    };
+
+    const fireballVirt = reconstructSpellIndexShape(fireballEntry, { nameMode: "zh" });
+    const xphbFireballVirt = reconstructSpellIndexShape(xphbFireballEntry, { nameMode: "zh" });
+    const kcccSpellVirt = reconstructSpellIndexShape(customSpellEntry, { nameMode: "zh" });
+    const goblinVirt = reconstructMonsterIndexShape(goblinEntry, { nameMode: "zh" });
+    const dragonVirt = reconstructMonsterIndexShape(dragonEntry, { nameMode: "zh" });
+
+    // Baseline catalog (excluding Neptunium provider) used for collision guard
+    const baselineCatalog = buildPublicationCatalog({});
+    const neptuniumPubs = buildNeptuniumTruesightPublications(
+      [
+        { source: "PHB", library: "official" },
+        { source: "XPHB", library: "official" },
+        { source: "KCCC", library: "third-party" },
+      ],
+      createSourceCatalogLookup(sourceCatalogEntries),
+      { lang: "cn", isKnownTerm: term => baselineCatalog.lookup(term).length > 0 },
+    );
+
+    const packs = new Map([
+      [NEPTUNIUM_SPELL_PACK_ID, {
+        collection: NEPTUNIUM_SPELL_PACK_ID,
+        title: "Neptunium Spells",
+        visible: true,
+        metadata: { id: NEPTUNIUM_SPELL_PACK_ID, name: "spells", label: "Neptunium Spells", type: "Item", packageType: "module", packageName: "neptunium" },
+      }],
+      [NEPTUNIUM_MONSTER_PACK_ID, {
+        collection: NEPTUNIUM_MONSTER_PACK_ID,
+        title: "Neptunium Monsters",
+        visible: true,
+        metadata: { id: NEPTUNIUM_MONSTER_PACK_ID, name: "monsters", label: "Neptunium Monsters", type: "Actor", packageType: "module", packageName: "neptunium" },
+      }],
+      ["dnd5e.spells", {
+        collection: "dnd5e.spells",
+        title: "SRD Spells",
+        visible: true,
+        metadata: { id: "dnd5e.spells", name: "spells", label: "SRD Spells", type: "Item", packageType: "system", packageName: "dnd5e", flags: { dnd5e: { sourceBook: "SRD 5.1" } } },
+      }],
+    ]);
+
+    const env = {
+      system: { id: "dnd5e" },
+      packs,
+      publicationProviders: new Map([["neptunium", neptuniumPubs]]),
+    };
+
+    const fullCatalog = buildPublicationCatalog(env);
+    // Built-in core books MUST remain cleanly resolvable without turning ambiguous
+    assert.equal(fullCatalog.lookup("PHB 2014").length, 1);
+    assert.equal(fullCatalog.lookup("TCE").length, 1);
+    assert.equal(fullCatalog.lookup("XGE").length, 1);
+    assert.equal(fullCatalog.lookup("MM 2024").length, 1);
+    assert.equal(fullCatalog.lookup("KCCC").length, 1);
+
+    // 1. Truesight grouping: Neptunium PHB'14 Fireball groups with SRD PHB'14 Fireball, isolated from XPHB 2024 Fireball
+    const results = [
+      {
+        item: {
+          ...fireballVirt,
+          documentType: "Item",
+          subType: "spell",
+          package: NEPTUNIUM_SPELL_PACK_ID,
+        },
+      },
+      {
+        item: {
+          uuid: "Compendium.dnd5e.spells.Item.srdFireball14",
+          name: "火球术",
+          originalName: "Fireball",
+          documentType: "Item",
+          subType: "spell",
+          package: "dnd5e.spells",
+          system: {
+            identifier: "fireball",
+            level: 3,
+            school: "evo",
+            source: { book: "PHB", rules: "2014" },
+          },
+        },
+      },
+      {
+        item: {
+          ...xphbFireballVirt,
+          documentType: "Item",
+          subType: "spell",
+          package: NEPTUNIUM_SPELL_PACK_ID,
+        },
+      },
+    ];
+    const snapshot = calculateGrouping(results, env);
+    assert.equal(snapshot.records[fireballVirt.uuid]?.key !== null, true);
+    assert.equal(
+      snapshot.records[fireballVirt.uuid]?.key,
+      snapshot.records["Compendium.dnd5e.spells.Item.srdFireball14"]?.key,
+    );
+    assert.notEqual(
+      snapshot.records[fireballVirt.uuid]?.key,
+      snapshot.records[xphbFireballVirt.uuid]?.key,
+    );
+
+    // 2. Slow Insert filter classification on Neptunium spell & monster shapes
+    const slowEnv = {
+      packs,
+      publicationProviders: new Map([["neptunium", neptuniumPubs]]),
+      sourceCatalog: fullCatalog,
+    };
+
+    const spellData = filterItemData({
+      ...kcccSpellVirt,
+      documentType: "Item",
+      subType: "spell",
+      package: NEPTUNIUM_SPELL_PACK_ID,
+    }, slowEnv);
+    assert.equal(spellData.spell, true);
+    assert.deepEqual(spellData.values.level, ["1"]);
+    assert.deepEqual(spellData.values.school, ["trs"]);
+    assert.deepEqual(spellData.values.casting, ["bonus"]);
+    assert.ok(spellData.values.special.includes("concentration"));
+    assert.ok(spellData.values.special.includes("ritual"));
+    assert.ok(spellData.values.special.includes("costly"));
+    assert.ok(spellData.source.keys[0]?.startsWith("book:neptunium:"));
+
+    const fireballSlowData = filterItemData({
+      ...fireballVirt,
+      documentType: "Item",
+      subType: "spell",
+      package: NEPTUNIUM_SPELL_PACK_ID,
+    }, slowEnv);
+    assert.equal(fireballSlowData.referenceMatched, true);
+    assert.ok(fireballSlowData.values.classes.includes("wizard"));
+    assert.ok(fireballSlowData.values.mundane.includes("concentration"));
+    assert.ok(fireballSlowData.values.mundane.includes("costly"));
+
+    const goblinSlowData = filterItemData({
+      ...goblinVirt,
+      documentType: "Actor",
+      subType: "npc",
+      package: NEPTUNIUM_MONSTER_PACK_ID,
+    }, slowEnv);
+    assert.equal(goblinSlowData.monster, true);
+    assert.equal(goblinSlowData.cr, 0.25);
+    assert.deepEqual(goblinSlowData.values.size, ["sm"]);
+    assert.deepEqual(goblinSlowData.values.creatureType, ["humanoid"]);
+    assert.deepEqual(goblinSlowData.values.legendary, ["no"]);
+    assert.deepEqual(goblinSlowData.values.source, ["book:mm25"]);
+
+    const dragonSlowData = filterItemData({
+      ...dragonVirt,
+      documentType: "Actor",
+      subType: "npc",
+      package: NEPTUNIUM_MONSTER_PACK_ID,
+    }, slowEnv);
+    assert.equal(dragonSlowData.cr, 10);
+    assert.deepEqual(dragonSlowData.values.size, ["huge"]);
+    assert.deepEqual(dragonSlowData.values.creatureType, ["construct"]);
+    assert.deepEqual(dragonSlowData.values.legendary, ["yes"]);
+  },
+);

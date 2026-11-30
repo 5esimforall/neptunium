@@ -1,4 +1,5 @@
 import type { LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
+import type { LruCacheStats } from "./shared/virtual-bridge.d.ts";
 import type {
   MonsterIndexEntry,
   MonsterShardRecord,
@@ -13,6 +14,20 @@ export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 export type SpellDescriptionLanguage = "zh" | "en" | "bilingual";
 
 export type SpellAutomationSource = "srd-reuse" | "side-data" | "english-structured" | "zh-degraded";
+
+export type NeptuniumGlobalSearchEntities = "all" | "spells" | "monsters" | "none";
+
+export type NeptuniumGlobalSearchLibraries = "all" | "official" | "official+ours";
+
+export interface NeptuniumEcosystemSyncSummary {
+  snapshotId: string | null;
+  canBrowse: boolean;
+  entitiesMode: NeptuniumGlobalSearchEntities;
+  librariesMode: NeptuniumGlobalSearchLibraries;
+  quickInsertCount: number;
+  truesightRegistered: boolean;
+  publicationCount: number;
+}
 
 export interface Dnd5eDamageScaling {
   mode: "" | "whole" | "half";
@@ -499,6 +514,7 @@ export interface SnapshotClient {
   fetchSpellRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<SpellShardRecord | null>;
   fetchMonsterIndex(storePath: string, snapshotId: string): Promise<MonsterIndexEntry[]>;
   fetchMonsterRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<MonsterShardRecord | null>;
+  getShardCacheStats?(): { spell: LruCacheStats; monster: LruCacheStats };
 }
 
 export interface SpellImporter {
@@ -533,7 +549,9 @@ export interface NeptuniumStatus {
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
-  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots" }): Promise<unknown>;
+  getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
+  syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
+  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots", key?: string | null }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;

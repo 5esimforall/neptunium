@@ -740,6 +740,46 @@ export function createMonsterTabController(ctx) {
         await loadPreview(selectedKey);
       }
     },
+    /**
+     * Jump to a specific monster key, resetting conflicting filters if necessary, and load its preview.
+     * @param {string} key
+     * @returns {Promise<boolean>}
+     */
+    async focusKey(key) {
+      if (!key || !allEntries.some(e => e.key === key)) return false;
+      const sourceCatalog = getSourceCatalog();
+      let currentFiltered = filterMonsterIndex(allEntries, filterState, { sourceCatalog });
+      if (!currentFiltered.some(e => e.key === key)) {
+        filterState.text = "";
+        filterState.cr = null;
+        filterState.type = null;
+        filterState.size = null;
+        filterState.source = null;
+        filterState.rulesEdition = null;
+        filterState.library = null;
+        filterState.pairingStatus = null;
+        filterState.spellcasterOnly = false;
+        filterState.legendaryOnly = false;
+        searchInput.value = "";
+        crSelect.value = "";
+        typeSelect.value = "";
+        sizeSelect.value = "";
+        editionSelect.value = "";
+        sourceSelect.value = "";
+        librarySelect.value = "";
+        pairingSelect.value = "";
+        spellcasterChk.checked = false;
+        legendaryChk.checked = false;
+        currentFiltered = filterMonsterIndex(allEntries, filterState, { sourceCatalog });
+      }
+      const idx = currentFiltered.findIndex(e => e.key === key);
+      if (idx < 0) return false;
+      page = Math.floor(idx / PAGE_SIZE);
+      selectedKey = key;
+      render();
+      await loadPreview(key);
+      return true;
+    },
     render,
   };
 }

@@ -114,7 +114,7 @@ export function createNeptuniumBrowserClass(deps) {
     };
 
     /**
-     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots" }} [options]
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots", initialKey?: string | null }} [options]
      */
     constructor(options = {}) {
       super(options);
@@ -122,12 +122,32 @@ export function createNeptuniumBrowserClass(deps) {
       this._activeTab = options.initialTab === "snapshots" || options.initialTab === "monsters"
         ? options.initialTab
         : "spells";
+      /** @type {{ tab: "spells" | "monsters", key: string } | null} */
+      this._pendingFocus = typeof options.initialKey === "string" && options.initialKey.trim()
+        && (this._activeTab === "spells" || this._activeTab === "monsters")
+        ? { tab: this._activeTab, key: options.initialKey.trim() }
+        : null;
       /** @type {number | null} */
       this._changeHookId = null;
       /** @type {(tab: "spells" | "monsters" | "snapshots") => void} */
       this._setTabFn = tab => {
         this._activeTab = tab;
       };
+      /** @type {(tab: "spells" | "monsters" | "snapshots", key: string) => Promise<void>} */
+      this._focusEntryFn = async (tab, key) => {
+        this._activeTab = tab;
+        if (tab === "spells" || tab === "monsters") {
+          this._pendingFocus = { tab, key };
+        }
+      };
+    }
+
+    /**
+     * Currently selected browser tab.
+     * @returns {"spells" | "monsters" | "snapshots"}
+     */
+    get tab() {
+      return this._activeTab;
     }
 
     /**
@@ -136,6 +156,21 @@ export function createNeptuniumBrowserClass(deps) {
      */
     setTab(tab) {
       this._setTabFn(tab);
+    }
+
+    /**
+     * Switch to the requested tab and focus/preview a canonical spell or monster key.
+     * @param {{ tab: "spells" | "monsters" | "snapshots", key: string }} options
+     * @returns {Promise<void>}
+     */
+    async focusEntry({ tab, key }) {
+      const normalizedKey = typeof key === "string" ? key.trim() : "";
+      if (!normalizedKey) return;
+      this._activeTab = tab;
+      if (tab === "spells" || tab === "monsters") {
+        this._pendingFocus = { tab, key: normalizedKey };
+      }
+      await this._focusEntryFn(tab, normalizedKey);
     }
 
     /**
@@ -853,11 +888,69 @@ export function createNeptuniumBrowserClass(deps) {
           }
         }
 
+        const pendingFocus = this._pendingFocus;
+        this._pendingFocus = null;
+        const deferMonsterAutoPreview = pendingFocus?.tab === "monsters" && Boolean(pendingFocus.key);
+
         populateFacets();
-        monsterTab.setEntries(monsterEntries, activeTab === "monsters");
+        monsterTab.setEntries(monsterEntries, activeTab === "monsters" && !deferMonsterAutoPreview);
+
+        /** @param {string} key */
+        const focusSpellKey = async key => {
+          if (!key || !allEntries.some(e => e.key === key)) return false;
+          let currentFiltered = filterSpellIndex(allEntries, filterState, { sourceCatalog });
+          if (!currentFiltered.some(e => e.key === key)) {
+            filterState.text = "";
+            filterState.level = null;
+            filterState.school = null;
+            filterState.source = null;
+            filterState.rulesEdition = null;
+            filterState.library = null;
+            filterState.pairingStatus = null;
+            searchInput.value = "";
+            levelSelect.value = "";
+            schoolSelect.value = "";
+            editionSelect.value = "";
+            sourceSelect.value = "";
+            librarySelect.value = "";
+            pairingSelect.value = "";
+            currentFiltered = filterSpellIndex(allEntries, filterState, { sourceCatalog });
+          }
+          const idx = currentFiltered.findIndex(e => e.key === key);
+          if (idx < 0) return false;
+          page = Math.floor(idx / PAGE_SIZE);
+          selectedKey = key;
+          renderAll();
+          await loadPreview(key);
+          return true;
+        };
+
+        this._focusEntryFn = async (tab, key) => {
+          activeTab = tab;
+          this._activeTab = tab;
+          this._pendingFocus = null;
+          if (tab === "spells") {
+            await focusSpellKey(key);
+          } else if (tab === "monsters") {
+            renderAll();
+            await monsterTab.focusKey(key);
+          } else {
+            renderAll();
+          }
+        };
+
         renderAll();
 
-        if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
+        if (pendingFocus?.tab === "spells" && allEntries.some(e => e.key === pendingFocus.key)) {
+          activeTab = "spells";
+          this._activeTab = "spells";
+          await focusSpellKey(pendingFocus.key);
+        } else if (pendingFocus?.tab === "monsters" && monsterEntries.some(e => e.key === pendingFocus.key)) {
+          activeTab = "monsters";
+          this._activeTab = "monsters";
+          renderAll();
+          await monsterTab.focusKey(pendingFocus.key);
+        } else if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
           if (activeTab === "spells") {
             await loadPreview(selectedKey);
           }
@@ -963,6 +1056,12 @@ export function createNeptuniumBrowserClass(deps) {
     async _onClose(options = {}) {
       this._setTabFn = tab => {
         this._activeTab = tab;
+      };
+      this._focusEntryFn = async (tab, key) => {
+        this._activeTab = tab;
+        if (tab === "spells" || tab === "monsters") {
+          this._pendingFocus = { tab, key };
+        }
       };
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);

@@ -2,8 +2,11 @@
 
 import { isValidSnapshotId, validateSnapshotManifest } from "../domain/snapshot-contract.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/spell-index.mjs";
+import { createLruShardCache } from "../shared/lru-cache.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').LruCacheOptions} LruCacheOptions */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').LruCacheStats} LruCacheStats */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
@@ -13,6 +16,23 @@ import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/s
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const BUCKET_RE = /^[0-9a-f]{2}$/;
+const DEFAULT_SHARD_CACHE_MAX_ENTRIES = 64;
+const DEFAULT_SHARD_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const DEFAULT_SHARD_CACHE_IDLE_TTL_MS = 10 * 60_000;
+const UTF8_ENCODER = new TextEncoder();
+
+/**
+ * Estimate UTF-8 byte footprint of a JSON payload without requiring `Response.text()`.
+ * @param {unknown} payload
+ * @returns {number}
+ */
+function estimatePayloadBytes(payload) {
+  try {
+    return UTF8_ENCODER.encode(JSON.stringify(payload)).byteLength;
+  } catch {
+    return 1024;
+  }
+}
 
 /**
  * Resolve a relative Foundry Data URL respecting any server route prefix when available.
@@ -29,21 +49,30 @@ function resolveDataUrl(relPath) {
 
 /**
  * Create a lazy, cached HTTP client for immutable local snapshot JSON artifacts.
- * Only `registry.json`, active `manifest.json`, `index/spell.json`, and requested `shards/spell/<xx>.json`
- * files are ever transferred to the Foundry client.
- * @param {{ fetchImpl?: typeof fetch }} [options]
+ * Only `registry.json`, active `manifest.json`, lightweight indexes, and requested shard buckets
+ * are ever transferred to the Foundry client; shard maps use bounded LRU caches.
+ * @param {{ fetchImpl?: typeof fetch, shardCacheOptions?: Partial<LruCacheOptions> }} [options]
  */
-export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
+export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheOptions = {} } = {}) {
+  const resolvedShardOptions = {
+    maxEntries: shardCacheOptions.maxEntries ?? DEFAULT_SHARD_CACHE_MAX_ENTRIES,
+    maxBytes: shardCacheOptions.maxBytes ?? DEFAULT_SHARD_CACHE_MAX_BYTES,
+    idleTtlMs: shardCacheOptions.idleTtlMs ?? DEFAULT_SHARD_CACHE_IDLE_TTL_MS,
+    ...(typeof shardCacheOptions.now === "function" ? { now: shardCacheOptions.now } : {}),
+  };
+
   /** @type {Map<string, SnapshotManifest>} */
   const manifestCache = new Map();
   /** @type {Map<string, SpellIndexEntry[]>} */
   const indexCache = new Map();
-  /** @type {Map<string, Record<string, SpellShardRecord>>} */
-  const shardCache = new Map();
+  const shardCache = /** @type {import('../../../types/shared/virtual-bridge.d.ts').LruShardCache<Record<string, SpellShardRecord>>} */ (
+    createLruShardCache(resolvedShardOptions)
+  );
   /** @type {Map<string, MonsterIndexEntry[]>} */
   const monsterIndexCache = new Map();
-  /** @type {Map<string, Record<string, MonsterShardRecord>>} */
-  const monsterShardCache = new Map();
+  const monsterShardCache = /** @type {import('../../../types/shared/virtual-bridge.d.ts').LruShardCache<Record<string, MonsterShardRecord>>} */ (
+    createLruShardCache(resolvedShardOptions)
+  );
   /** @type {Map<string, SourceCatalogEntry[]>} */
   const sourceCatalogCache = new Map();
   /** @type {Map<string, Promise<unknown>>} */
@@ -239,7 +268,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
         throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/spell/${bucket}.json".`);
       }
       shardMap = /** @type {Record<string, SpellShardRecord>} */ (res.data);
-      shardCache.set(shardKey, shardMap);
+      shardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
     }
     return shardMap[key] ?? null;
   }
@@ -303,7 +332,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
         throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/monster/${bucket}.json".`);
       }
       shardMap = /** @type {Record<string, MonsterShardRecord>} */ (res.data);
-      monsterShardCache.set(shardKey, shardMap);
+      monsterShardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
     }
     return shardMap[key] ?? null;
   }
@@ -340,6 +369,17 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     return entries;
   }
 
+  /**
+   * Return current LRU shard cache telemetry for spell and monster buckets.
+   * @returns {{ spell: LruCacheStats, monster: LruCacheStats }}
+   */
+  function getShardCacheStats() {
+    return {
+      spell: shardCache.getStats(),
+      monster: monsterShardCache.getStats(),
+    };
+  }
+
   return {
     clearCache,
     fetchRegistry,
@@ -349,5 +389,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     fetchSpellRecord,
     fetchMonsterIndex,
     fetchMonsterRecord,
+    getShardCacheStats,
   };
 }

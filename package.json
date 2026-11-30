@@ -6,6 +6,7 @@
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.domain.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
     "check": "node tools/check.mjs && tsc --noEmit && tsc -p tsconfig.domain.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
+    "sync:shared": "node tools/sync-shared.mjs",
     "package": "node tools/package.mjs",
     "snapshot": "node tools/snapshot.mjs"
   },

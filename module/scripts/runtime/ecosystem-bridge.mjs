@@ -1,0 +1,754 @@
+// @ts-check
+
+import {
+  NEPTUNIUM_MONSTER_PACK_ID,
+  NEPTUNIUM_SPELL_PACK_ID,
+  buildNeptuniumDragData,
+  buildNeptuniumTruesightPublications,
+  buildVirtualEntryId,
+  parseGlobalSearchScope,
+  parseNeptuniumDropPayload,
+  reconstructMonsterIndexShape,
+  reconstructSpellIndexShape,
+} from "../domain/ecosystem.mjs";
+import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/source-catalog.mjs";
+import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
+import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
+import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
+
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').DropTargetClassLike} DropTargetClassLike */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').QuickInsertApiLike} QuickInsertApiLike */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').TruesightCatalogApiLike} TruesightCatalogApiLike */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').TruesightPublicationInputLike} TruesightPublicationInputLike */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').VirtualPackSpec} VirtualPackSpec */
+/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').VirtualSearchItemSpec} VirtualSearchItemSpec */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
+
+const PROVIDER_ID = "neptunium";
+const DROP_SYMBOL_KEY = "neptunium.wrappedFromDropData";
+
+/**
+ * Iterate values of a Foundry collection or iterable safely.
+ * @param {unknown} collection
+ * @returns {Record<string, any>[]}
+ */
+function collectionValues(collection) {
+  if (!collection || typeof collection !== "object") return [];
+  const obj = /** @type {{ values?: () => Iterable<Record<string, any>>, contents?: Record<string, any>[], [Symbol.iterator]?: () => Iterator<Record<string, any>> }} */ (collection);
+  if (typeof obj.values === "function") return [...obj.values()];
+  if (Array.isArray(obj.contents)) return obj.contents;
+  if (typeof obj[Symbol.iterator] === "function") return [.../** @type {Iterable<Record<string, any>>} */ (collection)];
+  return [];
+}
+
+/**
+ * Strip any defensive `Compendium.neptunium.*` source pointer so imported documents never carry dangling virtual UUIDs.
+ * @param {Record<string, any>} docData
+ */
+function sanitizeVirtualProvenance(docData) {
+  if (!docData || typeof docData !== "object") return;
+  const src = docData._stats?.compendiumSource;
+  if (typeof src === "string" && src.startsWith("Compendium.neptunium.")) {
+    delete docData._stats.compendiumSource;
+    if (Object.keys(docData._stats).length === 0) {
+      delete docData._stats;
+    }
+  }
+}
+
+/**
+ * Build a read-only publication lookup checker from Truesight's active catalog excluding Neptunium's own provider.
+ * @param {any} truesightApi
+ * @returns {((term: string) => boolean) | null}
+ */
+function buildKnownPublicationChecker(truesightApi) {
+  if (!truesightApi?.sources) return null;
+
+  if (typeof truesightApi.sources.buildPublicationCatalog === "function") {
+    try {
+      const env = typeof truesightApi.catalog?.sourceEnvironment === "function"
+        ? truesightApi.catalog.sourceEnvironment()
+        : {};
+      /** @type {Map<string, unknown> | undefined} */
+      let filteredProviders;
+      if (env?.publicationProviders instanceof Map) {
+        filteredProviders = new Map();
+        for (const [id, records] of env.publicationProviders.entries()) {
+          if (id !== PROVIDER_ID) {
+            filteredProviders.set(id, records);
+          }
+        }
+      }
+      const baselineCatalog = truesightApi.sources.buildPublicationCatalog({
+        ...env,
+        ...(filteredProviders ? { publicationProviders: filteredProviders } : {}),
+      });
+      if (typeof baselineCatalog?.lookup === "function") {
+        return term => baselineCatalog.lookup(term).length > 0;
+      }
+    } catch {
+      // Truesight may still be initializing; fall back cleanly below.
+    }
+  }
+
+  const defaultCatalog = truesightApi.sources.DEFAULT_PUBLICATION_CATALOG;
+  if (typeof defaultCatalog?.lookup === "function") {
+    return term => defaultCatalog.lookup(term).length > 0;
+  }
+
+  return null;
+}
+
+/**
+ * Create Neptunium's runtime integration bridge for Quick Insert, Truesight (Slow Insert),
+ * and universal Drag-and-Drop on-demand conversion/reuse.
+ * @param {{
+ *   snapshotClient: SnapshotClient,
+ *   importer: SpellImporter,
+ *   getSettings: () => {
+ *     activeSnapshotId: string | null,
+ *     snapshotStorePath: string,
+ *     defaultNameMode: SpellDisplayNameMode,
+ *     defaultDescriptionLanguage: SpellDescriptionLanguage,
+ *     reuseOfficialSrd: boolean,
+ *     allowPlayerBrowse: boolean,
+ *     globalSearchEntities: NeptuniumGlobalSearchEntities,
+ *     globalSearchLibraries: NeptuniumGlobalSearchLibraries,
+ *   },
+ *   canBrowse: () => boolean,
+ *   canCreateWorldActor: () => boolean,
+ *   openBrowser: (options?: { tab?: "spells" | "monsters" | "snapshots", key?: string | null }) => Promise<unknown>,
+ *   localize?: (key: string, data?: Record<string, unknown>) => string,
+ *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
+ *   getQuickInsert?: () => QuickInsertApiLike | undefined,
+ *   getTruesightApi?: () => any,
+ *   getWorldCollection?: (docType: "Item" | "Actor") => unknown,
+ *   getDocumentDropTargets?: (docType: string) => DropTargetClassLike[],
+ *   getLang?: () => string,
+ * }} deps
+ */
+export function createNeptuniumEcosystemBridge(deps) {
+  const {
+    snapshotClient,
+    importer,
+    getSettings,
+    canBrowse,
+    canCreateWorldActor,
+    openBrowser,
+    localize = (key, data) => {
+      const i18n = typeof game !== "undefined" ? game?.i18n : undefined;
+      if (data && typeof i18n?.format === "function") {
+        const formatted = Object.fromEntries(
+          Object.entries(data).map(([k, v]) => [k, String(v)]),
+        );
+        return i18n.format(key, formatted);
+      }
+      return i18n?.localize?.(key) ?? key;
+    },
+    notify = (level, msg) => (typeof ui !== "undefined" ? ui?.notifications?.[level]?.(msg) : undefined),
+    getQuickInsert = () => /** @type {{ QuickInsert?: QuickInsertApiLike }} */ (globalThis).QuickInsert,
+    getTruesightApi = () => {
+      const mod = typeof game !== "undefined" ? game?.modules?.get?.("truesight") : undefined;
+      return mod?.active ? mod.api : undefined;
+    },
+    getWorldCollection = docType => {
+      if (typeof game === "undefined") return undefined;
+      return docType === "Actor" ? game.actors : game.items;
+    },
+    getDocumentDropTargets = collectDocumentDropTargets,
+    getLang = () => (typeof game !== "undefined" ? game.i18n?.lang : undefined) ?? "en",
+  } = deps;
+
+  let syncSeq = 0;
+  /** @type {Promise<NeptuniumEcosystemSyncSummary> | null} */
+  let activeSyncPromise = null;
+  /** @type {NeptuniumEcosystemSyncSummary} */
+  let lastSummary = {
+    snapshotId: null,
+    canBrowse: false,
+    entitiesMode: "all",
+    librariesMode: "all",
+    quickInsertCount: 0,
+    truesightRegistered: false,
+    publicationCount: 0,
+  };
+
+  let preparedDatasetKey = "";
+  /** @type {string | null} */
+  let preparedSnapshotId = null;
+  /** @type {Map<string, { prop: "spell" | "monster", key: string }>} */
+  let preparedUuidMap = new Map();
+  /** @type {Map<string, SpellIndexEntry>} */
+  let preparedSpellById = new Map();
+  /** @type {Map<string, MonsterIndexEntry>} */
+  let preparedMonsterById = new Map();
+  /** @type {Map<string, Record<string, any>>} */
+  let preparedSpellIndexMap = new Map();
+  /** @type {Map<string, Record<string, any>>} */
+  let preparedMonsterIndexMap = new Map();
+  /** @type {VirtualSearchItemSpec[]} */
+  let preparedQuickSpecs = [];
+  /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
+  let preparedUsedSources = [];
+  /** @type {Map<string, SourceCatalogEntry>} */
+  let preparedSourceCatalog = createSourceCatalogLookup([]);
+  let preparedLang = "en";
+
+  /** @type {Map<string, Promise<unknown>>} */
+  const inflightMonsterImports = new Map();
+
+  const qiBridge = createQuickInsertBridge({
+    markerProp: "neptunium",
+    getQuickInsert,
+  });
+
+  const tsBridge = createTruesightPackBridge({
+    providerId: PROVIDER_ID,
+    getTruesightCatalog: () => /** @type {TruesightCatalogApiLike | undefined} */ (getTruesightApi()?.catalog),
+  });
+
+  /**
+   * Locate an already-imported visible World Document carrying matching `flags.neptunium`.
+   * @param {"spell" | "monster"} prop
+   * @param {string} key
+   * @param {string | null} [preferredSnapshotId]
+   * @returns {{ uuid: string, id: string, document: Record<string, any> } | null}
+   */
+  function findExistingWorldDocument(prop, key, preferredSnapshotId = null) {
+    if (!key) return null;
+    const docType = prop === "monster" ? "Actor" : "Item";
+    const docs = collectionValues(getWorldCollection(docType));
+    /** @type {{ uuid: string, id: string, document: Record<string, any> } | null} */
+    let fallback = null;
+
+    for (const doc of docs) {
+      if (!doc || typeof doc !== "object") continue;
+      if (doc.visible === false) continue;
+      const npFlags = doc.flags?.neptunium;
+      if (!npFlags || npFlags.prop !== prop || npFlags.key !== key) continue;
+      const id = String(doc.id ?? doc._id ?? "");
+      const uuid = typeof doc.uuid === "string" && doc.uuid ? doc.uuid : (id ? `${docType}.${id}` : "");
+      if (!uuid) continue;
+      const match = { uuid, id, document: doc };
+      if (preferredSnapshotId && npFlags.snapshotId === preferredSnapshotId) {
+        return match;
+      }
+      if (!fallback) {
+        fallback = match;
+      }
+    }
+
+    return fallback;
+  }
+
+  /**
+   * Build a `VirtualSearchItemSpec` for a spell or monster index entry.
+   * @param {"spell" | "monster"} prop
+   * @param {SpellIndexEntry | MonsterIndexEntry} entry
+   * @param {Record<string, any>} shaped
+   * @param {string} snapshotId
+   * @param {SpellDisplayNameMode} nameMode
+   * @param {ReadonlyMap<string, SourceCatalogEntry>} sourceCatalog
+   * @param {string} lang
+   * @returns {VirtualSearchItemSpec}
+   */
+  function buildQuickSpec(prop, entry, shaped, snapshotId, nameMode, sourceCatalog, lang) {
+    const isMonster = prop === "monster";
+    const docType = isMonster ? "Actor" : "Item";
+    const collection = isMonster ? NEPTUNIUM_MONSTER_PACK_ID : NEPTUNIUM_SPELL_PACK_ID;
+    const packName = isMonster ? "monsters" : "spells";
+    const packLabel = localize(isMonster ? "NEPTUNIUM.Ecosystem.MonsterPack" : "NEPTUNIUM.Ecosystem.SpellPack");
+    const sourceInfo = resolveSourceDisplay(entry.source, sourceCatalog, { lang });
+    const englishHint = nameMode === "zh" && entry.englishName && entry.englishName !== shaped.name
+      ? entry.englishName
+      : "";
+    const tagline = [packLabel, sourceInfo.abbreviation, englishHint].filter(Boolean).join(" · ");
+
+    let detailTooltip;
+    if (isMonster) {
+      const mEntry = /** @type {MonsterIndexEntry} */ (entry);
+      detailTooltip = [mEntry.cr ? `CR ${mEntry.cr}` : "", mEntry.type, sourceInfo.tooltip]
+        .filter(Boolean)
+        .join(" · ");
+    } else {
+      const sEntry = /** @type {SpellIndexEntry} */ (entry);
+      const levelText = sEntry.level === 0
+        ? localize("NEPTUNIUM.Spell.Cantrip")
+        : localize("NEPTUNIUM.Spell.LevelN", { level: sEntry.level });
+      detailTooltip = [levelText, sourceInfo.tooltip].filter(Boolean).join(" · ");
+    }
+
+    return {
+      id: shaped._id,
+      uuid: shaped.uuid,
+      name: shaped.name,
+      originalName: shaped.originalName ?? null,
+      documentType: docType,
+      subType: shaped.type,
+      img: shaped.img,
+      collection,
+      packName,
+      packLabel,
+      system: shaped.system,
+      flags: shaped.flags,
+      revisionKey: `${snapshotId}|${nameMode}|${shaped.name}`,
+      extraProps: {
+        snapshotId,
+        neptuniumKey: entry.key,
+        neptuniumProp: prop,
+      },
+      getDragData() {
+        const existingActor = isMonster
+          ? findExistingWorldDocument("monster", entry.key, snapshotId)
+          : null;
+        return buildNeptuniumDragData({
+          prop,
+          key: entry.key,
+          uuid: shaped.uuid,
+          snapshotId,
+          existingWorldActorUuid: existingActor?.uuid ?? null,
+        });
+      },
+      getIcon() {
+        return isMonster
+          ? '<i class="fa-solid fa-dragon entity-icon"></i>'
+          : '<i class="fa-solid fa-book-sparkles entity-icon"></i>';
+      },
+      getJournalLink() {
+        const existing = findExistingWorldDocument(prop, entry.key, snapshotId);
+        if (existing?.uuid) {
+          return `@UUID[${existing.uuid}]{${shaped.name}}`;
+        }
+        return shaped.name;
+      },
+      getScript() {
+        const tab = isMonster ? "monsters" : "spells";
+        return `game.modules.get("neptunium")?.api?.openBrowser({ tab: "${tab}", key: ${JSON.stringify(entry.key)} })`;
+      },
+      getTagline() {
+        return tagline;
+      },
+      getTooltip() {
+        return detailTooltip || tagline;
+      },
+      async show() {
+        await openBrowser({
+          tab: isMonster ? "monsters" : "spells",
+          key: entry.key,
+        });
+      },
+      async get() {
+        if (isMonster) {
+          const existing = findExistingWorldDocument("monster", entry.key, snapshotId);
+          if (existing?.document) return existing.document;
+          const { record } = await importer.loadMonsterRecordForKey(
+            entry.key,
+            /** @type {MonsterIndexEntry} */ (entry),
+          );
+          const prepared = await importer.prepareMonsterDocument(record, { snapshotId });
+          sanitizeVirtualProvenance(prepared.document);
+          const dropTargets = getDocumentDropTargets("Actor");
+          const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
+          return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
+        }
+        const { record } = await importer.loadRecordForKey(entry.key, /** @type {SpellIndexEntry} */ (entry));
+        const prepared = await importer.prepareSpellDocument(record, { snapshotId });
+        sanitizeVirtualProvenance(prepared.document);
+        const dropTargets = getDocumentDropTargets("Item");
+        const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
+        return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
+      },
+    };
+  }
+
+  /**
+   * Clear in-memory prepared indexes and partner registrations.
+   */
+  function resetPreparedData() {
+    preparedDatasetKey = "";
+    preparedSnapshotId = null;
+    preparedUuidMap = new Map();
+    preparedSpellById = new Map();
+    preparedMonsterById = new Map();
+    preparedSpellIndexMap = new Map();
+    preparedMonsterIndexMap = new Map();
+    preparedQuickSpecs = [];
+    preparedUsedSources = [];
+    preparedSourceCatalog = createSourceCatalogLookup([]);
+  }
+
+  function clearState() {
+    syncSeq += 1;
+    resetPreparedData();
+    qiBridge.clear();
+    tsBridge.clear();
+  }
+
+  /**
+   * Synchronize Truesight virtual packs (`neptunium.spells`, `neptunium.monsters`) and missing publications.
+   * @param {boolean} enabled
+   * @returns {{ registered: boolean, publicationCount: number }}
+   */
+  function applyTruesightSync(enabled) {
+    if (!enabled || (preparedSpellIndexMap.size === 0 && preparedMonsterIndexMap.size === 0)) {
+      return tsBridge.sync({ enabled: false, packs: [], publications: [] });
+    }
+
+    const truesightApi = getTruesightApi();
+    const isKnownTerm = buildKnownPublicationChecker(truesightApi);
+    /** @type {TruesightPublicationInputLike[]} */
+    const publications = buildNeptuniumTruesightPublications(
+      preparedUsedSources,
+      preparedSourceCatalog,
+      { lang: preparedLang, isKnownTerm },
+    );
+
+    /** @type {VirtualPackSpec[]} */
+    const packs = [];
+    if (preparedSpellIndexMap.size > 0) {
+      const label = localize("NEPTUNIUM.Ecosystem.SpellPack");
+      packs.push({
+        collection: NEPTUNIUM_SPELL_PACK_ID,
+        documentName: "Item",
+        title: label,
+        isVisible: () => Boolean(canBrowse()),
+        metadata: {
+          id: NEPTUNIUM_SPELL_PACK_ID,
+          name: "spells",
+          label,
+          type: "Item",
+          packageType: "module",
+          packageName: PROVIDER_ID,
+        },
+        index: preparedSpellIndexMap,
+        async getDocument(docId) {
+          const entry = preparedSpellById.get(docId);
+          if (!entry) return null;
+          const existing = findExistingWorldDocument("spell", entry.key, preparedSnapshotId);
+          if (existing?.document) return existing.document;
+          const { record } = await importer.loadRecordForKey(entry.key, entry);
+          const prepared = await importer.prepareSpellDocument(record, {
+            snapshotId: preparedSnapshotId ?? undefined,
+          });
+          sanitizeVirtualProvenance(prepared.document);
+          return prepared.document;
+        },
+      });
+    }
+
+    if (preparedMonsterIndexMap.size > 0) {
+      const label = localize("NEPTUNIUM.Ecosystem.MonsterPack");
+      packs.push({
+        collection: NEPTUNIUM_MONSTER_PACK_ID,
+        documentName: "Actor",
+        title: label,
+        isVisible: () => Boolean(canBrowse()),
+        metadata: {
+          id: NEPTUNIUM_MONSTER_PACK_ID,
+          name: "monsters",
+          label,
+          type: "Actor",
+          packageType: "module",
+          packageName: PROVIDER_ID,
+        },
+        index: preparedMonsterIndexMap,
+        async getDocument(docId) {
+          const entry = preparedMonsterById.get(docId);
+          if (!entry) return null;
+          const existing = findExistingWorldDocument("monster", entry.key, preparedSnapshotId);
+          if (existing?.document) return existing.document;
+          const { record } = await importer.loadMonsterRecordForKey(entry.key, entry);
+          const prepared = await importer.prepareMonsterDocument(record, {
+            snapshotId: preparedSnapshotId ?? undefined,
+          });
+          sanitizeVirtualProvenance(prepared.document);
+          return prepared.document;
+        },
+      });
+    }
+
+    return tsBridge.sync({
+      enabled: true,
+      packs,
+      publications,
+    });
+  }
+
+  /**
+   * Synchronize Quick Insert and Truesight against current settings and active snapshot.
+   * Performs zero network fetches when disabled, forbidden for user, or no partner module / snapshot is active.
+   * @param {{ quickInsertOverride?: QuickInsertApiLike }} [options]
+   * @returns {Promise<NeptuniumEcosystemSyncSummary>}
+   */
+  async function syncEcosystem(options = {}) {
+    const seq = ++syncSeq;
+    const run = async () => {
+      const browseAllowed = Boolean(canBrowse());
+      const settings = getSettings();
+      const scope = parseGlobalSearchScope(
+        settings.globalSearchEntities,
+        settings.globalSearchLibraries,
+      );
+      const hasQuickInsert = Boolean(options.quickInsertOverride || getQuickInsert())
+        || (typeof game !== "undefined" && Boolean(game?.modules?.get?.("quick-insert")?.active));
+      const hasTruesight = Boolean(getTruesightApi()?.catalog);
+
+      if (!browseAllowed || !scope.enabled || (!hasQuickInsert && !hasTruesight)) {
+        resetPreparedData();
+        qiBridge.clear();
+        const tsRes = applyTruesightSync(false);
+        const summary = {
+          snapshotId: lastSummary.snapshotId,
+          canBrowse: browseAllowed,
+          entitiesMode: scope.entitiesMode,
+          librariesMode: scope.librariesMode,
+          quickInsertCount: 0,
+          truesightRegistered: tsRes.registered,
+          publicationCount: tsRes.publicationCount,
+        };
+        if (seq === syncSeq) lastSummary = summary;
+        return summary;
+      }
+
+      const ctx = await importer.resolveActiveContext();
+      if (seq !== syncSeq) return lastSummary;
+
+      if (!ctx.snapshotId) {
+        resetPreparedData();
+        qiBridge.clear();
+        const tsRes = applyTruesightSync(false);
+        const summary = {
+          snapshotId: null,
+          canBrowse: browseAllowed,
+          entitiesMode: scope.entitiesMode,
+          librariesMode: scope.librariesMode,
+          quickInsertCount: 0,
+          truesightRegistered: tsRes.registered,
+          publicationCount: tsRes.publicationCount,
+        };
+        lastSummary = summary;
+        return summary;
+      }
+
+      const snapshotId = ctx.snapshotId;
+      const storePath = ctx.storePath;
+      const lang = getLang();
+      const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}`;
+
+      if (preparedDatasetKey !== nextKey) {
+        const [spellEntries, monsterEntries, sourceCatalogEntries] = await Promise.all([
+          scope.includeSpells ? snapshotClient.fetchSpellIndex(storePath, snapshotId) : Promise.resolve([]),
+          scope.includeMonsters ? snapshotClient.fetchMonsterIndex(storePath, snapshotId) : Promise.resolve([]),
+          typeof snapshotClient.fetchSourceCatalog === "function"
+            ? snapshotClient.fetchSourceCatalog(storePath, snapshotId)
+            : Promise.resolve([]),
+        ]);
+        if (seq !== syncSeq) return lastSummary;
+
+        const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
+        /** @type {Map<string, { prop: "spell" | "monster", key: string }>} */
+        const uuidMap = new Map();
+        /** @type {Map<string, SpellIndexEntry>} */
+        const spellById = new Map();
+        /** @type {Map<string, MonsterIndexEntry>} */
+        const monsterById = new Map();
+        /** @type {Map<string, Record<string, any>>} */
+        const spellIndexMap = new Map();
+        /** @type {Map<string, Record<string, any>>} */
+        const monsterIndexMap = new Map();
+        /** @type {VirtualSearchItemSpec[]} */
+        const quickSpecs = [];
+        /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
+        const usedSources = [];
+
+        for (const entry of spellEntries) {
+          if (!scope.libraries.has(entry.library)) continue;
+          const shaped = reconstructSpellIndexShape(entry, { nameMode: settings.defaultNameMode });
+          uuidMap.set(shaped.uuid, { prop: "spell", key: entry.key });
+          spellById.set(shaped._id, entry);
+          spellIndexMap.set(shaped._id, shaped);
+          usedSources.push({ source: entry.source, library: entry.library });
+          quickSpecs.push(
+            buildQuickSpec("spell", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+          );
+        }
+
+        for (const entry of monsterEntries) {
+          if (!scope.libraries.has(entry.library)) continue;
+          const shaped = reconstructMonsterIndexShape(entry, { nameMode: settings.defaultNameMode });
+          uuidMap.set(shaped.uuid, { prop: "monster", key: entry.key });
+          monsterById.set(shaped._id, entry);
+          monsterIndexMap.set(shaped._id, shaped);
+          usedSources.push({ source: entry.source, library: entry.library });
+          quickSpecs.push(
+            buildQuickSpec("monster", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+          );
+        }
+
+        preparedDatasetKey = nextKey;
+        preparedSnapshotId = snapshotId;
+        preparedUuidMap = uuidMap;
+        preparedSpellById = spellById;
+        preparedMonsterById = monsterById;
+        preparedSpellIndexMap = spellIndexMap;
+        preparedMonsterIndexMap = monsterIndexMap;
+        preparedQuickSpecs = quickSpecs;
+        preparedUsedSources = usedSources;
+        preparedSourceCatalog = sourceCatalog;
+        preparedLang = lang;
+      }
+
+      const qiCount = qiBridge.syncSpecs(preparedQuickSpecs);
+      const tsRes = applyTruesightSync(true);
+      lastSummary = {
+        snapshotId,
+        canBrowse: browseAllowed,
+        entitiesMode: scope.entitiesMode,
+        librariesMode: scope.librariesMode,
+        quickInsertCount: qiCount,
+        truesightRegistered: tsRes.registered,
+        publicationCount: tsRes.publicationCount,
+      };
+      return lastSummary;
+    };
+
+    const pendingSync = run();
+    activeSyncPromise = pendingSync;
+    try {
+      return await pendingSync;
+    } finally {
+      if (activeSyncPromise === pendingSync) activeSyncPromise = null;
+    }
+  }
+
+  /**
+   * Synchronous handler for `QuickInsert:IndexCompleted`.
+   * Re-injects cached virtual specs synchronously when ready, or triggers an async hydration pass once.
+   * @param {QuickInsertApiLike} [qiOverride]
+   * @returns {number}
+   */
+  function onQuickInsertIndexCompleted(qiOverride) {
+    const settings = getSettings();
+    const scope = parseGlobalSearchScope(
+      settings.globalSearchEntities,
+      settings.globalSearchLibraries,
+    );
+    if (!canBrowse() || !scope.enabled) {
+      return 0;
+    }
+    if (qiBridge.hasPreparedSpecs()) {
+      const injected = qiBridge.reapply(qiOverride);
+      lastSummary = { ...lastSummary, quickInsertCount: injected };
+      return injected;
+    }
+    if (!activeSyncPromise) {
+      void syncEcosystem({ quickInsertOverride: qiOverride }).catch(() => {});
+    }
+    return 0;
+  }
+
+  /**
+   * Install idempotent `fromDropData` interceptors on Foundry `Item` and `Actor` classes
+   * to convert virtual Neptunium entries on demand during drag-and-drop.
+   * @returns {number}
+   */
+  function installDropInterceptors() {
+    return installDocumentDropInterceptor({
+      symbolKey: DROP_SYMBOL_KEY,
+      documentTypes: ["Item", "Actor"],
+      getTargets: getDocumentDropTargets,
+      match(data) {
+        return parseNeptuniumDropPayload(data, preparedUuidMap);
+      },
+      async handle({ matched, DocumentClass }) {
+        if (!canBrowse()) {
+          notify("warn", localize("NEPTUNIUM.Error.Forbidden"));
+          return null;
+        }
+
+        try {
+          const ctx = await importer.resolveActiveContext();
+          const targetSnapshotId = matched.snapshotId || ctx.snapshotId;
+          if (!targetSnapshotId) {
+            throw new Error(localize("NEPTUNIUM.Snapshot.None"));
+          }
+
+          if (matched.prop === "spell") {
+            const indexEntry = preparedSpellById.get(buildVirtualEntryId(matched.key)) ?? null;
+            const { record } = await importer.loadRecordForKey(matched.key, indexEntry);
+            const prepared = await importer.prepareSpellDocument(record, { snapshotId: targetSnapshotId });
+            sanitizeVirtualProvenance(prepared.document);
+            if (typeof DocumentClass === "function") {
+              const Ctor = /** @type {new (data: Record<string, unknown>) => unknown} */ (DocumentClass);
+              return new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document)));
+            }
+            return prepared.document;
+          }
+
+          const existing = findExistingWorldDocument("monster", matched.key, targetSnapshotId);
+          if (existing?.document) {
+            return existing.document;
+          }
+
+          if (!canCreateWorldActor()) {
+            notify("warn", localize("NEPTUNIUM.Error.ActorCreateDenied"));
+            return null;
+          }
+
+          const dedupeKey = `${targetSnapshotId}|${matched.key}`;
+          let pending = inflightMonsterImports.get(dedupeKey);
+          if (!pending) {
+            pending = (async () => {
+              const again = findExistingWorldDocument("monster", matched.key, targetSnapshotId);
+              if (again?.document) {
+                return again.document;
+              }
+              const indexEntry = preparedMonsterById.get(buildVirtualEntryId(matched.key)) ?? null;
+              const { record } = await importer.loadMonsterRecordForKey(matched.key, indexEntry);
+              const prepared = await importer.prepareMonsterDocument(record, { snapshotId: targetSnapshotId });
+              sanitizeVirtualProvenance(prepared.document);
+              return importer.importMonsterData(
+                prepared.document,
+                "world",
+                prepared.spellReferences,
+                { snapshotId: targetSnapshotId },
+              );
+            })();
+            inflightMonsterImports.set(dedupeKey, pending);
+            try {
+              return await pending;
+            } finally {
+              if (inflightMonsterImports.get(dedupeKey) === pending) {
+                inflightMonsterImports.delete(dedupeKey);
+              }
+            }
+          }
+          return await pending;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          console.error(`${PROVIDER_ID} | Failed to handle dropped entry "${matched.key}"`, error);
+          notify("error", localize("NEPTUNIUM.Error.DropFailed", { message: msg }));
+          return null;
+        }
+      },
+    });
+  }
+
+  return {
+    syncEcosystem,
+    onQuickInsertIndexCompleted,
+    installDropInterceptors,
+    clearState,
+    findExistingWorldDocument,
+    getStatusSummary: () => ({ ...lastSummary }),
+  };
+}

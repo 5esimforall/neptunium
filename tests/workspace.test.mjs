@@ -104,12 +104,15 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("renderActorDirectory"));
     assert.ok(hooks.has("renderSidebar"));
     assert.ok(hooks.has("sidebarLayoutApplied"));
+    assert.ok(hooks.has("QuickInsert:IndexCompleted"));
     assert.ok(hooks.has("preUpdateItem"));
     assert.ok(hooks.has("preUpdateActor"));
 
     for (const fn of hooks.get("init")) fn();
     assert.equal(modRecord.api, mod.api);
     assert.equal(modRecord.api.apiVersion, 1);
+    assert.equal(typeof modRecord.api.getEcosystemStatus, "function");
+    assert.equal(typeof modRecord.api.syncEcosystem, "function");
     assert.equal(typeof modRecord.api.openBrowser, "function");
     assert.equal(typeof modRecord.api.listSnapshots, "function");
     assert.equal(typeof modRecord.api.activateSnapshot, "function");
@@ -129,6 +132,8 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.defaultDescriptionLanguage",
       "neptunium.reuseOfficialSrd",
       "neptunium.allowPlayerBrowse",
+      "neptunium.globalSearchEntities",
+      "neptunium.globalSearchLibraries",
     ]) {
       assert.ok(registeredSettings.has(expectedKey), `Missing setting ${expectedKey}`);
     }
@@ -145,7 +150,28 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     });
 
     await storedValues.set("neptunium.activeSnapshotId", "snap-2026-11-29");
-    for (const fn of hooks.get("ready")) fn();
+    let unexpectedFetchCount = 0;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      unexpectedFetchCount += 1;
+      throw new Error("Should not fetch when neither Quick Insert nor Truesight is active");
+    };
+    try {
+      for (const fn of hooks.get("ready")) fn();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+    assert.equal(unexpectedFetchCount, 0);
+    assert.deepEqual(mod.getEcosystemStatus(), {
+      snapshotId: null,
+      canBrowse: true,
+      entitiesMode: "all",
+      librariesMode: "all",
+      quickInsertCount: 0,
+      truesightRegistered: false,
+      publicationCount: 0,
+    });
     assert.equal(registeredActions.length, 1);
     assert.equal(registeredActions[0].id, "neptunium.open");
     assert.equal(registeredActions[0].icon, "fa-solid fa-book-sparkles");

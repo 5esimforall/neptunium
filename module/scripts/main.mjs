@@ -1,5 +1,6 @@
 // @ts-check
 
+import { parseGlobalSearchScope } from "./domain/ecosystem.mjs";
 import { isValidSnapshotId } from "./domain/snapshot-contract.mjs";
 import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
 import { convertMonsterRecord } from "./domain/monster-converter.mjs";
@@ -8,12 +9,16 @@ import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
+import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
 import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumModuleApi} NeptuniumModuleApi */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumStatus} NeptuniumStatus */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
@@ -28,6 +33,8 @@ export const SETTING_DEFAULT_NAME_MODE = "defaultNameMode";
 export const SETTING_DEFAULT_DESCRIPTION_LANGUAGE = "defaultDescriptionLanguage";
 export const SETTING_REUSE_OFFICIAL_SRD = "reuseOfficialSrd";
 export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
+export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
+export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
 
 export { DEFAULT_SNAPSHOT_STORE_PATH };
 
@@ -37,6 +44,7 @@ export { DEFAULT_SNAPSHOT_STORE_PATH };
  *   rendered?: boolean,
  *   minimized?: boolean,
  *   setTab?: (t: "spells" | "monsters" | "snapshots") => void,
+ *   focusEntry?: (options: { tab: "spells" | "monsters" | "snapshots", key: string }) => Promise<void>,
  *   render: (options?: boolean | { force?: boolean }) => Promise<unknown>,
  *   maximize?: () => Promise<unknown>,
  *   bringToFront?: () => void,
@@ -68,7 +76,7 @@ function localizeKey(key, data) {
 
 /**
  * Read a world string setting safely if settings have been registered.
- * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage"} key
+ * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries"} key
  * @param {string | null} fallback
  * @returns {string | null}
  */
@@ -109,6 +117,8 @@ function readBooleanSetting(key, fallback) {
  *   defaultDescriptionLanguage: SpellDescriptionLanguage,
  *   reuseOfficialSrd: boolean,
  *   allowPlayerBrowse: boolean,
+ *   globalSearchEntities: NeptuniumGlobalSearchEntities,
+ *   globalSearchLibraries: NeptuniumGlobalSearchLibraries,
  * }}
  */
 function getRuntimeSettings() {
@@ -126,6 +136,11 @@ function getRuntimeSettings() {
   const rawDescLang = readStringSetting(SETTING_DEFAULT_DESCRIPTION_LANGUAGE, "zh");
   const defaultDescriptionLanguage = rawDescLang === "bilingual" || rawDescLang === "en" ? rawDescLang : "zh";
 
+  const scope = parseGlobalSearchScope(
+    readStringSetting(SETTING_GLOBAL_SEARCH_ENTITIES, "all"),
+    readStringSetting(SETTING_GLOBAL_SEARCH_LIBRARIES, "all"),
+  );
+
   return {
     activeSnapshotId: readStringSetting(SETTING_ACTIVE_SNAPSHOT_ID, null),
     snapshotStorePath,
@@ -133,12 +148,47 @@ function getRuntimeSettings() {
     defaultDescriptionLanguage,
     reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
+    globalSearchEntities: scope.entitiesMode,
+    globalSearchLibraries: scope.librariesMode,
   };
 }
 
 const importer = createSpellImporter({
   snapshotClient,
   getSettings: getRuntimeSettings,
+});
+
+/**
+ * Check if current user is allowed to open the Neptunium browser.
+ * @returns {boolean}
+ */
+function canBrowse() {
+  if (typeof game !== "undefined" && game.user?.isGM) return true;
+  return getRuntimeSettings().allowPlayerBrowse;
+}
+
+/**
+ * Check if current user can create World Actors (for monster drag-and-drop import).
+ * @returns {boolean}
+ */
+function canCreateWorldActor() {
+  const user = typeof game !== "undefined" ? game.user : undefined;
+  if (user?.isGM) return true;
+  return Boolean(
+    typeof Actor !== "undefined"
+    && user
+    && Actor.canUserCreate?.(/** @type {User.Internal.Implementation} */ (user)),
+  );
+}
+
+const ecosystemBridge = createNeptuniumEcosystemBridge({
+  snapshotClient,
+  importer,
+  getSettings: getRuntimeSettings,
+  canBrowse,
+  canCreateWorldActor,
+  openBrowser,
+  localize: (key, data) => localizeKey(key, data),
 });
 
 /**
@@ -160,12 +210,19 @@ export function getStatus() {
 }
 
 /**
- * Check if current user is allowed to open the Neptunium browser.
- * @returns {boolean}
+ * Return the latest Quick Insert / Truesight ecosystem synchronization summary.
+ * @returns {NeptuniumEcosystemSyncSummary}
  */
-function canBrowse() {
-  if (typeof game !== "undefined" && game.user?.isGM) return true;
-  return getRuntimeSettings().allowPlayerBrowse;
+export function getEcosystemStatus() {
+  return ecosystemBridge.getStatusSummary();
+}
+
+/**
+ * Synchronize Neptunium's active snapshot indexes into Quick Insert and Truesight (Slow Insert).
+ * @returns {Promise<NeptuniumEcosystemSyncSummary>}
+ */
+export function syncEcosystem() {
+  return ecosystemBridge.syncEcosystem();
 }
 
 /**
@@ -184,6 +241,7 @@ export async function activateSnapshot(snapshotId) {
   const { snapshotStorePath } = getRuntimeSettings();
   await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
   snapshotClient.clearCache();
+  ecosystemBridge.clearState();
   if (typeof game !== "undefined") {
     await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
   }
@@ -192,7 +250,7 @@ export async function activateSnapshot(snapshotId) {
 
 /**
  * Open (or focus) the singleton Neptunium browser window.
- * @param {{ tab?: "spells" | "monsters" | "snapshots" }} [options]
+ * @param {{ tab?: "spells" | "monsters" | "snapshots", key?: string | null }} [options]
  * @returns {Promise<unknown>}
  */
 export async function openBrowser(options = {}) {
@@ -208,13 +266,21 @@ export async function openBrowser(options = {}) {
       activateSnapshot,
     });
     browserInstance = /** @type {NeptuniumBrowserHandle} */ (
-      /** @type {unknown} */ (new BrowserCls({ initialTab: options.tab ?? "spells" }))
+      /** @type {unknown} */ (new BrowserCls({
+        initialTab: options.tab ?? "spells",
+        initialKey: options.key ?? null,
+      }))
     );
     await browserInstance.render({ force: true });
     return browserInstance;
   }
 
-  if (options.tab && typeof browserInstance.setTab === "function") {
+  if (options.key && typeof browserInstance.focusEntry === "function") {
+    await browserInstance.focusEntry({
+      tab: options.tab ?? browserInstance.tab ?? "spells",
+      key: options.key,
+    });
+  } else if (options.tab && typeof browserInstance.setTab === "function") {
     browserInstance.setTab(options.tab);
   }
 
@@ -334,6 +400,8 @@ export async function importMonster(key, targetId = "world", options = {}) {
 export const api = {
   apiVersion: 1,
   getStatus,
+  getEcosystemStatus,
+  syncEcosystem,
   openBrowser,
   listSnapshots,
   activateSnapshot,
@@ -384,12 +452,22 @@ function resolveHtmlElement(html) {
 }
 
 Hooks.once("init", () => {
+  /** @param {string} label */
+  const triggerEcosystemSync = label => {
+    if (!isReady) return;
+    void ecosystemBridge.syncEcosystem().catch(err => {
+      console.warn(`${MODULE_ID} | Ecosystem sync after ${label} failed`, err);
+    });
+  };
+
   const onStoreOrSnapshotChange = () => {
     snapshotClient.clearCache();
+    ecosystemBridge.clearState();
     Hooks.callAll("neptuniumSnapshotChanged", {
       snapshotId: getRuntimeSettings().activeSnapshotId,
       storePath: getRuntimeSettings().snapshotStorePath,
     });
+    triggerEcosystemSync("snapshot change");
   };
 
   game.settings?.register(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, {
@@ -424,6 +502,7 @@ Hooks.once("init", () => {
       en: "NEPTUNIUM.NameMode.en",
     },
     default: "zh",
+    onChange: () => triggerEcosystemSync("name mode change"),
   });
 
   game.settings?.register(MODULE_ID, SETTING_DEFAULT_DESCRIPTION_LANGUAGE, {
@@ -466,7 +545,39 @@ Hooks.once("init", () => {
       if (sidebarLayout?.active && typeof sidebarLayout.api?.refresh === "function") {
         sidebarLayout.api.refresh();
       }
+      triggerEcosystemSync("browse permission change");
     },
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_GLOBAL_SEARCH_ENTITIES, {
+    name: "NEPTUNIUM.Settings.GlobalSearchEntities.Name",
+    hint: "NEPTUNIUM.Settings.GlobalSearchEntities.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      all: "NEPTUNIUM.Settings.GlobalSearchEntities.All",
+      spells: "NEPTUNIUM.Settings.GlobalSearchEntities.Spells",
+      monsters: "NEPTUNIUM.Settings.GlobalSearchEntities.Monsters",
+      none: "NEPTUNIUM.Settings.GlobalSearchEntities.None",
+    },
+    default: "all",
+    onChange: () => triggerEcosystemSync("global search entity scope change"),
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_GLOBAL_SEARCH_LIBRARIES, {
+    name: "NEPTUNIUM.Settings.GlobalSearchLibraries.Name",
+    hint: "NEPTUNIUM.Settings.GlobalSearchLibraries.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      all: "NEPTUNIUM.Settings.GlobalSearchLibraries.All",
+      official: "NEPTUNIUM.Settings.GlobalSearchLibraries.Official",
+      "official+ours": "NEPTUNIUM.Settings.GlobalSearchLibraries.OfficialAndOurs",
+    },
+    default: "all",
+    onChange: () => triggerEcosystemSync("global search library scope change"),
   });
 
   game.settings?.registerMenu?.(MODULE_ID, "openBrowser", {
@@ -513,6 +624,16 @@ function syncSidebarLauncher(htmlOrElement = null) {
 
 Hooks.once("ready", () => {
   isReady = true;
+  ecosystemBridge.installDropInterceptors();
+  const scope = parseGlobalSearchScope(
+    getRuntimeSettings().globalSearchEntities,
+    getRuntimeSettings().globalSearchLibraries,
+  );
+  if (canBrowse() && scope.enabled) {
+    void ecosystemBridge.syncEcosystem().catch(err => {
+      console.warn(`${MODULE_ID} | Initial ecosystem sync failed`, err);
+    });
+  }
   registerSidebarLayoutAction({
     canBrowse,
     getLabel: () => localizeKey("NEPTUNIUM.Sidebar.Launcher"),
@@ -521,6 +642,10 @@ Hooks.once("ready", () => {
   });
   syncSidebarLauncher(null);
   console.info(`${MODULE_ID} | ${game.i18n?.localize("NEPTUNIUM.Status.Ready") ?? "Ready"}`);
+});
+
+Hooks.on("QuickInsert:IndexCompleted", qi => {
+  ecosystemBridge.onQuickInsertIndexCompleted(qi);
 });
 
 /**

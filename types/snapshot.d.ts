@@ -58,6 +58,10 @@ export interface SpellIndexEntry {
   ritual: boolean;
   concentration: boolean;
   hasSideData: boolean;
+  activationType?: string;
+  components?: ("vocal" | "somatic" | "material")[];
+  materialCost?: number;
+  materialConsumed?: boolean;
 }
 
 export interface SpellShardRecord {

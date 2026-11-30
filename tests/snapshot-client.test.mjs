@@ -125,3 +125,95 @@ test("snapshot-client fetches monster index/shards lazily and returns [] on 404 
   assert.equal(goblin2?.english?.name, "Goblin");
   assert.equal(fetchCalls.filter(u => u.endsWith("/shards/monster/1f.json")).length, 1);
 });
+
+test("snapshot-client enforces bounded LRU shard eviction, byte budget, idle TTL, and reports stats", async () => {
+  let clockMs = 1_000;
+  const fetchCalls = [];
+  const makeShard = (prop, bucket, padLen = 0) => ({
+    [`${prop}|phb|b${bucket}`]: {
+      identity: { key: `${prop}|phb|b${bucket}` },
+      english: { name: `Entry ${bucket}`, fluff: "x".repeat(padLen) },
+    },
+  });
+
+  /** @param {string} url */
+  async function mockFetch(url) {
+    fetchCalls.push(url);
+    const spellMatch = url.match(/\/shards\/spell\/([0-9a-f]{2})\.json$/);
+    if (spellMatch) {
+      return { ok: true, status: 200, async json() { return makeShard("spell", spellMatch[1], 120); } };
+    }
+    const monsterMatch = url.match(/\/shards\/monster\/([0-9a-f]{2})\.json$/);
+    if (monsterMatch) {
+      return { ok: true, status: 200, async json() { return makeShard("monster", monsterMatch[1], 40); } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  }
+
+  // 1. maxEntries eviction + LRU promotion + idle TTL expiry
+  const client = createSnapshotClient({
+    fetchImpl: /** @type {typeof fetch} */ (mockFetch),
+    shardCacheOptions: {
+      maxEntries: 2,
+      maxBytes: 1024 * 1024,
+      idleTtlMs: 5_000,
+      now: () => clockMs,
+    },
+  });
+
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b01", "01");
+  clockMs += 100;
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b02", "02");
+  clockMs += 100;
+  // Touch 01 so 02 becomes least-recently-used
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b01", "01");
+  clockMs += 100;
+  // Adding 03 evicts 02 while keeping 01 cached
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b03", "03");
+
+  const spellCallsAfterEviction = fetchCalls.filter(u => u.includes("/shards/spell/"));
+  assert.deepEqual(spellCallsAfterEviction, [
+    "/neptunium-snapshots/snap-lru/shards/spell/01.json",
+    "/neptunium-snapshots/snap-lru/shards/spell/02.json",
+    "/neptunium-snapshots/snap-lru/shards/spell/03.json",
+  ]);
+  assert.equal(client.getShardCacheStats().spell.entries, 2);
+
+  // Reading 01 hits cache (no fetch), reading 02 misses and re-fetches
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b01", "01");
+  assert.equal(fetchCalls.length, 3);
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b02", "02");
+  assert.equal(fetchCalls.length, 4);
+
+  // Also test monster cache stats & idle TTL expiry
+  await client.fetchMonsterRecord("neptunium-snapshots", "snap-lru", "monster|phb|b10", "10");
+  assert.equal(client.getShardCacheStats().monster.entries, 1);
+
+  clockMs += 6_000;
+  await client.fetchMonsterRecord("neptunium-snapshots", "snap-lru", "monster|phb|b10", "10");
+  assert.equal(fetchCalls.filter(u => u.endsWith("/shards/monster/10.json")).length, 2);
+
+  // 2. maxBytes budget caps stored spell shards even when maxEntries is high
+  const byteFetchCalls = [];
+  const byteClient = createSnapshotClient({
+    fetchImpl: /** @type {typeof fetch} */ (async url => {
+      byteFetchCalls.push(url);
+      const match = url.match(/\/shards\/spell\/([0-9a-f]{2})\.json$/);
+      return { ok: true, status: 200, async json() { return makeShard("spell", match?.[1] ?? "00", 200); } };
+    }),
+    shardCacheOptions: {
+      maxEntries: 64,
+      maxBytes: 350,
+      idleTtlMs: 60_000,
+      now: () => clockMs,
+    },
+  });
+
+  await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b01", "01");
+  await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b02", "02");
+  const byteStats = byteClient.getShardCacheStats().spell;
+  assert.equal(byteStats.entries, 1);
+  assert.ok(byteStats.bytes <= 350);
+  await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b01", "01");
+  assert.equal(byteFetchCalls.length, 3);
+});
