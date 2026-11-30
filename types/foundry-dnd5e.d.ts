@@ -1,3 +1,9 @@
+import type {
+  BabelePackDeployResult,
+  BabeleGapGenerationResult,
+  BabelePackRunOptions,
+  BabeleSeedDiscovery,
+} from "./babele.d.ts";
 import type { EntityType, LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
 import type { LruCacheStats } from "./shared/bifrost.d.ts";
 import type {
@@ -660,13 +666,16 @@ export interface NeptuniumModuleApi {
   getStatus(): NeptuniumStatus;
   getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
   syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
-  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots", key?: string | null }): Promise<unknown>;
+  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots" | "babele", key?: string | null }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
   buildSnapshot?(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;
   archiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
   unarchiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
   inspectSnapshotAudit?(snapshotId: string): Promise<SnapshotAuditSummary>;
+  getBabelePackStatus?(): Promise<BabeleSeedDiscovery>;
+  previewBabeleGapPack?(options?: BabelePackRunOptions): Promise<BabeleGapGenerationResult>;
+  generateBabeleGapPack?(options?: BabelePackRunOptions): Promise<BabelePackDeployResult>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions>): Promise<unknown>;

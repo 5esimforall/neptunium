@@ -7,9 +7,11 @@ import {
   formatSourceFilterOptionLabel,
   resolveSourceDisplay,
 } from "../domain/source-catalog.mjs";
+import { createBabeleTabController } from "./babele-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 
+/** @typedef {import('../../../types/babele.d.ts').BabelePackManager} BabelePackManager */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
@@ -58,9 +60,11 @@ function getApplicationV2Base() {
  *   snapshotClient: SnapshotClient,
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
+ *   babelePackManager?: BabelePackManager | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
  *     snapshotStorePath: string,
+ *     babeleOutputPath?: string,
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
@@ -79,6 +83,7 @@ export function createNeptuniumBrowserClass(deps) {
     snapshotClient,
     importer,
     snapshotManager = null,
+    babelePackManager = null,
     getSettings,
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
@@ -118,12 +123,12 @@ export function createNeptuniumBrowserClass(deps) {
     };
 
     /**
-     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots", initialKey?: string | null }} [options]
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots" | "babele", initialKey?: string | null }} [options]
      */
     constructor(options = {}) {
       super(options);
-      /** @type {"spells" | "monsters" | "snapshots"} */
-      this._activeTab = options.initialTab === "snapshots" || options.initialTab === "monsters"
+      /** @type {"spells" | "monsters" | "snapshots" | "babele"} */
+      this._activeTab = options.initialTab === "snapshots" || options.initialTab === "monsters" || options.initialTab === "babele"
         ? options.initialTab
         : "spells";
       /** @type {{ tab: "spells" | "monsters", key: string } | null} */
@@ -133,11 +138,11 @@ export function createNeptuniumBrowserClass(deps) {
         : null;
       /** @type {number | null} */
       this._changeHookId = null;
-      /** @type {(tab: "spells" | "monsters" | "snapshots") => void} */
+      /** @type {(tab: "spells" | "monsters" | "snapshots" | "babele") => void} */
       this._setTabFn = tab => {
         this._activeTab = tab;
       };
-      /** @type {(tab: "spells" | "monsters" | "snapshots", key: string) => Promise<void>} */
+      /** @type {(tab: "spells" | "monsters" | "snapshots" | "babele", key: string) => Promise<void>} */
       this._focusEntryFn = async (tab, key) => {
         this._activeTab = tab;
         if (tab === "spells" || tab === "monsters") {
@@ -148,7 +153,7 @@ export function createNeptuniumBrowserClass(deps) {
 
     /**
      * Currently selected browser tab.
-     * @returns {"spells" | "monsters" | "snapshots"}
+     * @returns {"spells" | "monsters" | "snapshots" | "babele"}
      */
     get tab() {
       return this._activeTab;
@@ -156,7 +161,7 @@ export function createNeptuniumBrowserClass(deps) {
 
     /**
      * Switch active tab cleanly without rebuilding the whole Application instance.
-     * @param {"spells" | "monsters" | "snapshots"} tab
+     * @param {"spells" | "monsters" | "snapshots" | "babele"} tab
      */
     setTab(tab) {
       this._setTabFn(tab);
@@ -164,7 +169,7 @@ export function createNeptuniumBrowserClass(deps) {
 
     /**
      * Switch to the requested tab and focus/preview a canonical spell or monster key.
-     * @param {{ tab: "spells" | "monsters" | "snapshots", key: string }} options
+     * @param {{ tab: "spells" | "monsters" | "snapshots" | "babele", key: string }} options
      * @returns {Promise<void>}
      */
     async focusEntry({ tab, key }) {
@@ -183,7 +188,7 @@ export function createNeptuniumBrowserClass(deps) {
     async _renderHTML() {
       const root = el("div", null, "np-root");
 
-      /** @type {"spells" | "monsters" | "snapshots"} */
+      /** @type {"spells" | "monsters" | "snapshots" | "babele"} */
       let activeTab = this._activeTab;
       /** @type {RegistryFetchResult | null} */
       let registryState = null;
@@ -239,7 +244,10 @@ export function createNeptuniumBrowserClass(deps) {
       monstersTabBtn.type = "button";
       const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
       snapshotsTabBtn.type = "button";
-      tabsNav.append(spellsTabBtn, monstersTabBtn, snapshotsTabBtn);
+      const babeleTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Babele"), "np-tab-btn np-tab-babele-btn"));
+      babeleTabBtn.type = "button";
+      babeleTabBtn.hidden = !Boolean(getUser()?.isGM) || !babelePackManager;
+      tabsNav.append(spellsTabBtn, monstersTabBtn, snapshotsTabBtn, babeleTabBtn);
 
       const headerRight = el("div", null, "np-header-right");
       const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
@@ -436,7 +444,29 @@ export function createNeptuniumBrowserClass(deps) {
         },
       });
 
-      root.append(header, statusLine, errorLine, spellsView, monsterTab.element, snapshotsTab.element);
+      const babeleTab = createBabeleTabController({
+        el,
+        t,
+        tf,
+        notify,
+        getSettings,
+        babelePackManager,
+        getBusy: () => busy,
+        setBusy: value => {
+          busy = value;
+        },
+        setStatusBanner: msg => {
+          statusBanner = msg;
+        },
+        setGlobalError: msg => {
+          globalError = msg;
+        },
+        onMutationComplete: () => {
+          renderAll();
+        },
+      });
+
+      root.append(header, statusLine, errorLine, spellsView, monsterTab.element, snapshotsTab.element, babeleTab.element);
 
       const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
@@ -728,12 +758,21 @@ export function createNeptuniumBrowserClass(deps) {
       };
 
       const renderAll = () => {
+        const showBabeleTab = Boolean(getUser()?.isGM) && Boolean(babelePackManager);
+        if (!showBabeleTab && activeTab === "babele") {
+          activeTab = "spells";
+          this._activeTab = "spells";
+        }
+        babeleTabBtn.hidden = !showBabeleTab;
+
         spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
         monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
+        babeleTabBtn.setAttribute("aria-selected", String(activeTab === "babele"));
         spellsView.hidden = activeTab !== "spells";
         monsterTab.element.hidden = activeTab !== "monsters";
         snapshotsTab.element.hidden = activeTab !== "snapshots";
+        babeleTab.element.hidden = !showBabeleTab || activeTab !== "babele";
 
         activeBadge.textContent = resolvedSnapshotId
           ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
@@ -758,6 +797,10 @@ export function createNeptuniumBrowserClass(deps) {
         monsterTab.render();
         snapshotsTab.setState({ registryState, resolvedSnapshotId });
         snapshotsTab.render();
+        babeleTab.setSnapshotId(resolvedSnapshotId);
+        if (showBabeleTab && activeTab === "babele") {
+          babeleTab.render();
+        }
       };
 
       /**
@@ -884,7 +927,9 @@ export function createNeptuniumBrowserClass(deps) {
 
         renderAll();
 
-        if (pendingFocus?.tab === "spells" && allEntries.some(e => e.key === pendingFocus.key)) {
+        if (activeTab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
+          await babeleTab.onActivate();
+        } else if (pendingFocus?.tab === "spells" && allEntries.some(e => e.key === pendingFocus.key)) {
           activeTab = "spells";
           this._activeTab = "spells";
           await focusSpellKey(pendingFocus.key);
@@ -910,6 +955,8 @@ export function createNeptuniumBrowserClass(deps) {
         renderAll();
         if (tab === "monsters") {
           void monsterTab.onActivate();
+        } else if (tab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
+          void babeleTab.onActivate();
         } else if (tab === "spells" && !selectedKey && filteredEntries.length > 0) {
           selectedKey = filteredEntries[0].key;
           renderSpellsList();
@@ -920,6 +967,7 @@ export function createNeptuniumBrowserClass(deps) {
       spellsTabBtn.onclick = () => this._setTabFn("spells");
       monstersTabBtn.onclick = () => this._setTabFn("monsters");
       snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
+      babeleTabBtn.onclick = () => this._setTabFn("babele");
       refreshBtn.onclick = () => {
         snapshotClient.clearCache();
         statusBanner = null;

@@ -49,6 +49,18 @@ declare module "fvtt-types/configuration" {
         refresh?: () => unknown;
       };
     };
+    babele: {};
+    "512-zh-fix": {};
+    "cold-fish": {
+      api?: {
+        getStatus?: () => Record<string, unknown>;
+        getManifest?: (snapshotId?: string | null) => Promise<Record<string, unknown>>;
+        searchCatalog?: (
+          filter?: Record<string, unknown>,
+          options?: Record<string, unknown>,
+        ) => Promise<Record<string, unknown>>;
+      };
+    };
   }
 
   interface SettingConfig {
@@ -60,6 +72,9 @@ declare module "fvtt-types/configuration" {
     "neptunium.allowPlayerBrowse": boolean;
     "neptunium.globalSearchEntities": NeptuniumGlobalSearchEntities;
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;
+    "neptunium.babeleOutputPath": string;
+    "neptunium.enableBabeleNameSanitizer": boolean;
+    "babele.directory": string;
   }
 
   namespace Hooks {
@@ -67,6 +82,11 @@ declare module "fvtt-types/configuration" {
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
       "QuickInsert:IndexCompleted": (qi: QuickInsertApiLike) => void;
       sidebarLayoutApplied: (resolved: unknown) => void;
+      "babele.translateDocumentData": (context: {
+        source?: Record<string, unknown>;
+        translated?: Record<string, unknown>;
+        metadata?: Record<string, unknown>;
+      }) => void;
     }
   }
 }

@@ -565,3 +565,24 @@
 .neptunium-app .np-audit-status-skipped {
   color: #d19a66;
 }
+
+.neptunium-app .np-babele-view {
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.neptunium-app .np-babele-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.75rem;
+  margin: 0.45rem 0;
+}
+
+.neptunium-app .np-babele-results {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.neptunium-app .np-babele-body {
+  max-height: 320px;
+}

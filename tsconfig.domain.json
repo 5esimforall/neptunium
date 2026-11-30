@@ -5,6 +5,7 @@
     "lib": ["ES2023", "DOM"]
   },
   "include": [
+    "types/babele.d.ts",
     "types/fiveetools.d.ts",
     "types/foundry-dnd5e.d.ts",
     "types/rule-semantics.d.ts",

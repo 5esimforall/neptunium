@@ -67,23 +67,11 @@ function sanitizeRelativeSnapshotPath(relPath) {
 }
 
 /**
- * Create a `SnapshotStoreWriter` backed by Foundry V13's `FilePicker.createDirectory` and `FilePicker.upload`.
- * Safely deduplicates concurrent folder creation and guards against Foundry's silent `upload()` failure returns.
- * @param {{
- *   storePath?: string,
- *   filePicker?: FoundryFilePickerLike | null,
- *   snapshotClient?: SnapshotClient | null,
- *   fetchImpl?: typeof fetch,
- * }} [options]
- * @returns {SnapshotStoreWriter}
+ * Create a general-purpose Foundry V13 Data folder/file uploader with deduplicated concurrent
+ * `createDirectory`, `browse` file discovery, and strict upload response validation.
+ * @param {{ filePicker?: FoundryFilePickerLike | null }} [options]
  */
-export function createFoundrySnapshotStoreWriter({
-  storePath = DEFAULT_SNAPSHOT_STORE_PATH,
-  filePicker = null,
-  snapshotClient = null,
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  const base = normalizeStoreBasePath(storePath);
+export function createFoundryDataUploader({ filePicker = null } = {}) {
   const fp = resolveFoundryFilePicker(filePicker);
 
   /** @type {Map<string, Promise<void>>} */
@@ -163,7 +151,7 @@ export function createFoundrySnapshotStoreWriter({
    * @param {string} targetDir
    */
   async function ensureDirectory(targetDir) {
-    const clean = targetDir.replace(/^\/+|\/+$/g, "");
+    const clean = String(targetDir ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     if (!clean) return;
     const slash = clean.lastIndexOf("/");
     const parentDir = slash >= 0 ? clean.slice(0, slash) : "";
@@ -177,12 +165,13 @@ export function createFoundrySnapshotStoreWriter({
    * @param {string} content
    */
   async function uploadTextFile(dirPath, fileName, content) {
-    await ensureDirectory(dirPath);
+    const cleanDir = String(dirPath ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    await ensureDirectory(cleanDir);
     const mimeType = fileName.toLowerCase().endsWith(".csv")
       ? "text/csv;charset=utf-8"
       : "application/json";
     const file = new File([content], fileName, { type: mimeType });
-    const res = await fp.upload("data", dirPath, file, {}, { notify: false });
+    const res = await fp.upload("data", cleanDir, file, {}, { notify: false });
     const ok = Boolean(
       res
       && typeof res === "object"
@@ -191,9 +180,65 @@ export function createFoundrySnapshotStoreWriter({
       && res.path.trim().length > 0,
     );
     if (!ok) {
-      throw new Error(`Failed to upload "${dirPath}/${fileName}" via Foundry FilePicker.`);
+      throw new Error(`Failed to upload "${cleanDir}/${fileName}" via Foundry FilePicker.`);
     }
   }
+
+  /**
+   * List relative paths inside a Foundry Data directory (returning `[]` cleanly when missing).
+   * @param {string} targetDir
+   * @param {string | null} [extension]
+   * @returns {Promise<string[]>}
+   */
+  async function listFiles(targetDir, extension = null) {
+    const cleanDir = String(targetDir ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const extLower = extension ? extension.toLowerCase() : null;
+    try {
+      const res = await fp.browse("data", cleanDir);
+      const files = res?.files ?? [];
+      /** @type {string[]} */
+      const out = [];
+      for (const rawFile of files) {
+        const clean = String(rawFile ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+        if (!clean) continue;
+        const rel = !clean.includes("/") && cleanDir ? `${cleanDir}/${clean}` : clean;
+        if (extLower && !rel.toLowerCase().endsWith(extLower)) continue;
+        out.push(rel);
+      }
+      return out.sort();
+    } catch {
+      return [];
+    }
+  }
+
+  return {
+    filePicker: fp,
+    ensureDirectory,
+    uploadTextFile,
+    listFiles,
+  };
+}
+
+/**
+ * Create a `SnapshotStoreWriter` backed by Foundry V13's `FilePicker.createDirectory` and `FilePicker.upload`.
+ * Safely deduplicates concurrent folder creation and guards against Foundry's silent `upload()` failure returns.
+ * @param {{
+ *   storePath?: string,
+ *   filePicker?: FoundryFilePickerLike | null,
+ *   snapshotClient?: SnapshotClient | null,
+ *   fetchImpl?: typeof fetch,
+ * }} [options]
+ * @returns {SnapshotStoreWriter}
+ */
+export function createFoundrySnapshotStoreWriter({
+  storePath = DEFAULT_SNAPSHOT_STORE_PATH,
+  filePicker = null,
+  snapshotClient = null,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const base = normalizeStoreBasePath(storePath);
+  const uploader = createFoundryDataUploader({ filePicker });
+  const fp = uploader.filePicker;
 
   /**
    * Read current `registry.json` from the store, initializing an empty v1 registry only on clean HTTP 404.
@@ -267,7 +312,7 @@ export function createFoundrySnapshotStoreWriter({
     const lastSlash = fullPath.lastIndexOf("/");
     const dirPath = fullPath.slice(0, lastSlash);
     const fileName = fullPath.slice(lastSlash + 1);
-    await uploadTextFile(dirPath, fileName, content);
+    await uploader.uploadTextFile(dirPath, fileName, content);
   }
 
   /**
@@ -275,7 +320,7 @@ export function createFoundrySnapshotStoreWriter({
    * @param {SnapshotStoreRegistry} registry
    */
   async function writeRegistry(registry) {
-    await uploadTextFile(base, "registry.json", `${JSON.stringify(registry, null, 2)}\n`);
+    await uploader.uploadTextFile(base, "registry.json", `${JSON.stringify(registry, null, 2)}\n`);
   }
 
   return {
