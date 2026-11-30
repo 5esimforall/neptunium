@@ -1,5 +1,6 @@
 // @ts-check
 
+import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
 import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
 import {
@@ -61,6 +62,7 @@ function getApplicationV2Base() {
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
  *   babelePackManager?: BabelePackManager | null,
+ *   findExistingWorldDocument?: ((prop: "spell" | "monster", key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
  *     snapshotStorePath: string,
@@ -84,6 +86,7 @@ export function createNeptuniumBrowserClass(deps) {
     importer,
     snapshotManager = null,
     babelePackManager = null,
+    findExistingWorldDocument = null,
     getSettings,
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
@@ -392,6 +395,7 @@ export function createNeptuniumBrowserClass(deps) {
         createSourceBadge,
         buildSourceSelectItems,
         importer,
+        findExistingWorldDocument,
         notify,
         getSnapshotId: () => resolvedSnapshotId,
         getStorePath: () => getSettings().snapshotStorePath,
@@ -539,6 +543,11 @@ export function createNeptuniumBrowserClass(deps) {
           return;
         }
 
+        if (allEntries.length === 0 && !globalError) {
+          detailPane.append(el("p", t("Browser.NoSpellsInSnapshot"), "np-muted"));
+          return;
+        }
+
         if (previewLoading) {
           detailPane.append(el("p", t("Browser.LoadingSpell"), "np-muted"));
           return;
@@ -561,6 +570,16 @@ export function createNeptuniumBrowserClass(deps) {
         const icon = /** @type {HTMLImageElement} */ (el("img", null, "np-detail-img"));
         icon.src = doc.img;
         icon.alt = doc.name;
+        icon.draggable = true;
+        icon.ondragstart = event => {
+          const dragData = buildNeptuniumDragData({
+            prop: "spell",
+            key: npFlags.key,
+            uuid: buildVirtualCompendiumUuid("spell", npFlags.key),
+            snapshotId: resolvedSnapshotId,
+          });
+          event?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
+        };
         const titleBlock = el("div", null, "np-detail-title-block");
         const titleH2 = el("h2", doc.name, "np-detail-title");
         const subtitle = el("p", npFlags.englishName && npFlags.englishName !== doc.name
@@ -721,13 +740,28 @@ export function createNeptuniumBrowserClass(deps) {
         const slice = filteredEntries.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
         if (slice.length === 0) {
-          listContainer.append(el("p", resolvedSnapshotId ? t("Browser.NoMatches") : t("Snapshot.None"), "np-muted np-list-empty"));
+          const emptyMsg = !resolvedSnapshotId
+            ? t("Snapshot.None")
+            : allEntries.length === 0 && !globalError
+              ? t("Browser.NoSpellsInSnapshot")
+              : t("Browser.NoMatches");
+          listContainer.append(el("p", emptyMsg, "np-muted np-list-empty"));
         } else {
           for (const entry of slice) {
             const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
             rowBtn.type = "button";
             rowBtn.dataset.spellKey = entry.key;
             rowBtn.setAttribute("aria-pressed", String(entry.key === selectedKey));
+            rowBtn.draggable = true;
+            rowBtn.ondragstart = event => {
+              const dragData = buildNeptuniumDragData({
+                prop: "spell",
+                key: entry.key,
+                uuid: buildVirtualCompendiumUuid("spell", entry.key),
+                snapshotId: resolvedSnapshotId,
+              });
+              event?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
+            };
 
             const rowHead = el("span", null, "np-row-head");
             const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");

@@ -99,7 +99,7 @@ export function createSnapshotsTabController(ctx) {
   /** @type {ChineseSourceSelectionSummary | null} */
   let pickedChineseSummary = null;
   /** @type {"offline" | "local-zip" | "github"} */
-  let englishMode = "offline";
+  let englishMode = "github";
   /** @type {BrowserFileLike | null} */
   let pickedEnglishZip = null;
   /** @type {SnapshotBuildProgress | null} */
@@ -164,12 +164,12 @@ export function createSnapshotsTabController(ctx) {
   const enField = el("div", null, "np-builder-field np-builder-field-wide");
   enField.append(el("span", t("Snapshot.Builder.EnglishSource"), "np-builder-field-title"));
   const enModeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-english-mode-select"));
-  fillSelect(enModeSelect, t("Snapshot.Builder.EnglishOffline"), [
+  fillSelect(enModeSelect, t("Snapshot.Builder.EnglishGithub"), [
     { value: "local-zip", label: t("Snapshot.Builder.EnglishLocalZip") },
-    { value: "github", label: t("Snapshot.Builder.EnglishGithub") },
+    { value: "offline", label: t("Snapshot.Builder.EnglishOffline") },
   ], "");
-  enModeSelect.firstElementChild?.setAttribute("value", "offline");
-  enModeSelect.value = "offline";
+  enModeSelect.firstElementChild?.setAttribute("value", "github");
+  enModeSelect.value = "github";
 
   const enZipRow = el("div", null, "np-picker-row np-english-zip-row");
   const enZipInput = /** @type {HTMLInputElement} */ (el("input", null, "np-hidden-file-input np-english-zip-input"));
@@ -194,7 +194,10 @@ export function createSnapshotsTabController(ctx) {
   revLabel.append(revInput);
   const githubHint = el("p", t("Snapshot.Builder.GithubHint"), "np-muted");
   enGithubRow.append(repoLabel, revLabel, githubHint);
-  enField.append(enModeSelect, enZipRow, enGithubRow);
+
+  const enOfflineWarn = el("p", t("Snapshot.Builder.OfflineDegradedWarning"), "np-warning-box np-english-offline-warning");
+  enOfflineWarn.hidden = true;
+  enField.append(enModeSelect, enZipRow, enGithubRow, enOfflineWarn);
 
   builderGrid.append(idLabel, scopeLabel, zhField, enField);
 
@@ -343,6 +346,7 @@ export function createSnapshotsTabController(ctx) {
 
     enZipRow.hidden = englishMode !== "local-zip";
     enGithubRow.hidden = englishMode !== "github";
+    enOfflineWarn.hidden = englishMode !== "offline";
     if (pickedEnglishZip) {
       const sizeBytes = typeof pickedEnglishZip.size === "number" ? pickedEnglishZip.size : 0;
       const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
@@ -832,7 +836,7 @@ export function createSnapshotsTabController(ctx) {
 
   enModeSelect.onchange = () => {
     const val = enModeSelect.value;
-    englishMode = val === "local-zip" || val === "github" ? val : "offline";
+    englishMode = val === "local-zip" || val === "offline" ? val : "github";
     updateBuilderState();
   };
 

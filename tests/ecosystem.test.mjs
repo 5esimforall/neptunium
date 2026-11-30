@@ -20,20 +20,32 @@ import {
   reconstructSpellIndexShape,
 } from "../module/scripts/domain/ecosystem.mjs";
 import { createSourceCatalogLookup } from "../module/scripts/domain/source-catalog.mjs";
+import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
+import { shardBucket } from "../module/scripts/domain/identity.mjs";
 import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosystem-bridge.mjs";
+import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
+import { createSnapshotClient } from "../module/scripts/runtime/snapshot-client.mjs";
 import { installDocumentDropInterceptor } from "../module/scripts/shared/drop-interceptor.mjs";
 
 const SIBLING_TRUESIGHT_PUBLICATIONS = join(root, "../truesight/module/scripts/catalog/publications.mjs");
 const SIBLING_TRUESIGHT_IDENTITY = join(root, "../truesight/module/scripts/catalog/identity.mjs");
+const SIBLING_TRUESIGHT_NAME_REVIEW = join(root, "../truesight/module/scripts/catalog/name-review.mjs");
+const SIBLING_TRUESIGHT_NAMES_API = join(root, "../truesight/module/scripts/names/api.mjs");
 const SIBLING_SLOW_INSERT_FILTERS = join(root, "../slow-insert/module/scripts/filters.mjs");
 const SIBLING_SLOW_INSERT_GROUPING = join(root, "../slow-insert/module/scripts/grouping.mjs");
 const SIBLING_SLOW_INSERT_LOADER = join(root, "../slow-insert/tools/dependency-loader.mjs");
+const SIBLING_ZH_ALIASES_MEDKIT = join(root, "../fvtt-zh-aliases/shared/medkit-lookup.mjs");
 const HAS_SIBLINGS =
   existsSync(SIBLING_TRUESIGHT_PUBLICATIONS)
   && existsSync(SIBLING_TRUESIGHT_IDENTITY)
   && existsSync(SIBLING_SLOW_INSERT_FILTERS)
   && existsSync(SIBLING_SLOW_INSERT_GROUPING)
   && existsSync(SIBLING_SLOW_INSERT_LOADER);
+const HAS_ALIAS_SIBLINGS =
+  HAS_SIBLINGS
+  && existsSync(SIBLING_TRUESIGHT_NAME_REVIEW)
+  && existsSync(SIBLING_TRUESIGHT_NAMES_API)
+  && existsSync(SIBLING_ZH_ALIASES_MEDKIT);
 
 class CompendiumSearchItem {
   constructor(pack, item) {
@@ -712,6 +724,187 @@ test("drop interceptors handle transient spells, monster world reuse + concurren
   assert.equal(foundryRes.fallbackItem, true);
 });
 
+test("drop interceptors resolve adaptive (<256) shard buckets via manifest when global search cache is empty", async () => {
+  const spellKey = "spell|phb|en:fireball";
+  const monsterKey = "monster|mm|en:goblin";
+  // Adaptive bucket counts (1 for spell -> always "00"; 4 for monster -> 00..03, distinct from 256-bucket!)
+  assert.notEqual(shardBucket(spellKey, 256), "00");
+  const adaptiveMonsterBucket = shardBucket(monsterKey, 4);
+
+  const manifest = {
+    schemaVersion: 1,
+    id: "snap-adaptive",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    entityTypes: ["spell", "monster"],
+    shardingMode: "adaptive",
+    shardBucketsByType: { spell: 1, monster: 4 },
+    contentHash: "c".repeat(64),
+    sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
+    counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+  };
+
+  const spellRecord = {
+    identity: {
+      key: spellKey,
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Fireball",
+      chineseName: "火球术",
+    },
+    english: {
+      name: "Fireball",
+      source: "PHB",
+      level: 3,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 150 } },
+      components: { v: true, s: true, m: "bat guano" },
+      duration: [{ type: "instant" }],
+      entries: ["A bright streak flashes."],
+    },
+    chinese: {
+      name: "火球术",
+      ENG_name: "Fireball",
+      source: "PHB",
+      level: 3,
+      school: "V",
+      entries: ["一道明亮的闪光飞射而出。"],
+    },
+    sideData: null,
+    conflicts: [],
+  };
+
+  const monsterRecord = {
+    identity: {
+      key: monsterKey,
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Goblin",
+      chineseName: "地精",
+    },
+    english: {
+      name: "Goblin",
+      source: "MM",
+      size: ["S"],
+      type: { type: "humanoid", tags: ["goblinoid"] },
+      alignment: ["N", "E"],
+      ac: [15],
+      hp: { average: 7, formula: "2d6" },
+      speed: { walk: 30 },
+      str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8,
+      cr: "1/4",
+      action: [{ name: "Scimitar", entries: ["{@atk mw} {@hit 4} to hit, reach 5 ft., one target. {@h}5 ({@damage 1d6 + 2}) slashing damage."] }],
+    },
+    chinese: {
+      name: "地精",
+      ENG_name: "Goblin",
+      source: "MM",
+      action: [{ name: "弯刀", ENG_name: "Scimitar", entries: ["{@atk mw} 命中{@hit 4}，触及5尺，单一目标。{@h}5（{@damage 1d6 + 2}）挥砍伤害。"] }],
+    },
+    sideData: null,
+    conflicts: [],
+  };
+
+  const fetchedUrls = [];
+  const snapshotClient = createSnapshotClient({
+    fetchImpl: /** @type {typeof fetch} */ (async url => {
+      fetchedUrls.push(url);
+      if (url === "/neptunium-snapshots/snap-adaptive/manifest.json") {
+        return { ok: true, status: 200, async json() { return manifest; } };
+      }
+      if (url === "/neptunium-snapshots/snap-adaptive/shards/spell/00.json") {
+        return { ok: true, status: 200, async json() { return { [spellKey]: spellRecord }; } };
+      }
+      if (url === `/neptunium-snapshots/snap-adaptive/shards/monster/${adaptiveMonsterBucket}.json`) {
+        return { ok: true, status: 200, async json() { return { [monsterKey]: monsterRecord }; } };
+      }
+      return { ok: false, status: 404, async json() { return {}; } };
+    }),
+  });
+
+  const createdActors = [];
+  const importer = createSpellImporter({
+    snapshotClient,
+    getSettings: () => ({
+      activeSnapshotId: "snap-other",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: false,
+    }),
+    canCreateWorldActor: () => true,
+    createActor: async doc => {
+      const actor = { id: "actor-adaptive-1", uuid: "Actor.actor-adaptive-1", visible: true, ...doc };
+      createdActors.push(actor);
+      return actor;
+    },
+  });
+
+  class AdaptiveItem {
+    constructor(data) { this.data = data; this.name = data.name; }
+    static async fromDropData(data) { return data; }
+  }
+  class AdaptiveActor {
+    constructor(data) { this.data = data; this.name = data.name; }
+    static async fromDropData(data) { return data; }
+  }
+
+  // Note: syncEcosystem is NOT called (simulating Quick Insert/Truesight disabled or globalSearchEntities="none")
+  const bridge = createNeptuniumEcosystemBridge({
+    snapshotClient,
+    importer,
+    getSettings: () => ({
+      activeSnapshotId: "snap-other",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: false,
+      allowPlayerBrowse: true,
+      globalSearchEntities: "none",
+      globalSearchLibraries: "all",
+    }),
+    canBrowse: () => true,
+    canCreateWorldActor: () => true,
+    openBrowser: async () => {},
+    localize: key => key,
+    notify: () => {},
+    getQuickInsert: () => undefined,
+    getTruesightApi: () => undefined,
+    getWorldCollection: docType => (docType === "Actor" ? createdActors : []),
+    getDocumentDropTargets: docType => (docType === "Item" ? [AdaptiveItem] : [AdaptiveActor]),
+  });
+
+  bridge.installDropInterceptors();
+
+  // Payload carries explicit snapshotId="snap-adaptive" (different from activeSnapshotId="snap-other")
+  const droppedSpell = await AdaptiveItem.fromDropData(buildNeptuniumDragData({
+    prop: "spell",
+    key: spellKey,
+    uuid: buildVirtualCompendiumUuid("spell", spellKey),
+    snapshotId: "snap-adaptive",
+  }));
+  assert.ok(droppedSpell instanceof AdaptiveItem);
+  assert.equal(droppedSpell.name, "火球术");
+  assert.equal(droppedSpell.data.flags.neptunium.snapshotId, "snap-adaptive");
+  assert.ok(fetchedUrls.includes("/neptunium-snapshots/snap-adaptive/shards/spell/00.json"));
+
+  const droppedMonster = await AdaptiveActor.fromDropData(buildNeptuniumDragData({
+    prop: "monster",
+    key: monsterKey,
+    uuid: buildVirtualCompendiumUuid("monster", monsterKey),
+    snapshotId: "snap-adaptive",
+  }));
+  assert.equal(droppedMonster.uuid, "Actor.actor-adaptive-1");
+  assert.equal(droppedMonster.name, "地精");
+  assert.ok(fetchedUrls.includes(`/neptunium-snapshots/snap-adaptive/shards/monster/${adaptiveMonsterBucket}.json`));
+});
+
 test(
   "real Truesight and Slow Insert sibling modules resolve Neptunium publications, grouping, and filters cleanly",
   { skip: !HAS_SIBLINGS },
@@ -970,5 +1163,184 @@ test(
     const pinnedFb = pinnedGrouped.groups.find(g => g.key === fbGroup.key);
     assert.equal(pinnedFb?.representative.uuid, fireballVirt.uuid);
     assert.equal(pinnedFb?.pinned, true);
+  },
+);
+
+test(
+  "pure-Chinese imported Neptunium documents connect cleanly to Truesight identity/name-review and fvtt-zh-aliases Medkit lookup even when Neptunium is inactive",
+  { skip: !HAS_ALIAS_SIBLINGS },
+  async () => {
+    registerLoader(pathToFileURL(SIBLING_SLOW_INSERT_LOADER).href);
+    const { buildPublicationCatalog } = await import(pathToFileURL(SIBLING_TRUESIGHT_PUBLICATIONS).href);
+    const { calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
+    const { nameEvidence: reviewNameEvidence } = await import(pathToFileURL(SIBLING_TRUESIGHT_NAME_REVIEW).href);
+    const { core: namesCore } = await import(pathToFileURL(SIBLING_TRUESIGHT_NAMES_API).href);
+    const { installLookupFallback } = await import(pathToFileURL(SIBLING_ZH_ALIASES_MEDKIT).href);
+
+    // 1. Convert a pure-Chinese spell via real convertSpellRecord (nameMode: "zh" -> no Babele flags, no English in name!)
+    const { document: importedFireball } = convertSpellRecord({
+      identity: {
+        key: "spell|phb|en:fireball",
+        prop: "spell",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "bilingual",
+        englishName: "Fireball",
+        chineseName: "火球术",
+      },
+      pairingStatus: "bilingual",
+      english: {
+        name: "Fireball",
+        source: "PHB",
+        level: 3,
+        school: "V",
+        time: [{ number: 1, unit: "action" }],
+        range: { type: "point", distance: { type: "feet", amount: 150 } },
+        components: { v: true, s: true, m: "bat guano" },
+        duration: [{ type: "instant" }],
+        entries: ["A bright streak flashes."],
+      },
+      chinese: {
+        name: "火球术",
+        ENG_name: "Fireball",
+        source: "PHB",
+        level: 3,
+        school: "V",
+        entries: ["一道明亮的闪光飞射而出。"],
+      },
+      sideData: null,
+      conflicts: [],
+    }, { snapshotId: "snap-closed-loop", nameMode: "zh", descriptionLanguage: "zh" });
+
+    assert.equal(importedFireball.name, "火球术");
+    assert.equal(importedFireball.flags.babele, undefined);
+    assert.equal(importedFireball.flags.neptunium.englishName, "Fireball");
+
+    // 2. Simulate world state AFTER Neptunium is deactivated (no virtual pack providers registered)
+    const worldItem = {
+      ...importedFireball,
+      _id: "worldFb1",
+      id: "worldFb1",
+      uuid: "Item.worldFb1",
+      visible: true,
+    };
+    const packs = new Map([
+      ["dnd5e.spells", {
+        collection: "dnd5e.spells",
+        title: "SRD Spells",
+        visible: true,
+        documentName: "Item",
+        metadata: { id: "dnd5e.spells", name: "spells", label: "SRD Spells", type: "Item", packageType: "system", packageName: "dnd5e", flags: { dnd5e: { sourceBook: "SRD 5.1" } } },
+        async getIndex() {
+          return new Map([[
+            "srdFb1",
+            {
+              _id: "srdFb1",
+              name: "Fireball",
+              type: "spell",
+              system: { identifier: "fireball", level: 3, school: "evo", source: { book: "SRD 5.1", rules: "2014" } },
+            },
+          ]]);
+        },
+      }],
+    ]);
+    const env = {
+      system: { id: "dnd5e" },
+      packs,
+      items: new Map([["worldFb1", worldItem]]),
+      sourceCatalog: buildPublicationCatalog({ system: { id: "dnd5e" }, packs }),
+    };
+
+    // Truesight catalog clusters the pure-Chinese World Item with English SRD Fireball!
+    const qiRows = [
+      {
+        item: {
+          uuid: "Item.worldFb1",
+          name: worldItem.name,
+          documentType: "Item",
+          subType: "spell",
+          flags: worldItem.flags,
+          system: worldItem.system,
+        },
+      },
+      {
+        item: {
+          uuid: "Compendium.dnd5e.spells.Item.srdFb1",
+          name: "Fireball",
+          documentType: "Item",
+          subType: "spell",
+          package: "dnd5e.spells",
+          system: { identifier: "fireball", level: 3, school: "evo", source: { book: "SRD 5.1", rules: "2014" } },
+        },
+      },
+    ];
+    const grouping = calculateGrouping(qiRows, env);
+    assert.ok(grouping.records["Item.worldFb1"]?.key);
+    assert.equal(grouping.records["Item.worldFb1"]?.key, grouping.records["Compendium.dnd5e.spells.Item.srdFb1"]?.key);
+
+    // Name review extracts flags.neptunium.englishName as original-name evidence
+    const reviewEv = reviewNameEvidence(worldItem, worldItem, "Fireball", "fireball");
+    assert.ok(reviewEv.some(e => e.source === "original" && e.key === "fireball"));
+
+    // 3. Truesight names + fvtt-zh-aliases Medkit lookup resolve both unambiguous pure-Chinese items and ambiguous collisions
+    const corpus = await namesCore.readCorpus({
+      packs,
+      loadTitleIndex: async () => null,
+      loadGrouping: async () => items => new Map(items.map(it => [it.uuid, { key: grouping.records[it.uuid]?.key ?? null, rules: "2014" }])),
+      localItems: [
+        worldItem,
+        // Ambiguous Chinese name "狂暴" on a PC actor where system.identifier was customized/opaque, resolved via flags.neptunium.englishName!
+        {
+          uuid: "Actor.pc1.Item.rage1",
+          name: "狂暴",
+          type: "feat",
+          actorType: "character",
+          flags: { neptunium: { englishName: "Rage" } },
+          system: { identifier: "custom-barbarian-feature", source: { rules: "2014" }, type: { value: "class" } },
+        },
+      ],
+    });
+    const nameGroups = namesCore.itemGroups(corpus.indexes, corpus.catalogFor, corpus.localItems);
+    const plan = namesCore.planAliases({
+      pairs: [
+        { translatedName: "狂暴", englishName: "Rage", source: "phb#Rage", type: "feat", rules: "2014" },
+        { translatedName: "狂暴", englishName: "Berserk", source: "mm#Berserk", type: "feat", rules: "2014" },
+      ],
+      lookupNames: new Set(["Fireball", "Rage"]),
+      groups: nameGroups,
+    });
+
+    assert.equal(plan.aliases.get("火球术"), "Fireball");
+    assert.equal(plan.aliases.has("狂暴"), false); // blocked globally due to Rage vs Berserk
+
+    // Wire real fvtt-zh-aliases Medkit lookup router
+    const compendiumUtils = {
+      async getAllAutomations(item) {
+        if (item.name === "Fireball") return [{ source: "chris-premades", name: "Fireball" }];
+        if (item.name === "Rage") return [{ source: "chris-premades", name: "Rage" }];
+        return [];
+      },
+    };
+    const dispose = installLookupFallback({
+      compendiumUtils,
+      source: "chris-premades",
+      getSourceOrder: () => ["chris-premades"],
+      resolve: item => namesCore.resolveItemAlias(plan, item),
+    });
+    try {
+      const fbAutos = await compendiumUtils.getAllAutomations(worldItem);
+      assert.deepEqual(fbAutos, [{ source: "chris-premades", name: "Fireball" }]);
+
+      const rageAutos = await compendiumUtils.getAllAutomations({
+        uuid: "Actor.pc1.Item.rage1",
+        name: "狂暴",
+        flags: { neptunium: { englishName: "Rage" } },
+        system: { identifier: "custom-barbarian-feature" },
+      });
+      assert.deepEqual(rageAutos, [{ source: "chris-premades", name: "Rage" }]);
+    } finally {
+      dispose?.();
+    }
   },
 );

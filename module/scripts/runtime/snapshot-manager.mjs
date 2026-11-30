@@ -184,19 +184,26 @@ export function createSnapshotManager({
       onProgress: report,
     });
 
-    const englishMode = options?.englishMode ?? "offline";
+    const englishMode = options?.englishMode ?? "github";
     let englishData;
     if (englishMode === "local-zip") {
       if (!options.englishZipFile) {
         throw new Error(localize("NEPTUNIUM.Error.MissingEnglishZip"));
       }
       const { bytes, name } = await readBrowserFileBytes(options.englishZipFile);
-      englishData = await loadEnglishDataset({
-        zipBytes: bytes,
-        zipMeta: { archivePath: name },
-        entityTypes,
-        onProgress: report,
-      });
+      try {
+        englishData = await loadEnglishDataset({
+          zipBytes: bytes,
+          zipMeta: { archivePath: name },
+          entityTypes,
+          onProgress: report,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === "Invalid5etoolsZipError") {
+          throw new Error(localize("NEPTUNIUM.Error.InvalidEnglishZip", { name }));
+        }
+        throw error;
+      }
     } else if (englishMode === "github") {
       englishData = await loadEnglishDataset({
         repo: options.englishRepo?.trim() || DEFAULT_ENGLISH_REPO,

@@ -50,6 +50,7 @@ export function resolvePackEntryOriginalName(row) {
   if (!row || typeof row !== "object") return "";
   const candidates = [
     row.flags?.babele?.originalName,
+    row.flags?.neptunium?.englishName,
     row.originalName,
     row.name,
   ];

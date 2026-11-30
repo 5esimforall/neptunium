@@ -350,6 +350,8 @@ export async function openBrowser(options = {}) {
       importer,
       snapshotManager,
       babelePackManager,
+      findExistingWorldDocument: (prop, key, snapshotId) =>
+        ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
       getSettings: getRuntimeSettings,
       activateSnapshot,
     });
@@ -413,17 +415,20 @@ export async function searchSpells(filter = {}) {
  * @param {Partial<SpellConversionOptions>} [options]
  */
 export async function previewSpell(key, options = {}) {
-  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  const ctx = await importer.resolveActiveContext();
+  const snapshotId = typeof options.snapshotId === "string" && options.snapshotId.trim()
+    ? options.snapshotId.trim()
+    : ctx.snapshotId;
   if (!snapshotId) {
     throw new Error(localizeKey("NEPTUNIUM.Snapshot.None"));
   }
-  const index = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
+  const index = await snapshotClient.fetchSpellIndex(ctx.storePath, snapshotId);
   const entry = index.find(item => item.key === key) ?? null;
   if (!entry) {
     throw new Error(localizeKey("NEPTUNIUM.Error.SpellNotFound", { key }));
   }
-  const { record } = await importer.loadRecordForKey(key, entry);
-  return importer.prepareSpellDocument(record, options);
+  const { record } = await importer.loadRecordForKey(key, entry, { snapshotId });
+  return importer.prepareSpellDocument(record, { ...options, snapshotId });
 }
 
 /**
@@ -459,17 +464,20 @@ export async function searchMonsters(filter = {}) {
  * @param {Partial<MonsterConversionOptions>} [options]
  */
 export async function previewMonster(key, options = {}) {
-  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  const ctx = await importer.resolveActiveContext();
+  const snapshotId = typeof options.snapshotId === "string" && options.snapshotId.trim()
+    ? options.snapshotId.trim()
+    : ctx.snapshotId;
   if (!snapshotId) {
     throw new Error(localizeKey("NEPTUNIUM.Snapshot.None"));
   }
-  const index = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
+  const index = await snapshotClient.fetchMonsterIndex(ctx.storePath, snapshotId);
   const entry = index.find(item => item.key === key) ?? null;
   if (!entry) {
     throw new Error(localizeKey("NEPTUNIUM.Error.MonsterNotFound", { key }));
   }
-  const { record } = await importer.loadMonsterRecordForKey(key, entry);
-  return importer.prepareMonsterDocument(record, options);
+  const { record } = await importer.loadMonsterRecordForKey(key, entry, { snapshotId });
+  return importer.prepareMonsterDocument(record, { ...options, snapshotId });
 }
 
 /**

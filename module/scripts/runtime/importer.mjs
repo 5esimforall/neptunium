@@ -147,7 +147,7 @@ export function createSpellImporter(deps) {
     const lookup = new Map();
     if (typeof pack.getIndex === "function") {
       const index = await pack.getIndex({
-        fields: ["flags.babele.originalName", "system.identifier"],
+        fields: ["flags.babele.originalName", "flags.neptunium.englishName", "system.identifier"],
       });
       const rows = index instanceof Map ? [...index.values()] : [...index.values()];
       for (const row of rows) {
@@ -222,18 +222,41 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Load the shard record for `key` from the active snapshot on demand.
+   * Resolve shard bucket for `key`, respecting adaptive `manifest.shardBucketsByType` when `indexEntry.bucket` is absent.
+   * @param {"spell" | "monster"} entityType
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {string} key
+   * @param {string | null | undefined} explicitBucket
+   * @returns {Promise<string>}
+   */
+  async function resolveEntityBucket(entityType, storePath, snapshotId, key, explicitBucket) {
+    if (explicitBucket) return explicitBucket;
+    if (typeof snapshotClient.fetchManifest === "function") {
+      const manifest = await snapshotClient.fetchManifest(storePath, snapshotId);
+      const bucketCount = manifest?.shardBucketsByType?.[entityType] ?? 256;
+      return shardBucket(key, bucketCount);
+    }
+    return shardBucket(key);
+  }
+
+  /**
+   * Load the shard record for `key` from the target or active snapshot on demand.
    * @param {string} key
    * @param {SpellIndexEntry | null} [indexEntry]
+   * @param {{ snapshotId?: string | null }} [options]
    * @returns {Promise<{ record: SpellShardRecord, snapshotId: string }>}
    */
-  async function loadRecordForKey(key, indexEntry = null) {
-    const { snapshotId, storePath } = await resolveActiveContext();
+  async function loadRecordForKey(key, indexEntry = null, options = {}) {
+    const ctx = await resolveActiveContext();
+    const snapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
+      ? options.snapshotId.trim()
+      : ctx.snapshotId;
     if (!snapshotId) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
-    const bucket = indexEntry?.bucket ?? shardBucket(key);
-    const record = await snapshotClient.fetchSpellRecord(storePath, snapshotId, key, bucket);
+    const bucket = await resolveEntityBucket("spell", ctx.storePath, snapshotId, key, indexEntry?.bucket);
+    const record = await snapshotClient.fetchSpellRecord(ctx.storePath, snapshotId, key, bucket);
     if (!record) {
       throw new Error(`Spell "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
     }
@@ -387,18 +410,22 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Load the monster shard record for `key` from the active snapshot on demand.
+   * Load the monster shard record for `key` from the target or active snapshot on demand.
    * @param {string} key
    * @param {MonsterIndexEntry | null} [indexEntry]
+   * @param {{ snapshotId?: string | null }} [options]
    * @returns {Promise<{ record: MonsterShardRecord, snapshotId: string }>}
    */
-  async function loadMonsterRecordForKey(key, indexEntry = null) {
-    const { snapshotId, storePath } = await resolveActiveContext();
+  async function loadMonsterRecordForKey(key, indexEntry = null, options = {}) {
+    const ctx = await resolveActiveContext();
+    const snapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
+      ? options.snapshotId.trim()
+      : ctx.snapshotId;
     if (!snapshotId) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
-    const bucket = indexEntry?.bucket ?? shardBucket(key);
-    const record = await snapshotClient.fetchMonsterRecord(storePath, snapshotId, key, bucket);
+    const bucket = await resolveEntityBucket("monster", ctx.storePath, snapshotId, key, indexEntry?.bucket);
+    const record = await snapshotClient.fetchMonsterRecord(ctx.storePath, snapshotId, key, bucket);
     if (!record) {
       throw new Error(`Monster "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
     }
@@ -562,7 +589,9 @@ export function createSpellImporter(deps) {
               continue;
             }
             try {
-              const { record } = await loadRecordForKey(matchedEntry.key, matchedEntry);
+              const { record } = await loadRecordForKey(matchedEntry.key, matchedEntry, {
+                snapshotId: effectiveSnapshotId,
+              });
               const prepared = await prepareSpellDocument(record, {
                 snapshotId: effectiveSnapshotId,
                 nameMode: options.nameMode,

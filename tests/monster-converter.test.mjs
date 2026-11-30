@@ -130,6 +130,8 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
   // Items: Legendary Resistance (feat), Bite (weapon), Fire Breath (feat recharge), Tail Attack (feat legendary), Wing Attack (feat legendary cost 2 + prone effect)
   const bite = doc.items.find(i => i.name.includes("Bite"));
   assert.equal(bite?.type, "weapon");
+  assert.equal(bite?.system.identifier, "bite");
+  assert.equal(bite?.flags.neptunium.englishName, "Bite");
   assert.equal(bite?.system.type.value, "natural");
   assert.equal(bite?.system.proficient, 1);
   const biteActs = Object.values(bite.system.activities);
@@ -143,8 +145,15 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
   assert.deepEqual(biteActs[0].damage.parts[0].types, ["piercing"]);
   assert.deepEqual(biteActs[0].damage.parts[1].types, ["fire"]);
 
+  const legResItem = doc.items.find(i => i.system.identifier === "legendary-resistance");
+  assert.equal(legResItem?.flags.neptunium.englishName, "Legendary Resistance");
+  assert.equal(legResItem?.flags.neptunium.rawEnglishName, "Legendary Resistance (3/Day)");
+
   const breath = doc.items.find(i => i.name.includes("Fire Breath"));
   assert.equal(breath?.type, "feat");
+  assert.equal(breath?.system.identifier, "fire-breath");
+  assert.equal(breath?.flags.neptunium.englishName, "Fire Breath");
+  assert.equal(breath?.flags.neptunium.rawEnglishName, "Fire Breath {@recharge 5}");
   assert.equal(breath?.system.uses.max, "1");
   assert.equal(breath?.system.uses.recovery[0].period, "recharge");
   assert.equal(breath?.system.uses.recovery[0].formula, "5");
@@ -345,4 +354,97 @@ test("convertMonsterRecord handles Plutonium AC formulas, flat damage attacks, n
   const zhLair = parseCreatureFeatureUses("传奇抗性（3/日，或巢穴内4/日）", true);
   assert.equal(zhLair.cleanName, "传奇抗性");
   assert.equal(zhLair.uses.max, "");
+});
+
+test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.items (both matched feature overrides and standalone items)", () => {
+  const converted = convertMonsterRecord({
+    identity: {
+      key: "monster|mm|en:hell-hound",
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      englishName: "Hell Hound",
+      chineseName: "地狱犬",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Hell Hound",
+      source: "MM",
+      size: ["M"],
+      type: "fiend",
+      ac: [15],
+      hp: { average: 45, formula: "7d8 + 14" },
+      cr: "3",
+      action: [
+        {
+          name: "Fire Breath {@recharge 5}",
+          entries: ["The hound exhales fire in a 15-foot cone. {@dc 12} Dexterity saving throw, taking 21 ({@damage 6d6}) fire damage."],
+        },
+      ],
+    },
+    chinese: {
+      name: "地狱犬",
+      ENG_name: "Hell Hound",
+      source: "MM",
+      action: [
+        { name: "火焰吐息 {@recharge 5}", ENG_name: "Fire Breath {@recharge 5}", entries: ["15尺锥形火焰。"] },
+      ],
+    },
+    legendaryGroup: null,
+    sideData: {
+      name: "Hell Hound",
+      source: "MM",
+      img: "icons/creatures/magical/hound-fire.webp",
+      flags: { "midi-qol": { fumbles: false } },
+      items: [
+        {
+          name: "Fire Breath",
+          img: "icons/magic/fire/beam-jet-stream.webp",
+          system: { "uses.max": "2" },
+          effects: [
+            {
+              foundryId: "burn1",
+              name: "Singed",
+              statuses: ["burning"],
+              changes: [{ key: "system.attributes.movement.walk", mode: "ADD", value: -10 }],
+            },
+          ],
+          flags: { "chris-premades": { info: { identifier: "fire-breath" } } },
+        },
+        {
+          name: "Infernal Collar",
+          type: "equipment",
+          img: "icons/equipment/neck/collar-iron.webp",
+          system: { equipped: true },
+          effects: [{ foundryId: "collar1", name: "Collar Ward", transfer: true, changes: [] }],
+        },
+      ],
+    },
+    auditNotes: [],
+  }, { snapshotId: "snap-side" });
+
+  const doc = converted.document;
+  assert.equal(doc.img, "icons/creatures/magical/hound-fire.webp");
+  assert.equal(doc.prototypeToken.texture.src, "icons/creatures/magical/hound-fire.webp");
+  assert.equal(doc.flags.neptunium.automationSource, "side-data");
+  assert.deepEqual(doc.flags["midi-qol"], { fumbles: false });
+
+  const breath = doc.items.find(i => i.system.identifier === "fire-breath");
+  assert.ok(breath);
+  assert.equal(breath.name, "火焰吐息");
+  assert.equal(breath.img, "icons/magic/fire/beam-jet-stream.webp");
+  assert.equal(breath.system.uses.max, "2");
+  assert.equal(breath.effects.length, 1);
+  assert.equal(breath.effects[0].name, "Singed");
+  assert.deepEqual(breath.flags["chris-premades"], { info: { identifier: "fire-breath" } });
+  const breathAct = Object.values(breath.system.activities)[0];
+  assert.ok(breathAct.effects.some(ref => ref._id === breath.effects[0]._id));
+
+  const collar = doc.items.find(i => i.system.identifier === "infernal-collar");
+  assert.ok(collar);
+  assert.equal(collar.type, "equipment");
+  assert.equal(collar.img, "icons/equipment/neck/collar-iron.webp");
+  assert.equal(collar.system.equipped, true);
+  assert.equal(collar.effects.length, 1);
 });

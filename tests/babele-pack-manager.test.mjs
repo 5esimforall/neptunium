@@ -327,6 +327,7 @@ function createBabeleTestEnv() {
               files: [
                 "modules/dnd5e-cn/cn/dnd5e.spells.json",
                 "modules/512-zh-fix/translation/cn/dnd5e.spells.json",
+                ...(babeleDirectory ? [`${babeleDirectory}/cn/dnd5e.spells.json`] : []),
                 `${DEFAULT_BABELE_OUTPUT_PATH}/cn/dnd5e.spells.json`,
               ],
             },
@@ -372,6 +373,7 @@ function createBabeleTestEnv() {
 
   return {
     disk,
+    seedFile,
     createdLinks,
     manager,
     snapshotClient,
@@ -426,17 +428,29 @@ test("createBabelePackManager discovers seeds, paginates Cold Fish, excludes own
   assert.equal(deploy2.babeleRefreshed, true);
   assert.equal(env.getRefreshCalls(), prevRefreshes + 1);
 
-  // Respect existing custom babele.directory unless forceOverrideBabeleDirectory is true
+  // Respect existing custom babele.directory unless forceOverrideBabeleDirectory is true,
+  // and preserve translations from that overridden directory when forceOverrideBabeleDirectory IS true!
+  env.seedFile("translations/user-custom/cn/dnd5e.spells.json", {
+    entries: {
+      Bless: { name: "自定义目录祝福术", description: "<p>来自旧目录的译文。</p>" },
+    },
+  });
   env.setBabeleDirectory("translations/user-custom");
   const deploy3 = await env.manager.generateAndDeployGapPack({ forceOverrideBabeleDirectory: false });
   assert.equal(deploy3.babeleDirectoryConflict, "translations/user-custom");
   assert.equal(deploy3.babeleDirectoryUpdated, false);
   assert.equal(env.getBabeleDirectory(), "translations/user-custom");
+  // When NOT overriding user-custom, Bless is already covered by user-custom, so omitted from gap pack
+  const withoutOverride = JSON.parse(env.disk.get(`${DEFAULT_BABELE_OUTPUT_PATH}/cn/dnd5e.spells.json`));
+  assert.equal(withoutOverride.entries.Bless, undefined);
 
   const deploy4 = await env.manager.generateAndDeployGapPack({ forceOverrideBabeleDirectory: true });
   assert.equal(deploy4.babeleDirectoryConflict, null);
   assert.equal(deploy4.babeleDirectoryUpdated, true);
   assert.equal(env.getBabeleDirectory(), DEFAULT_BABELE_OUTPUT_PATH);
+  // When overriding user-custom, Bless is NOT hollowed out — carried forward into neptunium-babele!
+  const withOverride = JSON.parse(env.disk.get(`${DEFAULT_BABELE_OUTPUT_PATH}/cn/dnd5e.spells.json`));
+  assert.equal(withOverride.entries.Bless.name, "自定义目录祝福术");
 });
 
 test("Babele workbench tab renders for GM, previews/generates/filters/downloads, and hides from non-GM", async () => {

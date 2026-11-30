@@ -1,5 +1,6 @@
 // @ts-check
 
+import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { computeProficiencyBonus } from "../domain/monster-converter.mjs";
 import { extractMonsterFacets, filterMonsterIndex } from "../domain/monster-index.mjs";
 
@@ -78,6 +79,7 @@ function summarizeItemActivity(system) {
  *   createSourceBadge: (rawSource: string, options?: { library?: LibraryKind | string, page?: string | number | null, variant?: "row" | "pill" }) => HTMLElement,
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
+ *   findExistingWorldDocument?: ((prop: "spell" | "monster", key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getSnapshotId: () => string | null,
  *   getStorePath: () => string,
@@ -105,6 +107,7 @@ export function createMonsterTabController(ctx) {
     createSourceBadge,
     buildSourceSelectItems,
     importer,
+    findExistingWorldDocument = null,
     notify,
   } = ctx;
 
@@ -304,6 +307,21 @@ export function createMonsterTabController(ctx) {
     const portrait = /** @type {HTMLImageElement} */ (el("img", null, "np-detail-img"));
     portrait.src = doc.img;
     portrait.alt = doc.name;
+    portrait.draggable = true;
+    portrait.ondragstart = event => {
+      const snapId = ctx.getSnapshotId();
+      const existing = typeof findExistingWorldDocument === "function"
+        ? findExistingWorldDocument("monster", npFlags.key, snapId)
+        : null;
+      const dragData = buildNeptuniumDragData({
+        prop: "monster",
+        key: npFlags.key,
+        uuid: buildVirtualCompendiumUuid("monster", npFlags.key),
+        snapshotId: snapId,
+        existingWorldActorUuid: existing?.uuid ?? null,
+      });
+      event?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
+    };
     const titleBlock = el("div", null, "np-detail-title-block");
     const titleH2 = el("h2", doc.name, "np-detail-title");
     const subtitleParts = [
@@ -614,6 +632,21 @@ export function createMonsterTabController(ctx) {
       row.type = "button";
       row.dataset.key = entry.key;
       row.setAttribute("aria-pressed", String(entry.key === selectedKey));
+      row.draggable = true;
+      row.ondragstart = event => {
+        const snapId = ctx.getSnapshotId();
+        const existing = typeof findExistingWorldDocument === "function"
+          ? findExistingWorldDocument("monster", entry.key, snapId)
+          : null;
+        const dragData = buildNeptuniumDragData({
+          prop: "monster",
+          key: entry.key,
+          uuid: buildVirtualCompendiumUuid("monster", entry.key),
+          snapshotId: snapId,
+          existingWorldActorUuid: existing?.uuid ?? null,
+        });
+        event?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
+      };
 
       const primary = entry.chineseName || entry.englishName || entry.key;
       const secondary = entry.chineseName && entry.englishName && entry.chineseName !== entry.englishName

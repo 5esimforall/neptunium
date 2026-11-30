@@ -339,17 +339,24 @@ export function createBabelePackManager({
   }
 
   /**
-   * Read active upstream Babele collections excluding our own generated output directory (and `512-zh-fix`
-   * when re-absorbing it as curated overrides) so regeneration never mistakes its own files for upstream coverage.
-   * @param {{ outputPath: string, language: string, excludeFix512: boolean }} params
+   * Read active upstream Babele collections excluding our own generated output directory (plus `512-zh-fix`
+   * when re-absorbing it as curated overrides, and any custom `babele.directory` about to be overridden)
+   * so regeneration never mistakes replaced directories for surviving upstream coverage.
+   * @param {{ outputPath: string, language: string, excludeFix512: boolean, excludeExtraDirs?: readonly string[] }} params
    * @returns {Promise<Map<string, BabeleCollectionFile>>}
    */
-  async function readUpstreamBabeleFiles({ outputPath, language, excludeFix512 }) {
+  async function readUpstreamBabeleFiles({ outputPath, language, excludeFix512, excludeExtraDirs = [] }) {
     const babele = getBabele();
     const gameSettings = getGameSettings();
     const excludePrefixes = [`${outputPath}/`];
     if (excludeFix512) {
       excludePrefixes.push(`${FIX_512_DIR}/`);
+    }
+    for (const extraDir of excludeExtraDirs) {
+      const cleanExtra = normalizeRelDataPath(extraDir);
+      if (cleanExtra) {
+        excludePrefixes.push(`${cleanExtra}/`);
+      }
     }
 
     /** @type {Array<{ collection: string, files: string[] }>} */
@@ -448,18 +455,20 @@ export function createBabelePackManager({
       }
 
       const packageId = pack.metadata?.packageName ?? pack.collection.split(".")[0] ?? "";
-      const index = await pack.getIndex?.({
-        fields: [
-          "type",
-          "system.source",
-          "system.level",
-          "system.details.cr",
-          "system.type.value",
-          "system.armor.type",
-          "system.description.value",
-          "flags.babele.originalName",
-        ],
-      });
+      const indexFields = [
+        "type",
+        "system.source",
+        "system.level",
+        "system.details.cr",
+        "system.type.value",
+        "system.armor.type",
+        "system.description.value",
+        "flags.babele.originalName",
+      ];
+      if (pack.documentName === "Actor") {
+        indexFields.push("items");
+      }
+      const index = await pack.getIndex?.({ fields: indexFields });
       const rows = index ? (index instanceof Map ? [...index.values()] : [...index.values()]) : [];
       /** @type {BabeleSourceDocument[]} */
       const docs = [];
@@ -479,6 +488,19 @@ export function createBabelePackManager({
         const sysSource = sys.source ?? {};
         const itemSubType = resolveItemArmorKind(rec);
         const featSubType = rec.type === "feat" && typeof sys.type?.value === "string" ? sys.type.value : null;
+        const rawEmbedded = Array.isArray(rec.items)
+          ? rec.items
+          : (rec.items && typeof rec.items.values === "function" ? [...rec.items.values()] : null);
+        const embeddedItems = rawEmbedded && rawEmbedded.length > 0
+          ? rawEmbedded
+              .filter(it => it && typeof it === "object" && typeof it.name === "string" && it.name.trim())
+              .map(it => ({
+                ...(it._id ? { id: String(it._id) } : {}),
+                name: String(it.name).trim(),
+                ...(typeof it.type === "string" ? { type: it.type } : {}),
+                subType: resolveItemArmorKind(it),
+              }))
+          : undefined;
 
         docs.push({
           id: String(rec._id ?? ""),
@@ -496,6 +518,7 @@ export function createBabelePackManager({
           spellLevel: typeof sys.level === "number" && Number.isInteger(sys.level) ? sys.level : null,
           crNumeric: parseNumericCr(sys.details?.cr),
           hasSourceBody: typeof sys.description?.value === "string" && sys.description.value.trim().length > 0,
+          ...(embeddedItems && embeddedItems.length > 0 ? { embeddedItems } : {}),
         });
       }
 
@@ -724,27 +747,58 @@ export function createBabelePackManager({
     const includeFix512 = options.includeFix512Curated !== false;
     const onProgress = options.onProgress;
 
+    const overriddenDir = options.activateInBabele !== false
+      && options.forceOverrideBabeleDirectory
+      && status.babeleDirectory
+      ? normalizeRelDataPath(status.babeleDirectory)
+      : "";
+    const willOverrideCustomDir = Boolean(overriddenDir && overriddenDir !== outputPath);
+
+    const loadOverriddenDirFallback = async () => {
+      if (!willOverrideCustomDir) return { map: new Map(), rawTexts: new Map() };
+      const [langFiles, rootFiles] = await Promise.all([
+        listCollectionFiles(`${overriddenDir}/${language}`),
+        listCollectionFiles(overriddenDir),
+      ]);
+      const uniqueFiles = [...new Set([...rootFiles, ...langFiles])];
+      if (uniqueFiles.length === 0) return { map: new Map(), rawTexts: new Map() };
+      return loadCollectionsFromPaths(uniqueFiles);
+    };
+
     const [
       upstreamBabele,
       curatedRes,
       refRes,
+      overriddenRefRes,
       snapRes,
       scannedPacks,
     ] = await Promise.all([
-      readUpstreamBabeleFiles({ outputPath, language, excludeFix512: includeFix512 }),
+      readUpstreamBabeleFiles({
+        outputPath,
+        language,
+        excludeFix512: includeFix512,
+        excludeExtraDirs: willOverrideCustomDir ? [overriddenDir] : [],
+      }),
       loadCuratedInputs(options, status),
       options.includeLibraryZhRef && status.libraryZhFiles.length > 0
         ? loadCollectionsFromPaths(status.libraryZhFiles)
         : Promise.resolve({ map: new Map(), rawTexts: new Map() }),
+      loadOverriddenDirFallback(),
       loadActiveSnapshot({ onProgress }),
       scanCompendiums({ includeColdFish: Boolean(options.includeColdFish ?? true), onProgress }),
     ]);
+
+    /** @type {Map<string, BabeleCollectionFile>} */
+    const combinedReferenceMap = new Map(refRes.map);
+    for (const [col, file] of overriddenRefRes.map.entries()) {
+      combinedReferenceMap.set(col, mergeBabeleCollectionFile(combinedReferenceMap.get(col), file));
+    }
 
     const result = await generateStaticBabeleGapPack({
       packs: scannedPacks,
       existingBabeleByCollection: upstreamBabele,
       curatedOverridesByCollection: curatedRes.curatedMap,
-      referenceBabeleByCollection: refRes.map,
+      referenceBabeleByCollection: combinedReferenceMap,
       snapshotIndex: snapRes.snapshotIndex,
       sourceAliasMap: snapRes.sourceAliasMap,
       loadShardRecord: snapRes.loadShardRecord,

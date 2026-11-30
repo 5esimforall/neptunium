@@ -105,6 +105,11 @@ test("snapshot-client fetches monster index/shards lazily and returns [] on 404 
   const client = createSnapshotClient({ fetchImpl: /** @type {typeof fetch} */ (mockFetch) });
   const legacyMonsters = await client.fetchMonsterIndex("neptunium-snapshots", "snap-legacy");
   assert.deepEqual(legacyMonsters, []);
+  const monsterOnlySpells = await client.fetchSpellIndex("neptunium-snapshots", "snap-m4");
+  assert.deepEqual(monsterOnlySpells, []);
+  const cachedMonsterOnlySpells = await client.fetchSpellIndex("neptunium-snapshots", "snap-m4");
+  assert.deepEqual(cachedMonsterOnlySpells, []);
+  assert.equal(fetchCalls.filter(u => u.endsWith("/snap-m4/index/spell.json")).length, 1);
   const legacySources = await client.fetchSourceCatalog("neptunium-snapshots", "snap-legacy");
   assert.deepEqual(legacySources, []);
 

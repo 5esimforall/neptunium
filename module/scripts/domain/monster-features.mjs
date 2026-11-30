@@ -7,6 +7,7 @@ import {
   DEFAULT_FEAT_IMG,
   DEFAULT_RANGED_IMG,
   DEFAULT_WEAPON_IMG,
+  buildAsciiIdentifier,
   deterministicFoundryId,
   flattenEntryText,
   formatDisplayName,
@@ -610,7 +611,8 @@ function convertSingleCreatureFeature({
   hasEnglishMonster,
   warnings,
 }) {
-  const rawEnName = typeof enEntry?.name === "string" ? enEntry.name.trim() : "";
+  const fallbackZhEngName = !enEntry && typeof zhEntry?.ENG_name === "string" ? zhEntry.ENG_name.trim() : "";
+  const rawEnName = typeof enEntry?.name === "string" ? enEntry.name.trim() : fallbackZhEngName;
   const rawZhName = typeof zhEntry?.name === "string" ? zhEntry.name.trim() : "";
 
   const isLegRes = /^legendary resistance/i.test(rawEnName) || rawZhName.startsWith("传奇抗性");
@@ -621,6 +623,7 @@ function convertSingleCreatureFeature({
 
   const cleanEnName = enUses.cleanName || stripRechargeTag(rawEnName);
   const cleanZhName = zhUses.cleanName || stripRechargeTag(rawZhName);
+  const featureIdentifier = buildAsciiIdentifier(cleanEnName);
   const displayName = formatEmbeddedItemName(cleanEnName, cleanZhName, nameMode);
 
   const enHtml = enEntry?.entries ? renderEntries(enEntry.entries, { headingLevel: 4, lang: "en" }) : "";
@@ -695,7 +698,7 @@ function convertSingleCreatureFeature({
         type: "feat",
         img: DEFAULT_FEAT_IMG,
         system: {
-          identifier: "",
+          identifier: featureIdentifier,
           source: structuredClone(sourceMeta),
           description: { value: descriptionHtml, chat: "" },
           type: { value: "monster", subtype: "" },
@@ -710,8 +713,9 @@ function convertSingleCreatureFeature({
         flags: {
           neptunium: {
             section,
-            englishName: rawEnName || null,
-            chineseName: rawZhName || null,
+            englishName: cleanEnName || null,
+            ...(rawEnName && rawEnName !== cleanEnName ? { rawEnglishName: rawEnName } : {}),
+            chineseName: cleanZhName || rawZhName || null,
           },
         },
       },
@@ -765,7 +769,7 @@ function convertSingleCreatureFeature({
 
   const system = emitWeapon && resolvedAttack
     ? {
-        identifier: "",
+        identifier: featureIdentifier,
         source: structuredClone(sourceMeta),
         description: { value: descriptionHtml, chat: "" },
         type: { value: "natural", baseItem: "" },
@@ -804,7 +808,7 @@ function convertSingleCreatureFeature({
         activities,
       }
     : {
-        identifier: "",
+        identifier: featureIdentifier,
         source: structuredClone(sourceMeta),
         description: { value: descriptionHtml, chat: "" },
         type: { value: "monster", subtype: "" },
@@ -830,8 +834,9 @@ function convertSingleCreatureFeature({
       flags: {
         neptunium: {
           section,
-          englishName: rawEnName || null,
-          chineseName: rawZhName || null,
+          englishName: cleanEnName || null,
+          ...(rawEnName && rawEnName !== cleanEnName ? { rawEnglishName: rawEnName } : {}),
+          chineseName: cleanZhName || rawZhName || null,
         },
       },
     },
@@ -966,9 +971,15 @@ export function buildMonsterEmbeddedItems(record, context) {
     const pair = scPairs[idx];
     const enSc = pair.en;
     const zhSc = pair.zh;
-    const rawEnName = typeof enSc?.name === "string" ? enSc.name.trim() : "Spellcasting";
+    const fallbackScEngName = !enSc && typeof zhSc?.ENG_name === "string" ? zhSc.ENG_name.trim() : "";
+    const hasEnScName = Boolean(enSc || fallbackScEngName);
+    const rawEnName = typeof enSc?.name === "string" ? enSc.name.trim() : (fallbackScEngName || "Spellcasting");
     const rawZhName = typeof zhSc?.name === "string" ? zhSc.name.trim() : "施法";
-    const displayName = formatEmbeddedItemName(enSc ? rawEnName : "", zhSc ? rawZhName : "", context.nameMode);
+    const scUses = parseCreatureFeatureUses(rawEnName, false);
+    const cleanScEnName = scUses.cleanName || stripRechargeTag(rawEnName);
+    const scZhUses = parseCreatureFeatureUses(rawZhName, false);
+    const cleanScZhName = scZhUses.cleanName || stripRechargeTag(rawZhName);
+    const displayName = formatEmbeddedItemName(hasEnScName ? cleanScEnName : "", zhSc ? cleanScZhName : "", context.nameMode);
     const enHtml = enSc ? renderSpellcastingBlockHtml(enSc, "en") : "";
     const zhHtml = zhSc ? renderSpellcastingBlockHtml(zhSc, "zh") : "";
     const { html: descHtml } = selectBilingualHtml(enHtml, zhHtml, context.descriptionLanguage);
@@ -979,7 +990,7 @@ export function buildMonsterEmbeddedItems(record, context) {
       type: "feat",
       img: DEFAULT_FEAT_IMG,
       system: {
-        identifier: "",
+        identifier: hasEnScName ? buildAsciiIdentifier(cleanScEnName) : "",
         source: structuredClone(context.sourceMeta),
         description: { value: descHtml, chat: "" },
         type: { value: "monster", subtype: "" },
@@ -994,8 +1005,9 @@ export function buildMonsterEmbeddedItems(record, context) {
       flags: {
         neptunium: {
           section: "spellcasting",
-          englishName: enSc ? rawEnName : null,
-          chineseName: zhSc ? rawZhName : null,
+          englishName: hasEnScName ? (cleanScEnName || null) : null,
+          ...(hasEnScName && rawEnName && rawEnName !== cleanScEnName ? { rawEnglishName: rawEnName } : {}),
+          chineseName: zhSc ? (cleanScZhName || rawZhName || null) : null,
         },
       },
     });

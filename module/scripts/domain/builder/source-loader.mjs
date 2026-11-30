@@ -154,10 +154,11 @@ export function detectDataZipPrefix(entryNames, relMarkerPath = "data/spells/ind
   const markers = [
     relMarkerPath,
     "data/books.json",
+    "data/adventures.json",
     "data/spells/index.json",
     "data/bestiary/index.json",
-    "data/items.json",
     "data/class/index.json",
+    ...Object.keys(SINGLE_FILE_ENTITY_SPECS),
   ];
   for (const marker of markers) {
     const suffix = `/${marker}`;
@@ -425,7 +426,20 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
   const monsterSideData = [];
   const entitiesByType = createEmptyEntitiesMap();
 
-  const prefix = detectDataZipPrefix(archive.listEntries(), "data/books.json", false) ?? "";
+  const entryList = archive.listEntries();
+  const detectedPrefix = detectDataZipPrefix(entryList, "data/books.json", false);
+  if (detectedPrefix === null) {
+    const isFlattenedShardZip = entryList.includes("meta.json")
+      && entryList.some(entry => /^[0-9a-f]{2}\.json$/i.test(entry));
+    const err = new Error(
+      isFlattenedShardZip
+        ? 'Archive is a flattened lookup shard bundle (such as "english-originals.zip"), not a 5etools-src archive containing "data/...".'
+        : 'ZIP archive does not contain 5etools "data/..." JSON files (expected e.g. "data/spells/index.json" or "data/bestiary/index.json").',
+    );
+    err.name = "Invalid5etoolsZipError";
+    throw err;
+  }
+  const prefix = detectedPrefix;
   const books = await readBooksAndAdventuresFromZip(archive, prefix);
 
   const wantSpell = wantTypes.has("spell");

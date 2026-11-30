@@ -260,6 +260,52 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
   assert.equal(tablePayload?.name, "小饰品表");
   assert.ok(tablePayload?.description?.includes("<table"));
   assert.ok(tablePayload?.description?.includes("生锈的钥匙"));
+
+  // Recharge tags ({@recharge 5}) are stripped/formatted cleanly for both 2014 "(Recharge 5–6)", 5.x "Fire Breath", and no-embeddedItems fallback
+  const dragonShard = {
+    key: "monster|mm|en:young-red-dragon",
+    prop: "monster",
+    bucket: "0",
+    source: "MM",
+    library: "official",
+    rulesEdition: "2014",
+    pairingStatus: "bilingual",
+    english: {},
+    chinese: {
+      name: "青年红龙",
+      entries: ["贪婪的红龙。"],
+      action: [
+        { name: "火焰吐息 {@recharge 5}", ENG_name: "Fire Breath {@recharge 5}", entries: ["喷吐烈焰。"] },
+      ],
+    },
+    conversion: {},
+  };
+
+  const withEmbedded = renderEntityRecordToBabeleEntry(
+    "monster",
+    dragonShard,
+    {
+      id: "d1",
+      name: "Young Red Dragon",
+      docType: "Actor",
+      subtype: "npc",
+      embeddedItems: [
+        { name: "Fire Breath (Recharge 5–6)", type: "feat" },
+        { name: "Fire Breath", type: "feat" },
+      ],
+    },
+  );
+  assert.equal(withEmbedded?.items?.["Fire Breath (Recharge 5–6)"]?.name, "火焰吐息（充能 5–6）");
+  assert.equal(withEmbedded?.items?.["Fire Breath"]?.name, "火焰吐息");
+
+  const withoutEmbedded = renderEntityRecordToBabeleEntry(
+    "monster",
+    dragonShard,
+    { id: "d2", name: "Young Red Dragon", docType: "Actor", subtype: "npc" },
+  );
+  assert.equal(withoutEmbedded?.items?.["Fire Breath"]?.name, "火焰吐息");
+  assert.equal(withoutEmbedded?.items?.["Fire Breath (Recharge 5–6)"]?.name, "火焰吐息（充能 5–6）");
+  assert.equal(Object.keys(withoutEmbedded?.items ?? {}).some(k => k.includes("{@recharge")), false);
 });
 
 test("generateStaticBabeleGapPack handles precedence, protection, cross-pack safety, and stale neutralization", async () => {

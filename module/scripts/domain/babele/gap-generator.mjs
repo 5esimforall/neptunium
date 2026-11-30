@@ -1,5 +1,6 @@
 // @ts-check
 
+import { parseRechargeFromName, stripRechargeTag } from "../monster-features.mjs";
 import { renderEntries } from "../text-renderer.mjs";
 import {
   buildCrossPackBabeleIndex,
@@ -100,12 +101,41 @@ function prepareEmittedEntry(entry, doc, entryKey, protectName) {
 }
 
 /**
+ * Format 5etools recharge minimum digit (`"5"` or `"6"`) into Foundry English and Chinese title badges.
+ * @param {string} rechargeMin
+ * @returns {{ enUnicode: string, enAscii: string, zhBadge: string }}
+ */
+function formatRechargeBadges(rechargeMin) {
+  if (rechargeMin === "6") {
+    return {
+      enUnicode: "(Recharge 6)",
+      enAscii: "(Recharge 6)",
+      zhBadge: "（充能 6）",
+    };
+  }
+  return {
+    enUnicode: `(Recharge ${rechargeMin}–6)`,
+    enAscii: `(Recharge ${rechargeMin}-6)`,
+    zhBadge: `（充能 ${rechargeMin}–6）`,
+  };
+}
+
+/**
  * Extract monster embedded action/trait/spellcasting items from a 5etools Chinese monster/object JSON object.
+ * Strips raw `{@recharge ...}` tags and derives clean + recharge-suffixed lookup keys so both
+ * 5.x (`"Fire Breath"`) and 2014 (`"Fire Breath (Recharge 5–6)"`) embedded items match cleanly.
  * @param {Record<string, unknown>} zhRaw
- * @returns {Array<{ englishName: string, strippedEnglish: string, chineseName: string, description: string }>}
+ * @returns {Array<{
+ *   englishName: string,
+ *   strippedEnglish: string,
+ *   rechargeMin: string,
+ *   chineseName: string,
+ *   chineseWithRecharge: string,
+ *   description: string,
+ * }>}
  */
 function extractChineseMonsterItems(zhRaw) {
-  /** @type {Array<{ englishName: string, strippedEnglish: string, chineseName: string, description: string }>} */
+  /** @type {Array<{ englishName: string, strippedEnglish: string, rechargeMin: string, chineseName: string, chineseWithRecharge: string, description: string }>} */
   const items = [];
 
   for (const field of ["trait", "action", "bonus", "reaction", "legendary", "mythic", "variant"]) {
@@ -114,16 +144,25 @@ function extractChineseMonsterItems(zhRaw) {
     for (const item of arr) {
       if (!item || typeof item !== "object") continue;
       const obj = /** @type {Record<string, unknown>} */ (item);
-      const chineseName = typeof obj.name === "string" ? obj.name.trim() : "";
-      const englishRaw = typeof obj.ENG_name === "string" && obj.ENG_name.trim()
+      const rawChinese = typeof obj.name === "string" ? obj.name.trim() : "";
+      const rawEnglish = typeof obj.ENG_name === "string" && obj.ENG_name.trim()
         ? obj.ENG_name.trim()
-        : chineseName;
+        : rawChinese;
+      const rechargeMin = parseRechargeFromName(rawEnglish) || parseRechargeFromName(rawChinese);
+      const cleanChinese = stripRechargeTag(rawChinese);
+      const cleanEnglish = stripRechargeTag(rawEnglish);
       const description = obj.entries ? renderEntries(obj.entries, { headingLevel: 4, lang: "zh" }) : "";
-      if (!chineseName && !description) continue;
+      if (!cleanChinese && !description) continue;
+      const baseChinese = cleanChinese || cleanEnglish;
+      const chineseWithRecharge = rechargeMin && baseChinese && !/充能/.test(baseChinese)
+        ? `${baseChinese}${formatRechargeBadges(rechargeMin).zhBadge}`
+        : baseChinese;
       items.push({
-        englishName: englishRaw,
-        strippedEnglish: englishRaw.replace(TRAILING_PAREN_RE, "").trim(),
-        chineseName: chineseName || englishRaw,
+        englishName: cleanEnglish,
+        strippedEnglish: cleanEnglish.replace(TRAILING_PAREN_RE, "").trim(),
+        rechargeMin,
+        chineseName: baseChinese,
+        chineseWithRecharge,
         description,
       });
     }
@@ -133,17 +172,21 @@ function extractChineseMonsterItems(zhRaw) {
     for (const sc of zhRaw.spellcasting) {
       if (!sc || typeof sc !== "object") continue;
       const obj = /** @type {Record<string, unknown>} */ (sc);
-      const chineseName = typeof obj.name === "string" ? obj.name.trim() : "施法";
-      const englishRaw = typeof obj.ENG_name === "string" && obj.ENG_name.trim()
-        ? obj.ENG_name.trim()
-        : "Spellcasting";
+      const chineseName = stripRechargeTag(typeof obj.name === "string" ? obj.name.trim() : "施法") || "施法";
+      const englishRaw = stripRechargeTag(
+        typeof obj.ENG_name === "string" && obj.ENG_name.trim()
+          ? obj.ENG_name.trim()
+          : "Spellcasting",
+      ) || "Spellcasting";
       const scParts = [];
       if (obj.headerEntries) scParts.push(renderEntries(obj.headerEntries, { headingLevel: 4, lang: "zh" }));
       if (obj.footerEntries) scParts.push(renderEntries(obj.footerEntries, { headingLevel: 4, lang: "zh" }));
       items.push({
         englishName: englishRaw,
         strippedEnglish: englishRaw.replace(TRAILING_PAREN_RE, "").trim(),
+        rechargeMin: "",
         chineseName,
+        chineseWithRecharge: chineseName,
         description: scParts.join(""),
       });
     }
@@ -201,6 +244,13 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
         const kStrip = normalizeEnglishKey(zi.strippedEnglish);
         if (kExact && !byExact.has(kExact)) byExact.set(kExact, zi);
         if (kStrip && !byStripped.has(kStrip)) byStripped.set(kStrip, zi);
+        if (zi.rechargeMin && zi.strippedEnglish) {
+          const badges = formatRechargeBadges(zi.rechargeMin);
+          const kRechUnicode = normalizeEnglishKey(`${zi.strippedEnglish} ${badges.enUnicode}`);
+          const kRechAscii = normalizeEnglishKey(`${zi.strippedEnglish} ${badges.enAscii}`);
+          if (kRechUnicode && !byExact.has(kRechUnicode)) byExact.set(kRechUnicode, zi);
+          if (kRechAscii && !byExact.has(kRechAscii)) byExact.set(kRechAscii, zi);
+        }
       }
 
       /** @type {Record<string, { name?: string, description?: string }>} */
@@ -212,8 +262,9 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
           const kStrip = normalizeEnglishKey(embedded.name.replace(TRAILING_PAREN_RE, ""));
           const matched = byExact.get(kExact) ?? byStripped.get(kStrip);
           if (matched) {
+            const wantsRechargeBadge = Boolean(matched.rechargeMin && /\brecharge\b/i.test(embedded.name));
             itemsObj[embedded.name] = {
-              name: matched.chineseName,
+              name: wantsRechargeBadge ? matched.chineseWithRecharge : matched.chineseName,
               ...(matched.description ? { description: matched.description } : {}),
             };
           }
@@ -226,6 +277,21 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
             name: zi.chineseName,
             ...(zi.description ? { description: zi.description } : {}),
           };
+          if (zi.rechargeMin && zi.strippedEnglish && !hasCjk(zi.strippedEnglish)) {
+            const badges = formatRechargeBadges(zi.rechargeMin);
+            const unicodeKey = `${zi.strippedEnglish} ${badges.enUnicode}`;
+            const asciiKey = `${zi.strippedEnglish} ${badges.enAscii}`;
+            itemsObj[unicodeKey] = {
+              name: zi.chineseWithRecharge,
+              ...(zi.description ? { description: zi.description } : {}),
+            };
+            if (asciiKey !== unicodeKey) {
+              itemsObj[asciiKey] = {
+                name: zi.chineseWithRecharge,
+                ...(zi.description ? { description: zi.description } : {}),
+              };
+            }
+          }
         }
       }
       if (Object.keys(itemsObj).length > 0) {

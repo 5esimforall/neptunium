@@ -345,6 +345,10 @@ export interface SrdSpellLike {
     babele?: {
       originalName?: string;
     };
+    neptunium?: {
+      englishName?: string | null;
+      [key: string]: unknown;
+    };
     [moduleId: string]: unknown;
   };
 }
@@ -540,12 +544,20 @@ export interface SnapshotClient {
 export interface SpellImporter {
   resolveActiveContext(): Promise<{ snapshotId: string | null; storePath: string }>;
   findOfficialSrdSpell(record: SpellShardRecord): Promise<SrdSpellLike | null>;
-  loadRecordForKey(key: string, indexEntry?: SpellIndexEntry | null): Promise<{ record: SpellShardRecord; snapshotId: string }>;
+  loadRecordForKey(
+    key: string,
+    indexEntry?: SpellIndexEntry | null,
+    options?: { snapshotId?: string | null },
+  ): Promise<{ record: SpellShardRecord; snapshotId: string }>;
   prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   listImportTargets(): ImportTargetDescriptor[];
   importSpellData(documentData: Dnd5eSpellDocumentData, targetId?: string): Promise<unknown>;
   findOfficialSrdMonster(record: MonsterShardRecord): Promise<SrdSpellLike | null>;
-  loadMonsterRecordForKey(key: string, indexEntry?: MonsterIndexEntry | null): Promise<{ record: MonsterShardRecord; snapshotId: string }>;
+  loadMonsterRecordForKey(
+    key: string,
+    indexEntry?: MonsterIndexEntry | null,
+    options?: { snapshotId?: string | null },
+  ): Promise<{ record: MonsterShardRecord; snapshotId: string }>;
   prepareMonsterDocument(record: MonsterShardRecord, overrides?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
   listMonsterImportTargets(): ImportTargetDescriptor[];
   importMonsterData(

@@ -241,6 +241,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /**
    * Fetch lightweight spell index (`index/spell.json`) for a snapshot (cached).
+   * Returns `[]` cleanly when a monster-only or partial snapshot returns HTTP 404.
    * @param {string} storePath
    * @param {string} snapshotId
    * @returns {Promise<SpellIndexEntry[]>}
@@ -256,6 +257,10 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
     const res = await getJson(`${base}/${snapshotId}/index/spell.json`, { cache: "default" });
     if (!res.ok) {
+      if (res.status === 404) {
+        indexCache.set(cacheKey, []);
+        return [];
+      }
       throw new Error(res.error);
     }
     if (!Array.isArray(res.data)) {

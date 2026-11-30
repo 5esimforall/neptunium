@@ -298,6 +298,23 @@ test("snapshotManager handles suggestSnapshotId, GM guards, build, archive/unarc
   const englishZipFile = makeFakeFile("5etools.zip", "5etools.zip", enZip);
   const progressEvents = [];
 
+  // Rejects flattened english-originals.zip / non-5etools ZIPs instead of silently producing 0-English snapshots
+  const flattenedOriginalsZip = buildTestZipBytes([
+    { name: "meta.json", text: JSON.stringify({ inputSignature: "abc" }) },
+    { name: "00.json", text: JSON.stringify({ '["spell","phb","火球术"]': ["Fireball", [], "PHB"] }) },
+  ]);
+  await assert.rejects(
+    () =>
+      env.manager.buildSnapshot({
+        snapshotId: "snap-bad-en",
+        entityTypes: ["spell"],
+        chineseFiles,
+        englishMode: "local-zip",
+        englishZipFile: makeFakeFile("english-originals.zip", "english-originals.zip", flattenedOriginalsZip),
+      }),
+    /InvalidEnglishZip/,
+  );
+
   // Build snapshot #1 and activate it
   const build1 = await env.manager.buildSnapshot({
     snapshotId: "snap-b1",
@@ -414,6 +431,16 @@ test("Snapshots workbench UI adapts for GM build/archive/audit vs non-GM player 
     dirInput.files = [makeFakeFile("site.zip", "5etools-local/site.zip", zhZip)];
     dirInput.onchange();
     assert.equal(buildBtn.disabled, false);
+
+    // Default English mode is "github" (not silent "offline"); switching to "offline" surfaces explicit degradation warning
+    const enModeSelect = findAll(snapView, n => hasClass(n, "np-english-mode-select"))[0];
+    const offlineWarn = findAll(snapView, n => hasClass(n, "np-english-offline-warning"))[0];
+    assert.equal(enModeSelect.value, "github");
+    assert.equal(offlineWarn.hidden, true);
+
+    enModeSelect.value = "offline";
+    enModeSelect.onchange();
+    assert.equal(offlineWarn.hidden, false);
 
     await buildBtn.onclick();
     assert.equal(env.getSettings().activeSnapshotId, "snap-ui-1");

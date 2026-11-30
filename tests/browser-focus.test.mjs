@@ -391,3 +391,148 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     restore();
   }
 });
+
+test("NeptuniumBrowserApp emits drag payloads for spells & monsters (with existing World Actor reuse) and handles monster-only snapshots", async () => {
+  const restore = installDomStubs();
+  try {
+    let existingMonsterUuid = null;
+    const monsterEntry = {
+      key: "monster|mm|goblin",
+      bucket: "00",
+      source: "MM",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Goblin",
+      chineseName: "地精",
+      cr: "1/4",
+      crNumeric: 0.25,
+      type: "humanoid",
+      size: "S",
+      hasSpellcasting: false,
+      hasLegendary: false,
+      hasSideData: false,
+    };
+
+    let spellsList = [
+      {
+        key: "spell|phb|fireball",
+        bucket: "00",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "bilingual",
+        englishName: "Fireball",
+        chineseName: "火球术",
+        level: 3,
+        school: "V",
+        concentration: false,
+        ritual: false,
+        hasSideData: false,
+      },
+    ];
+
+    const BrowserCls = createNeptuniumBrowserClass({
+      snapshotClient: {
+        clearCache() {},
+        async fetchRegistry() {
+          return {
+            ok: true,
+            storePath: "neptunium-snapshots",
+            registry: { schemaVersion: 1, activeSnapshotId: "snap-drag", snapshots: [] },
+          };
+        },
+        async fetchManifest() {
+          return {
+            schemaVersion: 1,
+            id: "snap-drag",
+            createdAt: "2026-11-30T00:00:00Z",
+            entityTypes: spellsList.length > 0 ? ["spell", "monster"] : ["monster"],
+            contentHash: "d".repeat(64),
+            sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
+            counts: { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+          };
+        },
+        async fetchSourceCatalog() { return []; },
+        async fetchSpellIndex() { return spellsList; },
+        async fetchSpellRecord() { return null; },
+        async fetchMonsterIndex() { return [monsterEntry]; },
+        async fetchMonsterRecord() { return null; },
+      },
+      importer: {
+        async resolveActiveContext() { return { snapshotId: "snap-drag", storePath: "neptunium-snapshots" }; },
+        async findOfficialSrdSpell() { return null; },
+        async loadRecordForKey(key) { return { record: { entry: spellsList.find(s => s.key === key) }, snapshotId: "snap-drag" }; },
+        async prepareSpellDocument(record) { return makeSpellDoc(record.entry); },
+        listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
+        async importSpellData() { return null; },
+        async findOfficialSrdMonster() { return null; },
+        async loadMonsterRecordForKey() { return { record: { entry: monsterEntry }, snapshotId: "snap-drag" }; },
+        async prepareMonsterDocument(record) { return makeMonsterDoc(record.entry); },
+        listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
+        async importMonsterData() { return null; },
+      },
+      findExistingWorldDocument: (prop, key) => (
+        prop === "monster" && key === "monster|mm|goblin" && existingMonsterUuid
+          ? { uuid: existingMonsterUuid }
+          : null
+      ),
+      getSettings: () => ({
+        activeSnapshotId: "snap-drag",
+        snapshotStorePath: "neptunium-snapshots",
+        defaultNameMode: "zh",
+        defaultDescriptionLanguage: "zh",
+        reuseOfficialSrd: true,
+        allowPlayerBrowse: true,
+      }),
+      activateSnapshot: async () => {},
+      localize: key => key,
+      format: (key, data = {}) => `${key}:${JSON.stringify(data)}`,
+      notify: () => {},
+    });
+
+    const app = new BrowserCls({ initialTab: "spells", initialKey: "spell|phb|fireball" });
+    const root = await app._renderHTML();
+    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+    const spellRow = findAll(spellView, n => hasClass(n, "np-row"))[0];
+    assert.equal(spellRow.draggable, true);
+
+    let transferred = "";
+    spellRow.ondragstart({ dataTransfer: { setData(_mime, val) { transferred = val; } } });
+    const spellDrag = JSON.parse(transferred);
+    assert.equal(spellDrag.type, "Item");
+    assert.equal(spellDrag.neptunium, true);
+    assert.equal(spellDrag.prop, "spell");
+    assert.equal(spellDrag.key, "spell|phb|fireball");
+    assert.equal(spellDrag.snapshotId, "snap-drag");
+
+    await app.focusEntry({ tab: "monsters", key: "monster|mm|goblin" });
+    const monsterView = findAll(root, n => hasClass(n, "np-monsters-view"))[0];
+    const monsterRow = findAll(monsterView, n => hasClass(n, "np-row"))[0];
+    assert.equal(monsterRow.draggable, true);
+
+    monsterRow.ondragstart({ dataTransfer: { setData(_mime, val) { transferred = val; } } });
+    const virtualMonsterDrag = JSON.parse(transferred);
+    assert.equal(virtualMonsterDrag.type, "Actor");
+    assert.equal(virtualMonsterDrag.neptunium, true);
+    assert.equal(virtualMonsterDrag.prop, "monster");
+    assert.equal(virtualMonsterDrag.key, "monster|mm|goblin");
+
+    // Once imported into World Actors, dragging reuses existingWorldActorUuid directly
+    existingMonsterUuid = "Actor.worldGoblin1";
+    const monsterPortrait = findAll(monsterView, n => hasClass(n, "np-detail-img"))[0];
+    assert.equal(monsterPortrait.draggable, true);
+    monsterPortrait.ondragstart({ dataTransfer: { setData(_mime, val) { transferred = val; } } });
+    assert.deepEqual(JSON.parse(transferred), { type: "Actor", uuid: "Actor.worldGoblin1" });
+
+    // Monster-only snapshot displays NoSpellsInSnapshot cleanly
+    spellsList = [];
+    const monsterOnlyApp = new BrowserCls({ initialTab: "spells" });
+    const monsterOnlyRoot = await monsterOnlyApp._renderHTML();
+    const emptySpellView = findAll(monsterOnlyRoot, n => hasClass(n, "np-spells-view"))[0];
+    const emptyTexts = findAll(emptySpellView, n => n.textContent === "NEPTUNIUM.Browser.NoSpellsInSnapshot");
+    assert.ok(emptyTexts.length >= 1);
+  } finally {
+    restore();
+  }
+});
