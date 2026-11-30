@@ -1,5 +1,5 @@
 import type { LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
-import type { LruCacheStats } from "./shared/virtual-bridge.d.ts";
+import type { LruCacheStats } from "./shared/bifrost.d.ts";
 import type {
   MonsterIndexEntry,
   MonsterShardRecord,

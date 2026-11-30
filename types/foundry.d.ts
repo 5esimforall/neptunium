@@ -14,7 +14,7 @@ import type {
   QuickInsertApiLike,
   TruesightCatalogApiLike,
   TruesightPublicationInputLike,
-} from "./shared/virtual-bridge.d.ts";
+} from "./shared/bifrost.d.ts";
 
 declare module "fvtt-types/configuration" {
   interface ModuleConfig {

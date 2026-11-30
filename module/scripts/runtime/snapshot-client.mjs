@@ -5,8 +5,8 @@ import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/s
 import { createLruShardCache } from "../shared/lru-cache.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
-/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').LruCacheOptions} LruCacheOptions */
-/** @typedef {import('../../../types/shared/virtual-bridge.d.ts').LruCacheStats} LruCacheStats */
+/** @typedef {import('../../../types/shared/bifrost.d.ts').LruCacheOptions} LruCacheOptions */
+/** @typedef {import('../../../types/shared/bifrost.d.ts').LruCacheStats} LruCacheStats */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
@@ -65,12 +65,12 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   const manifestCache = new Map();
   /** @type {Map<string, SpellIndexEntry[]>} */
   const indexCache = new Map();
-  const shardCache = /** @type {import('../../../types/shared/virtual-bridge.d.ts').LruShardCache<Record<string, SpellShardRecord>>} */ (
+  const shardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, SpellShardRecord>>} */ (
     createLruShardCache(resolvedShardOptions)
   );
   /** @type {Map<string, MonsterIndexEntry[]>} */
   const monsterIndexCache = new Map();
-  const monsterShardCache = /** @type {import('../../../types/shared/virtual-bridge.d.ts').LruShardCache<Record<string, MonsterShardRecord>>} */ (
+  const monsterShardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, MonsterShardRecord>>} */ (
     createLruShardCache(resolvedShardOptions)
   );
   /** @type {Map<string, SourceCatalogEntry[]>} */

@@ -365,7 +365,7 @@ test("domain ecosystem helpers construct deterministic virtual IDs, index shapes
 test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and keeps zero overhead when disabled", async () => {
   const { spellEntries, monsterEntries, sourceCatalogEntries } = makeFixtureData();
   const fakeQi = createFakeQuickInsert([
-    { __virtualBridge: true, coldFish: true, uuid: "Compendium.cold-fish.spells.Item.foreign", name: "Cold Fish Foreign" },
+    { __bifrost: true, coldFish: true, uuid: "Compendium.cold-fish.spells.Item.foreign", name: "Cold Fish Foreign" },
     new CompendiumSearchItem(
       { collection: "dnd5e.spells24", title: "SRD Spells", metadata: { id: "dnd5e.spells24", name: "spells24", type: "Item" } },
       { _id: "native1", name: "Magic Missile", type: "spell", system: {} },
@@ -464,7 +464,7 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.ok(fireballQiItem);
   assert.equal(fireballQiItem instanceof CompendiumSearchItem, true);
   assert.equal(fireballQiItem.neptunium, true);
-  assert.equal(fireballQiItem.__virtualBridge, true);
+  assert.equal(fireballQiItem.__bifrost, true);
   assert.equal(fireballQiItem.name, "火球术");
   // Unimported entry never leaks dangling virtual UUID in journalLink
   assert.equal(fireballQiItem.journalLink, "火球术");
