@@ -1,8 +1,11 @@
-import type { LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
+import type { EntityType, LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
 import type { LruCacheStats } from "./shared/bifrost.d.ts";
 import type {
+  GenericEntityIndexEntry,
+  GenericEntityShardRecord,
   MonsterIndexEntry,
   MonsterShardRecord,
+  PairingAuditRow,
   SnapshotStoreRegistry,
   SourceCatalogEntry,
   SpellIndexEntry,
@@ -514,7 +517,16 @@ export interface SnapshotClient {
   fetchSpellRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<SpellShardRecord | null>;
   fetchMonsterIndex(storePath: string, snapshotId: string): Promise<MonsterIndexEntry[]>;
   fetchMonsterRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<MonsterShardRecord | null>;
-  getShardCacheStats?(): { spell: LruCacheStats; monster: LruCacheStats };
+  fetchEntityIndex?(storePath: string, snapshotId: string, entityType: EntityType): Promise<GenericEntityIndexEntry[]>;
+  fetchEntityRecord?(
+    storePath: string,
+    snapshotId: string,
+    entityType: EntityType,
+    key: string,
+    bucket: string,
+  ): Promise<GenericEntityShardRecord | null>;
+  fetchAuditCsv?(storePath: string, snapshotId: string): Promise<PairingAuditRow[]>;
+  getShardCacheStats?(): { spell: LruCacheStats; monster: LruCacheStats; entity?: LruCacheStats };
 }
 
 export interface SpellImporter {

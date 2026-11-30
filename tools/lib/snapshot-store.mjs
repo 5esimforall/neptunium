@@ -2,13 +2,19 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import {
+  compareAuditRows,
+  formatAuditCsv,
+  parseAuditCsv,
+} from "../../module/scripts/domain/builder/audit-csv.mjs";
 import {
   SNAPSHOT_SCHEMA_VERSION,
   isValidSnapshotId,
   validateSnapshotManifest,
 } from "../../module/scripts/domain/snapshot-contract.mjs";
 
+/** @typedef {import('../../types/snapshot.d.ts').BuiltSnapshotArtifacts} BuiltSnapshotArtifacts */
 /** @typedef {import('../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
 /** @typedef {import('../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
 /** @typedef {import('../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
@@ -38,97 +44,6 @@ async function exists(targetPath) {
 }
 
 /**
- * Escape a field according to RFC-4180 CSV rules.
- * @param {string} field
- * @returns {string}
- */
-function csvCell(field) {
-  if (/[",\r\n]/.test(field)) {
-    return `"${field.replace(/"/g, '""')}"`;
-  }
-  return field;
-}
-
-/**
- * Serialize audit rows as UTF-8 CSV with BOM for clean spreadsheet review.
- * @param {readonly PairingAuditRow[]} rows
- * @returns {string}
- */
-function formatAuditCsv(rows) {
-  const header = ["library", "source", "prop", "chineseName", "englishName", "status", "reason"]
-    .map(csvCell)
-    .join(",");
-  const lines = rows.map(row =>
-    [row.library, row.source, row.prop, row.chineseName, row.englishName, row.status, row.reason]
-      .map(val => csvCell(String(val ?? "")))
-      .join(","),
-  );
-  return `\uFEFF${[header, ...lines].join("\n")}\n`;
-}
-
-/**
- * Parse a simple RFC-4180 CSV document produced by `formatAuditCsv`.
- * @param {string} rawText
- * @returns {PairingAuditRow[]}
- */
-function parseAuditCsv(rawText) {
-  const text = rawText.replace(/^\uFEFF/, "");
-  /** @type {string[][]} */
-  const rows = [];
-  /** @type {string[]} */
-  let currentRow = [];
-  let currentCell = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          currentCell += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        currentCell += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      currentRow.push(currentCell);
-      currentCell = "";
-    } else if (ch === "\n") {
-      currentRow.push(currentCell);
-      rows.push(currentRow);
-      currentRow = [];
-      currentCell = "";
-    } else if (ch !== "\r") {
-      currentCell += ch;
-    }
-  }
-  if (currentCell.length > 0 || currentRow.length > 0) {
-    currentRow.push(currentCell);
-    rows.push(currentRow);
-  }
-
-  return rows.slice(1)
-    .filter(cols => cols.length >= 7)
-    .map(cols => ({
-      library: /** @type {PairingAuditRow["library"]} */ (cols[0]),
-      source: cols[1],
-      prop: cols[2],
-      chineseName: cols[3],
-      englishName: cols[4],
-      status: /** @type {PairingAuditRow["status"]} */ (cols[5]),
-      reason: cols[6],
-    }));
-}
-
-/**
  * Read registry.json from `storeDir`, returning an empty registry if missing.
  * @param {string} storeDir
  * @returns {Promise<SnapshotStoreRegistry>}
@@ -143,6 +58,9 @@ async function readRegistry(storeDir) {
     schemaVersion: 1,
     activeSnapshotId: typeof parsed?.activeSnapshotId === "string" ? parsed.activeSnapshotId : null,
     snapshots: Array.isArray(parsed?.snapshots) ? parsed.snapshots : [],
+    ...(Array.isArray(parsed?.archivedSnapshotIds)
+      ? { archivedSnapshotIds: parsed.archivedSnapshotIds.filter((/** @type {unknown} */ x) => typeof x === "string") }
+      : {}),
   };
 }
 
@@ -161,9 +79,11 @@ async function writeRegistry(storeDir, registry) {
  * Rebuild `registry.json` entries from validated manifests on disk while keeping `activeSnapshotId`.
  * @param {string} storeDir
  * @param {string | null} activeSnapshotId
+ * @param {string[]} [archivedSnapshotIds]
  */
-async function syncRegistry(storeDir, activeSnapshotId) {
+async function syncRegistry(storeDir, activeSnapshotId, archivedSnapshotIds) {
   const { snapshots } = await scanSnapshots(storeDir, activeSnapshotId);
+  const archivedSet = new Set(archivedSnapshotIds ?? []);
   /** @type {SnapshotStoreRegistry} */
   const next = {
     schemaVersion: 1,
@@ -174,7 +94,9 @@ async function syncRegistry(storeDir, activeSnapshotId) {
       contentHash: item.manifest.contentHash,
       counts: item.manifest.counts,
       ...(item.manifest.countsByType ? { countsByType: item.manifest.countsByType } : {}),
+      ...(archivedSet.has(item.manifest.id) ? { archived: true } : {}),
     })),
+    ...(archivedSet.size > 0 ? { archivedSnapshotIds: [...archivedSet].sort() } : {}),
   };
   await writeRegistry(storeDir, next);
 }
@@ -235,31 +157,16 @@ async function scanSnapshots(storeDir, activeSnapshotId) {
 }
 
 /**
- * Compare two audit rows deterministically by code points.
- * @param {PairingAuditRow} a
- * @param {PairingAuditRow} b
- * @returns {number}
- */
-function compareAuditRows(a, b) {
-  const cmp = (/** @type {string} */ x, /** @type {string} */ y) => (x < y ? -1 : x > y ? 1 : 0);
-  return cmp(a.library, b.library)
-    || cmp(a.source, b.source)
-    || cmp(a.prop, b.prop)
-    || cmp(a.status, b.status)
-    || cmp(a.englishName, b.englishName)
-    || cmp(a.chineseName, b.chineseName);
-}
-
-/**
  * Write a strictly immutable snapshot directory into `storeDir`.
  * Refuses to overwrite an existing snapshot with the same ID.
- * Supports spell-only snapshots (M1 compatible) as well as multi-entity `spell + monster` snapshots.
+ * Supports either prebuilt `artifacts` (multi-entity pure-ESM builder) or legacy `paired` arguments.
  * @param {{
  *   storeDir: string,
  *   snapshotId: string,
  *   createdAt?: string,
- *   sourcesMeta: { english: SnapshotSourceInfo, chinese: SnapshotSourceInfo },
- *   paired: PairedSpellDataset,
+ *   artifacts?: BuiltSnapshotArtifacts | null,
+ *   sourcesMeta?: { english: SnapshotSourceInfo, chinese: SnapshotSourceInfo },
+ *   paired?: PairedSpellDataset,
  *   pairedMonsters?: PairedMonsterDataset | null,
  *   sourcesCatalog?: SourceCatalogEntry[] | null,
  * }} params
@@ -269,6 +176,7 @@ export async function writeImmutableSnapshot({
   storeDir,
   snapshotId,
   createdAt = new Date().toISOString(),
+  artifacts = null,
   sourcesMeta,
   paired,
   pairedMonsters = null,
@@ -282,6 +190,39 @@ export async function writeImmutableSnapshot({
   const targetDir = join(storeDir, snapshotId);
   if (await exists(targetDir)) {
     throw new Error(`Snapshot "${snapshotId}" already exists. Immutable snapshots cannot be overwritten.`);
+  }
+
+  if (artifacts) {
+    if (artifacts.manifest.id !== snapshotId) {
+      throw new Error(`Artifact manifest id "${artifacts.manifest.id}" does not match snapshotId "${snapshotId}".`);
+    }
+    const tmpDir = join(storeDir, `.tmp-${snapshotId}-${randomBytes(4).toString("hex")}`);
+    try {
+      const orderedPaths = [...artifacts.files.keys()]
+        .filter(rel => rel !== "manifest.json")
+        .sort();
+      orderedPaths.push("manifest.json");
+
+      for (const relPath of orderedPaths) {
+        const content = artifacts.files.get(relPath);
+        if (content === undefined) continue;
+        const fullPath = join(tmpDir, relPath);
+        await mkdir(dirname(fullPath), { recursive: true });
+        await writeFile(fullPath, content, "utf8");
+      }
+
+      await rename(tmpDir, targetDir);
+      const existingRegistry = await readRegistry(storeDir);
+      await syncRegistry(storeDir, existingRegistry.activeSnapshotId, existingRegistry.archivedSnapshotIds);
+      return artifacts.manifest;
+    } catch (error) {
+      await rm(tmpDir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  if (!paired || !sourcesMeta) {
+    throw new Error("writeImmutableSnapshot requires either `artifacts` or legacy `{ sourcesMeta, paired }`.");
   }
 
   const tmpDir = join(storeDir, `.tmp-${snapshotId}-${randomBytes(4).toString("hex")}`);
@@ -417,12 +358,14 @@ export async function setActiveSnapshot(storeDir, snapshotId) {
   if (!validation.ok) {
     throw new Error(`Cannot activate invalid snapshot "${snapshotId}": ${validation.errors.join("; ")}`);
   }
-  await syncRegistry(storeDir, snapshotId);
+  const existingReg = await readRegistry(storeDir);
+  await syncRegistry(storeDir, snapshotId, existingReg.archivedSnapshotIds);
   return manifest;
 }
 
 /**
  * Inspect manifest, shard count, and summarized audit stats for a snapshot.
+ * Counts shards across all present entity directories under `shards/`.
  * @param {string} storeDir
  * @param {string} snapshotId
  * @param {{ sampleLimit?: number }} [options]
@@ -444,10 +387,15 @@ export async function inspectSnapshot(storeDir, snapshotId, { sampleLimit = 20 }
   }
 
   const registry = await readRegistry(storeDir);
-  let shardCount = (await readdir(join(snapDir, "shards", "spell"))).filter(f => f.endsWith(".json")).length;
-  const monsterShardsDir = join(snapDir, "shards", "monster");
-  if (await exists(monsterShardsDir)) {
-    shardCount += (await readdir(monsterShardsDir)).filter(f => f.endsWith(".json")).length;
+  let shardCount = 0;
+  const shardsRoot = join(snapDir, "shards");
+  if (await exists(shardsRoot)) {
+    const subdirs = await readdir(shardsRoot, { withFileTypes: true });
+    for (const sub of subdirs) {
+      if (!sub.isDirectory()) continue;
+      const files = await readdir(join(shardsRoot, sub.name));
+      shardCount += files.filter(f => f.endsWith(".json")).length;
+    }
   }
 
   const auditPath = join(snapDir, "audit", "skipped.csv");
@@ -500,5 +448,5 @@ export async function deleteSnapshot(storeDir, snapshotId, { activeSnapshotId = 
   }
 
   await rm(targetDir, { recursive: true, force: false });
-  await syncRegistry(storeDir, registry.activeSnapshotId);
+  await syncRegistry(storeDir, registry.activeSnapshotId, registry.archivedSnapshotIds);
 }

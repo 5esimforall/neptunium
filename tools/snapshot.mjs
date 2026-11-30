@@ -1,17 +1,14 @@
 // @ts-check
 
 import { pathToFileURL } from "node:url";
+import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
+import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import {
   DEFAULT_ENGLISH_REPO,
   DEFAULT_ENGLISH_REV,
-  loadChineseBestiarySource,
-  loadChineseSpellSource,
-  loadEnglishBestiarySource,
-  loadEnglishSpellSource,
+  loadChineseAllSources,
+  loadEnglishAllSources,
 } from "./lib/sources.mjs";
-import { buildSnapshotSourceCatalog } from "../module/scripts/domain/source-catalog.mjs";
-import { pairMonsterDataset } from "./lib/monster-pairing.mjs";
-import { pairSpellDataset } from "./lib/spell-pairing.mjs";
 import {
   deleteSnapshot,
   inspectSnapshot,
@@ -20,11 +17,17 @@ import {
   writeImmutableSnapshot,
 } from "./lib/snapshot-store.mjs";
 
+/** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
+
+const BOOLEAN_FLAGS = new Set(["json", "offline"]);
+
+const ENTITY_BY_LOWER = new Map(ALL_ENTITY_TYPES.map(t => [normalizeKeyPart(t), t]));
+
 const USAGE = `Neptunium Snapshot CLI
 
 Usage:
-  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>] [--entities spell,monster]
-  node tools/snapshot.mjs fetch --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev>] [--entities spell,monster]
+  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev> | --offline] [--entities all|spell,monster,...] [--sharding adaptive|fixed256] [--json]
+  node tools/snapshot.mjs fetch --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev> | --offline] [--entities all|spell,monster,...] [--sharding adaptive|fixed256] [--json]
   node tools/snapshot.mjs list --store <dir> [--json]
   node tools/snapshot.mjs inspect --store <dir> --id <snapshot-id> [--json]
   node tools/snapshot.mjs activate --store <dir> --id <snapshot-id>
@@ -50,20 +53,21 @@ export function parseCliArgs(argv) {
     if (!token.startsWith("--")) {
       throw new Error(`Unexpected positional argument "${token}".`);
     }
-    const key = token.slice(2);
+    const eqIdx = token.indexOf("=");
+    const key = eqIdx === -1 ? token.slice(2) : token.slice(2, eqIdx);
     if (!key) {
       throw new Error('Invalid empty "--" flag.');
     }
-    if (key === "json") {
-      flags.json = true;
+    if (BOOLEAN_FLAGS.has(key)) {
+      flags[key] = true;
       continue;
     }
-    const value = rest[i + 1];
-    if (value === undefined || value.startsWith("--")) {
+    const value = eqIdx === -1 ? rest[i + 1] : token.slice(eqIdx + 1);
+    if (value === undefined || (eqIdx === -1 && value.startsWith("--"))) {
       throw new Error(`Missing value for flag "--${key}".`);
     }
+    if (eqIdx === -1) i += 1;
     flags[key] = value;
-    i += 1;
   }
 
   return { command, flags };
@@ -95,6 +99,42 @@ function optionalFlag(flags, name) {
 }
 
 /**
+ * Parse `--entities` CSV or `"all"` into canonical `EntityType[]`.
+ * @param {string | null} rawEntities
+ * @returns {{ entityTypes: EntityType[], isDefaultLegacyPair: boolean }}
+ */
+function parseEntitySelection(rawEntities) {
+  if (!rawEntities) {
+    return { entityTypes: ["spell", "monster"], isDefaultLegacyPair: true };
+  }
+  const lowered = rawEntities.trim().toLowerCase();
+  if (lowered === "all") {
+    return { entityTypes: [...ALL_ENTITY_TYPES], isDefaultLegacyPair: false };
+  }
+
+  /** @type {EntityType[]} */
+  const chosen = [];
+  for (const token of rawEntities.split(",")) {
+    const norm = normalizeKeyPart(token);
+    if (!norm) continue;
+    const mapped = ENTITY_BY_LOWER.get(norm);
+    if (!mapped) {
+      throw new Error(
+        `Unsupported entity type "${token.trim()}" in --entities (supported: all, ${ALL_ENTITY_TYPES.join(", ")}).`,
+      );
+    }
+    if (!chosen.includes(mapped)) {
+      chosen.push(mapped);
+    }
+  }
+  if (chosen.length === 0) {
+    throw new Error('The "--entities" flag must specify at least one entity type or "all".');
+  }
+  const isDefaultLegacyPair = chosen.every(t => t === "spell" || t === "monster");
+  return { entityTypes: chosen, isDefaultLegacyPair };
+}
+
+/**
  * Execute the snapshot CLI with injectable I/O hooks for tests.
  * @param {readonly string[]} argv
  * @param {{ fetchImpl?: typeof fetch, stdout?: (msg: string) => void }} [options]
@@ -115,76 +155,53 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
       const snapshotId = requireFlag(flags, "id");
       const chineseDir = requireFlag(flags, "chinese-dir");
       const englishZip = optionalFlag(flags, "english-zip");
+      const offline = flags.offline === true;
       const englishRepo = optionalFlag(flags, "english-repo") ?? DEFAULT_ENGLISH_REPO;
       const englishRev = optionalFlag(flags, "english-rev") ?? DEFAULT_ENGLISH_REV;
 
       if (englishZip && (flags["english-repo"] || flags["english-rev"])) {
         throw new Error('Flags "--english-zip" and "--english-repo/--english-rev" are mutually exclusive.');
       }
+      if (offline && (englishZip || flags["english-repo"] || flags["english-rev"])) {
+        throw new Error('Flag "--offline" cannot be combined with "--english-zip" or "--english-repo/--english-rev".');
+      }
 
-      const rawEntities = optionalFlag(flags, "entities") ?? "spell,monster";
-      const entitySet = new Set(
-        rawEntities.split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
+      const rawEntities = optionalFlag(flags, "entities");
+      const { entityTypes, isDefaultLegacyPair } = parseEntitySelection(rawEntities);
+
+      const rawSharding = optionalFlag(flags, "sharding");
+      if (rawSharding && rawSharding !== "adaptive" && rawSharding !== "fixed256") {
+        throw new Error(`Unsupported --sharding mode "${rawSharding}" (expected "adaptive" or "fixed256").`);
+      }
+      /** @type {"adaptive" | "fixed256"} */
+      const shardingMode = /** @type {"adaptive" | "fixed256"} */ (
+        rawSharding ?? (isDefaultLegacyPair ? "fixed256" : "adaptive")
       );
-      for (const ent of entitySet) {
-        if (ent !== "spell" && ent !== "monster") {
-          throw new Error(`Unsupported entity type "${ent}" in --entities (supported: spell, monster).`);
-        }
-      }
-      if (!entitySet.has("spell")) {
-        throw new Error('The "--entities" flag must include "spell".');
-      }
 
-      const includeMonsters = entitySet.has("monster");
-      const [english, chinese, englishBestiary, chineseBestiary] = await Promise.all([
-        loadEnglishSpellSource({ zipPath: englishZip, repo: englishRepo, rev: englishRev, fetchImpl }),
-        loadChineseSpellSource({ chineseDir }),
-        includeMonsters
-          ? loadEnglishBestiarySource({ zipPath: englishZip, repo: englishRepo, rev: englishRev, fetchImpl })
-          : Promise.resolve(null),
-        includeMonsters
-          ? loadChineseBestiarySource({ chineseDir })
-          : Promise.resolve(null),
+      const [chineseData, englishData] = await Promise.all([
+        loadChineseAllSources({ chineseDir, entityTypes }),
+        loadEnglishAllSources({
+          zipPath: englishZip,
+          repo: englishRepo,
+          rev: englishRev,
+          fetchImpl,
+          entityTypes,
+          offline,
+        }),
       ]);
 
-      const paired = pairSpellDataset({
-        englishEntries: english.entries,
-        chineseEntries: chinese.entries,
-        sideDataEntries: english.sideData,
-        books: [...english.books, ...chinese.books],
-      });
-
-      const pairedMonsters = (includeMonsters && englishBestiary && chineseBestiary
-        && (englishBestiary.entries.length > 0 || chineseBestiary.entries.length > 0))
-        ? pairMonsterDataset({
-          englishEntries: englishBestiary.entries,
-          chineseEntries: chineseBestiary.entries,
-          englishTemplates: englishBestiary.templates,
-          chineseTemplates: chineseBestiary.templates,
-          englishLegendaryGroups: englishBestiary.legendaryGroups,
-          chineseLegendaryGroups: chineseBestiary.legendaryGroups,
-          sideDataEntries: englishBestiary.sideData,
-          books: [...english.books, ...chinese.books, ...englishBestiary.books, ...chineseBestiary.books],
-        })
-        : null;
-
-      const sourcesCatalog = buildSnapshotSourceCatalog({
-        usedSources: [...paired.index, ...(pairedMonsters?.index ?? [])],
-        englishBooks: [...english.books, ...(englishBestiary?.books ?? [])],
-        chineseBooks: [...chinese.books, ...(chineseBestiary?.books ?? [])],
-        sourceMetas: [...(chinese.sourceMetas ?? []), ...(chineseBestiary?.sourceMetas ?? [])],
+      const artifacts = await buildSnapshotArtifacts({
+        snapshotId,
+        entityTypes,
+        shardingMode,
+        chineseData,
+        englishData,
       });
 
       const manifest = await writeImmutableSnapshot({
         storeDir,
         snapshotId,
-        sourcesMeta: {
-          english: english.meta,
-          chinese: chinese.meta,
-        },
-        paired,
-        pairedMonsters,
-        sourcesCatalog,
+        artifacts,
       });
 
       if (flags.json) {
@@ -209,13 +226,12 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         for (const item of res.snapshots) {
           const marker = item.active ? "*" : " ";
           const c = item.manifest.counts;
-          const spellCounts = item.manifest.countsByType?.spell ?? c;
-          const monsterCounts = item.manifest.countsByType?.monster;
-          const monsterSuffix = monsterCounts
-            ? `  monsters=${monsterCounts.total} (bilingual=${monsterCounts.bilingual}, en=${monsterCounts.enOnly}, zh=${monsterCounts.zhOnly})`
-            : "";
+          const byType = item.manifest.countsByType;
+          const typeParts = byType
+            ? Object.entries(byType).map(([prop, pc]) => `${prop}=${pc.total}`).join(" ")
+            : `spells=${c.total}`;
           stdout(
-            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  spells=${spellCounts.total} (bilingual=${spellCounts.bilingual}, en=${spellCounts.enOnly}, zh=${spellCounts.zhOnly}, conflicts=${spellCounts.conflicts})${monsterSuffix}`,
+            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  total=${c.total} (bilingual=${c.bilingual}, en=${c.enOnly}, zh=${c.zhOnly}, conflicts=${c.conflicts}) [${typeParts}]`,
           );
         }
         for (const warning of res.warnings) {
@@ -234,7 +250,8 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         stdout(`Snapshot "${info.id}" (${info.active ? "ACTIVE" : "inactive"})`);
         stdout(`  Created: ${info.manifest.createdAt}`);
         stdout(`  Hash:    ${info.manifest.contentHash}`);
-        stdout(`  Shards:  ${info.shardCount} buckets`);
+        stdout(`  Types:   ${info.manifest.entityTypes.join(", ")}`);
+        stdout(`  Shards:  ${info.shardCount} files`);
         stdout(`  Counts:  ${JSON.stringify(info.manifest.counts)}`);
         stdout(`  Audit:   ${info.auditCount} rows (${JSON.stringify(info.auditByStatus)})`);
         for (const [reason, count] of Object.entries(info.auditByReason).sort((a, b) => b[1] - a[1])) {

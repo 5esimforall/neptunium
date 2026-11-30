@@ -1,11 +1,20 @@
 import type {
+  EntityCanonicalIdentity,
+  EntityType,
+  GenericEntityType,
   LibraryKind,
+  LoadedEntityRecord,
+  LoadedMonsterRecord,
+  LoadedSpellRecord,
   MonsterCanonicalIdentity,
   PairingStatus,
+  Raw5etoolsBookMeta,
   Raw5etoolsLegendaryGroup,
   Raw5etoolsMonster,
+  Raw5etoolsMonsterTemplate,
   Raw5etoolsSideDataMonster,
   Raw5etoolsSideDataSpell,
+  Raw5etoolsSourceMeta,
   Raw5etoolsSpell,
   RulesEdition,
   SpellCanonicalIdentity,
@@ -42,6 +51,7 @@ export interface SnapshotManifest {
   };
   counts: SnapshotCounts;
   countsByType?: Record<string, SnapshotCounts>;
+  shardBucketsByType?: Record<string, number>;
 }
 
 export interface SpellIndexEntry {
@@ -89,12 +99,14 @@ export interface SnapshotRegistryEntry {
   contentHash: string;
   counts: SnapshotCounts;
   countsByType?: Record<string, SnapshotCounts>;
+  archived?: boolean;
 }
 
 export interface SnapshotStoreRegistry {
   schemaVersion: 1;
   activeSnapshotId: string | null;
   snapshots: SnapshotRegistryEntry[];
+  archivedSnapshotIds?: string[];
 }
 
 export interface ManifestValidationResult {
@@ -103,6 +115,7 @@ export interface ManifestValidationResult {
 }
 
 export interface PairedSpellDataset {
+  bucketCount?: number;
   index: SpellIndexEntry[];
   shards: Map<string, Record<string, SpellShardRecord>>;
   audit: PairingAuditRow[];
@@ -141,10 +154,120 @@ export interface MonsterShardRecord {
 }
 
 export interface PairedMonsterDataset {
+  bucketCount?: number;
   index: MonsterIndexEntry[];
   shards: Map<string, Record<string, MonsterShardRecord>>;
   audit: PairingAuditRow[];
   counts: SnapshotCounts;
+}
+
+export interface GenericEntityIndexEntry {
+  key: string;
+  prop: GenericEntityType;
+  subprop?: string;
+  bucket: string;
+  source: string;
+  rulesEdition: RulesEdition;
+  library: LibraryKind;
+  pairingStatus: PairingStatus;
+  englishName: string | null;
+  chineseName: string | null;
+  qualifier?: string;
+  rarity?: string;
+  itemType?: string;
+  level?: number;
+  className?: string;
+  subclassShortName?: string;
+  featureType?: string[];
+}
+
+export interface GenericEntityShardRecord {
+  identity: EntityCanonicalIdentity;
+  subprop?: string | null;
+  pairingStatus: PairingStatus;
+  english: Record<string, unknown> | null;
+  chinese: Record<string, unknown> | null;
+  auditNotes: string[];
+}
+
+export interface PairedGenericEntityDataset {
+  prop: GenericEntityType;
+  bucketCount: number;
+  index: GenericEntityIndexEntry[];
+  shards: Map<string, Record<string, GenericEntityShardRecord>>;
+  audit: PairingAuditRow[];
+  counts: SnapshotCounts;
+}
+
+export interface ZipByteSource {
+  size: number;
+  readRange(offset: number, length: number): Promise<Uint8Array>;
+  close(): Promise<void>;
+}
+
+export interface ZipArchiveReader {
+  listEntries(): string[];
+  has(name: string): boolean;
+  readBytes(name: string): Promise<Uint8Array>;
+  readText(name: string): Promise<string>;
+  readJson(name: string): Promise<any>;
+  close(): Promise<void>;
+}
+
+export interface VirtualSourceFS {
+  label: string;
+  hasFile(relPath: string): Promise<boolean>;
+  readText(relPath: string): Promise<string>;
+  readBytes(relPath: string): Promise<Uint8Array>;
+  openZip?(relPath: string): Promise<ZipArchiveReader>;
+  listJsonFiles(relDir: string): Promise<string[]>;
+}
+
+export interface SnapshotBuildProgress {
+  stage: string;
+  current: number;
+  total: number;
+  message?: string;
+}
+
+export interface LoadedChineseDataset {
+  spells: LoadedSpellRecord[];
+  monsters: LoadedMonsterRecord[];
+  monsterTemplates: Raw5etoolsMonsterTemplate[];
+  legendaryGroups: Raw5etoolsLegendaryGroup[];
+  entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
+  books: Raw5etoolsBookMeta[];
+  sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta; library: LibraryKind }>;
+  warnings: string[];
+  meta: SnapshotSourceInfo;
+}
+
+export interface LoadedEnglishDataset {
+  spells: LoadedSpellRecord[];
+  spellSideData: Raw5etoolsSideDataSpell[];
+  monsters: LoadedMonsterRecord[];
+  monsterTemplates: Raw5etoolsMonsterTemplate[];
+  legendaryGroups: Raw5etoolsLegendaryGroup[];
+  monsterSideData: Raw5etoolsSideDataMonster[];
+  entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
+  books: Raw5etoolsBookMeta[];
+  warnings: string[];
+  meta: SnapshotSourceInfo;
+}
+
+export interface BuiltSnapshotArtifacts {
+  manifest: SnapshotManifest;
+  files: Map<string, string>;
+  audit: PairingAuditRow[];
+  totalBytes: number;
+}
+
+export interface SnapshotStoreWriter {
+  snapshotExists(snapshotId: string): Promise<boolean>;
+  readRegistry(): Promise<SnapshotStoreRegistry>;
+  writeFile(snapshotId: string, relPath: string, content: string): Promise<void>;
+  writeRegistry(registry: SnapshotStoreRegistry): Promise<void>;
+  commitSnapshot?(snapshotId: string): Promise<void>;
 }
 
 export interface SnapshotListItem {
@@ -189,4 +312,6 @@ export interface SnapshotInspectResult {
   auditByReason: Record<string, number>;
   sampleAudit: PairingAuditRow[];
 }
+
+export type SnapshotEntityType = EntityType;
 

@@ -117,5 +117,21 @@ export function validateSnapshotManifest(raw) {
     }
   }
 
+  if (manifest.shardBucketsByType !== undefined) {
+    if (
+      !manifest.shardBucketsByType
+      || typeof manifest.shardBucketsByType !== "object"
+      || Array.isArray(manifest.shardBucketsByType)
+    ) {
+      errors.push("Manifest shardBucketsByType must be an object when present.");
+    } else {
+      for (const [entityType, bucketCount] of Object.entries(/** @type {Record<string, unknown>} */ (manifest.shardBucketsByType))) {
+        if (typeof bucketCount !== "number" || !Number.isInteger(bucketCount) || bucketCount < 1 || bucketCount > 256) {
+          errors.push(`Manifest shardBucketsByType.${entityType} must be an integer in 1..256.`);
+        }
+      }
+    }
+  }
+
   return { ok: errors.length === 0, errors };
 }

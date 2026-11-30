@@ -4,6 +4,49 @@ export type LibraryKind = "official" | "third-party" | "ours";
 
 export type PairingStatus = "bilingual" | "en-only" | "zh-only";
 
+export type EntityType =
+  | "spell"
+  | "monster"
+  | "item"
+  | "feat"
+  | "class"
+  | "subclass"
+  | "classFeature"
+  | "subclassFeature"
+  | "race"
+  | "background"
+  | "optionalfeature"
+  | "action"
+  | "condition"
+  | "reward"
+  | "object"
+  | "vehicle"
+  | "bastion"
+  | "deck"
+  | "table";
+
+export type GenericEntityType = Exclude<EntityType, "spell" | "monster">;
+
+export interface EntityCanonicalIdentity {
+  key: string;
+  prop: EntityType;
+  source: string;
+  rulesEdition: RulesEdition;
+  englishName: string | null;
+  chineseName: string | null;
+  library: LibraryKind;
+  qualifier?: string | null;
+  subprop?: string | null;
+}
+
+export interface LoadedEntityRecord<T = Record<string, unknown>> {
+  raw: T;
+  prop: EntityType;
+  subprop?: string | null;
+  library: LibraryKind | "english";
+  sourceMeta?: Raw5etoolsSourceMeta | null;
+}
+
 export interface Raw5etoolsSpell {
   name: string;
   ENG_name?: string;

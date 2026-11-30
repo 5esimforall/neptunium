@@ -1,8 +1,54 @@
 // @ts-check
 
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
+
+/** @type {readonly EntityType[]} */
+export const ALL_ENTITY_TYPES = Object.freeze([
+  "spell",
+  "monster",
+  "item",
+  "feat",
+  "class",
+  "subclass",
+  "classFeature",
+  "subclassFeature",
+  "race",
+  "background",
+  "optionalfeature",
+  "action",
+  "condition",
+  "reward",
+  "object",
+  "vehicle",
+  "bastion",
+  "deck",
+  "table",
+]);
+
+/** @type {readonly GenericEntityType[]} */
+export const GENERIC_ENTITY_TYPES = Object.freeze([
+  "item",
+  "feat",
+  "class",
+  "subclass",
+  "classFeature",
+  "subclassFeature",
+  "race",
+  "background",
+  "optionalfeature",
+  "action",
+  "condition",
+  "reward",
+  "object",
+  "vehicle",
+  "bastion",
+  "deck",
+  "table",
+]);
 
 export const KNOWN_2024_SOURCES = new Set([
   "xphb",
@@ -47,12 +93,33 @@ export function fnv1a32(text) {
 }
 
 /**
- * Map a canonical key to one of 256 deterministic shard buckets (`00`..`ff`).
+ * Choose an adaptive shard bucket count based on entity dataset size so
+ * small categories avoid excessive tiny files while large categories stay fast to lazy-fetch.
+ * @param {number} itemCount
+ * @returns {number}
+ */
+export function chooseShardBucketCount(itemCount) {
+  if (!Number.isFinite(itemCount) || itemCount <= 80) return 1;
+  if (itemCount <= 300) return 4;
+  if (itemCount <= 1000) return 8;
+  if (itemCount <= 3000) return 16;
+  if (itemCount <= 8000) return 32;
+  return 64;
+}
+
+/**
+ * Map a canonical key to one of `bucketCount` deterministic shard buckets (`00`..`ff`).
+ * Defaults to 256 buckets to match legacy spell/monster snapshots byte-for-byte.
  * @param {string} key
+ * @param {number} [bucketCount]
  * @returns {string}
  */
-export function shardBucket(key) {
-  return (fnv1a32(key) & 255).toString(16).padStart(2, "0");
+export function shardBucket(key, bucketCount = 256) {
+  if (!Number.isInteger(bucketCount) || bucketCount < 1 || bucketCount > 256) {
+    throw new Error(`Invalid shard bucketCount "${String(bucketCount)}". Expected an integer in 1..256.`);
+  }
+  const idx = bucketCount === 256 ? (fnv1a32(key) & 255) : (fnv1a32(key) % bucketCount);
+  return idx.toString(16).padStart(2, "0");
 }
 
 /**
@@ -123,30 +190,34 @@ export function buildMonsterCanonicalKey({ source, englishName = null, chineseNa
 }
 
 /**
- * Build a stable canonical key `<prop>|<source>|<name>` for a rule entity.
- * @param {"spell" | "monster"} prop
+ * Build a stable canonical key `<prop>|<source>|<name>` (or `<prop>|<source>|<qualifier>|<name>`)
+ * for any supported 5etools rule entity.
+ * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew.
+ * @param {EntityType} prop
  * @param {{
  *   source: string,
  *   englishName?: string | null,
  *   chineseName?: string | null,
+ *   qualifier?: string | null,
  * }} params
  * @returns {string}
  */
-function buildEntityCanonicalKey(prop, { source, englishName = null, chineseName = null }) {
+export function buildEntityCanonicalKey(prop, { source, englishName = null, chineseName = null, qualifier = null }) {
   const sourceNorm = normalizeKeyPart(source);
   if (!sourceNorm) {
     throw new Error(`${prop} source is required to build a canonical key.`);
   }
 
+  const qualifierNorm = normalizeKeyPart(qualifier);
   const enNorm = normalizeKeyPart(englishName);
-  if (enNorm) {
-    return `${prop}|${sourceNorm}|${enNorm}`;
-  }
-
   const zhNorm = normalizeKeyPart(chineseName);
-  if (zhNorm) {
-    return `${prop}|${sourceNorm}|zh:${zhNorm}`;
+  const namePart = enNorm || (zhNorm ? `zh:${zhNorm}` : "");
+
+  if (!namePart) {
+    throw new Error(`${prop} from source "${source}" is missing both englishName and chineseName.`);
   }
 
-  throw new Error(`${prop} from source "${source}" is missing both englishName and chineseName.`);
+  return qualifierNorm
+    ? `${prop}|${sourceNorm}|${qualifierNorm}|${namePart}`
+    : `${prop}|${sourceNorm}|${namePart}`;
 }
