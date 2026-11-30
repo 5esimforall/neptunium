@@ -7,6 +7,7 @@ import {
   flattenEntryText,
   textToNumber,
 } from "../conversion-utils.mjs";
+import { ZH_ABILITY_MAP, ZH_CONDITION_MAP } from "../dnd5e/dnd5e-rules.mjs";
 import { stripTags } from "../text-renderer.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AbilityCode} AbilityCode */
@@ -17,20 +18,38 @@ import { stripTags } from "../text-renderer.mjs";
 /** @typedef {import('../../../../types/rule-semantics.d.ts').TargetAreaIr} TargetAreaIr */
 
 const ABILITY_FULL_PATTERN = "Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma";
-const ABILITY_OR_CODE_PATTERN = `${ABILITY_FULL_PATTERN}|str|dex|con|int|wis|cha`;
+const ABILITY_ZH_PATTERN = "力量|敏捷|体质|智力|感知|魅力";
+const ABILITY_OR_CODE_PATTERN = `${ABILITY_FULL_PATTERN}|str|dex|con|int|wis|cha|${ABILITY_ZH_PATTERN}`;
 
 const RE_ATKR = /\{@atk(?:r)?\s+([^|}]+)/i;
+const RE_ZH_ATK_HEADER = /^(?<mode>近战或远程|近战|远程)(?<cls>武器|法术)?攻击(?:检定)?\s*[：:]/;
 const RE_HIT = /\{@hit\s+([^|}]+)(?:\|[^}]+)?\}/i;
+const RE_ZH_PLAIN_HIT = /命中\s*([+-]\s*\d+)/;
+
+const EN_ON_HIT_SAVE_GATE_RE = /\b(?:if|may|can|choose|moved|straight toward|charge|pounce|smaller|larger|tiny|small|medium|large|huge|gargantuan|start of|end of|critical hit|first time|twice)\b/i;
+const ZH_ON_HIT_SAVE_GATE_RE = /如果|若(?!豁免)|假如|倘若|除非|可(?:以|选择)|直线移动|冲锋|猛扑|更小|更大|体型|微型|小型|中型|大型|巨型|超巨型|回合(?:的)?(?:开始|结束)|重击|首次|第一次|两次/;
 
 /**
- * Normalize an ability name or 3-letter abbreviation onto `AbilityCode | null`.
+ * Normalize an English or Chinese ability name or 3-letter abbreviation onto `AbilityCode | null`.
  * @param {unknown} raw
  * @returns {AbilityCode | null}
  */
 function toAbilityCode(raw) {
   if (typeof raw !== "string") return null;
-  const trimmed = raw.trim().toLowerCase();
-  const mapped = ABILITY_CODE_MAP[trimmed] ?? trimmed.slice(0, 3);
+  const trimmed = raw.trim();
+  const zhMapped = ZH_ABILITY_MAP[/** @type {keyof typeof ZH_ABILITY_MAP} */ (trimmed)];
+  if (
+    zhMapped === "str"
+    || zhMapped === "dex"
+    || zhMapped === "con"
+    || zhMapped === "int"
+    || zhMapped === "wis"
+    || zhMapped === "cha"
+  ) {
+    return zhMapped;
+  }
+  const lower = trimmed.toLowerCase();
+  const mapped = ABILITY_CODE_MAP[lower] ?? lower.slice(0, 3);
   if (
     mapped === "str"
     || mapped === "dex"
@@ -45,7 +64,8 @@ function toAbilityCode(raw) {
 }
 
 /**
- * Extract pure attack header metadata from creature action entries without creature ability math.
+ * Extract pure attack header metadata from creature/weapon action entries without creature ability math.
+ * Supports both English and Chinese 5etools markup (`{@atk}`, `{@atkr}`, `{@hit}`, `触及`, `射程`).
  * @param {{
  *   entryName?: string,
  *   entries: unknown,
@@ -56,29 +76,43 @@ export function extractAttackHeader({ entryName = "", entries }) {
   const strs = flattenEntryStrings(entries);
   const strAttack = strs.find(s => /^\s*(?:\{@atk |\{@atkr )/.test(s))
     ?? strs.find(s => /\{@atk(?:r)?\s+/i.test(s))
+    ?? strs.find(s => RE_ZH_ATK_HEADER.test(s.trim()))
     ?? null;
 
   if (!strAttack) return null;
 
+  let delivery = /** @type {"melee" | "ranged"} */ ("melee");
+  let classification = /** @type {"weapon" | "spell"} */ ("weapon");
+
   const mAtk = RE_ATKR.exec(strAttack);
-  const codes = (mAtk?.[1] ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
-  const isRanged = codes.some(c => c.startsWith("r")) && !codes.some(c => c.startsWith("m"));
-  const delivery = isRanged ? "ranged" : "melee";
-  const isSpellAttack = codes.some(c => c.endsWith("s"));
-  let classification = /** @type {"weapon" | "spell"} */ (isSpellAttack ? "spell" : "weapon");
+  if (mAtk) {
+    const codes = (mAtk[1] ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
+    const isRanged = codes.some(c => c.startsWith("r")) && !codes.some(c => c.startsWith("m"));
+    delivery = isRanged ? "ranged" : "melee";
+    const isSpellAttack = codes.some(c => c.endsWith("s"));
+    classification = isSpellAttack ? "spell" : "weapon";
+  } else {
+    const mZhAtk = RE_ZH_ATK_HEADER.exec(strAttack.trim());
+    if (mZhAtk?.groups) {
+      delivery = mZhAtk.groups.mode === "远程" ? "ranged" : "melee";
+      classification = mZhAtk.groups.cls === "法术" ? "spell" : "weapon";
+    }
+  }
 
   let rangeShort = null;
   let rangeLong = null;
-  const mRange = /range (\d+)(?:\/(\d+))? ft/i.exec(strAttack);
+  const mRange = /range (\d+)(?:\/(\d+))? ft/i.exec(strAttack)
+    ?? /(?:射程|范围)\s*(\d+)(?:\s*[/／]\s*(\d+))?\s*英?尺/.exec(strAttack);
   if (mRange) {
     rangeShort = Number(mRange[1]);
     if (mRange[2]) rangeLong = Number(mRange[2]);
   } else {
-    const mReach = /reach (\d+) ft/i.exec(strAttack);
+    const mReach = /reach (\d+) ft/i.exec(strAttack)
+      ?? /触及(?:范围)?\s*(\d+)\s*英?尺/.exec(strAttack);
     if (mReach) rangeShort = Number(mReach[1]);
   }
   const rangeUnits = rangeShort || rangeLong ? "ft" : null;
-  const hasReach = strs.some(s => /\breach\s+\d+\s+ft/i.test(s));
+  const hasReach = strs.some(s => /\breach\s+\d+\s+ft/i.test(s) || /触及(?:范围)?\s*\d+\s*英?尺/.test(s));
 
   const mEnch = /(?:^|\b)\+(\d)(?:\b|$)/.exec(entryName);
   const nameEnchantmentBonus = mEnch ? Number(mEnch[1]) : null;
@@ -97,7 +131,7 @@ export function extractAttackHeader({ entryName = "", entries }) {
     };
   }
 
-  if (/\bautomatic hit\b/i.test(strAttack)) {
+  if (/\bautomatic hit\b/i.test(strAttack) || /自动命中/.test(strAttack)) {
     return {
       delivery,
       classification,
@@ -110,7 +144,7 @@ export function extractAttackHeader({ entryName = "", entries }) {
     };
   }
 
-  const mHit = RE_HIT.exec(strAttack);
+  const mHit = RE_HIT.exec(strAttack) ?? RE_ZH_PLAIN_HIT.exec(strAttack);
   if (!mHit) {
     return {
       delivery,
@@ -146,7 +180,7 @@ export function extractAttackHeader({ entryName = "", entries }) {
 }
 
 /**
- * Extract pure saving throw ability and DC specification from prose (`entries`).
+ * Extract pure saving throw ability and DC specification from English or Chinese prose (`entries`).
  * @param {{
  *   entries: unknown,
  *   isSpell?: boolean,
@@ -156,12 +190,13 @@ export function extractAttackHeader({ entryName = "", entries }) {
  */
 export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbilities = null }) {
   const strs = flattenEntryStrings(entries);
-  const reDcActSave = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\} \{@dc (?<dc>[^|}]+)(?:\|[^}]+)?\}/i;
-  const reDcText = new RegExp(`(?:\\{@dc (?<dc>[^|}]+)(?:\\|[^}]+)?\\}|DC\\s*(?<dcAlt>\\d+))\\s*(?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)`, "i");
-  const reDcActSaveYourDc = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\} DC equals your spell save DC/i;
-  const reDcTextYourDc = new RegExp(`(?<ability>${ABILITY_OR_CODE_PATTERN}) saving throw against your spell save DC`, "i");
-  const reDcYourSpellSave = new RegExp(`\\{@dcYourSpellSave\\}(?:\\s*|[^.!?]{0,40})\\b(?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)`, "i");
-  const reGenericSpellSave = new RegExp(`makes? a (?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)`, "i");
+  const reDcActSave = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\}\s*(?:[：:]?\s*)?\{@dc (?<dc>[^|}]+)(?:\|[^}]+)?\}/i;
+  const reDcText = new RegExp(`(?:\\{@dc (?<dc>[^|}]+)(?:\\|[^}]+)?\\}|DC\\s*(?<dcAlt>\\d+))\\s*(?:的)?\\s*(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:save|saving throw|豁免)`, "i");
+  const reZhAbilFirstDc = new RegExp(`(?<ability>${ABILITY_ZH_PATTERN})豁免(?:检定)?\\s*[（(]?\\s*(?:\\{@dc (?<dc>[^|}]+)(?:\\|[^}]+)?\\}|DC\\s*(?<dcAlt>\\d+))`, "i");
+  const reDcActSaveYourDc = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\}\s*(?:DC equals your spell save DC|DC\s*等于你的法术豁免\s*DC)/i;
+  const reDcTextYourDc = new RegExp(`(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:saving throw against your spell save DC|豁免[^。；]{0,12}法术豁免\\s*DC)|对抗你的法术豁免\\s*DC\\s*的?\\s*(?<abilityZh>${ABILITY_ZH_PATTERN})豁免`, "i");
+  const reDcYourSpellSave = new RegExp(`\\{@dcYourSpellSave(?:[^}]*)?\\}(?:\\s*|[^.!?。；]{0,40})(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:save|saving throw|豁免)`, "i");
+  const reGenericSpellSave = new RegExp(`(?:makes? a (?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)|进行(?:一次)?(?<abilityZh>${ABILITY_ZH_PATTERN})豁免)`, "i");
 
   /** @type {{ ability: AbilityCode, dc: SaveDcSpecIr } | null} */
   let parsed = null;
@@ -180,7 +215,7 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
       }
     }
 
-    const mDcText = reDcText.exec(str);
+    const mDcText = reDcText.exec(str) ?? reZhAbilFirstDc.exec(str);
     if (mDcText?.groups) {
       const ability = toAbilityCode(mDcText.groups.ability);
       const rawDc = (mDcText.groups.dc || mDcText.groups.dcAlt || "").trim();
@@ -204,7 +239,7 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
 
     const mTxtYour = reDcTextYourDc.exec(str);
     if (mTxtYour?.groups) {
-      const ability = toAbilityCode(mTxtYour.groups.ability);
+      const ability = toAbilityCode(mTxtYour.groups.ability || mTxtYour.groups.abilityZh);
       if (ability) {
         parsed = { ability, dc: { kind: "spell-save" } };
         break;
@@ -223,7 +258,7 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
     if (isSpell) {
       const mSpell = reGenericSpellSave.exec(str);
       if (mSpell?.groups) {
-        const ability = toAbilityCode(mSpell.groups.ability);
+        const ability = toAbilityCode(mSpell.groups.ability || mSpell.groups.abilityZh);
         if (ability) {
           parsed = { ability, dc: { kind: "spell-save" } };
           break;
@@ -256,7 +291,43 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
 }
 
 /**
- * Extract AoE template and affected target metadata from English spell/feature prose.
+ * Detect whether `entries` specifies an unambiguous, unconditional direct on-hit target saving throw (Rule 4).
+ * Returns `false` whenever the save is gated by a condition (`If the target is a creature`, charge movement,
+ * size restriction, optional `can/may`, start/end of turn, or critical hit).
+ * @param {unknown} entries
+ * @returns {boolean}
+ */
+export function detectUnconditionalOnHitSave(entries) {
+  const strs = flattenEntryStrings(entries);
+  for (const paragraph of strs) {
+    if (typeof paragraph !== "string" || !paragraph.trim()) continue;
+    const hitMatch = /\{@h\}|\bHit:\s*|(?:命中|击中)\s*[：:]/i.exec(paragraph);
+    if (!hitMatch) continue;
+
+    const tail = paragraph.slice((hitMatch.index ?? 0) + hitMatch[0].length);
+    const enSave = /(?:,?\s*(?:and\s+)?|\.\s+)(?:the target|it)\s+must\s+(?:succeed on|make)\s+[^.!?]{0,65}\b(?:saving throw|save)\b/i.exec(tail)
+      ?? /^[^.!?]{0,120}\{@actSave\s+(?:str|dex|con|int|wis|cha)\}/i.exec(tail);
+    if (enSave && (enSave.index ?? 0) < 190) {
+      const span = tail.slice(0, (enSave.index ?? 0) + enSave[0].length);
+      if (!EN_ON_HIT_SAVE_GATE_RE.test(span) && !ZH_ON_HIT_SAVE_GATE_RE.test(span)) {
+        return true;
+      }
+    }
+
+    const zhSave = /(?:[，,；;。]\s*)?(?:且|并且|并)?\s*(?:(?:攻击)?命中时[，,]?\s*)?(?:该|其)?目标\s*(?:必须|须)\s*(?:成功|通过|进行|作出)?[^。；]{0,40}豁免/.exec(tail)
+      ?? /^[^。；]{0,90}\{@actSave\s+(?:str|dex|con|int|wis|cha)\}/i.exec(tail);
+    if (zhSave && (zhSave.index ?? 0) < 170) {
+      const span = tail.slice(0, (zhSave.index ?? 0) + zhSave[0].length);
+      if (!ZH_ON_HIT_SAVE_GATE_RE.test(span) && !EN_ON_HIT_SAVE_GATE_RE.test(span)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Extract AoE template and affected target metadata from English or Chinese spell/feature prose.
  * @param {{
  *   entries: unknown,
  *   isAttack?: boolean,
@@ -301,15 +372,20 @@ export function extractTargetArea({ entries, isAttack = false }) {
     else if (t === "creature" || t === "object") affects.type = t;
   } else if (/\bat one target within range or at several\b/i.test(strStripped)) {
     affects.type = "any";
+  } else if (/每个生物|每名生物|范围内的生物/.test(strStripped)) {
+    affects.type = "creature";
+  } else if (/单一目标|一个目标|一个生物|一名生物/.test(strStripped)) {
+    affects.type = "creature";
+    affects.count = "1";
   }
 
   const mAffectsCount = /\b(?<amountRaw>\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen) (?:or fewer )?(?:(?:willing|\w+) )?creatures?(?! or several)/i.exec(strStripped);
   if (mAffectsCount?.groups?.amountRaw) {
     const n = textToNumber(mAffectsCount.groups.amountRaw);
     if (!Number.isNaN(n)) affects.count = String(n);
-  } else if (/\beach creature\b/i.test(strStripped)) {
+  } else if (/\beach creature\b/i.test(strStripped) || /每个生物|每名生物/.test(strStripped)) {
     affects.count = "";
-  } else if (/\b(a creature (?:that you can see )?within range|the target|the creature (?:that|which))\b/i.test(strStripped)) {
+  } else if (!affects.count && /\b(a creature (?:that you can see )?within range|the target|the creature (?:that|which))\b/i.test(strStripped)) {
     affects.count = "1";
   }
 
@@ -326,28 +402,32 @@ export function extractTargetArea({ entries, isAttack = false }) {
     return { template, affects };
   }
 
-  const mCube = /(?<size>\d+)[- ]foot cube/i.exec(strStripped);
+  const mCube = /(?<size>\d+)[- ]foot cube/i.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺立方/.exec(strStripped);
   if (mCube?.groups) {
     template.type = "cube";
     template.size = mCube.groups.size;
     return { template, affects };
   }
 
-  const mCone = /(?<size>\d+)[- ]foot Cone/i.exec(strStripped);
+  const mCone = /(?<size>\d+)[- ]foot Cone/i.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺锥(?:状|形)/.exec(strStripped);
   if (mCone?.groups) {
     template.type = "cone";
     template.size = mCone.groups.size;
     return { template, affects };
   }
 
-  const mSphere = /(?<size>\d+)[- ]foot[- ]radius Sphere/i.exec(strStripped);
+  const mSphere = /(?<size>\d+)[- ]foot[- ]radius Sphere/i.exec(strStripped)
+    || /半径\s*(?<size>\d+)\s*英?尺(?:的)?球(?:状|形)/.exec(strStripped);
   if (mSphere?.groups) {
     template.type = "sphere";
     template.size = mSphere.groups.size;
     return { template, affects };
   }
 
-  const mEman = /(?<size>\d+)[- ]foot (?:Emanation|radius)/i.exec(strStripped);
+  const mEman = /(?<size>\d+)[- ]foot (?:Emanation|radius)/i.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺(?:光环|半径)/.exec(strStripped);
   if (mEman?.groups) {
     template.type = "radius";
     template.size = mEman.groups.size;
@@ -363,7 +443,8 @@ export function extractTargetArea({ entries, isAttack = false }) {
 
   const mLine = /(?<sizeL>\d+)[- ]foot[- ]long(?:,? (?<sizeW>\d+)[- ]foot[- ]wide)? Line/i.exec(strStripped)
     || /(?<sizeL>\d+)[- ]foot(?:[- ]long)? line(?:,? (?:that is )?(?<sizeW>\d+)[- ](?:foot|feet)[- ]wide)?/i.exec(strStripped)
-    || /\bLine\b[^.!?]+?(?<sizeL>\d+)[- ]feet[- ]long(?: and (?<sizeW>\d+)[- ]feet[- ]wide)?/i.exec(strStripped);
+    || /\bLine\b[^.!?]+?(?<sizeL>\d+)[- ]feet[- ]long(?: and (?<sizeW>\d+)[- ]feet[- ]wide)?/i.exec(strStripped)
+    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?线(?:状|形)/.exec(strStripped);
   if (mLine?.groups) {
     template.type = "line";
     template.size = mLine.groups.sizeL;
@@ -375,27 +456,29 @@ export function extractTargetArea({ entries, isAttack = false }) {
 }
 
 /**
- * Extract standard Foundry dnd5e conditions from `{@condition ...}` tags and `conditionInflict` metadata in English prose.
- * Never attempts to extract rules from Chinese prose.
- * @param {string} englishText
+ * Extract standard Foundry `dnd5e` conditions from `{@condition ...}` tags and `conditionInflict` metadata.
+ * Maps both English condition tags and explicit Chinese `{@condition 中毒}` tags onto canonical English status IDs.
+ * @param {string} text
  * @param {unknown} [conditionInflict]
  * @returns {string[]}
  */
-export function extractStandardConditions(englishText, conditionInflict = null) {
+export function extractStandardConditions(text, conditionInflict = null) {
   /** @type {Set<string>} */
   const found = new Set();
 
   if (Array.isArray(conditionInflict)) {
     for (const c of conditionInflict) {
       if (typeof c !== "string") continue;
-      const norm = c.trim().toLowerCase();
-      if (STANDARD_DND5E_CONDITIONS.has(norm)) found.add(norm);
+      const trimmed = c.trim();
+      const mapped = ZH_CONDITION_MAP[/** @type {keyof typeof ZH_CONDITION_MAP} */ (trimmed)] ?? trimmed.toLowerCase();
+      if (STANDARD_DND5E_CONDITIONS.has(mapped)) found.add(mapped);
     }
   }
 
-  if (typeof englishText === "string" && englishText) {
-    for (const match of englishText.matchAll(/\{@condition\s+([^|}]+)/gi)) {
-      const cond = match[1].trim().toLowerCase();
+  if (typeof text === "string" && text) {
+    for (const match of text.matchAll(/\{@condition\s+([^|}]+)/gi)) {
+      const rawCond = match[1].trim();
+      const cond = ZH_CONDITION_MAP[/** @type {keyof typeof ZH_CONDITION_MAP} */ (rawCond)] ?? rawCond.toLowerCase();
       if (STANDARD_DND5E_CONDITIONS.has(cond)) found.add(cond);
     }
   }

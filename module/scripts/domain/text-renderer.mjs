@@ -171,6 +171,15 @@ function formatTag(tag, body, options = {}) {
       return `<u>${renderInlineText(body, options)}</u>`;
     case "s":
       return `<s>${renderInlineText(body, options)}</s>`;
+    case "sup":
+      return `<sup>${renderInlineText(body, options)}</sup>`;
+    case "sub":
+      return `<sub>${renderInlineText(body, options)}</sub>`;
+    case "style":
+    case "color":
+    case "highlight":
+    case "link":
+      return renderInlineText(parts[0] ?? "", options);
     case "code":
       return `<code>${escapeHtml(body)}</code>`;
     case "note":
@@ -271,16 +280,16 @@ function formatTag(tag, body, options = {}) {
     case "actResponse":
       return lang === "zh" ? "<em>响应：</em>" : "<em>Response:</em>";
     case "quickref":
-      return escapeHtml((parts[4] || parts[0] || "").trim());
+      return renderInlineText((parts[4] || parts[0] || "").trim(), options);
     case "book":
     case "adventure":
     case "filter":
-      return escapeHtml((parts[0] || "").trim());
+      return renderInlineText((parts[0] || "").trim(), options);
     case "classFeature":
     case "subclassFeature":
-      return escapeHtml((parts[5] || parts[0] || "").trim());
+      return renderInlineText((parts[5] || parts[0] || "").trim(), options);
     default: {
-      const displayText = escapeHtml((parts[2] || parts[0] || "").trim());
+      const displayText = renderInlineText((parts[2] || parts[0] || "").trim(), options);
       const formatter = REFERENCE_STYLE_TAGS[/** @type {keyof typeof REFERENCE_STYLE_TAGS} */ (tag)];
       return formatter ? formatter(displayText) : displayText;
     }
@@ -318,8 +327,12 @@ function findClosingBrace(text, openIndex) {
  * @returns {string}
  */
 export function renderInlineText(input, options = {}) {
-  const text = typeof input === "string" ? input : String(input ?? "");
-  if (!text) return "";
+  const rawStr = typeof input === "string" ? input : String(input ?? "");
+  if (!rawStr) return "";
+  const text = rawStr.replace(
+    /@(?:spell|item|class|feat|monster|condition|variantrule|action|sense|skill)\[([^|\]]+)(?:\|[^|\]]*)?(?:\|([^\]]+))?\]/gi,
+    (_, first, third) => String(third || first || "").trim(),
+  );
 
   let out = "";
   let cursor = 0;
@@ -364,8 +377,12 @@ export function renderInlineText(input, options = {}) {
  * @returns {string}
  */
 export function stripTags(input) {
-  const text = typeof input === "string" ? input : String(input ?? "");
-  if (!text) return "";
+  const rawStr = typeof input === "string" ? input : String(input ?? "");
+  if (!rawStr) return "";
+  const text = rawStr.replace(
+    /@(?:spell|item|class|feat|monster|condition|variantrule|action|sense|skill)\[([^|\]]+)(?:\|[^|\]]*)?(?:\|([^\]]+))?\]/gi,
+    (_, first, third) => String(third || first || "").trim(),
+  );
 
   let out = "";
   let cursor = 0;

@@ -1,6 +1,7 @@
 // @ts-check
 
 import { abilityMod } from "../conversion-utils.mjs";
+import { normalizeDnd5eFormula } from "./dnd5e-rules.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AttackHeaderIr} AttackHeaderIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').CreatureResolutionContext} CreatureResolutionContext */
@@ -11,19 +12,21 @@ import { abilityMod } from "../conversion-utils.mjs";
 /** @typedef {import('../../../../types/rule-semantics.d.ts').SavingThrowIr} SavingThrowIr */
 
 /**
- * Substitute pure 5etools formula tokens (`PB`, `summonSpellLevel`) with Foundry `dnd5e` syntax.
+ * Substitute pure 5etools formula tokens (`PB`, `summonSpellLevel`) with Foundry `dnd5e` `5.3.3` syntax
+ * and apply formula path & bare-function-dice guards (Rules 38, 44, 45, 46, 47).
  * @param {string} expr
- * @param {{ summonSpellLevel?: number | null }} [opts]
+ * @param {{ summonSpellLevel?: number | null, isSpell?: boolean }} [opts]
  * @returns {string}
  */
-export function substituteFoundryTokens(expr, { summonSpellLevel = null } = {}) {
+export function substituteFoundryTokens(expr, { summonSpellLevel = null, isSpell = false } = {}) {
   let out = expr.trim();
   if (summonSpellLevel != null) {
     out = out.replace(/\bsummonSpellLevel\b/gi, String(summonSpellLevel));
   } else {
-    out = out.replace(/\bsummonSpellLevel\b/gi, "@item.level");
+    out = out.replace(/\bsummonSpellLevel\b/gi, isSpell ? "@item.level" : "@flags.dnd5e.summon.level");
   }
   out = out.replace(/\bPB\b/g, "@prof");
+  out = normalizeDnd5eFormula(out, { isSpell, isCreature: !isSpell });
   return out.replace(/\s+/g, " ").trim();
 }
 
@@ -292,7 +295,10 @@ export function resolveSavingThrow(saveIr, ctx) {
       ability: [...saveIr.abilities],
       dc: {
         calculation: "",
-        formula: substituteFoundryTokens(saveIr.dc.raw, { summonSpellLevel: ctx.summonSpellLevel ?? null }),
+        formula: substituteFoundryTokens(saveIr.dc.raw, {
+          summonSpellLevel: ctx.summonSpellLevel ?? null,
+          isSpell: ctx.isSpell,
+        }),
       },
     };
   }

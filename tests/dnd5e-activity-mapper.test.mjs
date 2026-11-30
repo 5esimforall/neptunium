@@ -240,7 +240,7 @@ test("mapClausesToDamageBlocks transforms tokens, rewrites @mod without mutating
     { kind: "dice", diceCount: 1, diceFace: 8, inlineBonus: "summonSpellLevel + PB", symbolicBonuses: ["spell-mod"], types: ["radiant"] },
     { mode: "nonplayer", clauseRole: "attack", offensiveAbilityModifier: null, summonSpellLevel: null },
   );
-  assert.equal(summonPart.bonus, "@item.level + @prof + @mod");
+  assert.equal(summonPart.bonus, "@flags.dnd5e.summon.level + @prof + @mod");
 
   const iceKnifeIr = makeIr({
     sourceKind: "spell",

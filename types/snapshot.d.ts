@@ -12,6 +12,7 @@ import type {
   Raw5etoolsLegendaryGroup,
   Raw5etoolsMonster,
   Raw5etoolsMonsterTemplate,
+  Raw5etoolsSideDataGeneric,
   Raw5etoolsSideDataMonster,
   Raw5etoolsSideDataSpell,
   Raw5etoolsSourceMeta,
@@ -179,6 +180,7 @@ export interface GenericEntityIndexEntry {
   className?: string;
   subclassShortName?: string;
   featureType?: string[];
+  hasSideData?: boolean;
 }
 
 export interface GenericEntityShardRecord {
@@ -187,6 +189,7 @@ export interface GenericEntityShardRecord {
   pairingStatus: PairingStatus;
   english: Record<string, unknown> | null;
   chinese: Record<string, unknown> | null;
+  sideData?: Raw5etoolsSideDataGeneric | null;
   auditNotes: string[];
 }
 
@@ -232,10 +235,13 @@ export interface SnapshotBuildProgress {
 
 export interface LoadedChineseDataset {
   spells: LoadedSpellRecord[];
+  spellSideData?: Raw5etoolsSideDataSpell[];
   monsters: LoadedMonsterRecord[];
   monsterTemplates: Raw5etoolsMonsterTemplate[];
   legendaryGroups: Raw5etoolsLegendaryGroup[];
+  monsterSideData?: Raw5etoolsSideDataMonster[];
   entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
+  entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
   books: Raw5etoolsBookMeta[];
   sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta; library: LibraryKind }>;
   warnings: string[];
@@ -250,6 +256,7 @@ export interface LoadedEnglishDataset {
   legendaryGroups: Raw5etoolsLegendaryGroup[];
   monsterSideData: Raw5etoolsSideDataMonster[];
   entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
+  entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
   books: Raw5etoolsBookMeta[];
   warnings: string[];
   meta: SnapshotSourceInfo;

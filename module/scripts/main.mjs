@@ -4,6 +4,12 @@ import { applyNameFixesToBabeleContext } from "./domain/babele/name-sanitizer.mj
 import { parseGlobalSearchScope } from "./domain/ecosystem.mjs";
 import { isValidSnapshotId } from "./domain/snapshot-contract.mjs";
 import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
+import {
+  convertClassRecord,
+  convertFeatureRecord,
+  convertSubclassRecord,
+} from "./domain/class-converter.mjs";
+import { convertItemRecord } from "./domain/item-converter.mjs";
 import { convertMonsterRecord } from "./domain/monster-converter.mjs";
 import { filterMonsterIndex } from "./domain/monster-index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
@@ -492,6 +498,16 @@ export async function importMonster(key, targetId = "world", options = {}) {
   return importer.importMonsterData(prepared.document, targetId, prepared.spellReferences, options);
 }
 
+/**
+ * Lazily load and execute the isolated Foundry V13 live verification suite (GM + test world only).
+ * @param {import('../../types/foundry-dnd5e.d.ts').LiveVerificationFixture | string} [fixtureOrUrl]
+ * @param {import('../../types/foundry-dnd5e.d.ts').LiveVerificationOptions} [options]
+ */
+export async function runLiveVerification(fixtureOrUrl, options) {
+  const { runLiveVerificationSuite } = await import("./runtime/live-verification.mjs");
+  return runLiveVerificationSuite(fixtureOrUrl, options);
+}
+
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
@@ -516,6 +532,11 @@ export const api = {
   previewMonster,
   importMonster,
   convertMonsterRecord,
+  convertItemRecord,
+  convertClassRecord,
+  convertSubclassRecord,
+  convertFeatureRecord,
+  runLiveVerification,
 };
 
 const BaseApplicationV2 = /** @type {typeof foundry.applications.api.ApplicationV2} */ (

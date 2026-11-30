@@ -3,6 +3,7 @@
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
 import { deterministicFoundryId } from "../domain/conversion-utils.mjs";
+import { applyAttackOtherActivityPolicy, sanitizeInnateSpellActivities } from "../domain/dnd5e/dnd5e-rules.mjs";
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
 import {
   applyMonsterSrdPortraitReuse,
@@ -292,6 +293,9 @@ export function createSpellImporter(deps) {
       ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
       ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
     });
+    if (reused.reusedActivities) {
+      applyAttackOtherActivityPolicy(reused.document.system.activities);
+    }
 
     return {
       document: reused.document,
@@ -593,6 +597,7 @@ export function createSpellImporter(deps) {
                   recovery: ref.recoveryPeriod ? [{ period: ref.recoveryPeriod, type: "recoverAll" }] : [],
                 };
               }
+              sanitizeInnateSpellActivities(spellDoc.system);
               finalDoc.items.push({
                 _id: deterministicFoundryId(`${monsterKey}|spell|${ref.method}|${matchedEntry.key}`),
                 name: spellDoc.name,

@@ -41,6 +41,7 @@ export interface DamageClauseIr {
   allowCritical: boolean;
   isFlatDamage: boolean;
   label?: string;
+  conditionLabel?: string;
   terms: DamageTermIr[];
 }
 
@@ -136,6 +137,7 @@ export interface RuleSemanticsIr {
   target: TargetAreaIr;
   conditions: string[];
   isSummon: boolean;
+  hasUnconditionalOnHitSave?: boolean;
 }
 
 export interface ResolvedDamageBlock {
@@ -144,6 +146,7 @@ export interface ResolvedDamageBlock {
   allowCritical: boolean;
   isFlatDamage: boolean;
   label?: string;
+  conditionLabel?: string;
   parts: Dnd5eDamagePart[];
 }
 

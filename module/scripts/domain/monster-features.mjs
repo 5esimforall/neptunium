@@ -13,7 +13,7 @@ import {
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
-import { renderEntries, renderInlineText, selectBilingualHtml } from "./text-renderer.mjs";
+import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
@@ -162,10 +162,11 @@ export function parseCreatureFeatureUses(rawName, isLegendaryResistance = false)
       let pt = parts[i];
       if (!pt.startsWith("(") && !pt.startsWith("（")) continue;
 
-      pt = pt.replace(/(?<ptPrefix>; )?\s*(?<ptCnt>\d+)\s+Charges\s*(?<ptSuffix>; )?/i, (...args) => {
-        isFound = true;
+      pt = pt.replace(/(?<ptPrefix>; )?\s*(?<ptCnt>\d+)\s+Charges?\s*(?<ptSuffix>; )?/i, (...args) => {
         const g = args[args.length - 1];
         const out = g.ptPrefix && g.ptSuffix ? g.ptSuffix : "";
+        if (Number(g.ptCnt) <= 0) return out;
+        isFound = true;
         if (isLegRes || usesMax) return out;
         usesMax = g.ptCnt;
         recovery = [{ period: "day", type: "formula", formula: "0" }];
@@ -200,9 +201,9 @@ export function parseCreatureFeatureUses(rawName, isLegendaryResistance = false)
  */
 function parseLegendaryCost(rawName) {
   if (typeof rawName !== "string") return 1;
-  const enMatch = /[（(]\s*costs?\s+(\d+)\s+(?:legendary\s+)?actions?\s*[)）]/i.exec(rawName);
+  const enMatch = /[（(][^）)]*\bcosts?\s+(\d+)\s+(?:legendary\s+)?actions?\b/i.exec(rawName);
   if (enMatch) return Math.max(1, Number(enMatch[1]));
-  const zhMatch = /[（(]\s*消耗\s*(\d+)\s*(?:点|个)?(?:传奇)?动作\s*[)）]/.exec(rawName);
+  const zhMatch = /[（(][^）)]*(?:消耗|花费)\s*(\d+)\s*(?:点|个)?(?:传奇)?动作/.exec(rawName);
   if (zhMatch) return Math.max(1, Number(zhMatch[1]));
   return 1;
 }
@@ -237,7 +238,9 @@ function inferSpellcasterLevel(sc) {
   }
   const headerText = flattenEntryText(sc.headerEntries);
   const enMatch = /\b(\d+)(?:st|nd|rd|th)-level\s+spellcaster\b/i.exec(headerText);
-  return enMatch ? Number(enMatch[1]) : 0;
+  if (enMatch) return Number(enMatch[1]);
+  const zhMatch = /(\d+)\s*级施法者/.exec(headerText);
+  return zhMatch ? Number(zhMatch[1]) : 0;
 }
 
 /**
@@ -621,8 +624,8 @@ function convertSingleCreatureFeature({
   const usesInfo = enUses.isFound ? enUses : zhUses;
   const uses = usesInfo.uses;
 
-  const cleanEnName = enUses.cleanName || stripRechargeTag(rawEnName);
-  const cleanZhName = zhUses.cleanName || stripRechargeTag(rawZhName);
+  const cleanEnName = stripTags(enUses.cleanName || stripRechargeTag(rawEnName)).trim();
+  const cleanZhName = stripTags(zhUses.cleanName || stripRechargeTag(rawZhName)).trim();
   const featureIdentifier = buildAsciiIdentifier(cleanEnName);
   const displayName = formatEmbeddedItemName(cleanEnName, cleanZhName, nameMode);
 
@@ -634,7 +637,7 @@ function convertSingleCreatureFeature({
   const itemId = deterministicFoundryId(itemSeed);
 
   const legCost = section === "legendary" || section === "mythic"
-    ? parseLegendaryCost(rawEnName || rawZhName)
+    ? Math.max(parseLegendaryCost(rawEnName), parseLegendaryCost(rawZhName))
     : 1;
 
   /** @type {{ type: string, value: number | null, condition: string, override?: boolean }} */
@@ -659,7 +662,7 @@ function convertSingleCreatureFeature({
     activation.type = "none";
     const firstStr = enEntry?.entries?.[0];
     if (typeof firstStr === "string" && /^(?:If |When )/i.test(firstStr.trim())) {
-      activation.condition = firstStr.trim();
+      activation.condition = stripTags(firstStr.trim());
     }
   }
 
@@ -674,30 +677,93 @@ function convertSingleCreatureFeature({
   }
 
   if (!enEntry) {
-    // Strictly avoid guessing rules from Chinese prose; only explicit uses/consumption + utility
-    const needsUtil = section !== "trait" || Boolean(uses.max) || isLegRes;
-    const mappedZhOnly = mapSemanticsToActivities(createEmptySemantics("creature-feature"), {
+    // On paired bilingual monsters where a Chinese extra row has no English match, keep safe utility fallback;
+    // on pure `zh-only` monsters (`!hasEnglishMonster`), conservatively extract explicit 5etools tags & Chinese clauses.
+    const zhSemantics = !hasEnglishMonster && zhEntry
+      ? extractCreatureFeatureSemantics(zhEntry)
+      : createEmptySemantics("creature-feature");
+    const needsUtil = Boolean(
+      zhSemantics.attack
+      || zhSemantics.save
+      || zhSemantics.clauses.length > 0
+      || zhSemantics.conditions.length > 0
+      || section !== "trait"
+      || Boolean(uses.max)
+      || isLegRes,
+    );
+    const mappedZhOnly = mapSemanticsToActivities(zhSemantics, {
       canonicalSeed: itemSeed,
       activation,
       spellSlot: false,
+      creature: !hasEnglishMonster
+        ? {
+            abilities,
+            pb,
+            spellAbility,
+            section,
+          }
+        : undefined,
       fallbackEffectImg: DEFAULT_FEAT_IMG,
       uses: uses.max ? uses : undefined,
       consumptionTargets,
+      includeTargetOnActivity: !hasEnglishMonster,
       emitUtilityFallback: needsUtil,
     });
+    const resolvedZhAttack = mappedZhOnly.resolvedAttack;
     const activities = mappedZhOnly.activities;
+    const zhEffects = mappedZhOnly.effects;
+    const emitZhWeapon = Boolean(resolvedZhAttack?.isWeaponItem);
+    const zhImg = emitZhWeapon && resolvedZhAttack
+      ? (resolvedZhAttack.attackTypeValue === "ranged" && !resolvedZhAttack.hasReach
+        ? DEFAULT_RANGED_IMG
+        : DEFAULT_WEAPON_IMG)
+      : DEFAULT_FEAT_IMG;
 
     if (hasEnglishMonster) {
       warnings.push(`Entry "${displayName}" is missing an English counterpart; skipped prose rule extraction.`);
     }
 
-    return {
-      item: {
-        _id: itemId,
-        name: displayName,
-        type: "feat",
-        img: DEFAULT_FEAT_IMG,
-        system: {
+    const zhSystem = emitZhWeapon && resolvedZhAttack
+      ? {
+          identifier: featureIdentifier,
+          source: structuredClone(sourceMeta),
+          description: { value: descriptionHtml, chat: "" },
+          type: { value: "natural", baseItem: "" },
+          properties: hasMagicWeapons ? ["mgc"] : [],
+          proficient: resolvedZhAttack.proficient,
+          equipped: true,
+          identified: true,
+          quantity: 1,
+          weight: { value: 0, units: "lb" },
+          price: { value: 0, denomination: "gp" },
+          range: {
+            value: resolvedZhAttack.rangeShort,
+            long: resolvedZhAttack.rangeLong,
+            units: resolvedZhAttack.rangeUnits ?? "ft",
+            reach: resolvedZhAttack.attackTypeValue === "melee" ? resolvedZhAttack.rangeShort : null,
+          },
+          damage: {
+            base: {
+              number: null,
+              denomination: null,
+              bonus: "",
+              types: [],
+              custom: { enabled: false, formula: "" },
+              scaling: { mode: "", number: null, formula: "" },
+            },
+            versatile: {
+              number: null,
+              denomination: null,
+              bonus: "",
+              types: [],
+              custom: { enabled: false, formula: "" },
+              scaling: { mode: "", number: null, formula: "" },
+            },
+          },
+          uses,
+          activities,
+        }
+      : {
           identifier: featureIdentifier,
           source: structuredClone(sourceMeta),
           description: { value: descriptionHtml, chat: "" },
@@ -708,8 +774,19 @@ function convertSingleCreatureFeature({
           uses,
           activities,
           advancement: [],
-        },
-        effects: [],
+        };
+
+    const zhLegResMatch = /(\d+)\s*[/／]\s*(?:日|天|Day)/i.exec(rawZhName || rawEnName);
+    const zhLegResMax = isLegRes ? (zhLegResMatch ? Number(zhLegResMatch[1]) : 3) : 0;
+
+    return {
+      item: {
+        _id: itemId,
+        name: displayName,
+        type: emitZhWeapon ? "weapon" : "feat",
+        img: zhImg,
+        system: zhSystem,
+        effects: zhEffects,
         flags: {
           neptunium: {
             section,
@@ -719,7 +796,7 @@ function convertSingleCreatureFeature({
           },
         },
       },
-      legendaryResistanceMax: isLegRes ? 3 : 0,
+      legendaryResistanceMax: Number.isFinite(zhLegResMax) && zhLegResMax > 0 ? zhLegResMax : 0,
       usedZhDegraded: true,
     };
   }

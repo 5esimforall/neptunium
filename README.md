@@ -18,6 +18,8 @@
 pnpm test
 pnpm run typecheck
 pnpm run check
+pnpm run lint:corpus -- --help
+pnpm run verify:foundry -- --help
 pnpm run package
 pnpm run snapshot -- --help
 ```
@@ -38,10 +40,22 @@ node tools/snapshot.mjs activate --store "<Data>/neptunium-snapshots" --id "<sna
 node tools/snapshot.mjs delete --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
 ```
 
-## 隔离调试
+## 规则质量防线与隔离实机验收
 
-在工作区根目录使用隔离调试启动器将本模块软链到 Foundry V13 测试世界：
+`dnd5e` `5.3.x` 对公式路径、Activity 消费目标、先天施法缩放与图标路径存在严格的模型契约，纯散文解析亦难以完整表达多分支职业资源或特殊范围勘误。纯领域转换管线内置声明式 `sideData` 合并层（`curated-side-data.mjs` 与 `side-data.mjs`）及 `dnd5e` `5.3.3` 规则防线，在保持 `2014` 与 `2024` 规则版本隔离的前提下归一化公式、资源标识符与中英文条件附加伤害拆分。
+
+离线全量语料核对器独立于转换器语义解析，直接扫描转换产物的结构合法性、核心图标路径真实性与未闭合标签：
 
 ```bash
-node tools/fvtt-dev.mjs --world <world> --link neptunium
+node tools/lint-corpus.mjs --chinese-dir "<5etools-local>" --english-zip "<plutonium.zip>"
+node tools/lint-corpus.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>"
+```
+
+验证真实 Foundry V13 + `dnd5e` `5.3.x` 运行行为时，先生成临时实机验收夹具，再通过工作区隔离调试启动器软链本模块并在测试世界浏览器中调用 `game.modules.get("neptunium").api.runLiveVerification()`，一次性检验 `DataModel` 持久化字段保留、伤害骰/DC/扣费结算与 `AdvancementManager` 1→20→3→20 升降级一致性：
+
+```bash
+node tools/verify-foundry.mjs stage --chinese-dir "<5etools-local>" --english-zip "<plutonium.zip>"
+node ../../tools/fvtt-dev.mjs --world <world> --link neptunium --fresh
+node tools/verify-foundry.mjs clean
+node ../../tools/fvtt-dev.mjs --world <world> --clean
 ```

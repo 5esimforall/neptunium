@@ -14,6 +14,7 @@ import { parseZipBytes } from "./zip-core.mjs";
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonsterTemplate} Raw5etoolsMonsterTemplate */
+/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataGeneric} Raw5etoolsSideDataGeneric */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
@@ -112,6 +113,54 @@ const JSON_ARRAY_PROP_TO_ENTITY = Object.freeze({
   deck: { prop: "deck", subprop: "deck" },
   card: { prop: "deck", subprop: "card" },
   table: { prop: "table", subprop: null },
+});
+
+/** @type {Readonly<Record<string, readonly { key: string, prop: GenericEntityType, subprop: string | null }[]>>} */
+const ENGLISH_FOUNDRY_SIDE_DATA_SPECS = Object.freeze({
+  "data/class/foundry.json": [
+    { key: "class", prop: "class", subprop: null },
+    { key: "subclass", prop: "subclass", subprop: null },
+    { key: "classFeature", prop: "classFeature", subprop: null },
+    { key: "subclassFeature", prop: "subclassFeature", subprop: null },
+  ],
+  "data/foundry-items.json": [
+    { key: "item", prop: "item", subprop: "item" },
+    { key: "baseitem", prop: "item", subprop: "baseitem" },
+    { key: "magicvariant", prop: "item", subprop: "magicvariant" },
+  ],
+  "data/foundry-feats.json": [{ key: "feat", prop: "feat", subprop: null }],
+  "data/foundry-optionalfeatures.json": [{ key: "optionalfeature", prop: "optionalfeature", subprop: null }],
+  "data/foundry-races.json": [
+    { key: "race", prop: "race", subprop: "race" },
+    { key: "subrace", prop: "race", subprop: "subrace" },
+  ],
+  "data/foundry-backgrounds.json": [{ key: "background", prop: "background", subprop: null }],
+  "data/foundry-actions.json": [{ key: "action", prop: "action", subprop: null }],
+  "data/foundry-rewards.json": [{ key: "reward", prop: "reward", subprop: null }],
+  "data/foundry-vehicles.json": [
+    { key: "vehicle", prop: "vehicle", subprop: "vehicle" },
+    { key: "vehicleUpgrade", prop: "vehicle", subprop: "vehicleUpgrade" },
+  ],
+});
+
+/** @type {Readonly<Record<string, { prop: GenericEntityType, subprop: string | null }>>} */
+const BREW_FOUNDRY_PROP_TO_ENTITY = Object.freeze({
+  foundryItem: { prop: "item", subprop: "item" },
+  foundryBaseitem: { prop: "item", subprop: "baseitem" },
+  foundryMagicvariant: { prop: "item", subprop: "magicvariant" },
+  foundryFeat: { prop: "feat", subprop: null },
+  foundryClass: { prop: "class", subprop: null },
+  foundrySubclass: { prop: "subclass", subprop: null },
+  foundryClassFeature: { prop: "classFeature", subprop: null },
+  foundrySubclassFeature: { prop: "subclassFeature", subprop: null },
+  foundryRace: { prop: "race", subprop: "race" },
+  foundrySubrace: { prop: "race", subprop: "subrace" },
+  foundryBackground: { prop: "background", subprop: null },
+  foundryOptionalfeature: { prop: "optionalfeature", subprop: null },
+  foundryAction: { prop: "action", subprop: null },
+  foundryReward: { prop: "reward", subprop: null },
+  foundryVehicle: { prop: "vehicle", subprop: "vehicle" },
+  foundryVehicleUpgrade: { prop: "vehicle", subprop: "vehicleUpgrade" },
 });
 
 /**
@@ -286,6 +335,56 @@ function createEmptyEntitiesMap() {
 }
 
 /**
+ * Create an empty generic sideData map initialized for generic entity types.
+ * @returns {Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>}
+ */
+function createEmptyEntitySideDataMap() {
+  /** @type {Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>} */
+  const out = {};
+  for (const prop of GENERIC_ENTITY_TYPES) {
+    out[prop] = [];
+  }
+  return out;
+}
+
+/**
+ * Collect generic `foundry*` sideData arrays from a brew or `foundry-*.json` document.
+ * @param {{
+ *   doc: Record<string, unknown> | null | undefined,
+ *   entitySideDataByType: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>,
+ *   wantTypes: Set<EntityType>,
+ *   specs?: readonly { key: string, prop: GenericEntityType, subprop: string | null }[],
+ * }} params
+ */
+function collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs }) {
+  if (!doc || typeof doc !== "object") return;
+  const effectiveSpecs = specs
+    ?? Object.entries(BREW_FOUNDRY_PROP_TO_ENTITY).map(([key, val]) => ({
+      key,
+      prop: val.prop,
+      subprop: val.subprop,
+    }));
+
+  for (const spec of effectiveSpecs) {
+    if (!wantTypes.has(spec.prop)) continue;
+    const list = doc[spec.key];
+    if (!Array.isArray(list) || list.length === 0) continue;
+    let target = entitySideDataByType[spec.prop];
+    if (!target) {
+      target = [];
+      entitySideDataByType[spec.prop] = target;
+    }
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      target.push({
+        raw: /** @type {Raw5etoolsSideDataGeneric} */ (raw),
+        subprop: spec.subprop,
+      });
+    }
+  }
+}
+
+/**
  * Push generic entities from a parsed JSON document into `entitiesByType` for requested types.
  * Handles qualifier seed types (`class`, `subclass`, `race`, `deck`) when dependent child types
  * (`classFeature`, `subclassFeature`) need cross-language name mapping.
@@ -400,6 +499,7 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
   /** @type {Raw5etoolsSideDataMonster[]} */
   const monsterSideData = [];
   const entitiesByType = createEmptyEntitiesMap();
+  const entitySideDataByType = createEmptyEntitySideDataMap();
 
   const entryList = archive.listEntries();
   const detectedPrefix = detectDataZipPrefix(entryList, "data/books.json", false);
@@ -501,6 +601,15 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
     reportProgress(onProgress, stageLabel, completed, Math.max(1, approxTotal), relPath);
   }
 
+  if (library === "english") {
+    for (const [relPath, specs] of Object.entries(ENGLISH_FOUNDRY_SIDE_DATA_SPECS)) {
+      if (!specs.some(s => wantTypes.has(s.prop))) continue;
+      if (!archive.has(`${prefix}${relPath}`)) continue;
+      const sideDoc = await archive.readJson(`${prefix}${relPath}`);
+      collectGenericSideDataFromDoc({ doc: sideDoc, entitySideDataByType, wantTypes, specs });
+    }
+  }
+
   return {
     books,
     spells,
@@ -510,6 +619,7 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
     legendaryGroups,
     monsterSideData,
     entitiesByType,
+    entitySideDataByType,
   };
 }
 
@@ -550,14 +660,19 @@ export async function loadChineseDatasetFromFS({
 
   /** @type {LoadedSpellRecord[]} */
   let spells = [];
+  /** @type {Raw5etoolsSideDataSpell[]} */
+  let spellSideData = [];
   /** @type {LoadedMonsterRecord[]} */
   let monsters = [];
   /** @type {Raw5etoolsMonsterTemplate[]} */
   let monsterTemplates = [];
   /** @type {Raw5etoolsLegendaryGroup[]} */
   let legendaryGroups = [];
+  /** @type {Raw5etoolsSideDataMonster[]} */
+  let monsterSideData = [];
   /** @type {Partial<Record<GenericEntityType, LoadedEntityRecord[]>>} */
   let entitiesByType = createEmptyEntitiesMap();
+  const entitySideDataByType = createEmptyEntitySideDataMap();
   /** @type {Raw5etoolsBookMeta[]} */
   let books = [];
   /** @type {Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>} */
@@ -638,6 +753,9 @@ export async function loadChineseDatasetFromFS({
             sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
           });
         }
+        for (const sd of /** @type {Raw5etoolsSideDataSpell[]} */ (doc?.foundrySpell ?? [])) {
+          spellSideData.push(sd);
+        }
       } else if (group === "monster" && wantTypes.has("monster")) {
         for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
           monsters.push({
@@ -649,6 +767,9 @@ export async function loadChineseDatasetFromFS({
         for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
           legendaryGroups.push(lg);
         }
+        for (const sd of /** @type {Raw5etoolsSideDataMonster[]} */ (doc?.foundryMonster ?? [])) {
+          monsterSideData.push(sd);
+        }
       } else {
         collectGenericEntitiesFromDoc({
           doc,
@@ -659,6 +780,7 @@ export async function loadChineseDatasetFromFS({
           sourcesList: fileMeta.sources,
           fallbackEdition: fileMeta.edition ?? null,
         });
+        collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
       }
 
       if (brewDone % 50 === 0 || brewDone === candidateReads.length) {
@@ -700,6 +822,9 @@ export async function loadChineseDatasetFromFS({
           sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
         });
       }
+      for (const sd of /** @type {Raw5etoolsSideDataSpell[]} */ (doc?.foundrySpell ?? [])) {
+        spellSideData.push(sd);
+      }
     }
     if (wantTypes.has("monster")) {
       for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
@@ -712,6 +837,9 @@ export async function loadChineseDatasetFromFS({
       for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
         legendaryGroups.push(lg);
       }
+      for (const sd of /** @type {Raw5etoolsSideDataMonster[]} */ (doc?.foundryMonster ?? [])) {
+        monsterSideData.push(sd);
+      }
     }
     collectGenericEntitiesFromDoc({
       doc,
@@ -721,6 +849,7 @@ export async function loadChineseDatasetFromFS({
       library: "ours",
       sourcesList,
     });
+    collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
 
     reportProgress(onProgress, "read-chinese-ours", oursDone, oursFiles.length, relPath);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -732,10 +861,13 @@ export async function loadChineseDatasetFromFS({
 
   return {
     spells,
+    spellSideData,
     monsters,
     monsterTemplates,
     legendaryGroups,
+    monsterSideData,
     entitiesByType,
+    entitySideDataByType,
     books,
     sourceMetas,
     warnings,
@@ -817,6 +949,7 @@ export async function loadEnglishDataset({
       legendaryGroups: [],
       monsterSideData: [],
       entitiesByType: createEmptyEntitiesMap(),
+      entitySideDataByType: createEmptyEntitySideDataMap(),
       books: [],
       warnings: [],
       meta: { kind: "offline-none" },
@@ -910,6 +1043,22 @@ export async function loadEnglishDataset({
     }
   }
 
+  const entitySideDataByType = createEmptyEntitySideDataMap();
+  const activeSideDataSpecs = Object.entries(ENGLISH_FOUNDRY_SIDE_DATA_SPECS).filter(([, specs]) =>
+    specs.some(s => wantTypes.has(s.prop)),
+  );
+  if (activeSideDataSpecs.length > 0) {
+    const sideDocs = await mapWithConcurrency(activeSideDataSpecs, concurrency, async ([relPath, specs]) => ({
+      specs,
+      doc: await fetchJson(`${baseUrl}/${relPath}`, fetchImpl, true),
+    }));
+    for (const { specs, doc } of sideDocs) {
+      if (doc) {
+        collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs });
+      }
+    }
+  }
+
   return {
     spells,
     spellSideData: /** @type {Raw5etoolsSideDataSpell[]} */ (spellSideDoc?.spell ?? []),
@@ -918,6 +1067,7 @@ export async function loadEnglishDataset({
     legendaryGroups: /** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? []),
     monsterSideData: /** @type {Raw5etoolsSideDataMonster[]} */ (monsterSideDoc?.monster ?? []),
     entitiesByType,
+    entitySideDataByType,
     books: combineBookAndAdventureMeta(booksDoc, advsDoc),
     warnings: [],
     meta: {

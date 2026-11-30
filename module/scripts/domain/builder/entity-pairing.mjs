@@ -12,12 +12,14 @@ import {
   finalizePairedDataset,
   partitionByUniqueKey,
 } from "./pairing-core.mjs";
+import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedEntityRecord} LoadedEntityRecord */
 /** @typedef {import('../../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
+/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataGeneric} Raw5etoolsSideDataGeneric */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
@@ -386,6 +388,7 @@ function buildQualifierAndLookup(prop, raw, subprop, source, namePart, qualifier
  *   prop: GenericEntityType,
  *   englishEntries: readonly LoadedEntityRecord[],
  *   chineseEntries: readonly LoadedEntityRecord[],
+ *   sideDataEntries?: ReadonlyArray<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>,
  *   books?: readonly Raw5etoolsBookMeta[],
  *   bucketCount?: number | "adaptive",
  *   qualifierLookup?: ReturnType<typeof buildEntityQualifierLookup> | null,
@@ -396,6 +399,7 @@ export function pairGenericEntityDataset({
   prop,
   englishEntries,
   chineseEntries,
+  sideDataEntries = [],
   books = [],
   bucketCount = "adaptive",
   qualifierLookup = null,
@@ -404,6 +408,31 @@ export function pairGenericEntityDataset({
 
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
+
+  /** @type {Map<string, Raw5etoolsSideDataGeneric>} */
+  const sideDataMap = new Map();
+  for (const sdItem of sideDataEntries) {
+    const sd = sdItem?.raw;
+    if (!sd || typeof sd !== "object") continue;
+    const sdSrc = extractEntitySource(sd, sdItem.subprop ?? null);
+    const sdName = typeof sd.ENG_name === "string" && sd.ENG_name.trim()
+      ? sd.ENG_name.trim()
+      : (typeof sd.name === "string" ? sd.name.trim() : "");
+    if (!sdSrc || !sdName) continue;
+    const { lookupKey } = buildQualifierAndLookup(
+      prop,
+      sd,
+      sdItem.subprop ?? null,
+      sdSrc,
+      normalizeKeyPart(sdName),
+      effectiveLookup,
+    );
+    const prev = sideDataMap.get(lookupKey);
+    sideDataMap.set(
+      lookupKey,
+      /** @type {Raw5etoolsSideDataGeneric} */ (mergeSideDataDefinitions(prev, sd) ?? sd),
+    );
+  }
 
   /** @type {Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>} */
   const validEnglish = [];
@@ -530,6 +559,7 @@ export function pairGenericEntityDataset({
    * Store an emitted generic entity record, flagging any canonical key collision.
    * @param {{
    *   key: string,
+   *   lookupKey: string,
    *   source: string,
    *   subprop: string | null,
    *   qualifier: string | null,
@@ -543,6 +573,7 @@ export function pairGenericEntityDataset({
    */
   function emitEntity({
     key,
+    lookupKey,
     source,
     subprop,
     qualifier,
@@ -579,6 +610,24 @@ export function pairGenericEntityDataset({
       ? english.name.trim()
       : (typeof chinese?.ENG_name === "string" && chinese.ENG_name.trim() ? chinese.ENG_name.trim() : null);
     const chineseName = typeof chinese?.name === "string" && chinese.name.trim() ? chinese.name.trim() : null;
+
+    let sideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (
+      mergeSideDataDefinitions(
+        sideDataMap.get(lookupKey) ?? null,
+        mergeSideDataDefinitions(extractInlineSideData(english), extractInlineSideData(chinese)),
+      )
+    );
+    if (!sideData && chinese && chineseName) {
+      const zhLookup = buildQualifierAndLookup(
+        prop,
+        chinese,
+        subprop,
+        source,
+        normalizeKeyPart(chineseName),
+        effectiveLookup,
+      ).lookupKey;
+      sideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (sideDataMap.get(zhLookup) ?? null);
+    }
 
     const rarity = typeof primary.rarity === "string" && primary.rarity.trim()
       ? primary.rarity.trim().toLowerCase()
@@ -618,6 +667,7 @@ export function pairGenericEntityDataset({
       ...(className ? { className } : {}),
       ...(subclassShortName ? { subclassShortName } : {}),
       ...(featureType && featureType.length > 0 ? { featureType } : {}),
+      ...(sideData ? { hasSideData: true } : {}),
     };
 
     /** @type {GenericEntityShardRecord} */
@@ -637,6 +687,7 @@ export function pairGenericEntityDataset({
       pairingStatus,
       english,
       chinese,
+      ...(sideData ? { sideData } : {}),
       auditNotes,
     };
 
@@ -679,6 +730,7 @@ export function pairGenericEntityDataset({
         const note = "local-homebrew-no-english-upstream";
         if (emitEntity({
           key,
+          lookupKey,
           source: cnItem.source,
           subprop: cnItem.subprop,
           qualifier: cnItem.qualifier,
@@ -726,6 +778,7 @@ export function pairGenericEntityDataset({
         const reason = "no-english-upstream-match";
         if (emitEntity({
           key,
+          lookupKey,
           source: cnItem.source,
           subprop: cnItem.subprop,
           qualifier: cnItem.qualifier,
@@ -759,6 +812,7 @@ export function pairGenericEntityDataset({
 
       if (emitEntity({
         key,
+        lookupKey,
         source: enItem.source,
         subprop: enItem.subprop ?? cnItem.subprop,
         qualifier: enItem.qualifier ?? cnItem.qualifier,
@@ -784,6 +838,7 @@ export function pairGenericEntityDataset({
     const reason = "no-chinese-match";
     if (emitEntity({
       key,
+      lookupKey,
       source: enItem.source,
       subprop: enItem.subprop,
       qualifier: enItem.qualifier,

@@ -68,7 +68,7 @@ test("applySrdReuse adopts SRD icon/activities while preserving Chinese display,
   const srdDoc = {
     uuid: "Compendium.dnd5e.spells.Item.ztgWZpF235m8P9xL",
     name: "火球术",
-    img: "icons/magic/fire/explosion-fireball-large-red.webp",
+    img: "icons/magic/fire/explosion-fireball-large-red-orange.webp",
     flags: { babele: { originalName: "Fireball" } },
     system: {
       activities: {

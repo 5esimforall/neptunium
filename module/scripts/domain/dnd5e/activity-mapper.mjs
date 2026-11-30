@@ -9,6 +9,7 @@ import {
 } from "../conversion-utils.mjs";
 import { resolveCreatureAttack, resolveSavingThrow } from "./creature-math.mjs";
 import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
+import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -349,10 +350,14 @@ function buildUtilityActivity(p) {
  * }}
  */
 export function assignClausesToRoles(blocks, { hasAttack, hasSave }) {
-  const healBlocks = blocks.filter(b => b.role === "heal");
+  const isPureHeal = (/** @type {ResolvedDamageBlock} */ b) =>
+    b.role === "heal"
+    && b.parts.length > 0
+    && b.parts.every(p => p.types.length > 0 && p.types.every(t => t === "healing" || t === "temphp"));
+  const healBlocks = blocks.filter(isPureHeal);
   const assignedAttack = blocks.filter(b => b.role === "attack");
   const assignedSave = blocks.filter(b => b.role === "save");
-  const explicitDamageBlocks = blocks.filter(b => b.role === "damage");
+  const explicitDamageBlocks = blocks.filter(b => b.role === "damage" || (b.role === "heal" && !isPureHeal(b)));
   const uncategorized = blocks.filter(b => b.role === null);
 
   const damageAcceptingTypes = [];
@@ -518,36 +523,48 @@ export function mapSemanticsToActivities(ir, options) {
   }
 
   if (hasSaveState && resolvedSave) {
+    const isSecondarySave = hasAttackState;
+    const saveActivation = isSecondarySave
+      ? { type: "", value: null, condition: ir.hasUnconditionalOnHitSave ? "on a hit" : "", override: true }
+      : options.activation;
+    const saveSpellSlot = isSecondarySave ? false : options.spellSlot;
+    const saveUses = isSecondarySave ? undefined : options.uses;
+    const saveConsumptionTargets = isSecondarySave ? [] : options.consumptionTargets;
+
     if (saveBlocks.length <= 1) {
       built.push(buildSaveActivity({
         id: nextId("save:0"),
         sort: (built.length + 1) * 100000,
-        activation: options.activation,
-        spellSlot: options.spellSlot,
+        activation: saveActivation,
+        spellSlot: saveSpellSlot,
         saveAbility: resolvedSave.ability,
         saveDc: resolvedSave.dc,
         damageBlock: saveBlocks[0] ?? null,
         effects: effRefs,
-        uses: options.uses,
-        consumptionTargets: options.consumptionTargets,
+        uses: saveUses,
+        consumptionTargets: saveConsumptionTargets,
         range: activityRange,
         target: activityTarget,
       }));
     } else {
+      const isForkedChoice = saveBlocks.every(b => Boolean(b.label));
       for (let i = 0; i < saveBlocks.length; i += 1) {
         const blk = saveBlocks[i];
+        const isFollowUpSave = i > 0 && !isForkedChoice;
         built.push(buildSaveActivity({
           id: nextId(`save:${i}`),
           sort: (built.length + 1) * 100000,
           name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
-          activation: options.activation,
-          spellSlot: options.spellSlot,
+          activation: isFollowUpSave
+            ? { type: "", value: null, condition: blk.conditionLabel ?? "", override: true }
+            : saveActivation,
+          spellSlot: isFollowUpSave ? false : saveSpellSlot,
           saveAbility: resolvedSave.ability,
           saveDc: resolvedSave.dc,
           damageBlock: blk,
           effects: i === 0 ? effRefs : [],
-          uses: options.uses,
-          consumptionTargets: options.consumptionTargets,
+          uses: isFollowUpSave ? undefined : saveUses,
+          consumptionTargets: isFollowUpSave ? [] : saveConsumptionTargets,
           range: activityRange,
           target: activityTarget,
         }));
@@ -585,18 +602,23 @@ export function mapSemanticsToActivities(ir, options) {
     }));
   }
 
+  const hasPrimaryBeforeLeftover = built.length > 0;
   for (let i = 0; i < leftoverDamageBlocks.length; i += 1) {
     const blk = leftoverDamageBlocks[i];
+    const isSecondaryRider = hasPrimaryBeforeLeftover || i > 0;
+    const dmgActivation = isSecondaryRider
+      ? { type: "", value: null, condition: blk.conditionLabel ?? "", override: true }
+      : options.activation;
     built.push(buildDamageActivity({
       id: nextId(`damage:${i}`),
       sort: (built.length + 1) * 100000,
-      name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
-      activation: options.activation,
-      spellSlot: options.spellSlot,
+      name: totalBlockCount > 1 || isSecondaryRider ? formatDamageBlockLabel(blk, i) : "",
+      activation: dmgActivation,
+      spellSlot: isSecondaryRider ? false : options.spellSlot,
       damageBlock: blk,
-      effects: built.length === 0 && i === 0 ? effRefs : [],
-      uses: options.uses,
-      consumptionTargets: options.consumptionTargets,
+      effects: !hasPrimaryBeforeLeftover && i === 0 ? effRefs : [],
+      uses: isSecondaryRider ? undefined : options.uses,
+      consumptionTargets: isSecondaryRider ? [] : options.consumptionTargets,
       range: activityRange,
       target: activityTarget,
     }));
@@ -622,6 +644,10 @@ export function mapSemanticsToActivities(ir, options) {
   for (const act of built) {
     activities[act._id] = act;
   }
+
+  applyAttackOtherActivityPolicy(activities, {
+    unconditionalOnHitSave: Boolean(ir.hasUnconditionalOnHitSave),
+  });
 
   return {
     activities,

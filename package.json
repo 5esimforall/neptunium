@@ -8,7 +8,9 @@
     "check": "node tools/check.mjs && tsc --noEmit && tsc -p tsconfig.domain.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
     "sync:shared": "node tools/sync-shared.mjs",
     "package": "node tools/package.mjs",
-    "snapshot": "node tools/snapshot.mjs"
+    "snapshot": "node tools/snapshot.mjs",
+    "lint:corpus": "node tools/lint-corpus.mjs",
+    "verify:foundry": "node tools/verify-foundry.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

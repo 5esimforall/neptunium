@@ -395,12 +395,12 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
     sideData: {
       name: "Hell Hound",
       source: "MM",
-      img: "icons/creatures/magical/hound-fire.webp",
+      img: "icons/creatures/magical/construct-gargoyle-stone-gray.webp",
       flags: { "midi-qol": { fumbles: false } },
       items: [
         {
           name: "Fire Breath",
-          img: "icons/magic/fire/beam-jet-stream.webp",
+          img: "icons/magic/fire/beam-jet-stream-embers.webp",
           system: { "uses.max": "2" },
           effects: [
             {
@@ -415,7 +415,7 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
         {
           name: "Infernal Collar",
           type: "equipment",
-          img: "icons/equipment/neck/collar-iron.webp",
+          img: "icons/equipment/neck/collar-carved-bone-ring.webp",
           system: { equipped: true },
           effects: [{ foundryId: "collar1", name: "Collar Ward", transfer: true, changes: [] }],
         },
@@ -425,15 +425,15 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
   }, { snapshotId: "snap-side" });
 
   const doc = converted.document;
-  assert.equal(doc.img, "icons/creatures/magical/hound-fire.webp");
-  assert.equal(doc.prototypeToken.texture.src, "icons/creatures/magical/hound-fire.webp");
+  assert.equal(doc.img, "icons/creatures/magical/construct-gargoyle-stone-gray.webp");
+  assert.equal(doc.prototypeToken.texture.src, "icons/creatures/magical/construct-gargoyle-stone-gray.webp");
   assert.equal(doc.flags.neptunium.automationSource, "side-data");
   assert.deepEqual(doc.flags["midi-qol"], { fumbles: false });
 
   const breath = doc.items.find(i => i.system.identifier === "fire-breath");
   assert.ok(breath);
   assert.equal(breath.name, "火焰吐息");
-  assert.equal(breath.img, "icons/magic/fire/beam-jet-stream.webp");
+  assert.equal(breath.img, "icons/magic/fire/beam-jet-stream-embers.webp");
   assert.equal(breath.system.uses.max, "2");
   assert.equal(breath.effects.length, 1);
   assert.equal(breath.effects[0].name, "Singed");
@@ -444,7 +444,7 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
   const collar = doc.items.find(i => i.system.identifier === "infernal-collar");
   assert.ok(collar);
   assert.equal(collar.type, "equipment");
-  assert.equal(collar.img, "icons/equipment/neck/collar-iron.webp");
+  assert.equal(collar.img, "icons/equipment/neck/collar-carved-bone-ring.webp");
   assert.equal(collar.system.equipped, true);
   assert.equal(collar.effects.length, 1);
 });

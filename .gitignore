@@ -3,3 +3,4 @@ dist/
 output/
 .DS_Store
 .claude/
+module/live-verify-fixture.json

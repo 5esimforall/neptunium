@@ -1,6 +1,6 @@
 // @ts-check
 
-import { createEmptySemantics, extractSpellSemantics } from "./semantics/index.mjs";
+import { createEmptySemantics, detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import {
   BOOK_LABEL_MAP,
@@ -17,7 +17,13 @@ import {
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { renderSpellDescription } from "./text-renderer.mjs";
+import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import {
+  applyAttackOtherActivityPolicy,
+  sanitizeIconPath,
+  sanitizeInnateSpellActivities,
+} from "./dnd5e/dnd5e-rules.mjs";
+import { renderSpellDescription, stripTags } from "./text-renderer.mjs";
 
 export {
   BOOK_LABEL_MAP,
@@ -106,9 +112,9 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
 
   let condition = "";
   if (descriptionLanguage !== "en" && typeof zhTime0?.condition === "string" && zhTime0.condition.trim()) {
-    condition = zhTime0.condition.trim();
+    condition = stripTags(zhTime0.condition.trim());
   } else if (typeof rawTime.condition === "string") {
-    condition = rawTime.condition.trim();
+    condition = stripTags(rawTime.condition.trim());
   }
 
   return { type, value, condition };
@@ -326,9 +332,10 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
     return "";
   };
 
-  const value = descriptionLanguage !== "en"
+  const rawValue = descriptionLanguage !== "en"
     ? (readText(zhMat) || readText(rawMat))
     : (readText(rawMat) || readText(zhMat));
+  const value = stripTags(rawValue);
 
   let consumed = false;
   let cost = 0;
@@ -479,9 +486,19 @@ export function convertSpellRecord(record, options) {
     : null;
   if (metaObj?.ritual === true) properties.push("ritual");
 
-  const img = (typeof record.sideData?.img === "string" && record.sideData.img.trim())
-    || options.defaultImg
-    || DEFAULT_SPELL_IMG;
+  const effectiveSideData = resolveEffectiveSideData({
+    prop: "spell",
+    source: record.identity.source,
+    englishName,
+    recordSideData: record.sideData,
+    englishRaw: record.english,
+    chineseRaw: record.chinese,
+  });
+
+  const fallbackSpellImg = sanitizeIconPath(options.defaultImg || DEFAULT_SPELL_IMG, DEFAULT_SPELL_IMG, warnings, "spell.defaultImg");
+  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
+    ? sanitizeIconPath(effectiveSideData.img, fallbackSpellImg, warnings, "spell.sideData.img")
+    : fallbackSpellImg;
 
   const generated = buildGeneratedSpellAutomation(semantics, {
     level,
@@ -528,15 +545,23 @@ export function convertSpellRecord(record, options) {
     system,
     generatedActivities: generated.activities,
     generatedEffects: generated.effects,
-    sideData: record.sideData,
+    sideData: effectiveSideData,
     canonicalKey: record.identity.key,
     level,
     activation,
     warnings,
     fallbackImg: img,
+    rulesEdition: record.identity.rulesEdition,
+    isSpell: true,
+    defaultOnSave: semantics?.defaultOnSave ?? detectSaveDamageMode(JSON.stringify(structuralSpell.entries ?? [])),
   });
 
   system.activities = merged.activities;
+  sanitizeInnateSpellActivities(system, warnings);
+  applyAttackOtherActivityPolicy(system.activities, {
+    unconditionalOnHitSave: Boolean(semantics?.hasUnconditionalOnHitSave),
+    warnings,
+  });
 
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation

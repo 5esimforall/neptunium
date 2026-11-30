@@ -144,6 +144,7 @@ export interface Dnd5eActivity {
   range: Dnd5eActivityRange;
   target: Dnd5eActivityTarget;
   uses: Dnd5eUsesData;
+  otherActivityId?: string;
   attack?: {
     ability?: string;
     bonus?: string;
@@ -289,7 +290,7 @@ export interface NeptuniumFlags {
   schemaVersion: 1;
   snapshotId: string;
   key: string;
-  prop: "spell" | "monster";
+  prop: EntityType;
   source: string;
   rulesEdition: RulesEdition;
   library: LibraryKind;
@@ -831,6 +832,125 @@ export interface SnapshotManager {
   inspectSnapshotAudit(snapshotId: string): Promise<SnapshotAuditSummary>;
 }
 
+export interface GenericItemConversionOptions {
+  snapshotId: string;
+  nameMode?: SpellDisplayNameMode;
+  descriptionLanguage?: SpellDescriptionLanguage;
+  defaultImg?: string;
+  resolveSpellUuid?: (ref: { name: string; source: string; rulesEdition: RulesEdition }) => string | null;
+  resolveFeatureUuid?: (ref: {
+    prop: "classFeature" | "subclassFeature" | "feat";
+    name: string;
+    source: string;
+    className?: string;
+    classSource?: string;
+    subclassShortName?: string;
+    subclassSource?: string;
+    level?: number;
+    rulesEdition: RulesEdition;
+  }) => string | null;
+}
+
+export interface Dnd5eGenericItemDocumentData {
+  name: string;
+  type: "weapon" | "equipment" | "consumable" | "container" | "tool" | "loot" | "feat" | "class" | "subclass" | "background" | "race";
+  img: string;
+  system: Record<string, unknown>;
+  effects: Dnd5eActiveEffectData[];
+  flags: {
+    neptunium: NeptuniumFlags;
+    dnd5e?: {
+      riders?: { activity: string[]; effect: string[] };
+      [key: string]: unknown;
+    };
+    [moduleId: string]: unknown;
+  };
+}
+
+export interface GenericItemConversionResult {
+  document: Dnd5eGenericItemDocumentData;
+  warnings: string[];
+  degraded: boolean;
+}
+
+export interface LiveClassProgressionBundle {
+  label: string;
+  rulesEdition: "2014" | "2024";
+  classData: Record<string, unknown>;
+  subclassData: Record<string, unknown>;
+  features: Array<{
+    key: string;
+    level: number;
+    owner: "class" | "subclass";
+    document: Record<string, unknown>;
+  }>;
+  spells?: Array<{
+    key: string;
+    level: number;
+    owner: "class" | "subclass";
+    document: Record<string, unknown>;
+  }>;
+  downUp?: boolean;
+}
+
+export interface LiveVerificationFixture {
+  schemaVersion: 1;
+  generatedAt: string;
+  items: Record<string, unknown>[];
+  resourceItems: Record<string, unknown>[];
+  actors: Record<string, unknown>[];
+  progressionBundles: LiveClassProgressionBundle[];
+}
+
+export interface LiveDataModelSuiteReport {
+  checkedItems: number;
+  checkedActors: number;
+  mismatches: Array<{ docType: "Item" | "Actor"; name: string; diffs: string[] }>;
+}
+
+export interface LiveActivitySuiteReport {
+  checkedItems: number;
+  checkedActors: number;
+  checkedButtons: number;
+  problems: Array<{ tag: string; message: string }>;
+}
+
+export interface LiveAdvancementBundleResult {
+  label: string;
+  rulesEdition: "2014" | "2024";
+  className: string;
+  subclassName: string;
+  reachedLevel: number;
+  subclassAttached: string | null;
+  grantedFeatureCount: number;
+  expectedFeatureCount: number;
+  grantedSpellCount: number;
+  preparationWarnings: string[];
+  clickCount: number;
+  clickProblems: string[];
+  downToLevel: number | null;
+  downUpSame: boolean | null;
+  downUpDiff: { missing: string[]; extra: string[] };
+  error: string | null;
+}
+
+export interface LiveVerificationOptions {
+  allowWorldId?: string;
+  suites?: Array<"dataModel" | "activity" | "advancement">;
+  batchSize?: number;
+  downUp?: boolean;
+}
+
+export interface LiveVerificationSummary {
+  ok: boolean;
+  worldId: string;
+  durationMs: number;
+  totalProblems: number;
+  dataModel: LiveDataModelSuiteReport | null;
+  activity: LiveActivitySuiteReport | null;
+  advancement: LiveAdvancementBundleResult[] | null;
+}
+
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
@@ -854,6 +974,14 @@ export interface NeptuniumModuleApi {
   previewMonster(key: string, options?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
   importMonster(key: string, targetId?: string, options?: Partial<MonsterConversionOptions>): Promise<unknown>;
   convertMonsterRecord(record: MonsterShardRecord, options: MonsterConversionOptions): MonsterConversionResult;
+  convertItemRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertClassRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertSubclassRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertFeatureRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  runLiveVerification?(
+    fixtureOrUrl?: LiveVerificationFixture | string,
+    options?: LiveVerificationOptions,
+  ): Promise<LiveVerificationSummary>;
 }
 
 export interface FoundryPackLike {

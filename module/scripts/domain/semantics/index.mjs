@@ -2,12 +2,18 @@
 
 import { flattenEntryStrings } from "../conversion-utils.mjs";
 import {
+  detectUnconditionalOnHitSave,
   extractAttackHeader,
   extractSavingThrow,
   extractStandardConditions,
   extractTargetArea,
 } from "./attack-save-target.mjs";
-import { extractDamageClauses, parseExpressionToTerms } from "./damage-clauses.mjs";
+import {
+  extractDamageClauses,
+  isConditionalChineseRider,
+  isConditionalEnglishRider,
+  parseExpressionToTerms,
+} from "./damage-clauses.mjs";
 import { detectSaveDamageMode, groupProseSentences, partitionSpellEntryStrings, splitSentences } from "./prose-sentences.mjs";
 import { extractSpellCantripScaling, extractSpellUpcastScaling } from "./scaling.mjs";
 
@@ -17,6 +23,7 @@ import { extractSpellCantripScaling, extractSpellUpcastScaling } from "./scaling
 
 export {
   detectSaveDamageMode,
+  detectUnconditionalOnHitSave,
   extractAttackHeader,
   extractDamageClauses,
   extractSavingThrow,
@@ -25,6 +32,8 @@ export {
   extractStandardConditions,
   extractTargetArea,
   groupProseSentences,
+  isConditionalChineseRider,
+  isConditionalEnglishRider,
   parseExpressionToTerms,
   partitionSpellEntryStrings,
   splitSentences,
@@ -65,6 +74,7 @@ export function createEmptySemantics(sourceKind) {
     },
     conditions: [],
     isSummon: false,
+    hasUnconditionalOnHitSave: false,
   };
 }
 
@@ -140,34 +150,37 @@ export function extractSpellSemantics(englishSpell, { level }) {
     target,
     conditions,
     isSummon: Boolean(englishSpell.miscTags?.includes("SMN")),
+    hasUnconditionalOnHitSave: hasAttackTag && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
   };
 }
 
 /**
- * Extract Stage-1 `RuleSemanticsIr` once from an English 5etools creature trait/action entry.
- * @param {Raw5etoolsMonsterEntry} enEntry
+ * Extract Stage-1 `RuleSemanticsIr` once from a 5etools creature trait/action entry
+ * (English authoritative entry, or conservative tag-backed Chinese entry when `zh-only`).
+ * @param {Raw5etoolsMonsterEntry} entry
  * @returns {RuleSemanticsIr}
  */
-export function extractCreatureFeatureSemantics(enEntry) {
-  const enStrs = flattenEntryStrings(enEntry.entries);
+export function extractCreatureFeatureSemantics(entry) {
+  const entryStrs = flattenEntryStrings(entry.entries);
   const attack = extractAttackHeader({
-    entryName: typeof enEntry.name === "string" ? enEntry.name : "",
-    entries: enEntry.entries,
+    entryName: typeof entry.name === "string" ? entry.name : "",
+    entries: entry.entries,
   });
   const clauses = extractDamageClauses({
-    strs: enStrs,
+    strs: entryStrs,
     mode: "nonplayer",
     isSpell: false,
   });
   const save = extractSavingThrow({
-    entries: enStrs,
+    entries: entryStrs,
     isSpell: false,
   });
   const target = extractTargetArea({
-    entries: enEntry.entries,
+    entries: entry.entries,
     isAttack: Boolean(attack),
   });
-  const conditions = extractStandardConditions(enStrs.join(" "));
+  const joined = entryStrs.join(" ");
+  const conditions = extractStandardConditions(joined);
 
   return {
     sourceKind: "creature-feature",
@@ -177,10 +190,55 @@ export function extractCreatureFeatureSemantics(enEntry) {
     cantripScaling: null,
     upcastScaling: [],
     allowRelaxedUpcastClause: false,
-    defaultOnSave: "none",
+    defaultOnSave: detectSaveDamageMode(joined),
     entityDamageTypes: [],
     target,
     conditions,
     isSummon: false,
+    hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
+  };
+}
+
+/**
+ * Extract Stage-1 `RuleSemanticsIr` from a player item/feat/classFeature entry (`mode: "player"`, `isSpell: false`).
+ * @param {Record<string, unknown>} entry
+ * @returns {RuleSemanticsIr}
+ */
+export function extractPlayerFeatureSemantics(entry) {
+  const entryStrs = flattenEntryStrings(entry.entries);
+  const attack = extractAttackHeader({
+    entryName: typeof entry.name === "string" ? entry.name : "",
+    entries: entry.entries,
+  });
+  const clauses = extractDamageClauses({
+    strs: entryStrs,
+    mode: "player",
+    isSpell: false,
+  });
+  const save = extractSavingThrow({
+    entries: entryStrs,
+    isSpell: false,
+  });
+  const target = extractTargetArea({
+    entries: entry.entries,
+    isAttack: Boolean(attack),
+  });
+  const joined = entryStrs.join(" ");
+  const conditions = extractStandardConditions(joined);
+
+  return {
+    sourceKind: "creature-feature",
+    attack,
+    save,
+    clauses,
+    cantripScaling: null,
+    upcastScaling: [],
+    allowRelaxedUpcastClause: false,
+    defaultOnSave: detectSaveDamageMode(joined),
+    entityDamageTypes: [],
+    target,
+    conditions,
+    isSummon: false,
+    hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
   };
 }

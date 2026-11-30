@@ -1,6 +1,7 @@
 // @ts-check
 
 import { fnv1a32 } from "./identity.mjs";
+import { normalizeDamageTypeToken, wrapBareFunctionDice } from "./dnd5e/dnd5e-rules.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -16,8 +17,17 @@ const BASE62_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrs
 export const DEFAULT_SPELL_IMG = "systems/dnd5e/icons/svg/items/spell.svg";
 export const DEFAULT_FEAT_IMG = "systems/dnd5e/icons/svg/items/feature.svg";
 export const DEFAULT_WEAPON_IMG = "icons/skills/melee/strike-sword-slashing-red.webp";
-export const DEFAULT_RANGED_IMG = "icons/weapons/bows/shortbow-recurve-brown.webp";
+export const DEFAULT_RANGED_IMG = "icons/weapons/bows/shortbow-recurve-leather.webp";
 export const DEFAULT_MONSTER_IMG = "icons/svg/mystery-man.svg";
+export const DEFAULT_EQUIPMENT_IMG = "systems/dnd5e/icons/svg/items/equipment.svg";
+export const DEFAULT_CONSUMABLE_IMG = "systems/dnd5e/icons/svg/items/consumable.svg";
+export const DEFAULT_CONTAINER_IMG = "systems/dnd5e/icons/svg/items/container.svg";
+export const DEFAULT_TOOL_IMG = "systems/dnd5e/icons/svg/items/tool.svg";
+export const DEFAULT_LOOT_IMG = "systems/dnd5e/icons/svg/items/loot.svg";
+export const DEFAULT_CLASS_IMG = "systems/dnd5e/icons/svg/items/class.svg";
+export const DEFAULT_SUBCLASS_IMG = "systems/dnd5e/icons/svg/items/subclass.svg";
+export const DEFAULT_BACKGROUND_IMG = "systems/dnd5e/icons/svg/items/background.svg";
+export const DEFAULT_RACE_IMG = "systems/dnd5e/icons/svg/items/race.svg";
 
 /** @type {Readonly<Record<string, number>>} */
 export const ACTIVE_EFFECT_MODE_MAP = Object.freeze({
@@ -486,8 +496,10 @@ export function combineBonuses(inlineBonus, extraBonus) {
  * @returns {Dnd5eDamagePart}
  */
 export function parseDiceFormula(formula, types = [], extraBonus = "", scaling = null) {
-  const trimmed = typeof formula === "string" ? formula.trim() : "";
-  const cleanTypes = Array.isArray(types) ? types.filter(t => typeof t === "string" && t.length > 0) : [];
+  const trimmed = typeof formula === "string" ? wrapBareFunctionDice(formula.trim()) : "";
+  const cleanTypes = Array.isArray(types)
+    ? types.map(t => normalizeDamageTypeToken(t)).filter(Boolean)
+    : [];
   const normScaling = normalizeScaling(scaling);
 
   const simpleMatch = /^(\d+)\s*[dD]\s*(\d+)(?:\s*([+-])\s*([^dD]+))?$/.exec(trimmed);
@@ -564,10 +576,10 @@ export function normalizeRawDamagePart(raw) {
     ? /** @type {Partial<Dnd5eDamageScaling>} */ (raw.scaling)
     : null;
   const types = Array.isArray(raw.types)
-    ? raw.types.filter(t => typeof t === "string" && t.length > 0)
+    ? raw.types.map(t => normalizeDamageTypeToken(t)).filter(Boolean)
     : [];
   const bonus = typeof raw.bonus === "string"
-    ? raw.bonus
+    ? wrapBareFunctionDice(raw.bonus)
     : (typeof raw.bonus === "number" ? String(raw.bonus) : "");
 
   return {
@@ -577,7 +589,7 @@ export function normalizeRawDamagePart(raw) {
     types,
     custom: {
       enabled: Boolean(customObj?.enabled),
-      formula: typeof customObj?.formula === "string" ? customObj.formula : "",
+      formula: typeof customObj?.formula === "string" ? wrapBareFunctionDice(customObj.formula) : "",
     },
     scaling: normalizeScaling(rawScaling),
   };

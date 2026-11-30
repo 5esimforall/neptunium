@@ -87,6 +87,7 @@ declare module "fvtt-types/configuration" {
         translated?: Record<string, unknown>;
         metadata?: Record<string, unknown>;
       }) => void;
+      "dnd5e.advancementManagerComplete": (...args: unknown[]) => void;
     }
   }
 }

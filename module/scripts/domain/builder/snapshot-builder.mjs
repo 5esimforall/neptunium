@@ -187,7 +187,10 @@ export async function buildSnapshotArtifacts({
     const pairedSpells = pairSpellDataset({
       englishEntries: effectiveEnglish.spells,
       chineseEntries: chineseData.spells,
-      sideDataEntries: effectiveEnglish.spellSideData,
+      sideDataEntries: [
+        ...effectiveEnglish.spellSideData,
+        ...(chineseData.spellSideData ?? []),
+      ],
       books: combinedBooks,
       bucketCount: bucketCountParam,
     });
@@ -205,7 +208,10 @@ export async function buildSnapshotArtifacts({
       chineseTemplates: [...chineseData.monsterTemplates],
       englishLegendaryGroups: [...effectiveEnglish.legendaryGroups],
       chineseLegendaryGroups: [...chineseData.legendaryGroups],
-      sideDataEntries: effectiveEnglish.monsterSideData,
+      sideDataEntries: [
+        ...effectiveEnglish.monsterSideData,
+        ...(chineseData.monsterSideData ?? []),
+      ],
       books: combinedBooks,
       bucketCount: bucketCountParam,
     });
@@ -240,6 +246,10 @@ export async function buildSnapshotArtifacts({
       prop,
       englishEntries: effectiveEnglish.entitiesByType[prop] ?? [],
       chineseEntries: chineseData.entitiesByType[prop] ?? [],
+      sideDataEntries: [
+        ...(effectiveEnglish.entitySideDataByType?.[prop] ?? []),
+        ...(chineseData.entitySideDataByType?.[prop] ?? []),
+      ],
       books: combinedBooks,
       bucketCount: bucketCountParam,
       qualifierLookup,

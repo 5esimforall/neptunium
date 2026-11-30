@@ -1,6 +1,6 @@
 // @ts-check
 
-import { combineBonuses, parseDiceFormula } from "../conversion-utils.mjs";
+import { DAMAGE_TYPES, combineBonuses, parseDiceFormula } from "../conversion-utils.mjs";
 import { substituteFoundryTokens } from "./creature-math.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eDamagePart} Dnd5eDamagePart */
@@ -48,6 +48,7 @@ function rewriteLeadingAbilityMod(bonusExpr, offensiveAbilityModifier) {
  * @param {DamageTermIr} term
  * @param {{
  *   mode: "player" | "nonplayer",
+ *   isSpell?: boolean,
  *   clauseRole: RuleClauseRole,
  *   offensiveAbilityModifier?: number | null,
  *   summonSpellLevel?: number | null,
@@ -56,9 +57,12 @@ function rewriteLeadingAbilityMod(bonusExpr, offensiveAbilityModifier) {
  */
 export function mapTermToDamagePart(term, opts) {
   const extraBonus = resolveSymbolicBonuses(term.symbolicBonuses);
+  const effectiveTypes = term.types.length > 0
+    ? term.types
+    : (opts.clauseRole === "heal" ? ["healing"] : [...DAMAGE_TYPES]);
 
   if (term.kind === "flat") {
-    return parseDiceFormula(String(term.amount), term.types, extraBonus);
+    return parseDiceFormula(String(term.amount), effectiveTypes, extraBonus);
   }
 
   const canReplaceMod = opts.mode === "nonplayer"
@@ -67,7 +71,10 @@ export function mapTermToDamagePart(term, opts) {
 
   if (term.kind === "dice") {
     let resolvedBonus = term.inlineBonus
-      ? substituteFoundryTokens(term.inlineBonus, { summonSpellLevel: opts.summonSpellLevel ?? null })
+      ? substituteFoundryTokens(term.inlineBonus, {
+          summonSpellLevel: opts.summonSpellLevel ?? null,
+          isSpell: opts.isSpell ?? (opts.mode === "player"),
+        })
       : "";
     if (canReplaceMod && resolvedBonus && opts.offensiveAbilityModifier != null) {
       resolvedBonus = rewriteLeadingAbilityMod(resolvedBonus, opts.offensiveAbilityModifier);
@@ -76,13 +83,16 @@ export function mapTermToDamagePart(term, opts) {
       number: term.diceCount,
       denomination: term.diceFace,
       bonus: combineBonuses(resolvedBonus, extraBonus),
-      types: [...term.types],
+      types: [...effectiveTypes],
       custom: { enabled: false, formula: "" },
       scaling: { mode: "", number: null, formula: "" },
     };
   }
 
-  let transformed = substituteFoundryTokens(term.formula, { summonSpellLevel: opts.summonSpellLevel ?? null });
+  let transformed = substituteFoundryTokens(term.formula, {
+    summonSpellLevel: opts.summonSpellLevel ?? null,
+    isSpell: opts.isSpell ?? (opts.mode === "player"),
+  });
   if (canReplaceMod && opts.offensiveAbilityModifier != null) {
     const abilMod = opts.offensiveAbilityModifier;
     transformed = transformed.replace(/(?<prefix>\d+d\d+\s*)(?<bonus>[-+]\s*\d+)(?<suffix>[-+ ].*)?$/, (...args) => {
@@ -95,7 +105,7 @@ export function mapTermToDamagePart(term, opts) {
     });
   }
   transformed = transformed.replace(/\s+/g, " ").trim();
-  return parseDiceFormula(transformed, term.types, extraBonus);
+  return parseDiceFormula(transformed, effectiveTypes, extraBonus);
 }
 
 /**
@@ -103,12 +113,14 @@ export function mapTermToDamagePart(term, opts) {
  * @param {RuleSemanticsIr} ir
  * @param {{
  *   mode: "player" | "nonplayer",
+ *   isSpell?: boolean,
  *   offensiveAbilityModifier?: number | null,
  *   summonSpellLevel?: number | null,
  * }} opts
  * @returns {ResolvedDamageBlock[]}
  */
 export function mapClausesToDamageBlocks(ir, opts) {
+  const isSpell = opts.isSpell ?? (ir.sourceKind === "spell");
   /** @type {ResolvedDamageBlock[]} */
   const blocks = ir.clauses.map(clause => ({
     role: clause.role,
@@ -116,8 +128,10 @@ export function mapClausesToDamageBlocks(ir, opts) {
     allowCritical: clause.allowCritical,
     isFlatDamage: clause.isFlatDamage,
     ...(clause.label !== undefined ? { label: clause.label } : {}),
+    ...(clause.conditionLabel !== undefined ? { conditionLabel: clause.conditionLabel } : {}),
     parts: clause.terms.map(term => mapTermToDamagePart(term, {
       mode: opts.mode,
+      isSpell,
       clauseRole: clause.role,
       offensiveAbilityModifier: opts.offensiveAbilityModifier ?? null,
       summonSpellLevel: opts.summonSpellLevel ?? null,
@@ -194,6 +208,7 @@ export function mapClausesToDamageBlocks(ir, opts) {
 
   for (const info of scalingInfos) {
     const types = info.damageTypes.length ? [...info.damageTypes] : [...ir.entityDamageTypes];
+    if (!types.length) continue;
     if (info.expBaseCustom) {
       blocks.push({
         role: null,

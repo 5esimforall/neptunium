@@ -1,8 +1,9 @@
 // @ts-check
 
 import { DAMAGE_TYPES, getDamageTypesFromText } from "../conversion-utils.mjs";
+import { ZH_DAMAGE_TYPE_MAP, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
 import { stripTags } from "../text-renderer.mjs";
-import { detectSaveDamageMode, groupProseSentences } from "./prose-sentences.mjs";
+import { detectSaveDamageMode, groupProseSentences, splitSentences } from "./prose-sentences.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').DamageClauseIr} DamageClauseIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').DamageTermIr} DamageTermIr */
@@ -11,6 +12,10 @@ import { detectSaveDamageMode, groupProseSentences } from "./prose-sentences.mjs
 
 const ABILITY_FULL_PATTERN = "Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma";
 const DAMAGE_TYPE_WORDS = DAMAGE_TYPES.join("|");
+const ZH_DAMAGE_TYPE_WORDS = Object.keys(ZH_DAMAGE_TYPE_MAP)
+  .filter(k => !k.includes("生命"))
+  .sort((a, b) => b.length - a.length)
+  .join("|");
 const PT_DAMAGE_TYPES = /(?:(?:\b\w+(?:, \w+)*(?:,? or \w+)? )?damage)/.source;
 const PT_HEALING = /(?:{@variantrule Hit Points\|XPHB}|Hit Points|HP)/.source;
 
@@ -29,6 +34,131 @@ const TRAIL_VERSATILE_SWARM_RES = [
   /\bor fewer, plus $/i,
   /(?:\bBloodied|\{@variantrule Bloodied\|XPHB\}), plus $/i,
 ];
+
+/**
+ * Chinese conditional clause & parenthetical condition patterns absorbed from `512-zh-fix/scripts/plutonium-cn-damage.mjs` (`L38-L54`).
+ */
+const ZH_RIDER_CONDITION_RE = /如果|若(?!干)|假如|倘若|除非|仅对|仅限|仅在|只在|每(?:回合|轮)一次|重击时|未满|已(?:陷入|处于)|(?:消耗|花费)\s*\d*\s*点?(?:充能|资源|气|专注点)?|充能|当[^，,。；;]*时|在[^，,。；;]*(?:时|期间)|期间/;
+const ZH_PAREN_CONDITION_RE = /伤害\s*[（(][^）)]*(?:时|期间|如果|若(?!干)|仅|除非)[^）)]*[）)]/;
+const ZH_SENTENCE_END_RE = /[。；;！!？?]/;
+
+const EN_RIDER_CONDITION_RE = /\b(?:if|when|while|unless|only)\b|\bonce per (?:turn|round)\b|\bon a critical hit\b|\bagainst (?:a|an|the)\b/i;
+const EN_PAREN_CONDITION_RE = /\bdamage\s*\((?!your choice\b)[^)]*\b(?:if|when|while|unless|only|bloodied|raging|grappled|restrained|prone|poisoned)\b[^)]*\)/i;
+
+/**
+ * Determine whether a Chinese rider damage segment `rest` (starting immediately after `伤害，外加` / `加上` / etc.)
+ * is governed by a conditional clause and must be split into a manual button (`true`), or is unconditional and
+ * merges into the main attack (`false`).
+ *
+ * Rules (`plutonium-cn-damage.mjs:38-54`):
+ * 1. Parenthetical condition right after `伤害` (`伤害（目标处于束缚状态时）`) -> `true`.
+ * 2. Condition inside `clauses[0]` appearing after `伤害` -> `true`.
+ * 3. Condition in a trailing comma-separated clause: `true` iff it is the final clause of the sentence
+ *    (`……火焰伤害，如果目标被束缚。`). When followed by another clause (`……火焰伤害，如果目标为生物，则须豁免以免中毒`),
+ *    the condition governs the subsequent clause, so the rider damage itself is unconditional (`false`).
+ * 4. `若干` is excluded via `若(?!干)`.
+ * @param {string} rest
+ * @returns {boolean}
+ */
+export function isConditionalChineseRider(rest) {
+  if (typeof rest !== "string" || !rest) return false;
+  const end = rest.search(ZH_SENTENCE_END_RE);
+  const sentence = end < 0 ? rest : rest.slice(0, end);
+  const clauses = sentence.split(/[，,]/);
+  if (ZH_PAREN_CONDITION_RE.test(clauses[0])) return true;
+
+  for (let i = 0; i < clauses.length; i += 1) {
+    if (!ZH_RIDER_CONDITION_RE.test(clauses[i])) continue;
+    if (i === 0) {
+      if (!clauses[0].includes("伤害")) {
+        return true;
+      }
+      const afterDamage = clauses[0].replace(/^.*?伤害/, "");
+      // If `clauses[0]` ends with `且如果...` introducing `clauses[1]`, it governs `clauses[1]`
+      if (clauses.length > 1 && !ZH_RIDER_CONDITION_RE.test(clauses[0].split("伤害")[0]) && /(?:且|并)\s*(?:如果|若(?!干)|当)/.test(afterDamage)) {
+        return false;
+      }
+      return true;
+    }
+    if (!clauses.slice(0, i).some(c => c.includes("伤害"))) {
+      return true;
+    }
+    return i === clauses.length - 1;
+  }
+  return false;
+}
+
+/**
+ * Extract a concise human-readable condition label from a conditional Chinese rider segment.
+ * @param {string} rest
+ * @returns {string}
+ */
+function extractChineseConditionLabel(rest) {
+  const end = rest.search(ZH_SENTENCE_END_RE);
+  const sentence = end < 0 ? rest : rest.slice(0, end);
+  const clauses = sentence.split(/[，,]/);
+  const paren = /伤害\s*[（(]([^）)]+)[）)]/.exec(clauses[0]);
+  if (paren?.[1]) return stripTags(paren[1]).trim();
+  if (clauses.length > 1 && ZH_RIDER_CONDITION_RE.test(clauses[clauses.length - 1])) {
+    return stripTags(clauses[clauses.length - 1]).trim();
+  }
+  const inline = clauses[0].replace(/^.*?伤害\s*/, "").trim();
+  return inline ? stripTags(inline).trim() : "";
+}
+
+/**
+ * Mirror of `isConditionalChineseRider` for English attack rider segments starting right after `, plus ` / ` and `:
+ * - Parenthetical condition after `damage` (`damage (while raging)`) -> `true`
+ * - Trailing `if / when / while / unless / only / against a ...` at the end of the sentence -> `true`
+ * - Condition followed by another comma-clause (`..., and if the target is a creature, it must succeed on a ... save`)
+ *   governs the subsequent save, so the rider damage is unconditional (`false`).
+ * @param {string} rest
+ * @returns {boolean}
+ */
+export function isConditionalEnglishRider(rest) {
+  if (typeof rest !== "string" || !rest) return false;
+  const firstSentence = splitSentences(rest)[0] ?? rest;
+  const semiIdx = firstSentence.indexOf(";");
+  const sentence = (semiIdx < 0 ? firstSentence : firstSentence.slice(0, semiIdx)).replace(/[.!?]+$/, "");
+  const clauses = sentence.split(",");
+  if (EN_PAREN_CONDITION_RE.test(clauses[0])) return true;
+
+  for (let i = 0; i < clauses.length; i += 1) {
+    if (i === 0) {
+      if (!/\bdamage\b/i.test(clauses[0])) {
+        if (EN_RIDER_CONDITION_RE.test(clauses[0])) return true;
+        continue;
+      }
+      const afterDamage = clauses[0].replace(/^.*?\bdamage\b/i, "");
+      if (!EN_RIDER_CONDITION_RE.test(afterDamage)) continue;
+      if (clauses.length > 1 && /\band\s+(?:if|when)\b/i.test(afterDamage)) {
+        return false;
+      }
+      return clauses.length === 1
+        || clauses.slice(1).every(c => /^\s*or\b/i.test(c) && EN_RIDER_CONDITION_RE.test(c));
+    }
+    if (!EN_RIDER_CONDITION_RE.test(clauses[i])) continue;
+    if (!clauses.slice(0, i).some(c => /\bdamage\b/i.test(c))) {
+      return true;
+    }
+    return i === clauses.length - 1
+      || clauses.slice(i + 1).every(c => /^\s*or\b/i.test(c) && EN_RIDER_CONDITION_RE.test(c));
+  }
+  return false;
+}
+
+/**
+ * Extract a concise condition note from a conditional English rider segment.
+ * @param {string} rest
+ * @returns {string}
+ */
+function extractEnglishConditionLabel(rest) {
+  const firstSentence = (splitSentences(rest)[0] ?? rest).replace(/[.!?]+$/, "");
+  const paren = /\bdamage\s*\(([^)]+)\)/i.exec(firstSentence);
+  if (paren?.[1]) return stripTags(paren[1]).trim();
+  const afterDmg = firstSentence.replace(/^.*?\bdamage\b[,\s]*/i, "").trim();
+  return afterDmg ? stripTags(afterDmg).trim() : "";
+}
 
 /**
  * Detect explicit damage type choice lists in prose (e.g. Chromatic Orb).
@@ -65,7 +195,7 @@ function cleanTagExpression(rawExpr) {
 export function parseExpressionToTerms(rawExpr, damageTypes, symbolicBonuses = []) {
   const cleaned = cleanTagExpression(rawExpr);
   const sym = [...symbolicBonuses];
-  const types = [...damageTypes];
+  const types = damageTypes.map(t => normalizeDamageTypeToken(t)).filter(Boolean);
 
   if (!cleaned && !sym.length) return [];
 
@@ -124,12 +254,12 @@ export function parseExpressionToTerms(rawExpr, damageTypes, symbolicBonuses = [
 function getSentenceClauseBoundaries(str, isSpell) {
   const strStripped = stripTags(str);
 
-  const ixsAttack = [/^(?:\{@atk |\{@atkr )/.exec(str)?.index ?? -1].filter(ix => ix >= 0);
+  const ixsAttack = [/^(?:\{@atk |\{@atkr |(?:近战|远程)(?:武器|法术)?攻击)/.exec(str)?.index ?? -1].filter(ix => ix >= 0);
 
   const ixsSave = [
     /(?<![Ee]scape )(?:\{@dc |DC )\d+/.exec(str)?.index ?? -1,
     /\byour spell save DC\b/i.exec(str)?.index ?? -1,
-    /\{@dcYourSpellSave\}/.exec(str)?.index ?? -1,
+    /\{@dcYourSpellSave(?:[^}]*)?\}/.exec(str)?.index ?? -1,
     /\{@actSaveFail(?: [^}]+)?\}/.exec(str)?.index ?? -1,
     /\{@actSaveFailBy(?: [^}]+)?\}/.exec(str)?.index ?? -1,
     str.indexOf("{@actSavePass}"),
@@ -144,10 +274,10 @@ function getSentenceClauseBoundaries(str, isSpell) {
   ].filter(ix => ix >= 0);
 
   const ixsConditional = [
-    new RegExp(`,(?: (?:plus|and) \\d+(?: \\([^)]+\\))? ${PT_DAMAGE_TYPES})+ if\\b`, "i").exec(str)?.index ?? -1,
-    new RegExp(`(?:^|\\. )If the [^.]*? has advantage on the attack roll, the attack deals an extra \\d+(?: \\([^)]+\\))? ${PT_DAMAGE_TYPES}`, "i").exec(str)?.index ?? -1,
-    new RegExp(`(?:^|\\. )If the target is [^.!?]+ (?:takes an extra|it also takes) \\d+(?: \\([^)]+\\))? ${PT_DAMAGE_TYPES}`, "i").exec(str)?.index ?? -1,
-    /(?:^|\. )If (?:the |it )[^.!?]+,\s*(?:the target takes|it takes|the attack deals)\s+an extra\s+(?:\d+(?: \([^)]+\))?|\{@damage [^}]+\})/i.exec(str)?.index ?? -1,
+    new RegExp(`,(?: (?:plus|and) (?:\\d+(?: \\([^)]+\\))?|\\{@damage [^}]+\\}) ${PT_DAMAGE_TYPES})+ (?:if|when|while|unless|only)\\b`, "i").exec(str)?.index ?? -1,
+    new RegExp(`(?:^|\\. )If the [^.]*? has advantage on the attack roll, the attack deals an extra (?:\\d+(?: \\([^)]+\\))?|\\{@damage [^}]+\\}) ${PT_DAMAGE_TYPES}`, "i").exec(str)?.index ?? -1,
+    new RegExp(`(?:^|\\. )If the target is [^.!?]+ (?:takes an extra|it also takes) (?:\\d+(?: \\([^)]+\\))?|\\{@damage [^}]+\\}) ${PT_DAMAGE_TYPES}`, "i").exec(str)?.index ?? -1,
+    /(?:^|\. )(?:If|When|While) (?:the |it |you )[^.!?]+,\s*(?:the target takes|it takes|the attack deals|you deal)\s+(?:an )?extra\s+(?:\d+(?: \([^)]+\))?|\{@damage [^}]+\})/i.exec(str)?.index ?? -1,
   ].filter(ix => ix >= 0);
 
   const ixsOngoing = [
@@ -177,9 +307,11 @@ function getSentenceClauseBoundaries(str, isSpell) {
  * @param {ReturnType<typeof getSentenceClauseBoundaries>} ixs
  * @param {number} ixChunkStart
  * @param {"player" | "nonplayer"} mode
+ * @param {boolean} [forceConditionalDamage]
  * @returns {RuleClauseRole | "ignored"}
  */
-function classifyChunkRole(ixs, ixChunkStart, mode) {
+function classifyChunkRole(ixs, ixChunkStart, mode, forceConditionalDamage = false) {
+  if (forceConditionalDamage) return "damage";
   if (ixs.ixAltAttackStart != null && ixChunkStart <= ixs.ixAltAttackStart) return "attack";
   if (
     (ixs.ixConditionalStart != null && ixChunkStart > ixs.ixConditionalStart)
@@ -196,42 +328,63 @@ function classifyChunkRole(ixs, ixChunkStart, mode) {
 }
 
 /**
- * Find non-player damage chunks inside a sentence.
+ * Find non-player English damage chunks inside a sentence, joining unconditional riders onto the main chunk
+ * while splitting conditional riders (`isConditionalEnglishRider`) into separate `damage` chunks.
  * @param {string} str
- * @returns {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number }>}
+ * @returns {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number, forceConditionalDamage?: boolean, conditionLabel?: string }>}
  */
 function findNonPlayerDamageChunks(str) {
   const ptNotCondition = /(?<!(?:if it takes(?: at least)?|by dealing) )/.source;
-  const ptNotTrailingCondition = /(?! (?:if|and))/.source;
   const ptPrefix = /(?<=\b|\{@h\}| )/.source;
   const ptDice = /\d+ \([^)]+\)/.source;
   const ptDiceOrFlat = /(?:\d+ \([^)]+\)|\d+|\{@damage [^}]+\})/.source;
   const ptPlusYourAbility = `( plus your (?:${ABILITY_FULL_PATTERN}) modifier)?`;
 
-  const reChunks = new RegExp(
-    `${ptNotCondition}${ptPrefix}(?:(?<chunkDamage>${ptDiceOrFlat}${ptPlusYourAbility} ${PT_DAMAGE_TYPES}(?:,? (?:plus |and |\\+\\s*)${ptDiceOrFlat}${ptPlusYourAbility} ${PT_DAMAGE_TYPES}${ptNotTrailingCondition})*)|(?:(?<orDamage>${ptDice}),? or (?=${ptDice} (?<orTypes>${PT_DAMAGE_TYPES}))))`,
+  const reAtoms = new RegExp(
+    `${ptNotCondition}${ptPrefix}(?:(?<segDamage>${ptDiceOrFlat}${ptPlusYourAbility} ${PT_DAMAGE_TYPES})|(?:(?<orDamage>${ptDice}),? or (?=${ptDice} (?<orTypes>${PT_DAMAGE_TYPES}))))`,
     "gi",
   );
 
-  /** @type {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number }>} */
-  const initial = [];
-  for (const m of str.matchAll(reChunks)) {
+  /** @type {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number, isOrPrefix?: boolean }>} */
+  const atoms = [];
+  for (const m of str.matchAll(reAtoms)) {
     const g = m.groups ?? {};
-    const chunk = g.chunkDamage || `${g.orDamage} ${g.orTypes}`;
+    const isOrPrefix = Boolean(g.orDamage);
+    const chunk = g.segDamage || `${g.orDamage} ${g.orTypes}`;
     const ixStart = m.index ?? 0;
-    initial.push({
+    const ixEnd = isOrPrefix ? ixStart + (g.orDamage?.length ?? m[0].length) : ixStart + m[0].length;
+    atoms.push({
       chunk,
       ixChunkStart: ixStart,
-      ixChunkEnd: ixStart + m[0].length,
+      ixChunkEnd: ixEnd,
+      isOrPrefix,
     });
   }
 
-  /** @type {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number }>} */
+  /** @type {Array<{ chunk: string, ixChunkStart: number, ixChunkEnd: number, forceConditionalDamage?: boolean, conditionLabel?: string }>} */
   const merged = [];
-  for (let i = 0; i < initial.length; i += 1) {
-    const cur = initial[i];
+  for (let i = 0; i < atoms.length; i += 1) {
+    const cur = atoms[i];
     const prev = merged[merged.length - 1];
-    if (prev) {
+    if (prev && !prev.forceConditionalDamage && !atoms[i - 1]?.isOrPrefix) {
+      const between = str.slice(prev.ixChunkEnd, cur.ixChunkStart);
+      if (/^,?\s*(?:plus |and |\+\s*)$/i.test(between)) {
+        const restAtRider = str.slice(cur.ixChunkStart);
+        if (isConditionalEnglishRider(restAtRider)) {
+          merged.push({
+            chunk: cur.chunk,
+            ixChunkStart: cur.ixChunkStart,
+            ixChunkEnd: cur.ixChunkEnd,
+            forceConditionalDamage: true,
+            conditionLabel: extractEnglishConditionLabel(restAtRider),
+          });
+          continue;
+        }
+        prev.chunk = `${prev.chunk} plus ${cur.chunk}`;
+        prev.ixChunkEnd = cur.ixChunkEnd;
+        continue;
+      }
+
       const prePrev = str.slice(0, prev.ixChunkStart);
       const preCur = str.slice(0, cur.ixChunkStart);
       if (/\bplus $/.test(prePrev) && /\bdamage and $/.test(preCur)) {
@@ -240,19 +393,19 @@ function findNonPlayerDamageChunks(str) {
         continue;
       }
     }
-    merged.push({ ...cur });
+    merged.push({
+      chunk: cur.chunk,
+      ixChunkStart: cur.ixChunkStart,
+      ixChunkEnd: cur.ixChunkEnd,
+    });
   }
 
   const reAltSwarm = new RegExp(`, or \\d+(?: \\([^)]+\\))? ${PT_DAMAGE_TYPES} if the swarm (?:has half of its hit points|is Bloodied)(?:\\b|$)`, "i");
   const isMergeTrailing = /\bversatile\b|\btwo hands\b/i.test(str) || reAltSwarm.test(str);
   if (isMergeTrailing && merged.length > 2) {
     const [base, alt, rider, ...rest] = merged;
-    const expectedJoiner = ", or ";
-    const ixExpectedBaseEnd = alt.ixChunkStart - expectedJoiner.length;
-    if (
-      ixExpectedBaseEnd === base.ixChunkEnd
-      && str.slice(ixExpectedBaseEnd, alt.ixChunkStart) === expectedJoiner
-    ) {
+    const betweenBaseAlt = str.slice(base.ixChunkEnd, alt.ixChunkStart);
+    if (/^,?\s+or\s+$/i.test(betweenBaseAlt) && !rider.forceConditionalDamage) {
       const slicePreRider = str.slice(0, rider.ixChunkStart);
       if (TRAIL_VERSATILE_SWARM_RES.some(re => re.test(slicePreRider))) {
         base.chunk = `${base.chunk} plus ${rider.chunk}`;
@@ -265,6 +418,153 @@ function findNonPlayerDamageChunks(str) {
   }
 
   return merged;
+}
+
+/**
+ * Parse Chinese damage clauses from a sentence using `isConditionalChineseRider` (`plutonium-cn-damage.mjs:38-54`).
+ * Unconditional riders (`外加 / 附加 / 加上 / 加 / 和 / 以及 / 增加`) merge into the primary attack;
+ * conditional riders split into standalone `damage` clauses (`role: "damage"`) for manual triggering.
+ * @param {string} sentence
+ * @param {import('../../../../types/rule-semantics.d.ts').SaveDamageMode} onSave
+ * @returns {DamageClauseIr[]}
+ */
+function extractChineseDamageClausesFromSentence(sentence, onSave) {
+  if (!/(?:强酸|酸蚀|酸|钝击|寒冷|冷冻|冰冷|火焰|火|力场|闪电|暗蚀|黯蚀|死灵|穿刺|毒素|毒药|毒|心灵|精神|光耀|光辉|挥砍|雷鸣)伤害/.test(sentence)) {
+    return [];
+  }
+
+  const reZhAtom = new RegExp(
+    `(?:(?<avg>\\d+)\\s*点?\\s*[（(]\\s*\\{@(?:damage|dice)\\s+(?<expr1>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]\\s*点?(?<type1>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:[（(]?\\s*\\{@(?:damage|dice)\\s+(?<expr2>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]?\\s*点?(?<type2>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<![dD+\\-\\d])(?<flat>\\d+)\\s*点(?<type3>${ZH_DAMAGE_TYPE_WORDS})伤害)`,
+    "gi",
+  );
+
+  /** @type {Array<{ start: number, end: number, terms: DamageTermIr[], isFlat: boolean }>} */
+  const atoms = [];
+  for (const m of sentence.matchAll(reZhAtom)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const clauseBefore = sentence.slice(0, start).split(/[，,。；;]/).pop() ?? "";
+    if (/(?:如果|若(?!干))\s*(?:它|其|该生物)?[^，,]{0,12}(?:受到(?:至少)?|承受(?:至少)?)\s*$/.test(clauseBefore) || /通过造成\s*$/.test(clauseBefore)) {
+      continue;
+    }
+
+    const g = m.groups ?? {};
+    const rawZhType = g.type1 || g.type2 || g.type3 || "";
+    const mappedType = normalizeDamageTypeToken(rawZhType);
+    const types = mappedType ? [mappedType] : [];
+
+    if (g.flat != null) {
+      atoms.push({
+        start,
+        end,
+        isFlat: true,
+        terms: [{ kind: "flat", amount: Number(g.flat), symbolicBonuses: [], types }],
+      });
+    } else {
+      const expr = g.expr1 || g.expr2 || "";
+      const parsedTerms = parseExpressionToTerms(expr, types, []);
+      if (parsedTerms.length > 0) {
+        atoms.push({
+          start,
+          end,
+          isFlat: false,
+          terms: parsedTerms,
+        });
+      }
+    }
+  }
+
+  if (atoms.length === 0) return [];
+
+  const ixAttack = /^(?:\{@atk |\{@atkr |(?:近战|远程)(?:武器|法术)?攻击)|\{@h\}|(?:命中|击中)\s*[：:]/.exec(sentence)?.index ?? null;
+  const ixSave = /(?:\{@dc |DC\s*\d+|\{@actSave\s|豁免)/.exec(sentence)?.index ?? null;
+  const isCritText = /重击/.test(sentence);
+
+  /**
+   * @type {Array<{
+   *   role: RuleClauseRole,
+   *   terms: DamageTermIr[],
+   *   isFlatDamage: boolean,
+   *   end: number,
+   *   conditionLabel?: string,
+   *   isVersatileAlt?: boolean,
+   * }>}
+   */
+  const groups = [];
+
+  for (let i = 0; i < atoms.length; i += 1) {
+    const atom = atoms[i];
+    const prev = groups[groups.length - 1];
+
+    if (prev) {
+      const between = sentence.slice(prev.end, atom.start);
+      // Versatile / Swarm alternative attack damage
+      if (/^\s*[，,]?\s*(?:或(?:在)?双手(?:使用|持用)[^0-9｛{]*|若集群生命值[^0-9｛{]*)\s*$/.test(between)) {
+        groups.push({
+          role: "attack",
+          terms: [...atom.terms],
+          isFlatDamage: atom.isFlat,
+          end: atom.end,
+          isVersatileAlt: true,
+        });
+        continue;
+      }
+
+      // Connector (`外加 / 附加 / 加上 / 加 / 和 / 以及 / 增加`)
+      if (/^\s*[，,]?\s*(?:外加|附加|加上|加|和|以及|增加)\s*$/.test(between) && prev.role !== "damage") {
+        const restAtRider = sentence.slice(atom.start);
+        if (isConditionalChineseRider(restAtRider)) {
+          groups.push({
+            role: "damage",
+            terms: [...atom.terms],
+            isFlatDamage: atom.isFlat,
+            end: atom.end,
+            conditionLabel: extractChineseConditionLabel(restAtRider),
+          });
+          continue;
+        }
+
+        // Unconditional rider: if preceding was a versatile `[base, alt]` pair, attach to both!
+        if (prev.isVersatileAlt && groups.length >= 2 && groups[groups.length - 2].role === "attack") {
+          groups[groups.length - 2].terms.push(...structuredClone(atom.terms));
+          groups[groups.length - 2].isFlatDamage = false;
+        }
+        prev.terms.push(...atom.terms);
+        prev.isFlatDamage = prev.isFlatDamage && atom.isFlat;
+        prev.end = atom.end;
+        continue;
+      }
+    }
+
+    /** @type {RuleClauseRole} */
+    let role = "damage";
+    const beforeText = sentence.slice(0, atom.start);
+    if (ixSave !== null && atom.start > ixSave) {
+      role = "save";
+    } else if (/(?:^|[。；;])\s*(?:如果|若(?!干)|假如|倘若|当[^，,。；;]*时|直到擒抱结束|每(?:个)?回合(?:开始|结束)时)/.test(beforeText)) {
+      role = "damage";
+    } else if (ixAttack !== null) {
+      role = "attack";
+    }
+
+    groups.push({
+      role,
+      terms: [...atom.terms],
+      isFlatDamage: atom.isFlat,
+      end: atom.end,
+    });
+  }
+
+  return groups.map(grp => ({
+    role: grp.role,
+    onSave: grp.role === "save" ? onSave : "none",
+    allowCritical: isCritText || grp.role === "attack",
+    isFlatDamage: grp.isFlatDamage,
+    ...(grp.conditionLabel ? { conditionLabel: grp.conditionLabel } : {}),
+    terms: grp.terms,
+  }));
 }
 
 /**
@@ -448,6 +748,22 @@ function extractFallbackHealClause(sentence) {
     };
   }
 
+  const reZhHeal = /(?:恢复|获得)\s*(?:\d+\s*[（(]\s*)?\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}\s*[）)]?\s*点?(?<tempTag>临时)?生命值/;
+  const mZhHeal = reZhHeal.exec(sentence);
+  if (mZhHeal?.groups?.expr) {
+    const healType = mZhHeal.groups.tempTag ? "temphp" : "healing";
+    const terms = parseExpressionToTerms(mZhHeal.groups.expr.trim(), [healType], []);
+    if (terms.length > 0) {
+      return {
+        role: "heal",
+        onSave: "none",
+        allowCritical: false,
+        isFlatDamage: false,
+        terms,
+      };
+    }
+  }
+
   const sentenceStripped = stripTags(sentence);
   const flatAid = /\bcurrent (?:hit points?|hp) increase by (?<amount>\d+)\b/i.exec(sentenceStripped);
   if (flatAid?.groups?.amount) {
@@ -475,7 +791,7 @@ function extractFallbackHealClause(sentence) {
 }
 
 /**
- * Extract pure Foundry-agnostic `DamageClauseIr[]` from English 5etools prose strings.
+ * Extract pure Foundry-agnostic `DamageClauseIr[]` from English or Chinese 5etools prose strings.
  * @param {{
  *   strs: string[],
  *   mode: "player" | "nonplayer",
@@ -492,14 +808,22 @@ export function extractDamageClauses({
 }) {
   /** @type {DamageClauseIr[]} */
   const clauses = [];
+  const overallOnSave = detectSaveDamageMode(strs.join(" "));
 
   for (const strEntry of strs) {
     if (typeof strEntry !== "string" || !strEntry.trim()) continue;
-    const onSave = detectSaveDamageMode(strEntry);
+    const paraOnSave = detectSaveDamageMode(strEntry);
+    const onSave = paraOnSave !== "none" ? paraOnSave : overallOnSave;
     const damageTypesChoice = extractDamageTypeChoices(strEntry);
     const sentences = groupProseSentences(strEntry);
 
     for (const sentence of sentences) {
+      const zhClauses = extractChineseDamageClausesFromSentence(sentence, onSave);
+      if (zhClauses.length > 0) {
+        clauses.push(...zhClauses);
+        continue;
+      }
+
       const boundaries = getSentenceClauseBoundaries(sentence, isSpell);
       const isAllowCriticalText = /\bcritical hit\b/i.test(sentence);
       const chunkInfos = mode === "nonplayer"
@@ -509,7 +833,11 @@ export function extractDamageClauses({
       let foundInSentence = false;
 
       for (const chunkInfo of chunkInfos) {
-        const rawRole = classifyChunkRole(boundaries, chunkInfo.ixChunkStart, mode);
+        const forceCond = "forceConditionalDamage" in chunkInfo && Boolean(chunkInfo.forceConditionalDamage);
+        const condLabel = "conditionLabel" in chunkInfo && typeof chunkInfo.conditionLabel === "string"
+          ? chunkInfo.conditionLabel
+          : undefined;
+        const rawRole = classifyChunkRole(boundaries, chunkInfo.ixChunkStart, mode, forceCond);
         if (rawRole === "ignored") continue;
 
         /** @type {RuleClauseRole} */
@@ -547,6 +875,7 @@ export function extractDamageClauses({
           onSave: resolvedRole === "save" || resolvedRole === null ? onSave : "none",
           allowCritical: isAllowCriticalText || resolvedRole === "attack",
           isFlatDamage,
+          ...(condLabel ? { conditionLabel: condLabel } : {}),
           terms,
         });
       }

@@ -18,7 +18,10 @@ import {
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import { buildMonsterEmbeddedItems, extractSpellcastingData } from "./monster-features.mjs";
+import { substituteFoundryTokens } from "./dnd5e/creature-math.mjs";
+import { VALID_ACTOR_SIZES } from "./dnd5e/dnd5e-rules.mjs";
 import { applyMonsterSideData } from "./side-data.mjs";
+import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
 export { computeProficiencyBonus };
@@ -289,6 +292,10 @@ function convertArmorClass(monster, rawScores, warnings) {
       if (mPb) {
         return { calc: "custom", flat: null, formula: `${mPb[1]} + @attributes.prof` };
       }
+      const mSummonLvl = /^(\d+)\s*(?:\+|plus)\s*(?:the level of the spell|summonSpellLevel)\b/i.exec(obj.special.trim());
+      if (mSummonLvl) {
+        return { calc: "custom", flat: null, formula: `${mSummonLvl[1]} + @flags.dnd5e.summon.level` };
+      }
       const mStart = /^(\d+)\s*(?:[-+]|plus|minus)/i.exec(obj.special.trim());
       if (mStart) {
         return { calc: "flat", flat: Number(mStart[1]) };
@@ -413,7 +420,7 @@ function convertSenses(monster) {
 
   for (const entry of rawList) {
     if (typeof entry !== "string") continue;
-    const trimmed = entry.trim();
+    const trimmed = stripTags(entry).trim();
     if (!trimmed) continue;
     const match = /^(blindsight|darkvision|tremorsense|truesight)\s+(\d+)\s*ft\.?(?:\s*\(([^)]+)\))?$/i.exec(trimmed);
     if (match) {
@@ -548,7 +555,7 @@ function convertDamageTraits(rawList, nestedField) {
 
   return {
     value: [...values],
-    custom: customParts.filter(Boolean).join("; "),
+    custom: stripTags(customParts.filter(Boolean).join("; ")),
     bypasses: [...bypasses],
   };
 }
@@ -600,7 +607,7 @@ function convertConditionImmunities(rawList) {
     for (const item of rawList) visit(item, false);
   }
 
-  return { value: [...values], custom: customParts.filter(Boolean).join("; ") };
+  return { value: [...values], custom: stripTags(customParts.filter(Boolean).join("; ")) };
 }
 
 /**
@@ -643,7 +650,7 @@ function convertLanguages(rawList) {
   /** @type {Dnd5eNpcSystemData["traits"]["languages"]} */
   const out = {
     value: [...values],
-    custom: customParts.join("; "),
+    custom: stripTags(customParts.join("; ")),
   };
   if (telepathyFt > 0) {
     out.communication = { telepathy: { value: telepathyFt, units: "ft" } };
@@ -867,7 +874,9 @@ export function convertMonsterRecord(record, options) {
       warnings.push("Monster is missing numeric average HP; defaulted HP max to 10.");
     }
   }
-  const hpFormula = typeof hpObj?.formula === "string" ? hpObj.formula.trim() : "";
+  const hpFormula = typeof hpObj?.formula === "string" && hpObj.formula.trim()
+    ? substituteFoundryTokens(hpObj.formula.trim(), { isSpell: false })
+    : "";
 
   const dexMod = abilityMod(abilities.dex?.value ?? 10);
   let initBonus = "";
@@ -984,8 +993,19 @@ export function convertMonsterRecord(record, options) {
     disposition: -1,
   };
 
+  const effectiveSideData = /** @type {import('../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster | null} */ (
+    resolveEffectiveSideData({
+      prop: "monster",
+      source: record.identity.source,
+      englishName: record.identity.englishName,
+      recordSideData: record.sideData,
+      englishRaw: record.english,
+      chineseRaw: record.chinese,
+    })
+  );
+
   const { actorImg, actorEffects, extraActorFlags, appliedSideData } = applyMonsterSideData({
-    sideData: record.sideData,
+    sideData: effectiveSideData,
     canonicalKey: record.identity.key,
     displayName,
     defaultImg,
@@ -994,7 +1014,17 @@ export function convertMonsterRecord(record, options) {
     prototypeToken,
     items: embedded.items,
     warnings,
+    rulesEdition: record.identity.rulesEdition,
   });
+
+  // Rule 50: Guard against invalid size overrides (e.g. "hu" instead of "huge")
+  const sizeAliasMap = { ti: "tiny", small: "sm", medium: "med", large: "lg", hu: "huge", gargantuan: "grg", gr: "grg" };
+  if (typeof system.traits.size !== "string" || !VALID_ACTOR_SIZES.has(system.traits.size)) {
+    const rawSz = String(system.traits.size ?? "").trim().toLowerCase();
+    const mappedSz = sizeAliasMap[/** @type {keyof typeof sizeAliasMap} */ (rawSz)];
+    warnings.push(`Invalid actor traits.size "${String(system.traits.size)}"; normalized to "${mappedSz ?? sizeInfo.size}".`);
+    system.traits.size = mappedSz ?? sizeInfo.size;
+  }
 
   /** @type {SpellAutomationSource} */
   const automationSource = degraded

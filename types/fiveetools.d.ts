@@ -84,8 +84,35 @@ export interface Raw5etoolsSideDataSpell {
   system?: Record<string, unknown>;
   activities?: unknown[];
   effects?: unknown[];
+  advancement?: unknown[];
   flags?: Record<string, unknown>;
   img?: string;
+  ignoreSrdActivities?: boolean;
+  ignoreSrdEffects?: boolean;
+  migrationVersion?: number;
+  [key: string]: unknown;
+}
+
+export interface Raw5etoolsSideDataGeneric {
+  name: string;
+  source: string;
+  identifier?: string;
+  type?: string;
+  img?: string;
+  className?: string;
+  classSource?: string;
+  shortName?: string;
+  subclassShortName?: string;
+  subclassSource?: string;
+  raceName?: string;
+  raceSource?: string;
+  level?: number;
+  system?: Record<string, unknown>;
+  activities?: unknown[];
+  effects?: unknown[];
+  advancement?: unknown[];
+  advancementMode?: "merge" | "replace";
+  flags?: Record<string, unknown>;
   ignoreSrdActivities?: boolean;
   ignoreSrdEffects?: boolean;
   migrationVersion?: number;
