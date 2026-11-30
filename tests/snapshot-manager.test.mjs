@@ -281,7 +281,7 @@ test("snapshotManager handles suggestSnapshotId, GM guards, build, archive/unarc
       text: JSON.stringify({
         spell: [
           { name: "火球术", ENG_name: "Fireball", source: "PHB", level: 3, school: "V" },
-          { name: "坏法术", source: "PHB", level: 1, _copy: { name: "Fireball", source: "PHB" } },
+          { name: "坏法术", source: "PHB", level: 1, _copy: { name: "MissingSpell", source: "PHB" } },
         ],
       }),
     },
@@ -365,7 +365,7 @@ test("snapshotManager handles suggestSnapshotId, GM guards, build, archive/unarc
   const audit = await env.manager.inspectSnapshotAudit("snap-b1");
   assert.equal(audit.snapshotId, "snap-b1");
   assert.equal(audit.byStatus.skipped, 1);
-  assert.equal(audit.byReason["inherited-copy-not-expanded"], 1);
+  assert.equal(audit.byReason["copy-parent-not-found"], 1);
 });
 
 test("Snapshots workbench UI adapts for GM build/archive/audit vs non-GM player read-only view", async () => {

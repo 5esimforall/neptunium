@@ -95,6 +95,8 @@ test("inspectSelectedChineseFiles normalizes direct and wrapper folder selection
     makeFakeFile("manifest.json", "5etools-local/brew/manifest.json", "{}"),
     makeFakeFile("Mod.json", "5etools-local/brew/spell/Mod.json", "frag"),
     makeFakeFile("MySpell.json", "5etools-local/ours/brew/MySpell.json", "{}"),
+    makeFakeFile("MySide.json", "5etools-local/ours/foundry/MySide.json", "{}"),
+    makeFakeFile("foundry.json", "5etools-local/ours/foundry.json", "{}"),
     makeFakeFile("nested.json", "5etools-local/ours/brew/sub/nested.json", "{}"),
   ]);
   assert.deepEqual(direct, {
@@ -104,8 +106,8 @@ test("inspectSelectedChineseFiles normalizes direct and wrapper folder selection
     hasSiteZip: true,
     hasBrewManifest: true,
     brewFileCount: 1,
-    oursFileCount: 1,
-    totalFiles: 5,
+    oursFileCount: 3,
+    totalFiles: 7,
   });
 
   const wrapped = inspectSelectedChineseFiles([

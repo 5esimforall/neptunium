@@ -1027,9 +1027,9 @@ export function convertMonsterRecord(record, options) {
   }
 
   /** @type {SpellAutomationSource} */
-  const automationSource = degraded
-    ? "zh-degraded"
-    : (appliedSideData ? "side-data" : "english-structured");
+  const automationSource = appliedSideData
+    ? "side-data"
+    : (degraded ? "zh-degraded" : "english-structured");
 
   /** @type {Dnd5eNpcDocumentData["flags"]} */
   const actorFlags = {

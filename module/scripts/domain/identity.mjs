@@ -199,46 +199,82 @@ export function resolveRulesEdition({ entry = null, sourceMeta = null, bookMeta 
 
 /**
  * Build a stable canonical identity key for a spell record.
- * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew.
+ * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew,
+ * or `<englishName>~zh:<chineseName>` when disambiguating multi-version homebrew sharing `ENG_name`.
  * @param {{
  *   source: string,
  *   englishName?: string | null,
  *   chineseName?: string | null,
+ *   disambiguateWithChinese?: boolean,
  * }} params
  * @returns {string}
  */
-export function buildSpellCanonicalKey({ source, englishName = null, chineseName = null }) {
-  return buildEntityCanonicalKey("spell", { source, englishName, chineseName });
+export function buildSpellCanonicalKey({
+  source,
+  englishName = null,
+  chineseName = null,
+  disambiguateWithChinese = false,
+}) {
+  return buildEntityCanonicalKey("spell", {
+    source,
+    englishName,
+    chineseName,
+    disambiguateWithChinese,
+  });
 }
 
 /**
  * Build a stable canonical identity key for a monster record.
- * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew.
+ * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew,
+ * or `<englishName>~zh:<chineseName>` when disambiguating multi-version homebrew sharing `ENG_name`.
  * @param {{
  *   source: string,
  *   englishName?: string | null,
  *   chineseName?: string | null,
+ *   disambiguateWithChinese?: boolean,
  * }} params
  * @returns {string}
  */
-export function buildMonsterCanonicalKey({ source, englishName = null, chineseName = null }) {
-  return buildEntityCanonicalKey("monster", { source, englishName, chineseName });
+export function buildMonsterCanonicalKey({
+  source,
+  englishName = null,
+  chineseName = null,
+  disambiguateWithChinese = false,
+}) {
+  return buildEntityCanonicalKey("monster", {
+    source,
+    englishName,
+    chineseName,
+    disambiguateWithChinese,
+  });
 }
 
 /**
  * Build a stable canonical key `<prop>|<source>|<name>` (or `<prop>|<source>|<qualifier>|<name>`)
  * for any supported 5etools rule entity.
  * Uses English name when known; falls back to `zh:`-prefixed Chinese name for zh-only homebrew.
+ * When `disambiguateWithChinese` is true and both names exist, encodes `<enNorm>~zh:<zhNorm>`
+ * so distinct Chinese revisions sharing `ENG_name` retain unique, pipe-safe canonical keys.
  * @param {EntityType} prop
  * @param {{
  *   source: string,
  *   englishName?: string | null,
  *   chineseName?: string | null,
  *   qualifier?: string | null,
+ *   disambiguateWithChinese?: boolean,
  * }} params
  * @returns {string}
  */
-export function buildEntityCanonicalKey(prop, { source, englishName = null, chineseName = null, qualifier = null }) {
+export function buildEntityCanonicalKey(
+  prop,
+  {
+    source,
+    englishName = null,
+    chineseName = null,
+    qualifier = null,
+    disambiguateWithChinese = false,
+  },
+) {
   const sourceNorm = normalizeKeyPart(source);
   if (!sourceNorm) {
     throw new Error(`${prop} source is required to build a canonical key.`);
@@ -247,7 +283,9 @@ export function buildEntityCanonicalKey(prop, { source, englishName = null, chin
   const qualifierNorm = normalizeKeyPart(qualifier);
   const enNorm = normalizeKeyPart(englishName);
   const zhNorm = normalizeKeyPart(chineseName);
-  const namePart = enNorm || (zhNorm ? `zh:${zhNorm}` : "");
+  const namePart = disambiguateWithChinese && enNorm && zhNorm
+    ? `${enNorm}~zh:${zhNorm}`
+    : (enNorm || (zhNorm ? `zh:${zhNorm}` : ""));
 
   if (!namePart) {
     throw new Error(`${prop} from source "${source}" is missing both englishName and chineseName.`);

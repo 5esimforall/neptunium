@@ -9,6 +9,9 @@ import { normalizeKeyPart } from "../identity.mjs";
 /** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 
 const COPY_ENTRY_PROPS = [
+  "entries",
+  "additionalEntries",
+  "entriesHigherLevel",
   "action",
   "bonus",
   "reaction",
@@ -48,7 +51,34 @@ const MERGE_REQUIRES_PRESERVE_BASE = new Set([
   "isNamedCreature",
   "isNpc",
   "legendaryGroup",
+  "environment",
+  "familiar",
 ]);
+
+/** @type {Readonly<Record<string, ReadonlySet<string>>>} */
+const MERGE_REQUIRES_PRESERVE_BY_PROP = Object.freeze({
+  item: new Set(["lootTables", "tier"]),
+});
+
+/** @type {Readonly<Record<string, { en: string, zh: string }>>} */
+const VARIANT_DMG_TYPE_LABELS = Object.freeze({
+  A: { en: "acid", zh: "强酸" },
+  B: { en: "bludgeoning", zh: "钝击" },
+  C: { en: "cold", zh: "寒冷" },
+  F: { en: "fire", zh: "火焰" },
+  O: { en: "force", zh: "力场" },
+  L: { en: "lightning", zh: "闪电" },
+  N: { en: "necrotic", zh: "死灵" },
+  P: { en: "piercing", zh: "穿刺" },
+  I: { en: "poison", zh: "毒素" },
+  Y: { en: "psychic", zh: "心灵" },
+  R: { en: "radiant", zh: "光耀" },
+  S: { en: "slashing", zh: "挥砍" },
+  T: { en: "thunder", zh: "雷鸣" },
+});
+
+const PROPS_VULN_RES_IMMUNE = /** @type {const} */ (["vulnerable", "resist", "immune"]);
+const PROPERTY_MOD_ORDER = ["r", "f", "c", "v", "x", "l", "t", "u", "a"];
 
 const SIZE_ORDER = ["F", "D", "T", "S", "M", "L", "H", "G", "C"];
 const SIZE_TO_MULT = { L: 2, H: 3, G: 4 };
@@ -1033,13 +1063,238 @@ function applyModMap(copyTo, modObj) {
 }
 
 /**
+ * Resolve effective source code for a raw 5etools record (`inherits.source` fallback for `magicvariant`).
+ * @param {Record<string, unknown> | null | undefined} raw
+ * @returns {string}
+ */
+export function extractCopyRecordSource(raw) {
+  if (!raw || typeof raw !== "object") return "";
+  if (typeof raw.source === "string" && raw.source.trim()) {
+    return raw.source.trim();
+  }
+  if (raw.inherits && typeof raw.inherits === "object" && !Array.isArray(raw.inherits)) {
+    const inh = /** @type {Record<string, unknown>} */ (raw.inherits);
+    if (typeof inh.source === "string" && inh.source.trim()) {
+      return inh.source.trim();
+    }
+  }
+  return "";
+}
+
+/**
+ * Format numeric `level` safely for composite `_copy` lookup keys.
+ * @param {unknown} rawLevel
+ * @returns {string}
+ */
+function normalizeCopyLevel(rawLevel) {
+  if (rawLevel === 0 || (typeof rawLevel === "number" && Number.isFinite(rawLevel))) {
+    return String(rawLevel);
+  }
+  if (typeof rawLevel === "string" && rawLevel.trim()) {
+    return rawLevel.trim();
+  }
+  return "";
+}
+
+/**
+ * Collect non-empty normalized name aliases (`ENG_name`, `name`, optional `shortName`) on a record or `_copy` block.
+ * @param {Record<string, unknown>} obj
+ * @param {boolean} [includeShortName]
+ * @returns {string[]}
+ */
+function collectNameAliases(obj, includeShortName = false) {
+  /** @type {string[]} */
+  const out = [];
+  const candidates = includeShortName
+    ? [obj.ENG_name, obj.shortName, obj.name]
+    : [obj.ENG_name, obj.name];
+  for (const val of candidates) {
+    const norm = normalizeKeyPart(val);
+    if (norm && !out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+/**
+ * Build all lookup index keys for a candidate parent record across composite and simple entity schemas.
+ * @param {string} entityProp
+ * @param {Record<string, unknown>} raw
+ * @param {string | null | undefined} subprop
+ * @returns {string[]}
+ */
+function buildRecordCopyIndexKeys(entityProp, raw, subprop) {
+  const src = normalizeKeyPart(extractCopyRecordSource(raw));
+  if (!src) return [];
+
+  const aliases = collectNameAliases(raw, entityProp === "subclass");
+  if (aliases.length === 0) return [];
+
+  /** @type {Set<string>} */
+  const keys = new Set();
+  for (const alias of aliases) {
+    keys.add(`${src}|${alias}`);
+    if (subprop) {
+      keys.add(`${entityProp}:${subprop}|${src}|${alias}`);
+    }
+  }
+
+  if (entityProp === "subclass") {
+    const classSrc = normalizeKeyPart(raw.classSource);
+    const className = normalizeKeyPart(raw.className);
+    for (const alias of aliases) {
+      keys.add(`subclass|${src}|${classSrc}|${className}|${alias}`);
+      keys.add(`subclass|${src}|${classSrc}|*|${alias}`);
+    }
+  } else if (entityProp === "classFeature") {
+    const classSrc = normalizeKeyPart(raw.classSource);
+    const className = normalizeKeyPart(raw.className);
+    const level = normalizeCopyLevel(raw.level);
+    for (const alias of aliases) {
+      keys.add(`classFeature|${src}|${classSrc}|${className}|${level}|${alias}`);
+      keys.add(`classFeature|${src}|${classSrc}|*|${level}|${alias}`);
+    }
+  } else if (entityProp === "subclassFeature") {
+    const classSrc = normalizeKeyPart(raw.classSource);
+    const className = normalizeKeyPart(raw.className);
+    const subSrc = normalizeKeyPart(raw.subclassSource);
+    const subShort = normalizeKeyPart(raw.subclassShortName);
+    const level = normalizeCopyLevel(raw.level);
+    for (const alias of aliases) {
+      keys.add(`subclassFeature|${src}|${classSrc}|${className}|${subSrc}|${subShort}|${level}|${alias}`);
+      keys.add(`subclassFeature|${src}|${classSrc}|*|${subSrc}|*|${level}|${alias}`);
+      keys.add(`subclassFeature|${src}|${classSrc}|*|${subSrc}|*|*|${alias}`);
+    }
+  } else if (entityProp === "race" && (subprop === "subrace" || raw.raceName || raw.raceSource)) {
+    const raceSrc = normalizeKeyPart(raw.raceSource);
+    const raceName = normalizeKeyPart(raw.raceName);
+    for (const alias of aliases) {
+      keys.add(`subrace|${src}|${raceSrc}|${raceName}|${alias}`);
+      keys.add(`subrace|${src}|${raceSrc}|*|${alias}`);
+    }
+  } else if (entityProp === "deck" && (subprop === "card" || raw.set)) {
+    const setNorm = normalizeKeyPart(raw.set);
+    for (const alias of aliases) {
+      keys.add(`card|${src}|${setNorm}|${alias}`);
+    }
+  }
+
+  return [...keys];
+}
+
+/**
+ * Build ordered parent lookup keys for a child `_copy` descriptor from most specific to safe fallback.
+ * @param {string} entityProp
+ * @param {Record<string, unknown>} copySpec
+ * @param {string | null | undefined} childSubprop
+ * @returns {string[]}
+ */
+function buildCopyParentCandidateKeys(entityProp, copySpec, childSubprop, fallbackSource = "") {
+  const src = normalizeKeyPart(copySpec.source || fallbackSource);
+  if (!src) return [];
+
+  const aliases = collectNameAliases(copySpec, entityProp === "subclass");
+  if (aliases.length === 0) return [];
+
+  /** @type {string[]} */
+  const candidates = [];
+  /** @param {string} k */
+  const pushUnique = k => {
+    if (k && !candidates.includes(k)) candidates.push(k);
+  };
+
+  if (entityProp === "subclass") {
+    const classSrc = normalizeKeyPart(copySpec.classSource);
+    const className = normalizeKeyPart(copySpec.className);
+    if (classSrc || className) {
+      for (const alias of aliases) {
+        if (className) pushUnique(`subclass|${src}|${classSrc}|${className}|${alias}`);
+        pushUnique(`subclass|${src}|${classSrc}|*|${alias}`);
+      }
+      return candidates;
+    }
+  } else if (entityProp === "classFeature") {
+    const classSrc = normalizeKeyPart(copySpec.classSource);
+    const className = normalizeKeyPart(copySpec.className);
+    const level = normalizeCopyLevel(copySpec.level);
+    if (classSrc || className || level) {
+      for (const alias of aliases) {
+        if (className) pushUnique(`classFeature|${src}|${classSrc}|${className}|${level}|${alias}`);
+        pushUnique(`classFeature|${src}|${classSrc}|*|${level}|${alias}`);
+      }
+      return candidates;
+    }
+  } else if (entityProp === "subclassFeature") {
+    const classSrc = normalizeKeyPart(copySpec.classSource);
+    const className = normalizeKeyPart(copySpec.className);
+    const subSrc = normalizeKeyPart(copySpec.subclassSource);
+    const subShort = normalizeKeyPart(copySpec.subclassShortName);
+    const level = normalizeCopyLevel(copySpec.level);
+    if (classSrc || className || subSrc || subShort || level) {
+      for (const alias of aliases) {
+        if (level) {
+          pushUnique(`subclassFeature|${src}|${classSrc}|${className}|${subSrc}|${subShort}|${level}|${alias}`);
+          pushUnique(`subclassFeature|${src}|${classSrc}|*|${subSrc}|*|${level}|${alias}`);
+        } else {
+          pushUnique(`subclassFeature|${src}|${classSrc}|*|${subSrc}|*|*|${alias}`);
+        }
+      }
+      return candidates;
+    }
+  } else if (entityProp === "race") {
+    const raceSrc = normalizeKeyPart(copySpec.raceSource);
+    const raceName = normalizeKeyPart(copySpec.raceName);
+    if (raceSrc || raceName) {
+      for (const alias of aliases) {
+        if (raceName) pushUnique(`subrace|${src}|${raceSrc}|${raceName}|${alias}`);
+        pushUnique(`subrace|${src}|${raceSrc}|*|${alias}`);
+      }
+    }
+  } else if (entityProp === "deck" && copySpec.set) {
+    const setNorm = normalizeKeyPart(copySpec.set);
+    for (const alias of aliases) {
+      pushUnique(`card|${src}|${setNorm}|${alias}`);
+    }
+  }
+
+  if (childSubprop) {
+    for (const alias of aliases) {
+      pushUnique(`${entityProp}:${childSubprop}|${src}|${alias}`);
+      if (entityProp === "item" && childSubprop === "item") {
+        pushUnique(`item:baseitem|${src}|${alias}`);
+      }
+    }
+  }
+
+  for (const alias of aliases) {
+    pushUnique(`${src}|${alias}`);
+  }
+  return candidates;
+}
+
+/**
+ * Apply top-level `_mod` block on an entity object in-place and delete `_mod`.
+ * @param {Record<string, unknown>} target
+ */
+function applyTopLevelModInPlace(target) {
+  if (!target._mod || typeof target._mod !== "object" || Array.isArray(target._mod)) {
+    delete target._mod;
+    return;
+  }
+  normaliseMods(target);
+  const resolvedMod = /** @type {Record<string, unknown>} */ (resolveCopyVariables(target._mod, target));
+  applyModMap(target, resolvedMod);
+  delete target._mod;
+}
+
+/**
  * Apply Plutonium `DataUtil.generic.copyApplier.getCopy` onto one child entity from its resolved parent.
  * @param {Record<string, unknown>} copyFrom
  * @param {Record<string, unknown>} copyToInput
  * @param {Map<string, Raw5etoolsMonsterTemplate>} templateMap
+ * @param {string} [entityProp]
  * @returns {Record<string, unknown>}
  */
-function applyCopyMerge(copyFrom, copyToInput, templateMap) {
+function applyCopyMerge(copyFrom, copyToInput, templateMap, entityProp = "entity") {
   const copyTo = structuredClone(copyToInput);
   const copyMeta = copyTo._copy && typeof copyTo._copy === "object"
     ? structuredClone(/** @type {Record<string, unknown>} */ (copyTo._copy))
@@ -1077,6 +1332,7 @@ function applyCopyMerge(copyFrom, copyToInput, templateMap) {
   const preserve = copyMeta._preserve && typeof copyMeta._preserve === "object"
     ? /** @type {Record<string, boolean>} */ (copyMeta._preserve)
     : {};
+  const extraPreserveSet = MERGE_REQUIRES_PRESERVE_BY_PROP[entityProp];
 
   for (const k of Object.keys(copyFrom)) {
     if (copyTo[k] === null) {
@@ -1084,7 +1340,13 @@ function applyCopyMerge(copyFrom, copyToInput, templateMap) {
       continue;
     }
     if (copyTo[k] == null) {
-      if (MERGE_REQUIRES_PRESERVE_BASE.has(k)) {
+      if (k === "ENG_name") {
+        const sameOrInheritedName = !copyToRootProps.has("name")
+          || normalizeKeyPart(copyTo.name) === normalizeKeyPart(copyFrom.name);
+        if (preserve["*"] || preserve.ENG_name || sameOrInheritedName) {
+          copyTo[k] = structuredClone(copyFrom[k]);
+        }
+      } else if (MERGE_REQUIRES_PRESERVE_BASE.has(k) || extraPreserveSet?.has(k)) {
         if (preserve["*"] || preserve[k]) {
           copyTo[k] = structuredClone(copyFrom[k]);
         }
@@ -1108,15 +1370,20 @@ function applyCopyMerge(copyFrom, copyToInput, templateMap) {
     applyModMap(copyTo, resolvedMod);
   }
 
+  if (copyTo._mod !== undefined) {
+    applyTopLevelModInPlace(copyTo);
+  }
+
   copyTo._isCopy = true;
   delete copyTo._copy;
   return copyTo;
 }
 
 /**
- * Generic 5etools `_copy` / `_mod` / `_templates` expander usable for monsters, items, feats, races, and more.
+ * Generic 5etools `_copy` / `_mod` / `_templates` expander usable for spells, monsters, items,
+ * classes, subclasses, features, races, backgrounds, decks, and all other 5etools entities.
  * Resolves multi-level inheritance recursively, detects cycles and missing parents, and avoids mutating inputs.
- * @template {{ raw: Record<string, unknown> & { name?: string, ENG_name?: string, source?: string, _copy?: any }, library: "english" | LibraryKind, sourceMeta?: any }} T
+ * @template {{ raw: Record<string, unknown> & { name?: string, ENG_name?: string, source?: string, _copy?: any, _mod?: any }, subprop?: string | null, library: "english" | LibraryKind, sourceMeta?: any }} T
  * @param {readonly T[]} records
  * @param {{ templates?: readonly Raw5etoolsMonsterTemplate[], prop?: string }} [options]
  * @returns {{ expanded: T[], skipped: PairingAuditRow[] }}
@@ -1136,11 +1403,10 @@ export function expandEntityCopies(records, options = {}) {
   /** @type {Map<string, number[]>} */
   const byLookupKey = new Map();
   for (let i = 0; i < records.length; i += 1) {
-    const raw = records[i]?.raw;
-    if (!raw?.source) continue;
-    const keys = new Set();
-    if (raw.ENG_name) keys.add(pairKey(raw.source, raw.ENG_name));
-    if (raw.name) keys.add(pairKey(raw.source, raw.name));
+    const rec = records[i];
+    const raw = rec?.raw;
+    if (!raw || typeof raw !== "object") continue;
+    const keys = buildRecordCopyIndexKeys(entityProp, raw, rec.subprop ?? null);
     for (const k of keys) {
       const list = byLookupKey.get(k);
       if (list) list.push(i);
@@ -1164,7 +1430,8 @@ export function expandEntityCopies(records, options = {}) {
       return { ok: false, reason: "copy-cycle-detected" };
     }
 
-    const raw = records[index]?.raw;
+    const rec = records[index];
+    const raw = rec?.raw;
     if (!raw) {
       /** @type {{ ok: false, reason: string }} */
       const fail = { ok: false, reason: "missing-name-or-source" };
@@ -1173,21 +1440,25 @@ export function expandEntityCopies(records, options = {}) {
     }
 
     if (!raw._copy) {
+      const cloned = structuredClone(raw);
+      if (cloned._mod !== undefined) {
+        applyTopLevelModInPlace(cloned);
+      }
       /** @type {{ ok: true, raw: Record<string, unknown> }} */
-      const ok = { ok: true, raw: structuredClone(raw) };
+      const ok = { ok: true, raw: cloned };
       resolved.set(index, ok);
       return ok;
     }
 
-    const copySpec = raw._copy;
-    const parentSource = typeof copySpec.source === "string" ? copySpec.source : "";
-    const parentCandidates = [];
-    if (typeof copySpec.ENG_name === "string" && copySpec.ENG_name.trim()) {
-      parentCandidates.push(pairKey(parentSource, copySpec.ENG_name));
-    }
-    if (typeof copySpec.name === "string" && copySpec.name.trim()) {
-      parentCandidates.push(pairKey(parentSource, copySpec.name));
-    }
+    const copySpec = raw._copy && typeof raw._copy === "object"
+      ? /** @type {Record<string, unknown>} */ (raw._copy)
+      : {};
+    const parentCandidates = buildCopyParentCandidateKeys(
+      entityProp,
+      copySpec,
+      rec.subprop ?? null,
+      extractCopyRecordSource(raw),
+    );
 
     let parentIndex = -1;
     for (const pk of parentCandidates) {
@@ -1214,7 +1485,7 @@ export function expandEntityCopies(records, options = {}) {
       return parentResult;
     }
 
-    const merged = applyCopyMerge(parentResult.raw, raw, templateMap);
+    const merged = applyCopyMerge(parentResult.raw, raw, templateMap, entityProp);
     /** @type {{ ok: true, raw: Record<string, unknown> }} */
     const ok = { ok: true, raw: merged };
     resolved.set(index, ok);
@@ -1235,12 +1506,19 @@ export function expandEntityCopies(records, options = {}) {
         raw: outcome.raw,
       });
     } else {
+      const copyFallback = rec.raw?._copy && typeof rec.raw._copy === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.raw._copy)
+        : null;
       skipped.push({
         library: rec.library,
-        source: rec.raw?.source ?? "",
+        source: extractCopyRecordSource(rec.raw) || String(copyFallback?.source ?? ""),
         prop: entityProp,
-        chineseName: rec.library === "english" ? "" : (rec.raw?.name ?? ""),
-        englishName: rec.library === "english" ? (rec.raw?.name ?? "") : (rec.raw?.ENG_name ?? ""),
+        chineseName: rec.library === "english"
+          ? ""
+          : String(rec.raw?.name ?? copyFallback?.name ?? ""),
+        englishName: rec.library === "english"
+          ? String(rec.raw?.name ?? copyFallback?.name ?? "")
+          : String(rec.raw?.ENG_name ?? copyFallback?.ENG_name ?? ""),
         status: "skipped",
         reason: outcome.reason,
       });
@@ -1265,4 +1543,487 @@ export function expandMonsterCopies(records, templates = []) {
     expanded: /** @type {LoadedMonsterRecord[]} */ (res.expanded),
     skipped: res.skipped,
   };
+}
+
+/**
+ * Normalize 5etools item/variant `edition` (`"classic"` / `"经典"`, `"one"` / `"一"`, or `null`).
+ * @param {unknown} rawEdition
+ * @returns {"classic" | "one" | null}
+ */
+function normalizeVariantEdition(rawEdition) {
+  const norm = normalizeKeyPart(rawEdition);
+  if (norm === "classic" || norm === "经典" || norm === "2014") return "classic";
+  if (norm === "one" || norm === "一" || norm === "2024") return "one";
+  return null;
+}
+
+/**
+ * Port of 5etools `Renderer.item._createSpecificVariants_isEditionMatch`.
+ * Prevents classic/one baseitem duplicate spam while preserving classic DMG and 2024 XDMG variants.
+ * @param {unknown} baseEdition
+ * @param {unknown} variantEdition
+ * @returns {boolean}
+ */
+export function isVariantEditionCompatible(baseEdition, variantEdition) {
+  const b = normalizeVariantEdition(baseEdition);
+  const v = normalizeVariantEdition(variantEdition);
+  if (b === v) return true;
+  if (b === "classic") return false;
+  if (b === null) return true;
+  if (b === "one") return v !== "classic";
+  return false;
+}
+
+/**
+ * Match a single requirement/exclusion field against a candidate `baseItem` value.
+ * @param {unknown} candidateVal
+ * @param {unknown} requirement
+ * @param {boolean} isEvery
+ * @returns {boolean}
+ */
+function isVariantFieldMatching(candidateVal, requirement, isEvery) {
+  if (Array.isArray(requirement)) {
+    return Array.isArray(candidateVal)
+      ? candidateVal.some(it => requirement.includes(it))
+      : requirement.includes(candidateVal);
+  }
+  if (requirement !== null && typeof requirement === "object") {
+    return matchesVariantRequirements(
+      /** @type {Record<string, unknown> | null | undefined} */ (candidateVal),
+      /** @type {Record<string, unknown>} */ (requirement),
+      isEvery,
+    );
+  }
+  return Array.isArray(candidateVal)
+    ? candidateVal.some(val => val === requirement)
+    : requirement === candidateVal;
+}
+
+/**
+ * Port of 5etools `Renderer.item._createSpecificVariants_isRequiresExcludesMatch`.
+ * @param {Record<string, unknown> | null | undefined} candidate
+ * @param {Record<string, unknown> | null | undefined} requirements
+ * @param {boolean} [isEvery]
+ * @returns {boolean}
+ */
+function matchesVariantRequirements(candidate, requirements, isEvery = false) {
+  if (!candidate || typeof candidate !== "object" || !requirements || typeof requirements !== "object") {
+    return false;
+  }
+  const keys = Object.keys(requirements);
+  if (keys.length === 0) return false;
+
+  for (const reqKey of keys) {
+    const isMatch = isVariantFieldMatching(candidate[reqKey], requirements[reqKey], isEvery);
+    if (isEvery && !isMatch) return false;
+    if (!isEvery && isMatch) return true;
+  }
+  return isEvery;
+}
+
+/**
+ * Test whether a `baseitem` and `magicvariant` satisfy 5etools combination rules
+ * (`!packContents`, compatible `edition`, at least one non-empty `requires` clause, no `excludes` hit).
+ * @param {Record<string, unknown> | null | undefined} baseRaw
+ * @param {Record<string, unknown> | null | undefined} variantRaw
+ * @returns {boolean}
+ */
+export function canCombineMagicVariant(baseRaw, variantRaw) {
+  if (!baseRaw || typeof baseRaw !== "object" || !variantRaw || typeof variantRaw !== "object") {
+    return false;
+  }
+  if (baseRaw.packContents) return false;
+  if (!Array.isArray(variantRaw.requires) || variantRaw.requires.length === 0) return false;
+  if (!variantRaw.inherits || typeof variantRaw.inherits !== "object" || Array.isArray(variantRaw.inherits)) {
+    return false;
+  }
+  if (!isVariantEditionCompatible(baseRaw.edition, variantRaw.edition)) {
+    return false;
+  }
+  const meetsRequires = variantRaw.requires.some(req =>
+    Boolean(req && typeof req === "object" && !Array.isArray(req) && matchesVariantRequirements(baseRaw, req, true)),
+  );
+  if (!meetsRequires) return false;
+
+  if (variantRaw.excludes && typeof variantRaw.excludes === "object" && !Array.isArray(variantRaw.excludes)) {
+    if (matchesVariantRequirements(baseRaw, /** @type {Record<string, unknown>} */ (variantRaw.excludes), false)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Escape literal string for `RegExp` construction.
+ * @param {string} str
+ * @returns {string}
+ */
+function escapeRegExpLiteral(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Title-case words in an ASCII string for `{=prop/t}`.
+ * @param {string} text
+ * @returns {string}
+ */
+function toSimpleTitleCase(text) {
+  return text.replace(/\b([a-z])([a-z]*)/gi, (_m, first, rest) => `${first.toUpperCase()}${rest.toLowerCase()}`);
+}
+
+/**
+ * Resolve `{=prop}` and `{=prop/mods}` placeholders inside `magicvariant` entries (`Renderer.applyProperties`).
+ * @param {string} text
+ * @param {Record<string, unknown>} props
+ * @returns {string}
+ */
+function applyPropertyPlaceholdersToString(text, props) {
+  if (!text.includes("{=")) return text;
+  return text.replace(/\{=([^{}]+)\}/g, (full, rawSpec) => {
+    const [propName, rawMods] = String(rawSpec).split("/");
+    const rawVal = props[propName];
+    if (rawVal === undefined || rawVal === null) return full;
+
+    if (!rawMods) return String(rawVal);
+
+    /** @type {string | number} */
+    let current = typeof rawVal === "number" ? rawVal : String(rawVal);
+    const sortedMods = rawMods
+      .split("")
+      .sort((a, b) => PROPERTY_MOD_ORDER.indexOf(a) - PROPERTY_MOD_ORDER.indexOf(b));
+
+    for (const mod of sortedMods) {
+      switch (mod) {
+        case "r":
+          current = Math.round(Number(current));
+          break;
+        case "f":
+          current = Math.floor(Number(current));
+          break;
+        case "c":
+          current = Math.ceil(Number(current));
+          break;
+        case "l":
+          current = String(current).toLowerCase();
+          break;
+        case "u":
+          current = String(current).toUpperCase();
+          break;
+        case "t":
+          current = toSimpleTitleCase(String(current));
+          break;
+        case "a":
+          current = /^[aeiou]/i.test(String(current).trim()) ? "an" : "a";
+          break;
+        default:
+          break;
+      }
+    }
+    return String(current);
+  });
+}
+
+/**
+ * Evaluate `[[baseItem.value]]` / `[[item.weight]]` arithmetic expressions for `valueExpression` and `weightExpression`.
+ * @param {string} rawExpr
+ * @param {Record<string, unknown>} baseItem
+ * @param {Record<string, unknown>} specificVariant
+ * @returns {number | null}
+ */
+function evaluateVariantExpression(rawExpr, baseItem, specificVariant) {
+  let unresolved = false;
+  const substituted = rawExpr.replace(/\[\[([^\]]+)\]\]/g, (_m, rawPath) => {
+    const parts = String(rawPath).trim().split(".");
+    const val = parts[0] === "item"
+      ? getAtPath(specificVariant, parts.slice(1))
+      : (parts[0] === "baseItem"
+        ? getAtPath(baseItem, parts.slice(1))
+        : getAtPath(specificVariant, parts));
+    const num = Number(val);
+    if (!Number.isFinite(num)) {
+      unresolved = true;
+      return "0";
+    }
+    return String(num);
+  });
+  if (unresolved) return null;
+  return safeEvalMath(substituted);
+}
+
+/**
+ * Port of `Renderer.item._createSpecificVariants_mergeVulnerableResistImmune`.
+ * Ensures damage types in `inherits` override conflicting categories from `baseItem` without duplication.
+ * @param {Record<string, unknown>} specificVariant
+ * @param {Record<string, unknown>} inherits
+ */
+function mergeVariantDamageTraits(specificVariant, inherits) {
+  /** @type {Partial<Record<"vulnerable" | "resist" | "immune", unknown[]>>} */
+  const fromBase = {};
+  for (const prop of PROPS_VULN_RES_IMMUNE) {
+    if (Array.isArray(specificVariant[prop])) {
+      fromBase[prop] = structuredClone(specificVariant[prop]);
+    }
+  }
+
+  for (const prop of PROPS_VULN_RES_IMMUNE) {
+    const val = inherits[prop];
+    if (val === undefined) continue;
+    if (val === null) {
+      delete fromBase[prop];
+      continue;
+    }
+    if (!Array.isArray(val)) continue;
+
+    /** @type {Set<string>} */
+    const valSet = new Set();
+    for (const it of val) {
+      if (typeof it === "string") valSet.add(it);
+      else if (it && typeof it === "object") {
+        const sub = /** @type {Record<string, unknown>} */ (it)[prop];
+        if (Array.isArray(sub)) {
+          for (const itSub of sub) {
+            if (typeof itSub === "string") valSet.add(itSub);
+          }
+        }
+      }
+    }
+
+    for (const propOther of PROPS_VULN_RES_IMMUNE) {
+      if (propOther === prop || !fromBase[propOther]) continue;
+      const filtered = fromBase[propOther].filter(it => {
+        if (typeof it === "string") return !valSet.has(it);
+        if (it && typeof it === "object") {
+          const obj = /** @type {Record<string, unknown>} */ (it);
+          if (Array.isArray(obj[propOther])) {
+            obj[propOther] = /** @type {unknown[]} */ (obj[propOther]).filter(
+              itSub => typeof itSub !== "string" || !valSet.has(itSub),
+            );
+          }
+        }
+        return true;
+      });
+      if (filtered.length > 0) fromBase[propOther] = filtered;
+      else delete fromBase[propOther];
+    }
+  }
+
+  for (const prop of PROPS_VULN_RES_IMMUNE) {
+    const baseArr = fromBase[prop];
+    const inhArr = Array.isArray(inherits[prop]) ? /** @type {unknown[]} */ (inherits[prop]) : null;
+    if (baseArr || inhArr) {
+      const combined = [...(baseArr ?? []), ...(inhArr ? structuredClone(inhArr) : [])];
+      /** @type {unknown[]} */
+      const deduped = [];
+      for (const item of combined) {
+        if (!deduped.some(existing => deepEquals(existing, item))) {
+          deduped.push(item);
+        }
+      }
+      specificVariant[prop] = deduped;
+    } else {
+      delete specificVariant[prop];
+    }
+  }
+}
+
+/**
+ * Synthesize a concrete specific magic item from a `baseitem` and a `magicvariant`
+ * following 5etools `Renderer.item._createSpecificVariants_createSpecificVariant` (and `site.zip` Chinese naming rules).
+ * @param {Record<string, unknown>} baseItem
+ * @param {Record<string, unknown>} genericVariant
+ * @param {{ lang?: "en" | "zh" }} [options]
+ * @returns {Record<string, unknown>}
+ */
+export function buildSpecificVariantRaw(baseItem, genericVariant, options = {}) {
+  const lang = options.lang === "zh" ? "zh" : "en";
+  const inherits = genericVariant.inherits && typeof genericVariant.inherits === "object" && !Array.isArray(genericVariant.inherits)
+    ? /** @type {Record<string, unknown>} */ (genericVariant.inherits)
+    : {};
+
+  /** @type {Record<string, unknown>} */
+  const specificVariant = structuredClone(baseItem);
+  delete specificVariant._isBaseItem;
+  delete specificVariant._fullEntries;
+  delete specificVariant.ENG_name;
+
+  specificVariant._baseName = baseItem.name;
+  const variantSource = extractCopyRecordSource(genericVariant);
+  if (baseItem.source && baseItem.source !== variantSource) {
+    specificVariant._baseSource = baseItem.source;
+  }
+  specificVariant._variantName = genericVariant.name;
+
+  if (baseItem.value !== undefined) {
+    specificVariant._baseValue = baseItem.value;
+  }
+  delete specificVariant.value;
+  delete specificVariant.srd;
+  delete specificVariant.srd52;
+  delete specificVariant.basicRules;
+  delete specificVariant.basicRules2024;
+  delete specificVariant.page;
+  delete specificVariant.reprintedAs;
+  delete specificVariant.referenceSources;
+  delete specificVariant.hasFluff;
+  delete specificVariant.hasFluffImages;
+
+  const baseNameStr = typeof baseItem.name === "string" ? baseItem.name.trim() : "";
+  const baseSrcNorm = typeof baseItem.source === "string" ? baseItem.source.trim().toLowerCase() : "";
+  specificVariant.baseItem = baseSrcNorm && baseSrcNorm !== "dmg"
+    ? `${baseNameStr.toLowerCase()}|${baseSrcNorm}`
+    : baseNameStr.toLowerCase();
+  specificVariant.genericVariant = {
+    name: genericVariant.name,
+    source: variantSource,
+  };
+
+  const dmgCode = typeof baseItem.dmgType === "string" ? baseItem.dmgType.trim().toUpperCase() : "";
+  const dmgLabel = VARIANT_DMG_TYPE_LABELS[dmgCode]?.[lang] ?? null;
+  /** @type {Record<string, unknown>} */
+  const injectableProps = {
+    ...baseItem,
+    ...inherits,
+    baseName: baseItem.name,
+    dmgType: dmgLabel,
+    bonusAc: inherits.bonusAc,
+    bonusWeapon: inherits.bonusWeapon,
+    bonusWeaponAttack: inherits.bonusWeaponAttack,
+    bonusWeaponDamage: inherits.bonusWeaponDamage,
+    bonusWeaponCritDamage: inherits.bonusWeaponCritDamage,
+    bonusSpellAttack: inherits.bonusSpellAttack,
+    bonusSpellSaveDc: inherits.bonusSpellSaveDc,
+    bonusSavingThrow: inherits.bonusSavingThrow,
+  };
+
+  const baseEntries = Array.isArray(baseItem.entries) ? structuredClone(baseItem.entries) : [];
+  let appliedVariantEntries = false;
+
+  const sortedInherits = Object.entries(inherits)
+    .sort(([kA], [kB]) => Number(kB.includes("Remove")) - Number(kA.includes("Remove")));
+
+  for (const [inheritedProperty, val] of sortedInherits) {
+    switch (inheritedProperty) {
+      case "nameRemove": {
+        if (typeof val === "string" && val && typeof specificVariant.name === "string") {
+          specificVariant.name = specificVariant.name.replace(new RegExp(escapeRegExpLiteral(val), "g"), "");
+        }
+        break;
+      }
+      case "namePrefix": {
+        if (typeof val === "string" && typeof specificVariant.name === "string") {
+          const curName = specificVariant.name;
+          specificVariant.name = lang === "zh"
+            ? `${val}${curName.length === 1 && val === "警戒" ? "之" : ""}${curName}`
+            : `${val}${curName}`;
+        }
+        break;
+      }
+      case "nameSuffix": {
+        if (typeof val === "string" && typeof specificVariant.name === "string") {
+          specificVariant.name = `${specificVariant.name}${val}`;
+        }
+        break;
+      }
+      case "entries": {
+        if (Array.isArray(val)) {
+          const injected = /** @type {unknown[]} */ (
+            walkStrings(structuredClone(val), s => applyPropertyPlaceholdersToString(s, injectableProps))
+          );
+          specificVariant.entries = [...injected, ...baseEntries];
+          appliedVariantEntries = true;
+        }
+        break;
+      }
+      case "vulnerable":
+      case "resist":
+      case "immune":
+        break;
+      case "conditionImmune": {
+        if (Array.isArray(val)) {
+          const existing = Array.isArray(specificVariant.conditionImmune) ? specificVariant.conditionImmune : [];
+          /** @type {unknown[]} */
+          const next = [...existing];
+          for (const item of val) {
+            if (!next.some(x => deepEquals(x, item))) next.push(structuredClone(item));
+          }
+          specificVariant.conditionImmune = next;
+        }
+        break;
+      }
+      case "weightExpression":
+      case "valueExpression": {
+        if (typeof val === "string") {
+          const evaluated = evaluateVariantExpression(val, baseItem, specificVariant);
+          if (evaluated !== null) {
+            if (inheritedProperty === "weightExpression") specificVariant.weight = evaluated;
+            else specificVariant.value = evaluated;
+          }
+        }
+        break;
+      }
+      case "weightMult": {
+        if (typeof val === "number" && Number.isFinite(val) && typeof specificVariant.weight === "number") {
+          specificVariant.weight = specificVariant.weight * val;
+        }
+        break;
+      }
+      case "valueMult": {
+        if (typeof val === "number" && Number.isFinite(val) && typeof baseItem.value === "number") {
+          specificVariant.value = baseItem.value * val;
+        }
+        break;
+      }
+      case "barding": {
+        if (val) {
+          specificVariant.bardingType = baseItem.type;
+        }
+        break;
+      }
+      case "propertyAdd": {
+        if (Array.isArray(val)) {
+          const curProps = Array.isArray(specificVariant.property) ? [...specificVariant.property] : [];
+          const getPropUid = (/** @type {unknown} */ p) =>
+            (p && typeof p === "object" && "uid" in p ? (/** @type {{ uid?: unknown }} */ (p)).uid : p);
+          for (const item of val) {
+            const uid = getPropUid(item);
+            if (!curProps.some(existing => getPropUid(existing) === uid)) {
+              curProps.push(structuredClone(item));
+            }
+          }
+          specificVariant.property = curProps;
+        }
+        break;
+      }
+      case "propertyRemove": {
+        if (Array.isArray(val) && Array.isArray(specificVariant.property)) {
+          const getPropUid = (/** @type {unknown} */ p) =>
+            (p && typeof p === "object" && "uid" in p ? (/** @type {{ uid?: unknown }} */ (p)).uid : p);
+          const nextProps = specificVariant.property.filter(it => !val.includes(getPropUid(it)));
+          if (nextProps.length > 0) specificVariant.property = nextProps;
+          else delete specificVariant.property;
+        }
+        break;
+      }
+      default:
+        specificVariant[inheritedProperty] = structuredClone(val);
+        break;
+    }
+  }
+
+  if (!appliedVariantEntries && Array.isArray(genericVariant.entries) && genericVariant.entries.length > 0) {
+    const injected = /** @type {unknown[]} */ (
+      walkStrings(structuredClone(genericVariant.entries), s => applyPropertyPlaceholdersToString(s, injectableProps))
+    );
+    specificVariant.entries = [...injected, ...baseEntries];
+  }
+
+  mergeVariantDamageTraits(specificVariant, inherits);
+
+  if (genericVariant.hasFluff) specificVariant.hasFluff = genericVariant.hasFluff;
+  if (genericVariant.hasFluffImages) specificVariant.hasFluffImages = genericVariant.hasFluffImages;
+  if (!specificVariant.source && variantSource) {
+    specificVariant.source = variantSource;
+  }
+
+  return specificVariant;
 }

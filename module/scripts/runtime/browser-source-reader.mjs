@@ -5,7 +5,7 @@
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').DirectoryHandleLike} DirectoryHandleLike */
 /** @typedef {import('../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 
-const OURS_DIRECT_JSON_RE = /^ours\/brew\/[^/]+\.json$/i;
+const OURS_DIRECT_JSON_RE = /^ours\/(?:(?:brew|foundry|sidedata|side-data)\/[^/]+|(?:foundry|sidedata|side-data))\.json$/i;
 
 /**
  * Normalize a browser-provided relative path into forward-slash canonical form without leading `./` or `/`.

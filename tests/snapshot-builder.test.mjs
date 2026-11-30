@@ -156,18 +156,32 @@ test("loadChineseDatasetFromFS, buildSnapshotArtifacts, writeSnapshotWithAdapter
       JSON.stringify({
         _meta: { sources: [{ json: "OursBook", full: "自家扩充" }] },
         spell: [{ name: "星界光线", source: "OursBook", level: 1, school: "V" }],
+        monster: [{ name: "星界守卫", source: "OursBook", size: ["M"], type: "construct", cr: "2", action: [{ name: "光束", entries: ["攻击。"] }] }],
         feat: [{ name: "自家专长", source: "OursBook" }],
       }),
     ],
+    [
+      "ours/foundry/自家侧载.json",
+      JSON.stringify({
+        spell: [{ name: "星界光线", source: "OursBook", activities: [{ type: "attack" }] }],
+        monsterAction: [{ monsterName: "星界守卫", monsterSource: "OursBook", name: "光束", activities: [{ type: "attack" }] }],
+        feat: [{ name: "自家专长", source: "OursBook", effects: [{ name: "专长增益" }] }],
+      }),
+    ],
+    ["ours/sidedata/坏侧载.json", "{invalid-side-data"],
   ]);
 
   const chineseData = await loadChineseDatasetFromFS({
     fs: createMemoryVirtualFS("mem-cn", fsMap),
     entityTypes: ALL_ENTITY_TYPES,
   });
-  assert.equal(chineseData.warnings.length, 1);
+  assert.equal(chineseData.warnings.length, 2);
   assert.match(chineseData.warnings[0], /Broken\.json/);
+  assert.match(chineseData.warnings[1], /坏侧载\.json/);
   assert.equal(chineseData.spells.length, 2);
+  assert.equal(chineseData.spellSideData?.length, 1);
+  assert.equal(chineseData.monsterSideData?.length, 1);
+  assert.equal(chineseData.entitySideDataByType?.feat?.length, 1);
 
   const artifacts1 = await buildSnapshotArtifacts({
     snapshotId: "snap-all-1",
@@ -188,6 +202,9 @@ test("loadChineseDatasetFromFS, buildSnapshotArtifacts, writeSnapshotWithAdapter
 
   assert.equal(artifacts1.manifest.contentHash, artifacts2.manifest.contentHash);
   assert.equal(validateSnapshotManifest(artifacts1.manifest).ok, true);
+  assert.equal(artifacts1.manifest.countsByType?.spell?.withSideData, 1);
+  assert.equal(artifacts1.manifest.countsByType?.monster?.withSideData, 1);
+  assert.equal(artifacts1.manifest.countsByType?.feat?.withSideData, 1);
   assert.deepEqual(artifacts1.manifest.shardBucketsByType?.spell, 1);
   assert.ok(artifacts1.manifest.entityTypes.includes("item"));
   assert.ok(artifacts1.manifest.entityTypes.includes("classFeature"));

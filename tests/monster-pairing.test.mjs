@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { pairMonsterDataset } from "../module/scripts/domain/builder/monster-pairing.mjs";
+import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 
 test("pairMonsterDataset isolates 2014 vs 2024 monsters, expands _copy, and attaches legendaryGroups & sideData", () => {
   const enMonsters = [
@@ -132,4 +133,81 @@ test("pairMonsterDataset records CR conflicts and degrades conflicting pairs cle
   assert.equal(dataset.counts.conflicts, 1);
   assert.ok(dataset.audit.some(row => row.reason === "cr-mismatch"));
   assert.ok(dataset.audit.some(row => row.reason === "pairing-conflict:cr-mismatch"));
+});
+
+test("pairMonsterDataset attaches sideData to zh-only monsters and disambiguates ours revisions", () => {
+  const dataset = pairMonsterDataset({
+    englishEntries: [
+      { library: "english", raw: { name: "Matched Beast", source: "TPB", cr: "2", size: ["M"], type: "beast" } },
+    ],
+    chineseEntries: [
+      {
+        library: "ours",
+        raw: {
+          name: "骷髅小魔鬼集群",
+          ENG_name: "Swarm of Skeletal Imps",
+          source: "OursLLTT",
+          cr: "3",
+          size: ["M"],
+          type: "undead",
+          ac: [13],
+          hp: { average: 36, formula: "8d8" },
+          action: [{ name: "骨爪", entries: ["近战攻击。"] }],
+        },
+      },
+      {
+        library: "ours",
+        raw: {
+          name: "骷髅小魔鬼集群（2）",
+          ENG_name: "Swarm of Skeletal Imps",
+          source: "OursLLTT",
+          cr: "4",
+          size: ["M"],
+          type: "undead",
+          ac: [14],
+          hp: { average: 45, formula: "10d8" },
+          action: [{ name: "骨爪", entries: ["强化近战攻击。"] }],
+        },
+      },
+      // Third-party sharing ENG_name when an English match DOES exist must remain conflict (zero-guess)
+      { library: "third-party", raw: { name: "匹配兽甲", ENG_name: "Matched Beast", source: "TPB", cr: "2" } },
+      { library: "third-party", raw: { name: "匹配兽乙", ENG_name: "Matched Beast", source: "TPB", cr: "2" } },
+    ],
+    sideDataEntries: [
+      {
+        name: "骷髅小魔鬼集群（2）",
+        ENG_name: "Swarm of Skeletal Imps",
+        source: "OursLLTT",
+        system: { "attributes.init.bonus": "4" },
+        items: [
+          {
+            name: "骨爪",
+            activities: [
+              {
+                type: "attack",
+                attack: { type: { value: "melee", classification: "weapon" }, bonus: "6", flat: true },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(dataset.counts.zhOnly, 2);
+  assert.equal(dataset.counts.enOnly, 1); // Matched Beast stayed en-only because 2 Chinese records conflicted
+  assert.equal(dataset.counts.conflicts, 2);
+  assert.equal(dataset.counts.withSideData, 1);
+
+  const v1 = dataset.index.find(e => e.chineseName === "骷髅小魔鬼集群");
+  const v2 = dataset.index.find(e => e.chineseName === "骷髅小魔鬼集群（2）");
+  assert.equal(v1?.key, "monster|ourslltt|swarm of skeletal imps~zh:骷髅小魔鬼集群");
+  assert.equal(v2?.key, "monster|ourslltt|swarm of skeletal imps~zh:骷髅小魔鬼集群（2）");
+  assert.equal(v1?.hasSideData, false);
+  assert.equal(v2?.hasSideData, true);
+
+  const v2Shard = dataset.shards.get(v2.bucket)?.[v2.key];
+  const converted = convertMonsterRecord(v2Shard, { snapshotId: "snap-test" });
+  assert.equal(converted.document.flags.neptunium.automationSource, "side-data");
+  assert.equal(converted.document.system.attributes.init.bonus, "4");
 });

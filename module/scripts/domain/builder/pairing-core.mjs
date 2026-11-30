@@ -7,6 +7,7 @@ import {
   normalizeKeyPart,
   shardBucket,
 } from "../identity.mjs";
+import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
@@ -69,6 +70,143 @@ export function partitionByUniqueKey(items, getKey) {
     }
   }
   return { unique, duplicates };
+}
+
+/**
+ * Partition Chinese records for one library by primary lookup key, rescuing same-`ENG_name`
+ * homebrew entries (`ours`, or `zh-only` `third-party` with no English upstream match) whose
+ * normalized Chinese names uniquely distinguish each version (e.g. `糖分冲刺` vs `糖分冲刺（2）`).
+ * @template T
+ * @param {{
+ *   records: readonly T[],
+ *   library: LibraryKind,
+ *   getPrimaryKey: (item: T) => string | null,
+ *   getChineseDisambiguationKey: (item: T) => string | null,
+ *   hasEnglishUpstreamMatch?: (primaryKey: string) => boolean,
+ * }} params
+ * @returns {{
+ *   resolved: Array<{ primaryKey: string, item: T, disambiguated: boolean }>,
+ *   conflicts: T[],
+ * }}
+ */
+export function partitionChineseRecordsWithDisambiguation({
+  records,
+  library,
+  getPrimaryKey,
+  getChineseDisambiguationKey,
+  hasEnglishUpstreamMatch,
+}) {
+  const { unique, duplicates } = partitionByUniqueKey(records, getPrimaryKey);
+  /** @type {Array<{ primaryKey: string, item: T, disambiguated: boolean }>} */
+  const resolved = [];
+  /** @type {T[]} */
+  const conflicts = [];
+
+  for (const [primaryKey, item] of unique.entries()) {
+    resolved.push({ primaryKey, item, disambiguated: false });
+  }
+
+  for (const [primaryKey, group] of duplicates.entries()) {
+    const canDisambiguate = library === "ours"
+      || (library === "third-party" && !hasEnglishUpstreamMatch?.(primaryKey));
+
+    if (!canDisambiguate) {
+      conflicts.push(...group);
+      continue;
+    }
+
+    const { unique: zhUnique, duplicates: zhDuplicates } = partitionByUniqueKey(
+      group,
+      getChineseDisambiguationKey,
+    );
+    for (const item of zhUnique.values()) {
+      resolved.push({ primaryKey, item, disambiguated: true });
+    }
+    for (const dupGroup of zhDuplicates.values()) {
+      conflicts.push(...dupGroup);
+    }
+  }
+
+  return { resolved, conflicts };
+}
+
+/**
+ * Index `sideData` records by `(norm(source), norm(name))` and optional `ENG_name`,
+ * preserving separate generic-English vs Chinese-specific maps so both `bilingual`, `en-only`,
+ * and `zh-only` (including disambiguated `ours` revisions) resolve cleanly without cross-bleeding.
+ * @template {{ source?: string, name?: string, ENG_name?: string }} TSide
+ * @param {readonly TSide[]} sideDataEntries
+ * @returns {{
+ *   resolve: (params: {
+ *     source: string,
+ *     englishName?: string | null,
+ *     chineseName?: string | null,
+ *     englishRaw?: Record<string, unknown> | null,
+ *     chineseRaw?: Record<string, unknown> | null,
+ *     disambiguated?: boolean,
+ *   }) => TSide | null,
+ * }}
+ */
+export function createPairKeySideDataResolver(sideDataEntries) {
+  /** @type {Map<string, Record<string, unknown>>} */
+  const byExactName = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const byUnqualifiedEng = new Map();
+
+  for (const sd of sideDataEntries) {
+    if (!sd || typeof sd !== "object") continue;
+    const src = typeof sd.source === "string" ? sd.source.trim() : "";
+    if (!src) continue;
+    const rawName = typeof sd.name === "string" ? sd.name.trim() : "";
+    const engName = typeof sd.ENG_name === "string" ? sd.ENG_name.trim() : "";
+    if (!rawName && !engName) continue;
+
+    const sdRec = /** @type {Record<string, unknown>} */ (sd);
+    if (rawName) {
+      const k = buildLookupPairKey(src, rawName);
+      byExactName.set(k, mergeSideDataDefinitions(byExactName.get(k), sdRec) ?? sdRec);
+    }
+    if (engName) {
+      const enKey = buildLookupPairKey(src, engName);
+      if (!rawName || normalizeKeyPart(rawName) === normalizeKeyPart(engName)) {
+        byExactName.set(enKey, mergeSideDataDefinitions(byExactName.get(enKey), sdRec) ?? sdRec);
+      } else {
+        byUnqualifiedEng.set(enKey, mergeSideDataDefinitions(byUnqualifiedEng.get(enKey), sdRec) ?? sdRec);
+      }
+    }
+  }
+
+  return {
+    resolve({
+      source,
+      englishName = null,
+      chineseName = null,
+      englishRaw = null,
+      chineseRaw = null,
+      disambiguated = false,
+    }) {
+      const enKey = englishName ? buildLookupPairKey(source, englishName) : null;
+      const zhKey = chineseName ? buildLookupPairKey(source, chineseName) : null;
+
+      /** @type {Record<string, unknown> | null} */
+      let external = null;
+      if (enKey) {
+        external = byExactName.get(enKey) ?? null;
+        if (!disambiguated) {
+          external = mergeSideDataDefinitions(external, byUnqualifiedEng.get(enKey) ?? null);
+        }
+      }
+      if (zhKey && zhKey !== enKey) {
+        external = mergeSideDataDefinitions(external, byExactName.get(zhKey) ?? null);
+      }
+
+      const inline = mergeSideDataDefinitions(
+        extractInlineSideData(englishRaw),
+        extractInlineSideData(chineseRaw),
+      );
+      return /** @type {TSide | null} */ (mergeSideDataDefinitions(external, inline));
+    },
+  };
 }
 
 /**

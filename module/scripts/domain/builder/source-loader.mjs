@@ -158,10 +158,57 @@ const BREW_FOUNDRY_PROP_TO_ENTITY = Object.freeze({
   foundryBackground: { prop: "background", subprop: null },
   foundryOptionalfeature: { prop: "optionalfeature", subprop: null },
   foundryAction: { prop: "action", subprop: null },
+  foundryCondition: { prop: "condition", subprop: "condition" },
+  foundryDisease: { prop: "condition", subprop: "disease" },
+  foundryStatus: { prop: "condition", subprop: "status" },
   foundryReward: { prop: "reward", subprop: null },
+  foundryObject: { prop: "object", subprop: null },
   foundryVehicle: { prop: "vehicle", subprop: "vehicle" },
   foundryVehicleUpgrade: { prop: "vehicle", subprop: "vehicleUpgrade" },
+  foundryFacility: { prop: "bastion", subprop: null },
+  foundryBastion: { prop: "bastion", subprop: null },
+  foundryDeck: { prop: "deck", subprop: "deck" },
+  foundryCard: { prop: "deck", subprop: "card" },
+  foundryTable: { prop: "table", subprop: null },
 });
+
+/** @type {Readonly<Record<string, { prop: GenericEntityType, subprop: string | null }>>} */
+const STANDALONE_SIDE_DATA_ENTITY_PROP_MAP = Object.freeze({
+  ...JSON_ARRAY_PROP_TO_ENTITY,
+  bastion: { prop: "bastion", subprop: null },
+});
+
+const BREW_MONSTER_FEATURE_SIDE_KEYS = Object.freeze([
+  "foundryMonsterAction",
+  "foundryMonsterTrait",
+  "foundryMonsterBonus",
+  "foundryMonsterReaction",
+  "foundryMonsterLegendary",
+  "foundryMonsterMythic",
+]);
+
+const STANDALONE_MONSTER_FEATURE_SIDE_KEYS = Object.freeze([
+  "monsterAction",
+  "monsterTrait",
+  "monsterBonus",
+  "monsterReaction",
+  "monsterLegendary",
+  "monsterMythic",
+]);
+
+/** @type {readonly string[]} */
+export const LOCAL_CHINESE_SIDE_DATA_DIRS = Object.freeze([
+  "ours/foundry",
+  "ours/sidedata",
+  "ours/side-data",
+]);
+
+/** @type {readonly string[]} */
+export const LOCAL_CHINESE_SIDE_DATA_FILES = Object.freeze([
+  "ours/foundry.json",
+  "ours/sidedata.json",
+  "ours/side-data.json",
+]);
 
 /**
  * Strip UTF-8 BOM and parse JSON.
@@ -381,6 +428,120 @@ function collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, s
         subprop: spec.subprop,
       });
     }
+  }
+}
+
+/**
+ * Normalize a standalone `foundryMonsterAction` / `Trait` / `Bonus` / `Reaction` / `Legendary` / `Mythic`
+ * record into a `Raw5etoolsSideDataMonster` wrapper (`{ name, source, items: [...] }`).
+ * @param {Record<string, unknown>} rawFeature
+ * @returns {Raw5etoolsSideDataMonster | null}
+ */
+function normalizeMonsterFeatureSideData(rawFeature) {
+  const monsterSource = typeof rawFeature.monsterSource === "string" && rawFeature.monsterSource.trim()
+    ? rawFeature.monsterSource.trim()
+    : (typeof rawFeature.source === "string" ? rawFeature.source.trim() : "");
+  const monsterZhName = typeof rawFeature.monsterName === "string" ? rawFeature.monsterName.trim() : "";
+  const monsterEnName = typeof rawFeature.monsterENG_name === "string" ? rawFeature.monsterENG_name.trim() : "";
+  const primaryMonsterName = monsterZhName || monsterEnName;
+  if (!monsterSource || !primaryMonsterName) return null;
+
+  const featureName = typeof rawFeature.ENG_name === "string" && rawFeature.ENG_name.trim()
+    ? rawFeature.ENG_name.trim()
+    : (typeof rawFeature.name === "string" ? rawFeature.name.trim() : "");
+  if (!featureName) return null;
+
+  const {
+    monsterName: _dropMn,
+    monsterENG_name: _dropMe,
+    monsterSource: _dropMs,
+    ...rest
+  } = rawFeature;
+
+  return {
+    name: primaryMonsterName,
+    ...(monsterEnName ? { ENG_name: monsterEnName } : {}),
+    source: monsterSource,
+    items: [
+      {
+        ...rest,
+        name: featureName,
+      },
+    ],
+  };
+}
+
+/**
+ * Collect declarative `sideData` from any Chinese brew or dedicated local sideData JSON document.
+ * Supports `foundry*` keys inside mixed brew documents (`allowEntityKeys = false`) and both `foundry*`
+ * and plain `foundry.json`-style keys (`spell`, `monster`, `item`, `feat`, ...) inside standalone
+ * local sideData files such as `ours/foundry/*.json` (`allowEntityKeys = true`).
+ * @param {{
+ *   doc: Record<string, unknown> | null | undefined,
+ *   wantTypes: Set<EntityType>,
+ *   spellSideData: Raw5etoolsSideDataSpell[],
+ *   monsterSideData: Raw5etoolsSideDataMonster[],
+ *   entitySideDataByType: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>,
+ *   allowEntityKeys?: boolean,
+ * }} params
+ */
+export function collectChineseSideDataFromDoc({
+  doc,
+  wantTypes,
+  spellSideData,
+  monsterSideData,
+  entitySideDataByType,
+  allowEntityKeys = false,
+}) {
+  if (!doc || typeof doc !== "object") return;
+
+  if (wantTypes.has("spell")) {
+    const spellKeys = allowEntityKeys ? ["foundrySpell", "spell"] : ["foundrySpell"];
+    for (const k of spellKeys) {
+      const list = doc[k];
+      if (!Array.isArray(list)) continue;
+      for (const sd of list) {
+        if (sd && typeof sd === "object" && !Array.isArray(sd)) {
+          spellSideData.push(/** @type {Raw5etoolsSideDataSpell} */ (sd));
+        }
+      }
+    }
+  }
+
+  if (wantTypes.has("monster")) {
+    const monsterKeys = allowEntityKeys ? ["foundryMonster", "monster"] : ["foundryMonster"];
+    for (const k of monsterKeys) {
+      const list = doc[k];
+      if (!Array.isArray(list)) continue;
+      for (const sd of list) {
+        if (sd && typeof sd === "object" && !Array.isArray(sd)) {
+          monsterSideData.push(/** @type {Raw5etoolsSideDataMonster} */ (sd));
+        }
+      }
+    }
+
+    const featureKeys = allowEntityKeys
+      ? [...BREW_MONSTER_FEATURE_SIDE_KEYS, ...STANDALONE_MONSTER_FEATURE_SIDE_KEYS]
+      : BREW_MONSTER_FEATURE_SIDE_KEYS;
+    for (const k of featureKeys) {
+      const list = doc[k];
+      if (!Array.isArray(list)) continue;
+      for (const rawFeat of list) {
+        if (!rawFeat || typeof rawFeat !== "object" || Array.isArray(rawFeat)) continue;
+        const wrapped = normalizeMonsterFeatureSideData(/** @type {Record<string, unknown>} */ (rawFeat));
+        if (wrapped) monsterSideData.push(wrapped);
+      }
+    }
+  }
+
+  collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
+  if (allowEntityKeys) {
+    const plainSpecs = Object.entries(STANDALONE_SIDE_DATA_ENTITY_PROP_MAP).map(([key, val]) => ({
+      key,
+      prop: val.prop,
+      subprop: val.subprop,
+    }));
+    collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs: plainSpecs });
   }
 }
 
@@ -629,6 +790,8 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
  * @param {{
  *   fs: VirtualSourceFS,
  *   entityTypes?: readonly EntityType[] | "all",
+ *   sideDataDirs?: readonly string[],
+ *   sideDataFiles?: readonly string[],
  *   onProgress?: (progress: SnapshotBuildProgress) => void,
  * }} options
  * @returns {Promise<LoadedChineseDataset>}
@@ -636,6 +799,8 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
 export async function loadChineseDatasetFromFS({
   fs,
   entityTypes = ALL_ENTITY_TYPES,
+  sideDataDirs = LOCAL_CHINESE_SIDE_DATA_DIRS,
+  sideDataFiles = LOCAL_CHINESE_SIDE_DATA_FILES,
   onProgress,
 }) {
   const wantTypes = resolveEntityTypeSet(entityTypes);
@@ -709,6 +874,9 @@ export async function loadChineseDatasetFromFS({
     for (const prop of [...wantTypes, ...seedTypes]) {
       neededGroups.add(BREW_GROUP_FOR_ENTITY[prop]);
     }
+    if (wantTypes.has("monster")) {
+      neededGroups.add("core");
+    }
 
     const files = Array.isArray(manifest?.files) ? manifest.files : [];
     const candidateReads = [];
@@ -753,9 +921,6 @@ export async function loadChineseDatasetFromFS({
             sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
           });
         }
-        for (const sd of /** @type {Raw5etoolsSideDataSpell[]} */ (doc?.foundrySpell ?? [])) {
-          spellSideData.push(sd);
-        }
       } else if (group === "monster" && wantTypes.has("monster")) {
         for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
           monsters.push({
@@ -764,11 +929,11 @@ export async function loadChineseDatasetFromFS({
             sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
           });
         }
+        for (const tpl of /** @type {Raw5etoolsMonsterTemplate[]} */ (doc?.monsterTemplate ?? [])) {
+          monsterTemplates.push(tpl);
+        }
         for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
           legendaryGroups.push(lg);
-        }
-        for (const sd of /** @type {Raw5etoolsSideDataMonster[]} */ (doc?.foundryMonster ?? [])) {
-          monsterSideData.push(sd);
         }
       } else {
         collectGenericEntitiesFromDoc({
@@ -780,8 +945,15 @@ export async function loadChineseDatasetFromFS({
           sourcesList: fileMeta.sources,
           fallbackEdition: fileMeta.edition ?? null,
         });
-        collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
       }
+      collectChineseSideDataFromDoc({
+        doc,
+        wantTypes,
+        spellSideData,
+        monsterSideData,
+        entitySideDataByType,
+        allowEntityKeys: false,
+      });
 
       if (brewDone % 50 === 0 || brewDone === candidateReads.length) {
         reportProgress(onProgress, "read-chinese-brew", brewDone, candidateReads.length, relPath);
@@ -822,9 +994,6 @@ export async function loadChineseDatasetFromFS({
           sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
         });
       }
-      for (const sd of /** @type {Raw5etoolsSideDataSpell[]} */ (doc?.foundrySpell ?? [])) {
-        spellSideData.push(sd);
-      }
     }
     if (wantTypes.has("monster")) {
       for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
@@ -834,11 +1003,11 @@ export async function loadChineseDatasetFromFS({
           sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
         });
       }
+      for (const tpl of /** @type {Raw5etoolsMonsterTemplate[]} */ (doc?.monsterTemplate ?? [])) {
+        monsterTemplates.push(tpl);
+      }
       for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
         legendaryGroups.push(lg);
-      }
-      for (const sd of /** @type {Raw5etoolsSideDataMonster[]} */ (doc?.foundryMonster ?? [])) {
-        monsterSideData.push(sd);
       }
     }
     collectGenericEntitiesFromDoc({
@@ -849,9 +1018,65 @@ export async function loadChineseDatasetFromFS({
       library: "ours",
       sourcesList,
     });
-    collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
+    collectChineseSideDataFromDoc({
+      doc,
+      wantTypes,
+      spellSideData,
+      monsterSideData,
+      entitySideDataByType,
+      allowEntityKeys: false,
+    });
 
     reportProgress(onProgress, "read-chinese-ours", oursDone, oursFiles.length, relPath);
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  // Dedicated local declarative sideData files (`ours/foundry/*.json`, `ours/sidedata/*.json`, `ours/foundry.json`, ...)
+  /** @type {Set<string>} */
+  const localSideDataPathSet = new Set();
+  for (const relFile of sideDataFiles) {
+    if (relFile && await fs.hasFile(relFile)) {
+      localSideDataPathSet.add(relFile);
+    }
+  }
+  for (const relDir of sideDataDirs) {
+    if (!relDir) continue;
+    for (const relFile of await fs.listJsonFiles(relDir)) {
+      localSideDataPathSet.add(relFile);
+    }
+  }
+
+  const localSideDataPaths = [...localSideDataPathSet].sort();
+  let sideDone = 0;
+  for (const relPath of localSideDataPaths) {
+    sideDone += 1;
+    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
+    signatureParts.push({
+      label: relPath,
+      sha256: await sha256Hex(rawText),
+    });
+
+    let doc;
+    try {
+      doc = JSON.parse(rawText);
+    } catch (error) {
+      warnings.push(
+        `Skipped malformed Chinese sideData file "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+      continue;
+    }
+
+    collectSourceMetas(sourceMetas, doc?._meta?.sources, "ours");
+    collectChineseSideDataFromDoc({
+      doc,
+      wantTypes,
+      spellSideData,
+      monsterSideData,
+      entitySideDataByType,
+      allowEntityKeys: true,
+    });
+
+    reportProgress(onProgress, "read-chinese-sidedata", sideDone, localSideDataPaths.length, relPath);
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 

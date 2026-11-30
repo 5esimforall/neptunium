@@ -80,6 +80,7 @@ export interface Raw5etoolsSpell {
 
 export interface Raw5etoolsSideDataSpell {
   name: string;
+  ENG_name?: string;
   source: string;
   system?: Record<string, unknown>;
   activities?: unknown[];
@@ -95,6 +96,7 @@ export interface Raw5etoolsSideDataSpell {
 
 export interface Raw5etoolsSideDataGeneric {
   name: string;
+  ENG_name?: string;
   source: string;
   identifier?: string;
   type?: string;
@@ -268,6 +270,7 @@ export interface Raw5etoolsLegendaryGroup {
 
 export interface Raw5etoolsSideDataMonster {
   name: string;
+  ENG_name?: string;
   source: string;
   system?: Record<string, unknown>;
   prototypeToken?: Record<string, unknown>;

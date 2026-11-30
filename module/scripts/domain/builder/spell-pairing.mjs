@@ -6,14 +6,17 @@ import {
   normalizeKeyPart,
   resolveRulesEdition,
 } from "../identity.mjs";
+import { expandEntityCopies } from "./copy-expander.mjs";
 import {
   buildBookLookupMap,
   buildLookupPairKey,
   createAuditCollector,
   createChineseLibraryBuckets,
+  createPairKeySideDataResolver,
   finalizePairedDataset,
   hasPageMismatch,
   partitionByUniqueKey,
+  partitionChineseRecordsWithDisambiguation,
 } from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -25,15 +28,6 @@ import {
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
-
-/**
- * Detect whether a spell entry requires copy/mod inheritance expansion before safe use.
- * @param {Raw5etoolsSpell} raw
- * @returns {boolean}
- */
-function isInheritedEntry(raw) {
-  return Boolean(raw?._copy || raw?._mod);
-}
 
 /**
  * Detect concentration flag from 5etools spell `duration` array.
@@ -79,16 +73,16 @@ export function pairSpellDataset({
 }) {
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
+  const sideDataResolver = createPairKeySideDataResolver(sideDataEntries);
 
-  const { unique: sideDataMap } = partitionByUniqueKey(sideDataEntries, sd => {
-    const src = normalizeKeyPart(sd?.source);
-    const name = normalizeKeyPart(sd?.name);
-    return src && name ? buildLookupPairKey(src, name) : null;
-  });
+  const enExpandedRes = expandEntityCopies(englishEntries, { prop: "spell" });
+  const cnExpandedRes = expandEntityCopies(chineseEntries, { prop: "spell" });
+  for (const row of enExpandedRes.skipped) pushAudit(row);
+  for (const row of cnExpandedRes.skipped) pushAudit(row);
 
   /** @type {LoadedSpellRecord[]} */
   const directEnglish = [];
-  for (const rec of englishEntries) {
+  for (const rec of enExpandedRes.expanded) {
     const raw = rec.raw;
     if (!raw?.name || !raw?.source) {
       pushAudit({
@@ -99,18 +93,6 @@ export function pairSpellDataset({
         englishName: String(raw?.name ?? ""),
         status: "skipped",
         reason: "missing-name-or-source",
-      });
-      continue;
-    }
-    if (isInheritedEntry(raw)) {
-      pushAudit({
-        library: "english",
-        source: raw.source,
-        prop: "spell",
-        chineseName: "",
-        englishName: raw.name,
-        status: "skipped",
-        reason: "inherited-copy-not-expanded",
       });
       continue;
     }
@@ -138,7 +120,7 @@ export function pairSpellDataset({
 
   const chineseByLib = /** @type {Map<LibraryKind, LoadedSpellRecord[]>} */ (createChineseLibraryBuckets());
 
-  for (const rec of chineseEntries) {
+  for (const rec of cnExpandedRes.expanded) {
     const raw = rec.raw;
     const lib = rec.library === "official" || rec.library === "third-party" || rec.library === "ours"
       ? rec.library
@@ -152,18 +134,6 @@ export function pairSpellDataset({
         englishName: String(raw?.ENG_name ?? ""),
         status: "skipped",
         reason: "missing-name-or-source",
-      });
-      continue;
-    }
-    if (isInheritedEntry(raw)) {
-      pushAudit({
-        library: lib,
-        source: raw.source,
-        prop: "spell",
-        chineseName: raw.name,
-        englishName: String(raw.ENG_name ?? ""),
-        status: "skipped",
-        reason: "inherited-copy-not-expanded",
       });
       continue;
     }
@@ -187,9 +157,19 @@ export function pairSpellDataset({
    *   chinese: Raw5etoolsSpell | null,
    *   sourceMeta: import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta | null,
    *   auditNotes?: string[],
+   *   disambiguated?: boolean,
    * }} params
    */
-  function emitSpell({ key, library, pairingStatus, english, chinese, sourceMeta, auditNotes = [] }) {
+  function emitSpell({
+    key,
+    library,
+    pairingStatus,
+    english,
+    chinese,
+    sourceMeta,
+    auditNotes = [],
+    disambiguated = false,
+  }) {
     if (emitted.has(key)) {
       pushAudit({
         library,
@@ -215,10 +195,14 @@ export function pairSpellDataset({
     });
     const englishName = english?.name ?? (chinese?.ENG_name?.trim() || null);
     const chineseName = chinese?.name ?? null;
-    const sideLookup = englishName ? buildLookupPairKey(source, englishName) : null;
-    const sideData = sideLookup && pairingStatus !== "zh-only"
-      ? (sideDataMap.get(sideLookup) ?? null)
-      : null;
+    const sideData = sideDataResolver.resolve({
+      source,
+      englishName,
+      chineseName,
+      englishRaw: english,
+      chineseRaw: chinese,
+      disambiguated,
+    });
 
     const bucket = "";
     const rawTime0 = Array.isArray(primary.time) && primary.time[0] && typeof primary.time[0] === "object"
@@ -296,26 +280,27 @@ export function pairSpellDataset({
 
   for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
     const records = chineseByLib.get(lib) ?? [];
-    const { unique: cnUnique, duplicates: cnDuplicates } = partitionByUniqueKey(
+    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
       records,
-      rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
-    );
+      library: lib,
+      getPrimaryKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
+      getChineseDisambiguationKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
+      hasEnglishUpstreamMatch: pairKey => englishUnique.has(pairKey) || englishDuplicates.has(pairKey),
+    });
 
-    for (const dups of cnDuplicates.values()) {
-      for (const rec of dups) {
-        pushAudit({
-          library: lib,
-          source: rec.raw.source,
-          prop: "spell",
-          chineseName: rec.raw.name,
-          englishName: String(rec.raw.ENG_name ?? ""),
-          status: "conflict",
-          reason: "chinese-identity-not-unique",
-        });
-      }
+    for (const rec of cnConflicts) {
+      pushAudit({
+        library: lib,
+        source: rec.raw.source,
+        prop: "spell",
+        chineseName: rec.raw.name,
+        englishName: String(rec.raw.ENG_name ?? ""),
+        status: "conflict",
+        reason: "chinese-identity-not-unique",
+      });
     }
 
-    for (const [pairKey, cnRec] of cnUnique.entries()) {
+    for (const { primaryKey: pairKey, item: cnRec, disambiguated } of cnResolved) {
       const cn = cnRec.raw;
       const engNameCandidate = cn.ENG_name?.trim() || null;
 
@@ -324,6 +309,7 @@ export function pairSpellDataset({
           source: cn.source,
           englishName: engNameCandidate,
           chineseName: cn.name,
+          disambiguateWithChinese: disambiguated,
         });
         const note = "local-homebrew-no-english-upstream";
         if (emitSpell({
@@ -334,6 +320,7 @@ export function pairSpellDataset({
           chinese: cn,
           sourceMeta: cnRec.sourceMeta ?? null,
           auditNotes: [note],
+          disambiguated,
         })) {
           pushAudit({
             library: "ours",
@@ -367,6 +354,7 @@ export function pairSpellDataset({
           source: cn.source,
           englishName: engNameCandidate,
           chineseName: cn.name,
+          disambiguateWithChinese: disambiguated,
         });
         const reason = "no-english-upstream-match";
         if (emitSpell({
@@ -377,6 +365,7 @@ export function pairSpellDataset({
           chinese: cn,
           sourceMeta: cnRec.sourceMeta ?? null,
           auditNotes: [reason],
+          disambiguated,
         })) {
           pushAudit({
             library: lib,

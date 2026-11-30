@@ -11,9 +11,11 @@ import {
   buildLookupPairKey,
   createAuditCollector,
   createChineseLibraryBuckets,
+  createPairKeySideDataResolver,
   finalizePairedDataset,
   hasPageMismatch,
   partitionByUniqueKey,
+  partitionChineseRecordsWithDisambiguation,
 } from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -146,12 +148,7 @@ export function pairMonsterDataset({
   for (const row of enExpandedRes.skipped) pushAudit(row);
   for (const row of cnExpandedRes.skipped) pushAudit(row);
 
-  /** @type {Map<string, Raw5etoolsSideDataMonster>} */
-  const sideDataMap = new Map();
-  for (const sd of sideDataEntries) {
-    if (!sd?.name || !sd?.source) continue;
-    sideDataMap.set(buildLookupPairKey(sd.source, sd.name), sd);
-  }
+  const sideDataResolver = createPairKeySideDataResolver(sideDataEntries);
 
   const enLegMap = indexLegendaryGroups(englishLegendaryGroups);
   const cnLegMap = indexLegendaryGroups(chineseLegendaryGroups);
@@ -231,9 +228,19 @@ export function pairMonsterDataset({
    *   chinese: Raw5etoolsMonster | null,
    *   sourceMeta: import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta | null,
    *   auditNotes?: string[],
+   *   disambiguated?: boolean,
    * }} params
    */
-  function emitMonster({ key, library, pairingStatus, english, chinese, sourceMeta, auditNotes = [] }) {
+  function emitMonster({
+    key,
+    library,
+    pairingStatus,
+    english,
+    chinese,
+    sourceMeta,
+    auditNotes = [],
+    disambiguated = false,
+  }) {
     if (emitted.has(key)) {
       pushAudit({
         library,
@@ -259,10 +266,14 @@ export function pairMonsterDataset({
     });
     const englishName = english?.name ?? (chinese?.ENG_name?.trim() || null);
     const chineseName = chinese?.name ?? null;
-    const sideLookup = englishName ? buildLookupPairKey(source, englishName) : null;
-    const sideData = sideLookup && pairingStatus !== "zh-only"
-      ? (sideDataMap.get(sideLookup) ?? null)
-      : null;
+    const sideData = sideDataResolver.resolve({
+      source,
+      englishName,
+      chineseName,
+      englishRaw: english,
+      chineseRaw: chinese,
+      disambiguated,
+    });
 
     const cr = extractCrSummary(primary.cr);
     const legendaryGroup = resolveMonsterLegendaryGroup(english, chinese, enLegMap, cnLegMap);
@@ -314,26 +325,27 @@ export function pairMonsterDataset({
 
   for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
     const records = chineseByLib.get(lib) ?? [];
-    const { unique: cnUnique, duplicates: cnDuplicates } = partitionByUniqueKey(
+    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
       records,
-      rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
-    );
+      library: lib,
+      getPrimaryKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
+      getChineseDisambiguationKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
+      hasEnglishUpstreamMatch: pKey => englishUnique.has(pKey) || englishDuplicates.has(pKey),
+    });
 
-    for (const dups of cnDuplicates.values()) {
-      for (const rec of dups) {
-        pushAudit({
-          library: lib,
-          source: rec.raw.source,
-          prop: "monster",
-          chineseName: rec.raw.name,
-          englishName: String(rec.raw.ENG_name ?? ""),
-          status: "conflict",
-          reason: "chinese-identity-not-unique",
-        });
-      }
+    for (const rec of cnConflicts) {
+      pushAudit({
+        library: lib,
+        source: rec.raw.source,
+        prop: "monster",
+        chineseName: rec.raw.name,
+        englishName: String(rec.raw.ENG_name ?? ""),
+        status: "conflict",
+        reason: "chinese-identity-not-unique",
+      });
     }
 
-    for (const [pKey, cnRec] of cnUnique.entries()) {
+    for (const { primaryKey: pKey, item: cnRec, disambiguated } of cnResolved) {
       const cn = cnRec.raw;
       const engNameCandidate = cn.ENG_name?.trim() || null;
 
@@ -342,6 +354,7 @@ export function pairMonsterDataset({
           source: cn.source,
           englishName: engNameCandidate,
           chineseName: cn.name,
+          disambiguateWithChinese: disambiguated,
         });
         const note = "local-homebrew-no-english-upstream";
         if (emitMonster({
@@ -352,6 +365,7 @@ export function pairMonsterDataset({
           chinese: cn,
           sourceMeta: cnRec.sourceMeta ?? null,
           auditNotes: [note],
+          disambiguated,
         })) {
           pushAudit({
             library: "ours",
@@ -385,6 +399,7 @@ export function pairMonsterDataset({
           source: cn.source,
           englishName: engNameCandidate,
           chineseName: cn.name,
+          disambiguateWithChinese: disambiguated,
         });
         const reason = "no-english-upstream-match";
         if (emitMonster({
@@ -395,6 +410,7 @@ export function pairMonsterDataset({
           chinese: cn,
           sourceMeta: cnRec.sourceMeta ?? null,
           auditNotes: [reason],
+          disambiguated,
         })) {
           pushAudit({
             library: lib,

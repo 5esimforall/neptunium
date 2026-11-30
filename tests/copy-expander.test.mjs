@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { expandMonsterCopies } from "../module/scripts/domain/builder/copy-expander.mjs";
+import {
+  buildSpecificVariantRaw,
+  canCombineMagicVariant,
+  expandEntityCopies,
+  expandMonsterCopies,
+} from "../module/scripts/domain/builder/copy-expander.mjs";
 
 test("expandMonsterCopies resolves multi-level _copy inheritance, _preserve, _templates, and _mod modes", () => {
   const templates = [
@@ -222,4 +227,280 @@ test("expandMonsterCopies resolves Plutonium variable templates, MERGE_REQUIRES_
   assert.equal(drake.cr.xp, 900); // CR 5 base XP 1800 * 0.5
   assert.equal(drake.action[0].name, "Talon 14 / +13 (17)");
   assert.deepEqual(drake.spellcasting[0].daily["1"], ["{@spell lightning bolt}"]);
+});
+
+test("expandEntityCopies handles composite keys, magicvariant inherits.source, standalone _mod, and ENG_name safety", () => {
+  // 1. Subclass & subclassFeature composite parent isolation (same source + name across PHB vs XPHB/EFA)
+  const scfRes = expandEntityCopies(
+    [
+      {
+        library: "english",
+        raw: {
+          name: "Channel Divinity: Touch of Death",
+          source: "DMG",
+          className: "Cleric",
+          classSource: "PHB",
+          subclassShortName: "Death",
+          subclassSource: "DMG",
+          level: 2,
+          page: 97,
+          entries: ["PHB level 2 base text."],
+        },
+      },
+      {
+        library: "english",
+        raw: {
+          name: "Channel Divinity: Touch of Death",
+          source: "DMG",
+          className: "Cleric",
+          classSource: "XPHB",
+          subclassShortName: "Death",
+          subclassSource: "DMG",
+          level: 3,
+          _copy: {
+            name: "Channel Divinity: Touch of Death",
+            source: "DMG",
+            className: "Cleric",
+            classSource: "PHB",
+            subclassShortName: "Death",
+            subclassSource: "DMG",
+            level: 2,
+            _preserve: { page: true },
+            _mod: {
+              entries: { mode: "appendArr", items: "XPHB level 3 addendum." },
+            },
+          },
+        },
+      },
+    ],
+    { prop: "subclassFeature" },
+  );
+  assert.equal(scfRes.skipped.length, 0);
+  assert.equal(scfRes.expanded[1].raw.page, 97);
+  assert.deepEqual(scfRes.expanded[1].raw.entries, ["PHB level 2 base text.", "XPHB level 3 addendum."]);
+
+  // 2. Magicvariant copying another magicvariant whose source lives in `inherits.source`, plus item lootTables/tier _preserve
+  const itemRes = expandEntityCopies(
+    [
+      {
+        library: "english",
+        subprop: "magicvariant",
+        raw: {
+          name: "Weapon of Warning",
+          requires: [{ weapon: true }],
+          inherits: {
+            nameSuffix: " of Warning",
+            source: "XDMG",
+            rarity: "uncommon",
+            entries: ["Warns of danger."],
+          },
+        },
+      },
+      {
+        library: "english",
+        subprop: "magicvariant",
+        raw: {
+          name: "Studious Blade of the Guardian",
+          source: "AU",
+          _copy: {
+            name: "Weapon of Warning",
+            source: "XDMG",
+            _mod: {
+              "inherits.namePrefix": { mode: "setProp", value: "Studious " },
+              "inherits.nameSuffix": { mode: "setProp", value: " of the Guardian" },
+              "inherits.source": { mode: "setProp", value: "AU" },
+              "inherits.rarity": { mode: "setProp", value: "rare" },
+            },
+          },
+        },
+      },
+      {
+        library: "english",
+        subprop: "item",
+        raw: {
+          name: "Base Relic",
+          source: "DMG",
+          tier: "major",
+          lootTables: ["Magic Item Table G"],
+          entries: ["Relic glow."],
+        },
+      },
+      {
+        library: "english",
+        subprop: "item",
+        raw: {
+          name: "Derived Relic",
+          source: "EGW",
+          _copy: { name: "Base Relic", source: "DMG" },
+          _mod: {
+            "*": { mode: "replaceTxt", replace: "Relic", with: "Derived Relic" },
+          },
+        },
+      },
+    ],
+    { prop: "item" },
+  );
+  assert.equal(itemRes.skipped.length, 0);
+  assert.equal(itemRes.expanded[1].raw.inherits.source, "AU");
+  assert.equal(itemRes.expanded[1].raw.inherits.rarity, "rare");
+  assert.equal(itemRes.expanded[3].raw.tier, undefined);
+  assert.equal(itemRes.expanded[3].raw.lootTables, undefined);
+  assert.deepEqual(itemRes.expanded[3].raw.entries, ["Derived Relic glow."]);
+
+  // 3. Standalone top-level `_mod` without `_copy` and Chinese `ENG_name` guard on renamed vs inherited-name child
+  const zhSpellRes = expandEntityCopies(
+    [
+      {
+        library: "official",
+        raw: {
+          name: "火球术",
+          ENG_name: "Fireball",
+          source: "PHB",
+          level: 3,
+          school: "V",
+          entries: ["基础火焰爆炸。"],
+        },
+      },
+      {
+        library: "ours",
+        raw: {
+          name: "强效火球术",
+          source: "Ours",
+          _copy: { name: "火球术", ENG_name: "Fireball", source: "PHB" },
+        },
+      },
+      {
+        library: "third-party",
+        raw: {
+          source: "ReprintBook",
+          _copy: { name: "火球术", ENG_name: "Fireball", source: "PHB" },
+        },
+      },
+      {
+        library: "ours",
+        raw: {
+          name: "独立改写法术",
+          source: "Ours",
+          level: 1,
+          school: "A",
+          entries: ["旧文本。"],
+          _mod: {
+            entries: { mode: "appendArr", items: "追加文本。" },
+          },
+        },
+      },
+    ],
+    { prop: "spell" },
+  );
+  assert.equal(zhSpellRes.skipped.length, 0);
+  // Renamed child without own ENG_name must NOT steal parent's ENG_name ("Fireball")
+  assert.equal(zhSpellRes.expanded[1].raw.ENG_name, undefined);
+  assert.equal(zhSpellRes.expanded[1].raw.school, "V");
+  // Child omitting `name` inherits both `name` and `ENG_name`
+  assert.equal(zhSpellRes.expanded[2].raw.name, "火球术");
+  assert.equal(zhSpellRes.expanded[2].raw.ENG_name, "Fireball");
+  // Standalone `_mod` applied and deleted cleanly
+  assert.equal(zhSpellRes.expanded[3].raw._mod, undefined);
+  assert.deepEqual(zhSpellRes.expanded[3].raw.entries, ["旧文本。", "追加文本。"]);
+});
+
+test("canCombineMagicVariant and buildSpecificVariantRaw implement 5etools specific variant synthesis", () => {
+  const longswordPhb = {
+    name: "Longsword",
+    source: "PHB",
+    edition: "classic",
+    type: "M",
+    weapon: true,
+    sword: true,
+    dmg1: "1d8",
+    dmg2: "1d10",
+    dmgType: "S",
+    property: ["V", "H"],
+    weight: 3,
+    value: 1500,
+    srd: true,
+    page: 149,
+    vulnerable: ["fire", "cold"],
+  };
+  const longswordXphb = { ...longswordPhb, source: "XPHB", edition: "one", mastery: ["Sap|XPHB"] };
+  const arrowPack = { name: "Arrows (20)", source: "PHB", edition: "classic", type: "A", packContents: [{ item: "arrow|phb", quantity: 20 }] };
+
+  const warningDmg = {
+    name: "Weapon of Warning",
+    edition: "classic",
+    requires: [{ weapon: true }],
+    excludes: { net: true },
+    inherits: {
+      namePrefix: "Vigilant ",
+      nameRemove: "sword",
+      nameSuffix: "blade of Warning",
+      source: "DMG",
+      page: 213,
+      rarity: "uncommon",
+      bonusWeapon: "+1",
+      propertyAdd: ["F"],
+      propertyRemove: ["H"],
+      valueExpression: "[[baseItem.value]] + 50000",
+      weightExpression: "[[item.weight]] * 0.5",
+      resist: ["fire"],
+      entries: [
+        "This {=baseName/l} deals {=dmgType} damage ({=baseName/a} {=baseName/t}) with a {=bonusWeapon} bonus.",
+      ],
+    },
+  };
+  const xdmgPlus1 = {
+    name: "+1 Weapon",
+    requires: [{ weapon: true }],
+    inherits: { namePrefix: "+1 ", source: "XDMG", rarity: "uncommon", bonusWeapon: "+1" },
+  };
+  const emptyReqBug = {
+    name: "Broken Variant",
+    requires: [{}],
+    inherits: { namePrefix: "Broken ", source: "BREW" },
+  };
+
+  // Edition & packContents & empty requirement guards
+  assert.equal(canCombineMagicVariant(longswordPhb, warningDmg), true);
+  assert.equal(canCombineMagicVariant(longswordXphb, warningDmg), false); // one base vs classic variant rejected
+  assert.equal(canCombineMagicVariant(longswordPhb, xdmgPlus1), false); // classic base vs null/one variant rejected
+  assert.equal(canCombineMagicVariant(longswordXphb, xdmgPlus1), true);
+  assert.equal(canCombineMagicVariant(arrowPack, { requires: [{ type: "A" }], inherits: { source: "DMG" } }), false);
+  assert.equal(canCombineMagicVariant(longswordXphb, emptyReqBug), false);
+  assert.equal(canCombineMagicVariant({ ...longswordPhb, net: true }, warningDmg), false);
+
+  const enSpec = buildSpecificVariantRaw(longswordPhb, warningDmg, { lang: "en" });
+  assert.equal(enSpec.name, "Vigilant Longblade of Warning");
+  assert.equal(enSpec.source, "DMG");
+  assert.equal(enSpec.page, 213);
+  assert.equal(enSpec.srd, undefined); // Base SRD stripped; inherits had no srd
+  assert.equal(enSpec.baseItem, "longsword|phb");
+  assert.deepEqual(enSpec.genericVariant, { name: "Weapon of Warning", source: "DMG" });
+  assert.equal(enSpec.value, 51500);
+  assert.equal(enSpec.weight, 1.5);
+  assert.deepEqual(enSpec.property, ["V", "F"]);
+  assert.deepEqual(enSpec.vulnerable, ["cold"]); // "fire" moved from vulnerable to resist
+  assert.deepEqual(enSpec.resist, ["fire"]);
+  assert.equal(
+    enSpec.entries[0],
+    "This longsword deals slashing damage (a Longsword) with a +1 bonus.",
+  );
+
+  // Chinese single-character base weapon with `"警戒"` prefix inserts `"之"` (`site.zip` rule)
+  const zhJian = { name: "剑", ENG_name: "Sword", source: "PHB", type: "M", weapon: true, dmgType: "S" };
+  const zhChangJian = { name: "长剑", ENG_name: "Longsword", source: "PHB", type: "M", weapon: true, dmgType: "S" };
+  const zhWarning = {
+    name: "警戒武器",
+    ENG_name: "Weapon of Warning",
+    requires: [{ weapon: true }],
+    inherits: {
+      namePrefix: "警戒",
+      source: "DMG",
+      entries: ["造成{=dmgType}伤害。"],
+    },
+  };
+  const zhSpecSingle = buildSpecificVariantRaw(zhJian, zhWarning, { lang: "zh" });
+  const zhSpecMulti = buildSpecificVariantRaw(zhChangJian, zhWarning, { lang: "zh" });
+  assert.equal(zhSpecSingle.name, "警戒之剑");
+  assert.equal(zhSpecMulti.name, "警戒长剑");
+  assert.equal(zhSpecMulti.entries[0], "造成挥砍伤害。");
 });

@@ -6,11 +6,17 @@ import {
   resolveRulesEdition,
 } from "../identity.mjs";
 import {
+  buildSpecificVariantRaw,
+  canCombineMagicVariant,
+  expandEntityCopies,
+} from "./copy-expander.mjs";
+import {
   buildBookLookupMap,
   createAuditCollector,
   createChineseLibraryBuckets,
   finalizePairedDataset,
   partitionByUniqueKey,
+  partitionChineseRecordsWithDisambiguation,
 } from "./pairing-core.mjs";
 import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 
@@ -94,12 +100,17 @@ export function buildEntityQualifierLookup({
   races = [],
   decks = [],
 } = {}) {
+  const expandedClasses = expandEntityCopies(classes, { prop: "class" }).expanded;
+  const expandedSubclasses = expandEntityCopies(subclasses, { prop: "subclass" }).expanded;
+  const expandedRaces = expandEntityCopies(races, { prop: "race" }).expanded;
+  const expandedDecks = expandEntityCopies(decks, { prop: "deck" }).expanded;
+
   /** @type {Map<string, string>} */
   const classBySourceName = new Map();
   /** @type {Map<string, string>} */
   const classByNameOnly = new Map();
 
-  for (const rec of classes) {
+  for (const rec of expandedClasses) {
     const raw = rec?.raw;
     const src = normalizeKeyPart(raw?.source);
     const name = normalizeKeyPart(raw?.name);
@@ -114,7 +125,7 @@ export function buildEntityQualifierLookup({
   const raceBySourceName = new Map();
   /** @type {Map<string, string>} */
   const raceByNameOnly = new Map();
-  for (const rec of races) {
+  for (const rec of expandedRaces) {
     if (rec?.subprop === "subrace") continue;
     const raw = rec?.raw;
     const src = normalizeKeyPart(raw?.source);
@@ -128,7 +139,7 @@ export function buildEntityQualifierLookup({
 
   /** @type {Map<string, string>} */
   const deckBySourceName = new Map();
-  for (const rec of decks) {
+  for (const rec of expandedDecks) {
     if (rec?.subprop === "card") continue;
     const raw = rec?.raw;
     const src = normalizeKeyPart(raw?.source);
@@ -158,7 +169,7 @@ export function buildEntityQualifierLookup({
   const subclassByFullKey = new Map();
   /** @type {Map<string, string>} */
   const subclassBySourceShort = new Map();
-  for (const rec of subclasses) {
+  for (const rec of expandedSubclasses) {
     const raw = rec?.raw;
     const src = normalizeKeyPart(raw?.source);
     const eng = normalizeKeyPart(raw?.ENG_name || raw?.name);
@@ -392,6 +403,7 @@ function buildQualifierAndLookup(prop, raw, subprop, source, namePart, qualifier
  *   books?: readonly Raw5etoolsBookMeta[],
  *   bucketCount?: number | "adaptive",
  *   qualifierLookup?: ReturnType<typeof buildEntityQualifierLookup> | null,
+ *   expandMagicVariants?: boolean,
  * }} params
  * @returns {PairedGenericEntityDataset}
  */
@@ -403,40 +415,75 @@ export function pairGenericEntityDataset({
   books = [],
   bucketCount = "adaptive",
   qualifierLookup = null,
+  expandMagicVariants = true,
 }) {
   const effectiveLookup = qualifierLookup ?? buildEntityQualifierLookup();
 
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
 
+  const enExpandedRes = expandEntityCopies(englishEntries, { prop });
+  const cnExpandedRes = expandEntityCopies(chineseEntries, { prop });
+  for (const row of enExpandedRes.skipped) pushAudit(row);
+  for (const row of cnExpandedRes.skipped) pushAudit(row);
+
   /** @type {Map<string, Raw5etoolsSideDataGeneric>} */
-  const sideDataMap = new Map();
+  const sideDataExactMap = new Map();
+  /** @type {Map<string, Raw5etoolsSideDataGeneric>} */
+  const sideDataUnqualifiedEngMap = new Map();
+
   for (const sdItem of sideDataEntries) {
     const sd = sdItem?.raw;
     if (!sd || typeof sd !== "object") continue;
-    const sdSrc = extractEntitySource(sd, sdItem.subprop ?? null);
-    const sdName = typeof sd.ENG_name === "string" && sd.ENG_name.trim()
-      ? sd.ENG_name.trim()
-      : (typeof sd.name === "string" ? sd.name.trim() : "");
-    if (!sdSrc || !sdName) continue;
-    const { lookupKey } = buildQualifierAndLookup(
-      prop,
-      sd,
-      sdItem.subprop ?? null,
-      sdSrc,
-      normalizeKeyPart(sdName),
-      effectiveLookup,
-    );
-    const prev = sideDataMap.get(lookupKey);
-    sideDataMap.set(
-      lookupKey,
-      /** @type {Raw5etoolsSideDataGeneric} */ (mergeSideDataDefinitions(prev, sd) ?? sd),
-    );
+    const sdSubprop = sdItem.subprop ?? null;
+    const sdSrc = extractEntitySource(sd, sdSubprop);
+    const rawName = typeof sd.name === "string" ? sd.name.trim() : "";
+    const engName = typeof sd.ENG_name === "string" ? sd.ENG_name.trim() : "";
+    if (!sdSrc || (!rawName && !engName)) continue;
+
+    if (rawName) {
+      const { lookupKey } = buildQualifierAndLookup(
+        prop,
+        sd,
+        sdSubprop,
+        sdSrc,
+        normalizeKeyPart(rawName),
+        effectiveLookup,
+      );
+      const prev = sideDataExactMap.get(lookupKey);
+      sideDataExactMap.set(
+        lookupKey,
+        /** @type {Raw5etoolsSideDataGeneric} */ (mergeSideDataDefinitions(prev, sd) ?? sd),
+      );
+    }
+    if (engName) {
+      const { lookupKey: engLookupKey } = buildQualifierAndLookup(
+        prop,
+        sd,
+        sdSubprop,
+        sdSrc,
+        normalizeKeyPart(engName),
+        effectiveLookup,
+      );
+      if (!rawName || normalizeKeyPart(rawName) === normalizeKeyPart(engName)) {
+        const prev = sideDataExactMap.get(engLookupKey);
+        sideDataExactMap.set(
+          engLookupKey,
+          /** @type {Raw5etoolsSideDataGeneric} */ (mergeSideDataDefinitions(prev, sd) ?? sd),
+        );
+      } else {
+        const prev = sideDataUnqualifiedEngMap.get(engLookupKey);
+        sideDataUnqualifiedEngMap.set(
+          engLookupKey,
+          /** @type {Raw5etoolsSideDataGeneric} */ (mergeSideDataDefinitions(prev, sd) ?? sd),
+        );
+      }
+    }
   }
 
   /** @type {Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>} */
   const validEnglish = [];
-  for (const rec of englishEntries) {
+  for (const rec of enExpandedRes.expanded) {
     const raw = rec?.raw;
     const subprop = rec?.subprop ?? null;
     const source = extractEntitySource(raw, subprop);
@@ -451,19 +498,6 @@ export function pairGenericEntityDataset({
         englishName: name,
         status: "skipped",
         reason: "missing-name-or-source",
-      });
-      continue;
-    }
-
-    if (raw?._copy || raw?._mod) {
-      pushAudit({
-        library: "english",
-        source,
-        prop,
-        chineseName: "",
-        englishName: name,
-        status: "skipped",
-        reason: "inherited-copy-not-expanded",
       });
       continue;
     }
@@ -502,7 +536,7 @@ export function pairGenericEntityDataset({
     createChineseLibraryBuckets()
   );
 
-  for (const rec of chineseEntries) {
+  for (const rec of cnExpandedRes.expanded) {
     const raw = rec?.raw;
     const subprop = rec?.subprop ?? null;
     const lib = rec.library === "official" || rec.library === "third-party" || rec.library === "ours"
@@ -525,19 +559,6 @@ export function pairGenericEntityDataset({
       continue;
     }
 
-    if (raw?._copy || raw?._mod) {
-      pushAudit({
-        library: lib,
-        source,
-        prop,
-        chineseName,
-        englishName,
-        status: "skipped",
-        reason: "inherited-copy-not-expanded",
-      });
-      continue;
-    }
-
     const matchNamePart = normalizeKeyPart(englishName || chineseName);
     const { qualifier, lookupKey } = buildQualifierAndLookup(
       prop,
@@ -554,6 +575,10 @@ export function pairGenericEntityDataset({
   const emitted = new Map();
   /** @type {Set<string>} */
   const matchedEnglishKeys = new Set();
+  /** @type {Array<{ record: GenericEntityShardRecord, sourceMeta: Raw5etoolsSourceMeta | null }>} */
+  const emittedBaseItems = [];
+  /** @type {Array<{ record: GenericEntityShardRecord, sourceMeta: Raw5etoolsSourceMeta | null }>} */
+  const emittedMagicVariants = [];
 
   /**
    * Store an emitted generic entity record, flagging any canonical key collision.
@@ -569,6 +594,8 @@ export function pairGenericEntityDataset({
    *   chinese: Record<string, unknown> | null,
    *   sourceMeta: Raw5etoolsSourceMeta | null,
    *   auditNotes?: string[],
+   *   disambiguated?: boolean,
+   *   inheritedSideData?: Raw5etoolsSideDataGeneric | null,
    * }} params
    */
   function emitEntity({
@@ -583,6 +610,8 @@ export function pairGenericEntityDataset({
     chinese,
     sourceMeta,
     auditNotes = [],
+    disambiguated = false,
+    inheritedSideData = null,
   }) {
     if (emitted.has(key)) {
       pushAudit({
@@ -611,23 +640,41 @@ export function pairGenericEntityDataset({
       : (typeof chinese?.ENG_name === "string" && chinese.ENG_name.trim() ? chinese.ENG_name.trim() : null);
     const chineseName = typeof chinese?.name === "string" && chinese.name.trim() ? chinese.name.trim() : null;
 
-    let sideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (
-      mergeSideDataDefinitions(
-        sideDataMap.get(lookupKey) ?? null,
-        mergeSideDataDefinitions(extractInlineSideData(english), extractInlineSideData(chinese)),
-      )
-    );
-    if (!sideData && chinese && chineseName) {
+    /** @type {Record<string, unknown> | null} */
+    let externalSideData = sideDataExactMap.get(lookupKey) ?? null;
+    if (!disambiguated) {
+      externalSideData = mergeSideDataDefinitions(
+        externalSideData,
+        sideDataUnqualifiedEngMap.get(lookupKey) ?? null,
+      );
+    }
+    if (chinese && chineseName) {
       const zhLookup = buildQualifierAndLookup(
         prop,
         chinese,
-        subprop,
+        subprop === "specificVariant" ? "item" : subprop,
         source,
         normalizeKeyPart(chineseName),
         effectiveLookup,
       ).lookupKey;
-      sideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (sideDataMap.get(zhLookup) ?? null);
+      if (zhLookup !== lookupKey) {
+        externalSideData = mergeSideDataDefinitions(
+          externalSideData,
+          sideDataExactMap.get(zhLookup) ?? null,
+        );
+      }
     }
+
+    const inlineSideData = mergeSideDataDefinitions(
+      extractInlineSideData(english),
+      extractInlineSideData(chinese),
+    );
+    const sideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (
+      mergeSideDataDefinitions(
+        mergeSideDataDefinitions(inheritedSideData, externalSideData),
+        inlineSideData,
+      )
+    );
 
     const rarity = typeof primary.rarity === "string" && primary.rarity.trim()
       ? primary.rarity.trim().toLowerCase()
@@ -692,31 +739,46 @@ export function pairGenericEntityDataset({
     };
 
     emitted.set(key, { index: indexEntry, record: shardRecord });
+    if (prop === "item") {
+      if (subprop === "baseitem") {
+        emittedBaseItems.push({ record: shardRecord, sourceMeta });
+      } else if (subprop === "magicvariant") {
+        emittedMagicVariants.push({ record: shardRecord, sourceMeta });
+      }
+    }
     return true;
   }
 
   for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
     const records = chineseByLib.get(lib) ?? [];
-    const { unique: cnUnique, duplicates: cnDuplicates } = partitionByUniqueKey(
+    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
       records,
-      item => item.lookupKey,
-    );
+      library: lib,
+      getPrimaryKey: item => item.lookupKey,
+      getChineseDisambiguationKey: item => buildQualifierAndLookup(
+        prop,
+        item.rec.raw,
+        item.subprop,
+        item.source,
+        normalizeKeyPart(String(item.rec.raw?.name ?? "")),
+        effectiveLookup,
+      ).lookupKey,
+      hasEnglishUpstreamMatch: lookupKey => englishUnique.has(lookupKey) || englishDuplicates.has(lookupKey),
+    });
 
-    for (const dups of cnDuplicates.values()) {
-      for (const item of dups) {
-        pushAudit({
-          library: lib,
-          source: item.source,
-          prop,
-          chineseName: String(item.rec.raw?.name ?? ""),
-          englishName: String(item.rec.raw?.ENG_name ?? ""),
-          status: "conflict",
-          reason: "chinese-identity-not-unique",
-        });
-      }
+    for (const item of cnConflicts) {
+      pushAudit({
+        library: lib,
+        source: item.source,
+        prop,
+        chineseName: String(item.rec.raw?.name ?? ""),
+        englishName: String(item.rec.raw?.ENG_name ?? ""),
+        status: "conflict",
+        reason: "chinese-identity-not-unique",
+      });
     }
 
-    for (const [lookupKey, cnItem] of cnUnique.entries()) {
+    for (const { primaryKey: lookupKey, item: cnItem, disambiguated } of cnResolved) {
       const cn = cnItem.rec.raw;
       const engNameCandidate = typeof cn.ENG_name === "string" && cn.ENG_name.trim() ? cn.ENG_name.trim() : null;
 
@@ -726,6 +788,7 @@ export function pairGenericEntityDataset({
           englishName: engNameCandidate,
           chineseName: String(cn.name),
           qualifier: cnItem.qualifier,
+          disambiguateWithChinese: disambiguated,
         });
         const note = "local-homebrew-no-english-upstream";
         if (emitEntity({
@@ -740,6 +803,7 @@ export function pairGenericEntityDataset({
           chinese: cn,
           sourceMeta: cnItem.rec.sourceMeta ?? null,
           auditNotes: [note],
+          disambiguated,
         })) {
           pushAudit({
             library: "ours",
@@ -774,6 +838,7 @@ export function pairGenericEntityDataset({
           englishName: engNameCandidate,
           chineseName: String(cn.name),
           qualifier: cnItem.qualifier,
+          disambiguateWithChinese: disambiguated,
         });
         const reason = "no-english-upstream-match";
         if (emitEntity({
@@ -788,6 +853,7 @@ export function pairGenericEntityDataset({
           chinese: cn,
           sourceMeta: cnItem.rec.sourceMeta ?? null,
           auditNotes: [reason],
+          disambiguated,
         })) {
           pushAudit({
             library: lib,
@@ -858,6 +924,94 @@ export function pairGenericEntityDataset({
         status: "en-only",
         reason,
       });
+    }
+  }
+
+  if (prop === "item" && expandMagicVariants && emittedBaseItems.length > 0 && emittedMagicVariants.length > 0) {
+    for (const { record: varRec, sourceMeta: varSourceMeta } of emittedMagicVariants) {
+      const varLib = varRec.identity.library;
+      const varSrcNorm = normalizeKeyPart(varRec.identity.source);
+
+      for (const { record: baseRec, sourceMeta: baseSourceMeta } of emittedBaseItems) {
+        const baseLib = baseRec.identity.library;
+        if (varLib === "official") {
+          if (baseLib !== "official") continue;
+        } else if (baseLib !== "official" && normalizeKeyPart(baseRec.identity.source) !== varSrcNorm) {
+          continue;
+        }
+
+        const compatible = varRec.english && baseRec.english
+          ? canCombineMagicVariant(baseRec.english, varRec.english)
+          : canCombineMagicVariant(baseRec.chinese ?? baseRec.english, varRec.chinese ?? varRec.english);
+        if (!compatible) continue;
+
+        const enSpec = varRec.english && baseRec.english
+          ? buildSpecificVariantRaw(baseRec.english, varRec.english, { lang: "en" })
+          : null;
+        const zhSpec = varRec.chinese && baseRec.chinese
+          ? buildSpecificVariantRaw(baseRec.chinese, varRec.chinese, { lang: "zh" })
+          : null;
+        if (!enSpec && !zhSpec) continue;
+
+        const enSpecName = typeof enSpec?.name === "string" && enSpec.name.trim() ? enSpec.name.trim() : null;
+        const zhSpecName = typeof zhSpec?.name === "string" && zhSpec.name.trim() ? zhSpec.name.trim() : null;
+        if (!enSpecName && !zhSpecName) continue;
+
+        if (zhSpec && enSpecName) {
+          zhSpec.ENG_name = enSpecName;
+        }
+
+        const specPrimary = enSpec ?? zhSpec;
+        const specSource = extractEntitySource(specPrimary, "item") || varRec.identity.source;
+        if (!specSource) continue;
+
+        /** @type {PairingStatus} */
+        const specStatus = enSpec && zhSpec ? "bilingual" : (enSpec ? "en-only" : "zh-only");
+        /** @type {LibraryKind} */
+        const specLibrary = varLib === "ours" || baseLib === "ours"
+          ? "ours"
+          : (varLib === "third-party" || baseLib === "third-party" ? "third-party" : "official");
+
+        const specKey = buildEntityCanonicalKey("item", {
+          source: specSource,
+          englishName: enSpecName,
+          chineseName: zhSpecName,
+          qualifier: null,
+        });
+        if (emitted.has(specKey)) continue;
+
+        const { lookupKey: specLookupKey } = buildQualifierAndLookup(
+          "item",
+          /** @type {Record<string, unknown>} */ (specPrimary),
+          "item",
+          specSource,
+          normalizeKeyPart(enSpecName || zhSpecName),
+          effectiveLookup,
+        );
+        const inheritedSideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (
+          mergeSideDataDefinitions(baseRec.sideData, varRec.sideData)
+        );
+        const specNotes = specStatus === "en-only"
+          ? ["no-chinese-match"]
+          : (specStatus === "zh-only"
+            ? [specLibrary === "ours" ? "local-homebrew-no-english-upstream" : "no-english-upstream-match"]
+            : []);
+
+        emitEntity({
+          key: specKey,
+          lookupKey: specLookupKey,
+          source: specSource,
+          subprop: "specificVariant",
+          qualifier: null,
+          library: specLibrary,
+          pairingStatus: specStatus,
+          english: enSpec,
+          chinese: zhSpec,
+          sourceMeta: varSourceMeta ?? baseSourceMeta ?? null,
+          auditNotes: specNotes,
+          inheritedSideData,
+        });
+      }
     }
   }
 

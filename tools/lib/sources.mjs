@@ -35,6 +35,8 @@ async function sha256File(filePath) {
  * @param {{
  *   chineseDir: string,
  *   entityTypes?: readonly EntityType[] | "all",
+ *   sideDataDirs?: readonly string[],
+ *   sideDataFiles?: readonly string[],
  *   onProgress?: (progress: SnapshotBuildProgress) => void,
  * }} options
  * @returns {Promise<LoadedChineseDataset>}
@@ -42,11 +44,15 @@ async function sha256File(filePath) {
 export async function loadChineseAllSources({
   chineseDir,
   entityTypes = ALL_ENTITY_TYPES,
+  sideDataDirs,
+  sideDataFiles,
   onProgress,
 }) {
   return loadChineseDatasetFromFS({
     fs: createNodeSourceFS(chineseDir),
     entityTypes,
+    ...(sideDataDirs ? { sideDataDirs } : {}),
+    ...(sideDataFiles ? { sideDataFiles } : {}),
     onProgress,
   });
 }

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildEntityCanonicalKey,
+  buildMonsterCanonicalKey,
   buildSpellCanonicalKey,
   fnv1a32,
   normalizeKeyPart,
@@ -66,6 +68,34 @@ test("buildSpellCanonicalKey isolates sources and supports zh-only homebrew fall
   assert.equal(
     buildSpellCanonicalKey({ source: "OursCotO", englishName: null, chineseName: "构装体瘫痪术" }),
     "spell|ourscoto|zh:构装体瘫痪术",
+  );
+  assert.equal(
+    buildSpellCanonicalKey({
+      source: "OursLLTT",
+      englishName: "Sugar Rush",
+      chineseName: "糖分冲刺（2）",
+      disambiguateWithChinese: true,
+    }),
+    "spell|ourslltt|sugar rush~zh:糖分冲刺（2）",
+  );
+  assert.equal(
+    buildMonsterCanonicalKey({
+      source: "OursLLTT",
+      englishName: "Swarm of Skeletal Imps",
+      chineseName: "骷髅小魔鬼集群（2）",
+      disambiguateWithChinese: true,
+    }),
+    "monster|ourslltt|swarm of skeletal imps~zh:骷髅小魔鬼集群（2）",
+  );
+  assert.equal(
+    buildEntityCanonicalKey("subclassFeature", {
+      source: "OursUA24",
+      qualifier: "fighter:xphb/cavalier:oursua24@15",
+      englishName: "Ferocious Charger",
+      chineseName: "冲锋陷阵·",
+      disambiguateWithChinese: true,
+    }),
+    "subclassFeature|oursua24|fighter:xphb/cavalier:oursua24@15|ferocious charger~zh:冲锋陷阵·",
   );
 
   assert.throws(() => buildSpellCanonicalKey({ source: "", englishName: "Fireball" }), /source is required/i);
