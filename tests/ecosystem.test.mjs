@@ -26,11 +26,13 @@ import { installDocumentDropInterceptor } from "../module/scripts/shared/drop-in
 const SIBLING_TRUESIGHT_PUBLICATIONS = join(root, "../truesight/module/scripts/catalog/publications.mjs");
 const SIBLING_TRUESIGHT_IDENTITY = join(root, "../truesight/module/scripts/catalog/identity.mjs");
 const SIBLING_SLOW_INSERT_FILTERS = join(root, "../slow-insert/module/scripts/filters.mjs");
+const SIBLING_SLOW_INSERT_GROUPING = join(root, "../slow-insert/module/scripts/grouping.mjs");
 const SIBLING_SLOW_INSERT_LOADER = join(root, "../slow-insert/tools/dependency-loader.mjs");
 const HAS_SIBLINGS =
   existsSync(SIBLING_TRUESIGHT_PUBLICATIONS)
   && existsSync(SIBLING_TRUESIGHT_IDENTITY)
   && existsSync(SIBLING_SLOW_INSERT_FILTERS)
+  && existsSync(SIBLING_SLOW_INSERT_GROUPING)
   && existsSync(SIBLING_SLOW_INSERT_LOADER);
 
 class CompendiumSearchItem {
@@ -495,6 +497,8 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.equal(tsPacks.size, 2);
   const tsSpellPack = tsPacks.get(NEPTUNIUM_SPELL_PACK_ID);
   assert.ok(tsSpellPack);
+  assert.equal(tsSpellPack.metadata.flags.truesight.delivery, "fallback");
+  assert.equal(tsPacks.get(NEPTUNIUM_MONSTER_PACK_ID)?.metadata?.flags?.truesight?.delivery, "fallback");
   assert.equal(tsSpellPack.visible, true);
   browseAllowed = false;
   assert.equal(tsSpellPack.visible, false);
@@ -714,8 +718,9 @@ test(
   async () => {
     registerLoader(pathToFileURL(SIBLING_SLOW_INSERT_LOADER).href);
     const { buildPublicationCatalog } = await import(pathToFileURL(SIBLING_TRUESIGHT_PUBLICATIONS).href);
-    const { calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
+    const { buildGroupingCatalog, calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
     const { filterItemData } = await import(pathToFileURL(SIBLING_SLOW_INSERT_FILTERS).href);
+    const { groupSearchResults, normalizeGrouping } = await import(pathToFileURL(SIBLING_SLOW_INSERT_GROUPING).href);
 
     const { fireballEntry, customSpellEntry, goblinEntry, dragonEntry, sourceCatalogEntries } = makeFixtureData();
     const xphbFireballEntry = {
@@ -748,13 +753,19 @@ test(
         collection: NEPTUNIUM_SPELL_PACK_ID,
         title: "Neptunium Spells",
         visible: true,
-        metadata: { id: NEPTUNIUM_SPELL_PACK_ID, name: "spells", label: "Neptunium Spells", type: "Item", packageType: "module", packageName: "neptunium" },
+        metadata: { id: NEPTUNIUM_SPELL_PACK_ID, name: "spells", label: "Neptunium Spells", type: "Item", packageType: "module", packageName: "neptunium", flags: { truesight: { delivery: "fallback" } } },
       }],
       [NEPTUNIUM_MONSTER_PACK_ID, {
         collection: NEPTUNIUM_MONSTER_PACK_ID,
         title: "Neptunium Monsters",
         visible: true,
-        metadata: { id: NEPTUNIUM_MONSTER_PACK_ID, name: "monsters", label: "Neptunium Monsters", type: "Actor", packageType: "module", packageName: "neptunium" },
+        metadata: { id: NEPTUNIUM_MONSTER_PACK_ID, name: "monsters", label: "Neptunium Monsters", type: "Actor", packageType: "module", packageName: "neptunium", flags: { truesight: { delivery: "fallback" } } },
+      }],
+      ["cold-fish.phb-spells", {
+        collection: "cold-fish.phb-spells",
+        title: "Cold PHB Spells",
+        visible: true,
+        metadata: { id: "cold-fish.phb-spells", name: "phb-spells", label: "Cold PHB Spells", type: "Item", packageType: "module", packageName: "cold-mod", flags: { truesight: { delivery: "cold" } } },
       }],
       ["dnd5e.spells", {
         collection: "dnd5e.spells",
@@ -880,5 +891,84 @@ test(
     assert.deepEqual(dragonSlowData.values.size, ["huge"]);
     assert.deepEqual(dragonSlowData.values.creatureType, ["construct"]);
     assert.deepEqual(dragonSlowData.values.legendary, ["yes"]);
+
+    // 3. End-to-end delivery-tier prioritization in Slow Insert across Hot SRD (EN) > Cold Fish (ZH) > Neptunium Fallback (ZH)
+    const rankedRows = [
+      {
+        item: {
+          ...fireballVirt,
+          documentType: "Item",
+          subType: "spell",
+          package: NEPTUNIUM_SPELL_PACK_ID,
+        },
+      },
+      {
+        item: {
+          uuid: "Compendium.cold-fish.phb-spells.Item.aaaColdFireball",
+          name: "冷库火球术",
+          originalName: "Fireball",
+          documentType: "Item",
+          subType: "spell",
+          package: "cold-fish.phb-spells",
+          system: {
+            identifier: "fireball",
+            level: 3,
+            school: "evo",
+            source: { book: "PHB", rules: "2014" },
+          },
+        },
+      },
+      {
+        item: {
+          uuid: "Compendium.dnd5e.spells.Item.zzzHotSrdFireball",
+          name: "Fireball",
+          originalName: "Fireball",
+          documentType: "Item",
+          subType: "spell",
+          package: "dnd5e.spells",
+          system: {
+            identifier: "fireball",
+            level: 3,
+            school: "evo",
+            source: { book: "SRD 5.1", rules: "2014" },
+          },
+        },
+      },
+      {
+        item: {
+          ...kcccSpellVirt,
+          documentType: "Item",
+          subType: "spell",
+          package: NEPTUNIUM_SPELL_PACK_ID,
+        },
+      },
+    ];
+    const rankedSnap = calculateGrouping(rankedRows, env);
+    const rankedCat = buildGroupingCatalog(rankedRows, env, rankedSnap);
+    assert.deepEqual(rankedCat.entries.get(fireballVirt.uuid)?.tags, ["fallback"]);
+    assert.deepEqual(rankedCat.entries.get("Compendium.cold-fish.phb-spells.Item.aaaColdFireball")?.tags, ["cold"]);
+    assert.deepEqual(rankedCat.entries.get("Compendium.dnd5e.spells.Item.zzzHotSrdFireball")?.tags, []);
+
+    const grouped = groupSearchResults(rankedRows, rankedCat);
+    const fbGroup = grouped.groups.find(g => g.members.length === 3);
+    assert.ok(fbGroup);
+    assert.deepEqual(fbGroup.members.map(m => m.uuid), [
+      "Compendium.dnd5e.spells.Item.zzzHotSrdFireball",
+      "Compendium.cold-fish.phb-spells.Item.aaaColdFireball",
+      fireballVirt.uuid,
+    ]);
+    assert.equal(fbGroup.representative.uuid, "Compendium.dnd5e.spells.Item.zzzHotSrdFireball");
+
+    // Standalone Neptunium entry (not present in hot/cold packs) surfaces naturally
+    const kcccGroup = grouped.groups.find(g => g.representative.uuid === kcccSpellVirt.uuid);
+    assert.ok(kcccGroup);
+
+    // Explicit pin promotes Neptunium fallback to representative cleanly
+    const pinnedGrouped = groupSearchResults(rankedRows, rankedCat, {
+      preferences: normalizeGrouping({ version: 2, pins: { [fbGroup.key]: fireballVirt.uuid } }),
+    });
+    const pinnedFb = pinnedGrouped.groups.find(g => g.key === fbGroup.key);
+    assert.equal(pinnedFb?.representative.uuid, fireballVirt.uuid);
+    assert.equal(pinnedFb?.pinned, true);
   },
 );

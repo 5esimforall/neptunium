@@ -421,6 +421,7 @@ export function createNeptuniumEcosystemBridge(deps) {
         documentName: "Item",
         title: label,
         isVisible: () => Boolean(canBrowse()),
+        delivery: "fallback",
         metadata: {
           id: NEPTUNIUM_SPELL_PACK_ID,
           name: "spells",
@@ -452,6 +453,7 @@ export function createNeptuniumEcosystemBridge(deps) {
         documentName: "Actor",
         title: label,
         isVisible: () => Boolean(canBrowse()),
+        delivery: "fallback",
         metadata: {
           id: NEPTUNIUM_MONSTER_PACK_ID,
           name: "monsters",
