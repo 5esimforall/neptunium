@@ -29,6 +29,7 @@
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Name": "允许玩家浏览与导入",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint": "允许非主持人玩家打开资料浏览器，并将内容导入其拥有权限的实体。",
   "NEPTUNIUM.Status.Ready": "Neptunium 已就绪",
+  "NEPTUNIUM.Source.Page": "第 {page} 页",
   "NEPTUNIUM.Tabs.Spells": "法术目录",
   "NEPTUNIUM.Tabs.Monsters": "怪物图鉴",
   "NEPTUNIUM.Tabs.Snapshots": "本地快照",

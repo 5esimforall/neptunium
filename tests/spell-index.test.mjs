@@ -7,6 +7,7 @@ import {
   filterSpellIndex,
   normalizeStoreBasePath,
 } from "../module/scripts/domain/spell-index.mjs";
+import { createSourceCatalogLookup } from "../module/scripts/domain/source-catalog.mjs";
 
 const SAMPLE_INDEX = [
   {
@@ -105,6 +106,22 @@ test("filterSpellIndex supports multi-token bilingual search and all facets", ()
   assert.deepEqual(
     filterSpellIndex(SAMPLE_INDEX, { library: "ours", pairingStatus: "zh-only" }).map(e => e.source),
     ["OursCotO"],
+  );
+
+  const sourceCatalog = createSourceCatalogLookup([
+    { source: "OursCotO", abbreviation: "CotO", chineseName: "弃誓者之冠：玩家选项", englishName: null, library: "ours" },
+  ]);
+  assert.deepEqual(
+    filterSpellIndex(SAMPLE_INDEX, { text: "PHB'24" }, { sourceCatalog }).map(e => e.key),
+    ["spell|xphb|fireball"],
+  );
+  assert.deepEqual(
+    filterSpellIndex(SAMPLE_INDEX, { text: "玩家手册（2014）" }, { sourceCatalog }).map(e => e.key),
+    ["spell|phb|fireball", "spell|phb|detect magic"],
+  );
+  assert.deepEqual(
+    filterSpellIndex(SAMPLE_INDEX, { text: "弃誓者之冠" }, { sourceCatalog }).map(e => e.key),
+    ["spell|ourscoto|zh:构装体瘫痪术"],
   );
 });
 

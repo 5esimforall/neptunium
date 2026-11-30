@@ -53,6 +53,7 @@ export interface Raw5etoolsBookMeta {
   source: string;
   id?: string;
   name?: string;
+  ENG_name?: string;
   published?: string;
   group?: string;
   edition?: string;

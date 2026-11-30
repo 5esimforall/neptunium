@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { extractMonsterFacets, filterMonsterIndex } from "../module/scripts/domain/monster-index.mjs";
+import { createSourceCatalogLookup } from "../module/scripts/domain/source-catalog.mjs";
 
 const SAMPLE_ENTRIES = [
   {
@@ -63,6 +64,16 @@ test("filterMonsterIndex filters by text, CR range, edition, spellcaster, and le
   assert.equal(filterMonsterIndex(SAMPLE_ENTRIES, { cr: "1/4" }).length, 1);
   assert.equal(filterMonsterIndex(SAMPLE_ENTRIES, { minCr: 10, maxCr: 20, spellcasterOnly: true }).length, 1);
   assert.equal(filterMonsterIndex(SAMPLE_ENTRIES, { rulesEdition: "2014", legendaryOnly: true }).length, 1);
+
+  const sourceCatalog = createSourceCatalogLookup([]);
+  assert.deepEqual(
+    filterMonsterIndex(SAMPLE_ENTRIES, { text: "MM'25" }, { sourceCatalog }).map(e => e.key),
+    ["monster|xmm|en:adult-red-dragon"],
+  );
+  assert.deepEqual(
+    filterMonsterIndex(SAMPLE_ENTRIES, { text: "怪物手册" }, { sourceCatalog }).map(e => e.key),
+    ["monster|mm|en:adult-red-dragon", "monster|mm|en:goblin"],
+  );
 });
 
 test("extractMonsterFacets sorts CR numerically and size canonically", () => {

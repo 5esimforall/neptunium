@@ -9,6 +9,7 @@ import {
   loadEnglishBestiarySource,
   loadEnglishSpellSource,
 } from "./lib/sources.mjs";
+import { buildSnapshotSourceCatalog } from "../module/scripts/domain/source-catalog.mjs";
 import { pairMonsterDataset } from "./lib/monster-pairing.mjs";
 import { pairSpellDataset } from "./lib/spell-pairing.mjs";
 import {
@@ -167,6 +168,13 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         })
         : null;
 
+      const sourcesCatalog = buildSnapshotSourceCatalog({
+        usedSources: [...paired.index, ...(pairedMonsters?.index ?? [])],
+        englishBooks: [...english.books, ...(englishBestiary?.books ?? [])],
+        chineseBooks: [...chinese.books, ...(chineseBestiary?.books ?? [])],
+        sourceMetas: [...(chinese.sourceMetas ?? []), ...(chineseBestiary?.sourceMetas ?? [])],
+      });
+
       const manifest = await writeImmutableSnapshot({
         storeDir,
         snapshotId,
@@ -176,6 +184,7 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         },
         paired,
         pairedMonsters,
+        sourcesCatalog,
       });
 
       if (flags.json) {

@@ -3,6 +3,7 @@
 import { computeProficiencyBonus } from "../domain/monster-converter.mjs";
 import { extractMonsterFacets, filterMonsterIndex } from "../domain/monster-index.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
@@ -10,6 +11,8 @@ import { extractMonsterFacets, filterMonsterIndex } from "../domain/monster-inde
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').ResolvedSourceDisplay} ResolvedSourceDisplay */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 
 const PAGE_SIZE = 50;
 const ABILITY_ORDER = ["str", "dex", "con", "int", "wis", "cha"];
@@ -64,12 +67,16 @@ function summarizeItemActivity(system) {
  * Create the interactive controller and DOM subtree for the Neptunium Monsters tab.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
- *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string }>, currentValue: string) => void,
+ *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
+ *   getSourceCatalog: () => ReadonlyMap<string, SourceCatalogEntry>,
+ *   resolveSource: (rawSource: string, page?: string | number | null) => ResolvedSourceDisplay,
+ *   createSourceBadge: (rawSource: string, options?: { library?: LibraryKind | string, page?: string | number | null, variant?: "row" | "pill" }) => HTMLElement,
+ *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getSnapshotId: () => string | null,
@@ -86,7 +93,20 @@ function summarizeItemActivity(system) {
  * }} ctx
  */
 export function createMonsterTabController(ctx) {
-  const { el, fillSelect, t, tf, editionLabel, libraryLabel, pairingLabel, importer, notify } = ctx;
+  const {
+    el,
+    fillSelect,
+    t,
+    tf,
+    editionLabel,
+    libraryLabel,
+    pairingLabel,
+    getSourceCatalog,
+    createSourceBadge,
+    buildSourceSelectItems,
+    importer,
+    notify,
+  } = ctx;
 
   /** @type {MonsterIndexEntry[]} */
   let allEntries = [];
@@ -224,7 +244,7 @@ export function createMonsterTabController(ctx) {
     fillSelect(
       sourceSelect,
       t("Filter.SourceAll"),
-      facets.sources.map(src => ({ value: src, label: src })),
+      buildSourceSelectItems(facets.sources),
       filterState.source ?? "",
     );
     fillSelect(
@@ -297,7 +317,11 @@ export function createMonsterTabController(ctx) {
 
     const pills = el("div", null, "np-pills");
     pills.append(
-      el("span", npFlags.source, "np-pill"),
+      createSourceBadge(npFlags.source, {
+        library: npFlags.library,
+        page: doc.system.source.page,
+        variant: "pill",
+      }),
       el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
       el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
       el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
@@ -558,7 +582,8 @@ export function createMonsterTabController(ctx) {
   };
 
   const renderList = () => {
-    filteredEntries = filterMonsterIndex(allEntries, filterState);
+    const sourceCatalog = getSourceCatalog();
+    filteredEntries = filterMonsterIndex(allEntries, filterState, { sourceCatalog });
     const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
     page = Math.max(0, Math.min(page, totalPages - 1));
 
@@ -594,11 +619,20 @@ export function createMonsterTabController(ctx) {
       const secondary = entry.chineseName && entry.englishName && entry.chineseName !== entry.englishName
         ? ` · ${entry.englishName}`
         : "";
-      row.append(
+      const rowHead = el("span", null, "np-row-head");
+      rowHead.append(
         el("span", `${primary}${secondary}`, "np-row-title"),
+        createSourceBadge(entry.source, { library: entry.library, variant: "row" }),
+      );
+      row.append(
+        rowHead,
         el(
           "span",
-          `CR ${entry.cr ?? "—"} · ${typeLabel(entry.type)} · ${entry.source} (${editionLabel(entry.rulesEdition)})`,
+          [
+            `CR ${entry.cr || "—"}`,
+            typeLabel(entry.type),
+            editionLabel(entry.rulesEdition),
+          ].join(" · "),
           "np-row-meta",
         ),
       );

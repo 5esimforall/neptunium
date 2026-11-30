@@ -1,6 +1,7 @@
 // @ts-check
 
 import { normalizeKeyPart } from "./identity.mjs";
+import { sourceSearchTokens } from "./source-catalog.mjs";
 import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -8,6 +9,7 @@ import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFacets} SpellIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 export const DEFAULT_SNAPSHOT_STORE_PATH = "neptunium-snapshots";
@@ -67,9 +69,10 @@ function normalizeSchoolFilter(rawSchool) {
  * Pure, deterministic, zero global state.
  * @param {readonly SpellIndexEntry[]} entries
  * @param {SpellIndexFilter} [filter]
+ * @param {{ sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null }} [options]
  * @returns {SpellIndexEntry[]}
  */
-export function filterSpellIndex(entries, filter = {}) {
+export function filterSpellIndex(entries, filter = {}, options = {}) {
   const query = normalizeKeyPart(filter.text ?? "");
   const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
   const levelFilter = typeof filter.level === "number" && Number.isInteger(filter.level)
@@ -102,6 +105,7 @@ export function filterSpellIndex(entries, filter = {}) {
         normalizeKeyPart(entry.englishName ?? ""),
         normalizeKeyPart(entry.source),
         normalizeKeyPart(entry.key),
+        ...sourceSearchTokens(entry.source, options.sourceCatalog),
       ].join(" ");
       if (!tokens.every(tok => haystack.includes(tok))) continue;
     }

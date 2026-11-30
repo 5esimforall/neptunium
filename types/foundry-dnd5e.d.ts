@@ -3,6 +3,7 @@ import type {
   MonsterIndexEntry,
   MonsterShardRecord,
   SnapshotStoreRegistry,
+  SourceCatalogEntry,
   SpellIndexEntry,
   SpellShardRecord,
 } from "./snapshot.d.ts";
@@ -493,6 +494,7 @@ export interface SnapshotClient {
   clearCache(): void;
   fetchRegistry(storePath?: string): Promise<RegistryFetchResult>;
   fetchManifest(storePath: string, snapshotId: string): Promise<import('./snapshot.d.ts').SnapshotManifest>;
+  fetchSourceCatalog(storePath: string, snapshotId: string): Promise<SourceCatalogEntry[]>;
   fetchSpellIndex(storePath: string, snapshotId: string): Promise<SpellIndexEntry[]>;
   fetchSpellRecord(storePath: string, snapshotId: string, key: string, bucket: string): Promise<SpellShardRecord | null>;
   fetchMonsterIndex(storePath: string, snapshotId: string): Promise<MonsterIndexEntry[]>;

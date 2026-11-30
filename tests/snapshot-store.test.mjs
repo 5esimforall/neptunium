@@ -303,6 +303,29 @@ test("snapshot CLI runs end-to-end build/list/inspect/activate/delete with mock 
       await runSnapshotCli(["activate", "--store", storeDir, "--id", "v1"], { stdout: m => out.push(m) }),
       0,
     );
+    const sourcesCatalog = JSON.parse(await readFile(join(storeDir, "v1", "index", "sources.json"), "utf8"));
+    assert.deepEqual(sourcesCatalog.map(s => s.source), ["OursBook", "PHB", "TPB", "XPHB"]);
+    assert.deepEqual(sourcesCatalog.find(s => s.source === "PHB"), {
+      source: "PHB",
+      abbreviation: "PHB'14",
+      chineseName: "玩家手册（2014）",
+      englishName: "Player's Handbook",
+      library: "official",
+    });
+    assert.deepEqual(sourcesCatalog.find(s => s.source === "TPB"), {
+      source: "TPB",
+      abbreviation: "TPB",
+      chineseName: "秘法",
+      englishName: null,
+      library: "third-party",
+    });
+    assert.deepEqual(sourcesCatalog.find(s => s.source === "OursBook"), {
+      source: "OursBook",
+      abbreviation: "OursBook",
+      chineseName: "自家扩展",
+      englishName: null,
+      library: "ours",
+    });
     await assert.rejects(
       () => runSnapshotCli(["delete", "--store", storeDir, "--id", "v1"], { stdout: m => out.push(m) }),
       /cannot delete active snapshot/i,

@@ -5,6 +5,7 @@ import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
 import { convertMonsterRecord } from "./domain/monster-converter.mjs";
 import { filterMonsterIndex } from "./domain/monster-index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
+import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
@@ -244,8 +245,12 @@ export async function listSnapshots() {
 export async function searchSpells(filter = {}) {
   const { snapshotId, storePath } = await importer.resolveActiveContext();
   if (!snapshotId) return [];
-  const entries = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
-  return filterSpellIndex(entries, filter);
+  const [entries, sourceEntries] = await Promise.all([
+    snapshotClient.fetchSpellIndex(storePath, snapshotId),
+    snapshotClient.fetchSourceCatalog(storePath, snapshotId),
+  ]);
+  const sourceCatalog = createSourceCatalogLookup(sourceEntries);
+  return filterSpellIndex(entries, filter, { sourceCatalog });
 }
 
 /**
@@ -286,8 +291,12 @@ export async function importSpell(key, targetId = "world", options = {}) {
 export async function searchMonsters(filter = {}) {
   const { snapshotId, storePath } = await importer.resolveActiveContext();
   if (!snapshotId) return [];
-  const entries = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
-  return filterMonsterIndex(entries, filter);
+  const [entries, sourceEntries] = await Promise.all([
+    snapshotClient.fetchMonsterIndex(storePath, snapshotId),
+    snapshotClient.fetchSourceCatalog(storePath, snapshotId),
+  ]);
+  const sourceCatalog = createSourceCatalogLookup(sourceEntries);
+  return filterMonsterIndex(entries, filter, { sourceCatalog });
 }
 
 /**

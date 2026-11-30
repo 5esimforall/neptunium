@@ -1,6 +1,7 @@
 // @ts-check
 
 import { normalizeKeyPart } from "./identity.mjs";
+import { sourceSearchTokens } from "./source-catalog.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
@@ -8,6 +9,7 @@ import { normalizeKeyPart } from "./identity.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFacets} MonsterIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 
 const CANONICAL_SIZE_ORDER = ["T", "S", "M", "L", "H", "G"];
 
@@ -34,9 +36,10 @@ function parseCrNumericValue(crLabel) {
  * Pure in-memory filter operating only on `index/monster.json`.
  * @param {readonly MonsterIndexEntry[]} entries
  * @param {MonsterIndexFilter} [filter]
+ * @param {{ sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null }} [options]
  * @returns {MonsterIndexEntry[]}
  */
-export function filterMonsterIndex(entries, filter = {}) {
+export function filterMonsterIndex(entries, filter = {}, options = {}) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return [];
   }
@@ -77,6 +80,7 @@ export function filterMonsterIndex(entries, filter = {}) {
           entry.type,
           entry.cr ?? "",
           entry.key,
+          ...sourceSearchTokens(entry.source, options.sourceCatalog),
         ].join(" "),
       );
       for (const token of tokens) {

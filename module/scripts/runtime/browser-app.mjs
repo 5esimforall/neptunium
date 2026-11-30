@@ -2,8 +2,14 @@
 
 import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
 import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
+import {
+  createSourceCatalogLookup,
+  formatSourceFilterOptionLabel,
+  resolveSourceDisplay,
+} from "../domain/source-catalog.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
@@ -13,6 +19,7 @@ import { createMonsterTabController } from "./monster-tab.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 const PAGE_SIZE = 50;
@@ -58,6 +65,7 @@ function getApplicationV2Base() {
  *   },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   getUser?: () => { isGM?: boolean } | null | undefined,
+ *   getLang?: () => string,
  *   localize?: (key: string) => string,
  *   format?: (key: string, data?: Record<string, unknown>) => string,
  *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
@@ -70,6 +78,7 @@ export function createNeptuniumBrowserClass(deps) {
     getSettings,
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
+    getLang = () => (typeof game !== "undefined" ? game.i18n?.lang : undefined) ?? "en",
     localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
     format = (key, data = {}) => {
       const i18n = typeof game !== "undefined" ? game.i18n : undefined;
@@ -147,6 +156,8 @@ export function createNeptuniumBrowserClass(deps) {
       let allEntries = [];
       /** @type {SpellIndexEntry[]} */
       let filteredEntries = [];
+      /** @type {Map<string, SourceCatalogEntry>} */
+      let sourceCatalog = createSourceCatalogLookup([]);
       /** @type {string | null} */
       let selectedKey = null;
       /** @type {SpellPreviewResult | null} */
@@ -268,11 +279,49 @@ export function createNeptuniumBrowserClass(deps) {
       const libraryLabel = (/** @type {string} */ lib) => t(`Library.${lib}`);
       const pairingLabel = (/** @type {string} */ status) => t(`Pairing.${status}`);
 
+      const resolveSource = (
+        /** @type {string} */ rawSource,
+        /** @type {string | number | null} */ page = null,
+      ) => resolveSourceDisplay(rawSource, sourceCatalog, {
+        lang: getLang(),
+        page,
+        formatPage: p => tf("Source.Page", { page: p }),
+      });
+
+      const createSourceBadge = (
+        /** @type {string} */ rawSource,
+        /** @type {{ library?: LibraryKind | string, page?: string | number | null, variant?: "row" | "pill" }} */ options = {},
+      ) => {
+        const info = resolveSource(rawSource, options.page ?? null);
+        const baseClass = options.variant === "pill" ? "np-pill np-pill-source" : "np-source-badge";
+        const libClass = options.library ? ` np-source-${options.library}` : "";
+        const badge = el("span", info.abbreviation, `${baseClass}${libClass}`);
+        badge.dataset.sourceCode = info.source;
+        badge.dataset.tooltipText = info.tooltip;
+        badge.setAttribute("aria-label", info.tooltip);
+        return badge;
+      };
+
+      const buildSourceSelectItems = (/** @type {readonly string[]} */ sources) => sources
+        .map(src => {
+          const info = resolveSource(src);
+          return {
+            value: src,
+            label: formatSourceFilterOptionLabel(info),
+            title: info.tooltip,
+            sortKey: info.abbreviation,
+          };
+        })
+        .sort((a, b) => (
+          a.sortKey.localeCompare(b.sortKey, "en", { sensitivity: "base" })
+          || a.value.localeCompare(b.value, "en")
+        ));
+
       /**
        * Populate a `<select>` element with localized options while preserving selected value if still valid.
        * @param {HTMLSelectElement} selectEl
        * @param {string} allLabel
-       * @param {Array<{ value: string, label: string }>} items
+       * @param {Array<{ value: string, label: string, title?: string }>} items
        * @param {string} currentValue
        */
       const fillSelect = (selectEl, allLabel, items, currentValue) => {
@@ -283,6 +332,7 @@ export function createNeptuniumBrowserClass(deps) {
         for (const item of items) {
           const opt = /** @type {HTMLOptionElement} */ (el("option", item.label));
           opt.value = item.value;
+          if (item.title) opt.title = item.title;
           selectEl.append(opt);
         }
         selectEl.value = items.some(i => i.value === currentValue) ? currentValue : "";
@@ -296,6 +346,10 @@ export function createNeptuniumBrowserClass(deps) {
         editionLabel,
         libraryLabel,
         pairingLabel,
+        getSourceCatalog: () => sourceCatalog,
+        resolveSource,
+        createSourceBadge,
+        buildSourceSelectItems,
         importer,
         notify,
         getSnapshotId: () => resolvedSnapshotId,
@@ -359,7 +413,7 @@ export function createNeptuniumBrowserClass(deps) {
         fillSelect(
           sourceSelect,
           t("Filter.SourceAll"),
-          facets.sources.map(src => ({ value: src, label: src })),
+          buildSourceSelectItems(facets.sources),
           filterState.source ?? "",
         );
         fillSelect(
@@ -416,13 +470,17 @@ export function createNeptuniumBrowserClass(deps) {
         const titleH2 = el("h2", doc.name, "np-detail-title");
         const subtitle = el("p", npFlags.englishName && npFlags.englishName !== doc.name
           ? npFlags.englishName
-          : `${npFlags.source} · ${levelLabel(doc.system.level)}`, "np-detail-subtitle");
+          : `${resolveSource(npFlags.source).abbreviation} · ${levelLabel(doc.system.level)}`, "np-detail-subtitle");
         titleBlock.append(titleH2, subtitle);
         detailHeader.append(icon, titleBlock);
 
         const pills = el("div", null, "np-pills");
         pills.append(
-          el("span", npFlags.source, "np-pill"),
+          createSourceBadge(npFlags.source, {
+            library: npFlags.library,
+            page: doc.system.source.page,
+            variant: "pill",
+          }),
           el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
           el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
           el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
@@ -555,7 +613,7 @@ export function createNeptuniumBrowserClass(deps) {
       };
 
       const renderSpellsList = () => {
-        filteredEntries = filterSpellIndex(allEntries, filterState);
+        filteredEntries = filterSpellIndex(allEntries, filterState, { sourceCatalog });
         const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
         page = Math.max(0, Math.min(page, totalPages - 1));
 
@@ -576,14 +634,16 @@ export function createNeptuniumBrowserClass(deps) {
             rowBtn.dataset.spellKey = entry.key;
             rowBtn.setAttribute("aria-pressed", String(entry.key === selectedKey));
 
+            const rowHead = el("span", null, "np-row-head");
             const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");
+            const sourceBadge = createSourceBadge(entry.source, { library: entry.library, variant: "row" });
+            rowHead.append(title, sourceBadge);
             const meta = el("span", [
               levelLabel(entry.level),
               schoolLabel(entry.school),
-              entry.source,
               editionLabel(entry.rulesEdition),
             ].join(" · "), "np-row-meta");
-            rowBtn.append(title, meta);
+            rowBtn.append(rowHead, meta);
             rowBtn.onclick = () => {
               selectedKey = entry.key;
               void loadPreview(entry.key);
@@ -765,6 +825,7 @@ export function createNeptuniumBrowserClass(deps) {
         resolvedSnapshotId = ctx.snapshotId;
         activeManifest = null;
         allEntries = [];
+        sourceCatalog = createSourceCatalogLookup([]);
         /** @type {import('../../../types/snapshot.d.ts').MonsterIndexEntry[]} */
         let monsterEntries = [];
         previewResult = null;
@@ -774,14 +835,18 @@ export function createNeptuniumBrowserClass(deps) {
           try {
             const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
             const targetId = manifest.id ?? resolvedSnapshotId;
-            const [entries, mEntries] = await Promise.all([
+            const [entries, mEntries, sourceEntries] = await Promise.all([
               snapshotClient.fetchSpellIndex(ctx.storePath, targetId),
               snapshotClient.fetchMonsterIndex(ctx.storePath, targetId),
+              typeof snapshotClient.fetchSourceCatalog === "function"
+                ? snapshotClient.fetchSourceCatalog(ctx.storePath, targetId)
+                : Promise.resolve([]),
             ]);
             if (currentLoadSeq !== loadSeq) return;
             activeManifest = manifest;
             allEntries = entries;
             monsterEntries = mEntries;
+            sourceCatalog = createSourceCatalogLookup(sourceEntries);
           } catch (error) {
             if (currentLoadSeq !== loadSeq) return;
             globalError = error instanceof Error ? error.message : String(error);

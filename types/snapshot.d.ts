@@ -156,6 +156,24 @@ export interface SnapshotListResult {
   warnings: string[];
 }
 
+export interface SourceCatalogEntry {
+  source: string;
+  abbreviation: string;
+  chineseName: string | null;
+  englishName: string | null;
+  library?: LibraryKind;
+}
+
+export interface ResolvedSourceDisplay {
+  source: string;
+  abbreviation: string;
+  chineseName: string | null;
+  englishName: string | null;
+  fullName: string;
+  tooltip: string;
+  known: boolean;
+}
+
 export interface SnapshotInspectResult {
   storeDir: string;
   id: string;

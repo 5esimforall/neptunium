@@ -8,6 +8,7 @@ import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/s
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotStoreRegistry} SnapshotStoreRegistry */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
@@ -43,6 +44,8 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
   const monsterIndexCache = new Map();
   /** @type {Map<string, Record<string, MonsterShardRecord>>} */
   const monsterShardCache = new Map();
+  /** @type {Map<string, SourceCatalogEntry[]>} */
+  const sourceCatalogCache = new Map();
   /** @type {Map<string, Promise<unknown>>} */
   const inflight = new Map();
 
@@ -96,6 +99,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     shardCache.clear();
     monsterIndexCache.clear();
     monsterShardCache.clear();
+    sourceCatalogCache.clear();
     inflight.clear();
   }
 
@@ -304,10 +308,43 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch } = {}) {
     return shardMap[key] ?? null;
   }
 
+  /**
+   * Fetch source catalog (`index/sources.json`) for a snapshot (cached).
+   * Returns `[]` cleanly when a legacy snapshot without `index/sources.json` returns HTTP 404.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @returns {Promise<SourceCatalogEntry[]>}
+   */
+  async function fetchSourceCatalog(storePath, snapshotId) {
+    const base = normalizeStoreBasePath(storePath);
+    if (!isValidSnapshotId(snapshotId)) {
+      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
+    }
+    const cacheKey = `${base}|${snapshotId}`;
+    const cached = sourceCatalogCache.get(cacheKey);
+    if (cached) return cached;
+
+    const res = await getJson(`${base}/${snapshotId}/index/sources.json`, { cache: "default" });
+    if (!res.ok) {
+      if (res.status === 404) {
+        sourceCatalogCache.set(cacheKey, []);
+        return [];
+      }
+      throw new Error(res.error);
+    }
+    if (!Array.isArray(res.data)) {
+      throw new Error(`Source catalog for "${snapshotId}" must be a JSON array.`);
+    }
+    const entries = /** @type {SourceCatalogEntry[]} */ (res.data);
+    sourceCatalogCache.set(cacheKey, entries);
+    return entries;
+  }
+
   return {
     clearCache,
     fetchRegistry,
     fetchManifest,
+    fetchSourceCatalog,
     fetchSpellIndex,
     fetchSpellRecord,
     fetchMonsterIndex,

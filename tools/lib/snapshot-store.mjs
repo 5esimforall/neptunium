@@ -19,6 +19,7 @@ import {
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotSourceInfo} SnapshotSourceInfo */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotStoreRegistry} SnapshotStoreRegistry */
+/** @typedef {import('../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 
 const REGISTRY_FILE = "registry.json";
 
@@ -260,6 +261,7 @@ function compareAuditRows(a, b) {
  *   sourcesMeta: { english: SnapshotSourceInfo, chinese: SnapshotSourceInfo },
  *   paired: PairedSpellDataset,
  *   pairedMonsters?: PairedMonsterDataset | null,
+ *   sourcesCatalog?: SourceCatalogEntry[] | null,
  * }} params
  * @returns {Promise<SnapshotManifest>}
  */
@@ -270,6 +272,7 @@ export async function writeImmutableSnapshot({
   sourcesMeta,
   paired,
   pairedMonsters = null,
+  sourcesCatalog = null,
 }) {
   if (!isValidSnapshotId(snapshotId)) {
     throw new Error(`Invalid snapshot ID "${snapshotId}".`);
@@ -337,6 +340,12 @@ export async function writeImmutableSnapshot({
         monster: pairedMonsters.counts,
       };
       combinedAudit = [...paired.audit, ...pairedMonsters.audit].sort(compareAuditRows);
+    }
+
+    if (Array.isArray(sourcesCatalog) && sourcesCatalog.length > 0) {
+      const sourcesJson = `${JSON.stringify(sourcesCatalog, null, 2)}\n`;
+      await writeFile(join(tmpDir, "index", "sources.json"), sourcesJson, "utf8");
+      hash.update(`index/sources.json\n${sourcesJson}`);
     }
 
     const contentHash = hash.digest("hex");

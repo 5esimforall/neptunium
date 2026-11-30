@@ -23,6 +23,9 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
     { key: "spell|phb|fireball", bucket: "0a", source: "PHB" },
     { key: "spell|phb|wish", bucket: "0a", source: "PHB" },
   ];
+  const sourceCatalog = [
+    { source: "PHB", abbreviation: "PHB'14", chineseName: "玩家手册（2014）", englishName: "Player's Handbook (2014)", library: "official" },
+  ];
   const shard0a = {
     "spell|phb|fireball": { identity: { key: "spell|phb|fireball" }, english: { name: "Fireball" } },
     "spell|phb|wish": { identity: { key: "spell|phb|wish" }, english: { name: "Wish" } },
@@ -34,6 +37,7 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
     const routes = {
       "/neptunium-snapshots/registry.json": registry,
       "/neptunium-snapshots/snap-1/manifest.json": manifest,
+      "/neptunium-snapshots/snap-1/index/sources.json": sourceCatalog,
       "/neptunium-snapshots/snap-1/index/spell.json": index,
       "/neptunium-snapshots/snap-1/shards/spell/0a.json": shard0a,
     };
@@ -51,6 +55,9 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
 
   assert.equal((await client.fetchManifest("neptunium-snapshots", "snap-1")).id, "snap-1");
   assert.equal((await client.fetchSpellIndex("neptunium-snapshots", "snap-1")).length, 2);
+  assert.equal((await client.fetchSourceCatalog("neptunium-snapshots", "snap-1")).length, 1);
+  assert.equal((await client.fetchSourceCatalog("neptunium-snapshots", "snap-1"))[0].abbreviation, "PHB'14");
+  assert.equal(fetchCalls.filter(u => u.endsWith("/index/sources.json")).length, 1);
 
   // Fetching two spells in the same bucket `0a` fetches `0a.json` only once
   const first = await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell|phb|fireball", "0a");
@@ -62,11 +69,14 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
   // Clearing cache triggers fresh fetch on next read
   client.clearCache();
   await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell|phb|fireball", "0a");
+  await client.fetchSourceCatalog("neptunium-snapshots", "snap-1");
   assert.equal(fetchCalls.filter(u => u.endsWith("/shards/spell/0a.json")).length, 2);
+  assert.equal(fetchCalls.filter(u => u.endsWith("/index/sources.json")).length, 2);
 
   // Rejects invalid snapshot/bucket IDs and reports missing registry cleanly
   await assert.rejects(() => client.fetchSpellRecord("neptunium-snapshots", "../bad", "k", "0a"), /Invalid snapshot ID/i);
   await assert.rejects(() => client.fetchSpellRecord("neptunium-snapshots", "snap-1", "k", "zz"), /Invalid shard bucket/i);
+  await assert.rejects(() => client.fetchSourceCatalog("neptunium-snapshots", "../bad"), /Invalid snapshot ID/i);
 
   const missingReg = await client.fetchRegistry("missing-store");
   assert.equal(missingReg.ok, false);
@@ -95,6 +105,16 @@ test("snapshot-client fetches monster index/shards lazily and returns [] on 404 
   const client = createSnapshotClient({ fetchImpl: /** @type {typeof fetch} */ (mockFetch) });
   const legacyMonsters = await client.fetchMonsterIndex("neptunium-snapshots", "snap-legacy");
   assert.deepEqual(legacyMonsters, []);
+  const legacySources = await client.fetchSourceCatalog("neptunium-snapshots", "snap-legacy");
+  assert.deepEqual(legacySources, []);
+
+  const invalidCatalogClient = createSnapshotClient({
+    fetchImpl: /** @type {typeof fetch} */ (async () => ({ ok: true, status: 200, async json() { return { notAnArray: true }; } })),
+  });
+  await assert.rejects(
+    () => invalidCatalogClient.fetchSourceCatalog("neptunium-snapshots", "snap-bad"),
+    /must be a JSON array/i,
+  );
 
   const loadedIndex = await client.fetchMonsterIndex("neptunium-snapshots", "snap-m4");
   assert.equal(loadedIndex.length, 1);

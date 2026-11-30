@@ -156,6 +156,57 @@
   border-color: var(--color-warm-2, #b53d21);
 }
 
+.neptunium-app .np-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.neptunium-app .np-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.neptunium-app .np-source-badge {
+  flex: 0 0 auto;
+  max-width: 7.5rem;
+  padding: 0.06rem 0.36rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.4));
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.88;
+  cursor: help;
+}
+
+.neptunium-app .np-pill-source {
+  cursor: help;
+  text-decoration: underline dotted rgba(128, 128, 128, 0.55);
+  text-underline-offset: 2px;
+}
+
+.neptunium-app .np-source-badge:hover,
+.neptunium-app .np-pill-source:hover {
+  opacity: 1;
+  border-color: var(--color-warm-2, #b53d21);
+}
+
+.neptunium-app .np-source-third-party {
+  border-style: dashed;
+}
+
+.neptunium-app .np-source-ours {
+  border-color: rgba(108, 142, 191, 0.65);
+}
+
 .neptunium-app .np-row-meta {
   font-size: 0.76rem;
   opacity: 0.8;

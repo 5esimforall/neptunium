@@ -29,6 +29,7 @@
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Name": "Allow Players to Browse Content",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint": "Allow non-GM players to open the browser and import into actors they own.",
   "NEPTUNIUM.Status.Ready": "Neptunium initialized",
+  "NEPTUNIUM.Source.Page": "p. {page}",
   "NEPTUNIUM.Tabs.Spells": "Spells",
   "NEPTUNIUM.Tabs.Monsters": "Monsters",
   "NEPTUNIUM.Tabs.Snapshots": "Snapshots",
