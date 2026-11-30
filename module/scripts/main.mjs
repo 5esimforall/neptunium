@@ -13,6 +13,7 @@ import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
 import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
+import { createSnapshotManager } from "./runtime/snapshot-manager.mjs";
 
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
@@ -191,6 +192,13 @@ const ecosystemBridge = createNeptuniumEcosystemBridge({
   localize: (key, data) => localizeKey(key, data),
 });
 
+const snapshotManager = createSnapshotManager({
+  snapshotClient,
+  getSettings: getRuntimeSettings,
+  activateSnapshot,
+  localize: (key, data) => localizeKey(key, data),
+});
+
 /**
  * Build the public read-only status snapshot of the module.
  * @returns {NeptuniumStatus}
@@ -242,10 +250,43 @@ export async function activateSnapshot(snapshotId) {
   await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
   snapshotClient.clearCache();
   ecosystemBridge.clearState();
+  await snapshotManager.syncActiveInRegistry(snapshotId);
   if (typeof game !== "undefined") {
     await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
   }
   Hooks.callAll("neptuniumSnapshotChanged", { snapshotId, storePath: snapshotStorePath });
+}
+
+/**
+ * Build a local immutable snapshot directly inside Foundry from local 5etools data (GM only).
+ * @param {import('../../types/foundry-dnd5e.d.ts').BrowserSnapshotBuildOptions} options
+ */
+export function buildSnapshot(options) {
+  return snapshotManager.buildSnapshot(options);
+}
+
+/**
+ * Logically archive an inactive snapshot in `registry.json` (GM only).
+ * @param {string} snapshotId
+ */
+export function archiveSnapshot(snapshotId) {
+  return snapshotManager.archiveSnapshot(snapshotId);
+}
+
+/**
+ * Restore a logically archived snapshot in `registry.json` (GM only).
+ * @param {string} snapshotId
+ */
+export function unarchiveSnapshot(snapshotId) {
+  return snapshotManager.unarchiveSnapshot(snapshotId);
+}
+
+/**
+ * Inspect pairing & skipped entries audit CSV for a snapshot.
+ * @param {string} snapshotId
+ */
+export function inspectSnapshotAudit(snapshotId) {
+  return snapshotManager.inspectSnapshotAudit(snapshotId);
 }
 
 /**
@@ -262,6 +303,7 @@ export async function openBrowser(options = {}) {
     const BrowserCls = createNeptuniumBrowserClass({
       snapshotClient,
       importer,
+      snapshotManager,
       getSettings: getRuntimeSettings,
       activateSnapshot,
     });
@@ -405,6 +447,10 @@ export const api = {
   openBrowser,
   listSnapshots,
   activateSnapshot,
+  buildSnapshot,
+  archiveSnapshot,
+  unarchiveSnapshot,
+  inspectSnapshotAudit,
   searchSpells,
   previewSpell,
   importSpell,

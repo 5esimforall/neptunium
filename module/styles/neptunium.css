@@ -399,3 +399,169 @@
   padding-left: 1.2rem;
   font-size: 0.85rem;
 }
+
+.neptunium-app .np-snapshots-view {
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.neptunium-app .np-snapshots-view .np-snapshot-list {
+  flex: 0 0 auto;
+  overflow-y: visible;
+}
+
+.neptunium-app .np-builder-card {
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  padding: 0.55rem 0.75rem;
+}
+
+.neptunium-app .np-builder-summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+
+.neptunium-app .np-builder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.55rem;
+}
+
+.neptunium-app .np-builder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+}
+
+.neptunium-app .np-builder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+}
+
+.neptunium-app .np-builder-field-wide {
+  grid-column: 1 / -1;
+}
+
+.neptunium-app .np-builder-field-title {
+  font-weight: 600;
+}
+
+.neptunium-app .np-picker-row,
+.neptunium-app .np-github-row,
+.neptunium-app .np-builder-actions,
+.neptunium-app .np-snapshot-toolbar,
+.neptunium-app .np-snapshot-actions,
+.neptunium-app .np-audit-head,
+.neptunium-app .np-audit-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.neptunium-app .np-snapshot-toolbar,
+.neptunium-app .np-audit-head {
+  justify-content: space-between;
+}
+
+.neptunium-app .np-snapshot-heading,
+.neptunium-app .np-audit-title {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.neptunium-app .np-picker-status {
+  font-size: 0.82rem;
+  opacity: 0.86;
+}
+
+.neptunium-app .np-hidden-file-input {
+  display: none;
+}
+
+.neptunium-app .np-builder-actions {
+  justify-content: space-between;
+}
+
+.neptunium-app .np-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+}
+
+.neptunium-app .np-progress-text {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.neptunium-app .np-progress-bar {
+  width: 100%;
+  height: 0.65rem;
+}
+
+.neptunium-app .np-snapshot-card.is-archived {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.neptunium-app .np-pill-archived {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+.neptunium-app .np-entity-breakdown {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.neptunium-app .np-entity-breakdown summary {
+  cursor: pointer;
+  opacity: 0.9;
+}
+
+.neptunium-app .np-entity-table,
+.neptunium-app .np-audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+}
+
+.neptunium-app .np-entity-table th,
+.neptunium-app .np-entity-table td,
+.neptunium-app .np-audit-table th,
+.neptunium-app .np-audit-table td {
+  padding: 0.25rem 0.4rem;
+  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.25));
+  text-align: left;
+  vertical-align: top;
+}
+
+.neptunium-app .np-audit-panel {
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.neptunium-app .np-audit-body {
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.neptunium-app .np-audit-status-conflict {
+  color: #e06c75;
+  font-weight: 600;
+}
+
+.neptunium-app .np-audit-status-skipped {
+  color: #d19a66;
+}

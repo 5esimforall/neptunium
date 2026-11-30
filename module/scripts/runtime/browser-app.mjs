@@ -8,11 +8,13 @@ import {
   resolveSourceDisplay,
 } from "../domain/source-catalog.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
+import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotManager} SnapshotManager */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
@@ -55,6 +57,7 @@ function getApplicationV2Base() {
  * @param {{
  *   snapshotClient: SnapshotClient,
  *   importer: SpellImporter,
+ *   snapshotManager?: SnapshotManager | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
  *     snapshotStorePath: string,
@@ -75,6 +78,7 @@ export function createNeptuniumBrowserClass(deps) {
   const {
     snapshotClient,
     importer,
+    snapshotManager = null,
     getSettings,
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
@@ -304,12 +308,6 @@ export function createNeptuniumBrowserClass(deps) {
       splitBody.append(rail, detailPane);
       spellsView.append(filterBar, splitBody);
 
-      // --- Snapshots View ---
-      const snapshotsView = el("section", null, "np-view np-snapshots-view");
-      const snapshotsList = el("div", null, "np-snapshot-list");
-      const snapshotsNote = el("p", t("Snapshot.CliHint"), "np-cli-hint");
-      snapshotsView.append(snapshotsList, snapshotsNote);
-
       const editionLabel = (/** @type {string} */ edition) => t(`Edition.${edition}`);
       const libraryLabel = (/** @type {string} */ lib) => t(`Library.${lib}`);
       const pairingLabel = (/** @type {string} */ status) => t(`Pairing.${status}`);
@@ -412,7 +410,33 @@ export function createNeptuniumBrowserClass(deps) {
         },
       });
 
-      root.append(header, statusLine, errorLine, spellsView, monsterTab.element, snapshotsView);
+      const snapshotsTab = createSnapshotsTabController({
+        el,
+        fillSelect,
+        t,
+        tf,
+        notify,
+        getUser,
+        getSettings,
+        activateSnapshot,
+        snapshotManager,
+        getBusy: () => busy,
+        setBusy: value => {
+          busy = value;
+        },
+        setStatusBanner: msg => {
+          statusBanner = msg;
+        },
+        setGlobalError: msg => {
+          globalError = msg;
+        },
+        reloadAll: () => loadAll(),
+        onMutationComplete: () => {
+          renderAll();
+        },
+      });
+
+      root.append(header, statusLine, errorLine, spellsView, monsterTab.element, snapshotsTab.element);
 
       const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
@@ -470,11 +494,17 @@ export function createNeptuniumBrowserClass(deps) {
 
         if (!resolvedSnapshotId) {
           const empty = el("div", null, "np-empty-state");
+          const isGM = Boolean(getUser()?.isGM);
           empty.append(
             el("h3", t("Snapshot.MissingTitle")),
-            el("p", t("Snapshot.MissingBody")),
-            el("code", `node tools/snapshot.mjs build --store "${getSettings().snapshotStorePath}" --id <snapshot-id>`),
+            el("p", t(isGM ? "Snapshot.MissingBodyGM" : "Snapshot.MissingBodyPlayer")),
           );
+          if (isGM) {
+            const openSnapshotsBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.OpenTabButton"), "np-btn np-btn-primary"));
+            openSnapshotsBtn.type = "button";
+            openSnapshotsBtn.onclick = () => this._setTabFn("snapshots");
+            empty.append(openSnapshotsBtn);
+          }
           detailPane.append(empty);
           return;
         }
@@ -697,101 +727,13 @@ export function createNeptuniumBrowserClass(deps) {
         pageLabel.textContent = `${page + 1} / ${totalPages}`;
       };
 
-      const renderSnapshotsTab = () => {
-        snapshotsList.replaceChildren();
-        const isGM = Boolean(getUser()?.isGM);
-
-        if (!registryState?.ok) {
-          const box = el("div", null, "np-empty-state");
-          box.append(
-            el("h3", t("Snapshot.RegistryMissingTitle")),
-            el("p", registryState?.error ?? t("Snapshot.MissingBody")),
-            el("code", `node tools/snapshot.mjs build --store "${getSettings().snapshotStorePath}" --id <snapshot-id>`),
-          );
-          snapshotsList.append(box);
-          return;
-        }
-
-        const list = registryState.registry?.snapshots ?? [];
-        if (list.length === 0) {
-          snapshotsList.append(el("p", t("Snapshot.None"), "np-muted"));
-          return;
-        }
-
-        for (const item of list) {
-          const isActive = item.id === resolvedSnapshotId;
-          const card = el("article", null, `np-snapshot-card${isActive ? " is-active" : ""}`);
-          const top = el("div", null, "np-snapshot-card-head");
-          const title = el("strong", item.id, "np-snapshot-id");
-          top.append(title);
-          if (isActive) {
-            top.append(el("span", t("Snapshot.ActiveBadge"), "np-pill np-pill-active"));
-          } else if (isGM) {
-            const switchBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ActivateButton"), "np-btn np-btn-primary"));
-            switchBtn.type = "button";
-            switchBtn.disabled = busy;
-            switchBtn.onclick = async () => {
-              if (busy) return;
-              busy = true;
-              switchBtn.disabled = true;
-              globalError = null;
-              try {
-                await activateSnapshot(item.id);
-                const okMsg = tf("Notice.SnapshotActivated", { id: item.id });
-                statusBanner = okMsg;
-                notify("info", okMsg);
-              } catch (error) {
-                const msg = error instanceof Error ? error.message : String(error);
-                globalError = msg;
-                notify("error", msg);
-              } finally {
-                busy = false;
-                await loadAll();
-              }
-            };
-            top.append(switchBtn);
-          }
-
-          const spellCounts = item.countsByType?.spell ?? item.counts;
-          const stats = el(
-            "p",
-            tf("Snapshot.CountsLine", {
-              total: spellCounts.total,
-              bilingual: spellCounts.bilingual,
-              enOnly: spellCounts.enOnly,
-              zhOnly: spellCounts.zhOnly,
-            }),
-            "np-snapshot-meta",
-          );
-          const monsterCounts = item.countsByType?.monster;
-          const monsterStats = monsterCounts && monsterCounts.total > 0
-            ? el(
-                "p",
-                tf("Snapshot.MonsterCountsLine", {
-                  total: monsterCounts.total,
-                  bilingual: monsterCounts.bilingual,
-                  enOnly: monsterCounts.enOnly,
-                  zhOnly: monsterCounts.zhOnly,
-                }),
-                "np-snapshot-meta",
-              )
-            : null;
-          const hashInfo = el("p", `${item.createdAt} · sha256:${item.contentHash.slice(0, 12)}`, "np-snapshot-hash");
-
-          card.append(top, stats);
-          if (monsterStats) card.append(monsterStats);
-          card.append(hashInfo);
-          snapshotsList.append(card);
-        }
-      };
-
       const renderAll = () => {
         spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
         monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
         spellsView.hidden = activeTab !== "spells";
         monsterTab.element.hidden = activeTab !== "monsters";
-        snapshotsView.hidden = activeTab !== "snapshots";
+        snapshotsTab.element.hidden = activeTab !== "snapshots";
 
         activeBadge.textContent = resolvedSnapshotId
           ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
@@ -814,7 +756,8 @@ export function createNeptuniumBrowserClass(deps) {
         renderSpellsList();
         renderDetail();
         monsterTab.render();
-        renderSnapshotsTab();
+        snapshotsTab.setState({ registryState, resolvedSnapshotId });
+        snapshotsTab.render();
       };
 
       /**

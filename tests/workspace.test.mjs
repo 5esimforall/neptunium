@@ -116,6 +116,10 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.equal(typeof modRecord.api.openBrowser, "function");
     assert.equal(typeof modRecord.api.listSnapshots, "function");
     assert.equal(typeof modRecord.api.activateSnapshot, "function");
+    assert.equal(typeof modRecord.api.buildSnapshot, "function");
+    assert.equal(typeof modRecord.api.archiveSnapshot, "function");
+    assert.equal(typeof modRecord.api.unarchiveSnapshot, "function");
+    assert.equal(typeof modRecord.api.inspectSnapshotAudit, "function");
     assert.equal(typeof modRecord.api.searchSpells, "function");
     assert.equal(typeof modRecord.api.previewSpell, "function");
     assert.equal(typeof modRecord.api.importSpell, "function");

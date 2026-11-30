@@ -6,6 +6,8 @@ import type {
   MonsterIndexEntry,
   MonsterShardRecord,
   PairingAuditRow,
+  SnapshotBuildProgress,
+  SnapshotManifest,
   SnapshotStoreRegistry,
   SourceCatalogEntry,
   SpellIndexEntry,
@@ -558,6 +560,101 @@ export interface NeptuniumStatus {
   allowPlayerBrowse: boolean;
 }
 
+export interface BrowserFileLike {
+  readonly name: string;
+  readonly size?: number;
+  readonly webkitRelativePath?: string;
+  text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface DirectoryHandleLike {
+  readonly name: string;
+  readonly kind: "directory";
+  getDirectoryHandle?(name: string): Promise<DirectoryHandleLike>;
+  getFileHandle?(name: string): Promise<{
+    kind: "file";
+    name: string;
+    getFile(): Promise<BrowserFileLike>;
+  }>;
+  values?(): AsyncIterable<{
+    kind: "file" | "directory";
+    name: string;
+    getFile?(): Promise<BrowserFileLike>;
+  }>;
+}
+
+export interface ChineseSourceSelectionSummary {
+  valid: boolean;
+  label: string;
+  rootPrefix: string;
+  hasSiteZip: boolean;
+  hasBrewManifest: boolean;
+  brewFileCount: number;
+  oursFileCount: number;
+  totalFiles: number;
+}
+
+export interface FoundryFilePickerLike {
+  browse(
+    source: string,
+    target: string,
+    options?: Record<string, unknown>,
+  ): Promise<{ dirs: string[]; files: string[]; target?: string }>;
+  createDirectory(
+    source: string,
+    target: string,
+    options?: Record<string, unknown>,
+  ): Promise<unknown>;
+  upload(
+    source: string,
+    path: string,
+    file: File,
+    body?: Record<string, unknown>,
+    options?: { notify?: boolean | null },
+  ): Promise<unknown>;
+}
+
+export interface SnapshotAuditSummary {
+  snapshotId: string;
+  manifest: SnapshotManifest;
+  rows: PairingAuditRow[];
+  byStatus: Record<string, number>;
+  byProp: Record<string, number>;
+  byReason: Record<string, number>;
+}
+
+export interface BrowserSnapshotBuildOptions {
+  snapshotId: string;
+  entityTypes?: readonly EntityType[] | "all";
+  chineseFiles?: Iterable<BrowserFileLike> | null;
+  chineseDirHandle?: DirectoryHandleLike | null;
+  englishMode?: "offline" | "local-zip" | "github";
+  englishZipFile?: BrowserFileLike | null;
+  englishRepo?: string;
+  englishRev?: string;
+  activate?: boolean;
+  onProgress?: (progress: SnapshotBuildProgress) => void;
+}
+
+export interface BrowserSnapshotBuildResult {
+  manifest: SnapshotManifest;
+  registry: SnapshotStoreRegistry;
+  warnings: string[];
+  totalFiles: number;
+  totalBytes: number;
+  auditCount: number;
+}
+
+export interface SnapshotManager {
+  suggestSnapshotId(existingIds?: readonly string[], now?: Date): string;
+  buildSnapshot(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;
+  archiveSnapshot(snapshotId: string): Promise<SnapshotStoreRegistry>;
+  unarchiveSnapshot(snapshotId: string): Promise<SnapshotStoreRegistry>;
+  syncActiveInRegistry(snapshotId: string): Promise<boolean>;
+  inspectSnapshotAudit(snapshotId: string): Promise<SnapshotAuditSummary>;
+}
+
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
@@ -566,6 +663,10 @@ export interface NeptuniumModuleApi {
   openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots", key?: string | null }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
+  buildSnapshot?(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;
+  archiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
+  unarchiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
+  inspectSnapshotAudit?(snapshotId: string): Promise<SnapshotAuditSummary>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions>): Promise<unknown>;
