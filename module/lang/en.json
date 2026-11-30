@@ -15,6 +15,7 @@
   "NEPTUNIUM.Menu.Open.Name": "Neptunium Browser",
   "NEPTUNIUM.Menu.Open.Label": "Open Browser",
   "NEPTUNIUM.Menu.Open.Hint": "Browse local immutable 5etools snapshots, switch active snapshot, and import spells or monsters on demand.",
+  "NEPTUNIUM.Sidebar.Launcher": "Neptunium — 5etools Browser",
   "NEPTUNIUM.Settings.ActiveSnapshot.Name": "Active Snapshot ID",
   "NEPTUNIUM.Settings.ActiveSnapshot.Hint": "Identifier of the immutable local snapshot currently used for browsing and importing.",
   "NEPTUNIUM.Settings.SnapshotStorePath.Name": "Snapshot Store Path",

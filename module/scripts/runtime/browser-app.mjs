@@ -896,6 +896,9 @@ export function createNeptuniumBrowserClass(deps) {
      * @returns {Promise<void>}
      */
     async _onClose(options = {}) {
+      this._setTabFn = tab => {
+        this._activeTab = tab;
+      };
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
         this._changeHookId = null;

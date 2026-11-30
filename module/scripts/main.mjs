@@ -8,6 +8,7 @@ import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
+import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
@@ -29,8 +30,20 @@ export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 
 export { DEFAULT_SNAPSHOT_STORE_PATH };
 
+/**
+ * @typedef {{
+ *   tab?: "spells" | "monsters" | "snapshots",
+ *   rendered?: boolean,
+ *   minimized?: boolean,
+ *   setTab?: (t: "spells" | "monsters" | "snapshots") => void,
+ *   render: (options?: boolean | { force?: boolean }) => Promise<unknown>,
+ *   maximize?: () => Promise<unknown>,
+ *   bringToFront?: () => void,
+ * }} NeptuniumBrowserHandle
+ */
+
 let isReady = false;
-/** @type {{ tab?: "spells" | "monsters" | "snapshots", rendered?: boolean, setTab?: (t: "spells" | "monsters" | "snapshots") => void, render: (force?: boolean) => Promise<unknown> } | null} */
+/** @type {NeptuniumBrowserHandle | null} */
 let browserInstance = null;
 
 const snapshotClient = createSnapshotClient();
@@ -193,14 +206,26 @@ export async function openBrowser(options = {}) {
       getSettings: getRuntimeSettings,
       activateSnapshot,
     });
-    browserInstance = /** @type {NonNullable<typeof browserInstance>} */ (
+    browserInstance = /** @type {NeptuniumBrowserHandle} */ (
       /** @type {unknown} */ (new BrowserCls({ initialTab: options.tab ?? "spells" }))
     );
-  } else if (options.tab && typeof browserInstance.setTab === "function") {
+    await browserInstance.render({ force: true });
+    return browserInstance;
+  }
+
+  if (options.tab && typeof browserInstance.setTab === "function") {
     browserInstance.setTab(options.tab);
   }
 
-  await browserInstance.render(true);
+  if (browserInstance.rendered) {
+    if (browserInstance.minimized && typeof browserInstance.maximize === "function") {
+      await browserInstance.maximize();
+    }
+    browserInstance.bringToFront?.();
+  } else {
+    await browserInstance.render({ force: true });
+  }
+
   return browserInstance;
 }
 
@@ -427,6 +452,11 @@ Hooks.once("init", () => {
         ui.items?.render?.(false);
         ui.actors?.render?.(false);
       }
+      syncSidebarLauncher(null);
+      const sidebarLayout = typeof game !== "undefined" ? game.modules?.get("sidebar-layout") : undefined;
+      if (sidebarLayout?.active && typeof sidebarLayout.api?.refresh === "function") {
+        sidebarLayout.api.refresh();
+      }
     },
   });
 
@@ -445,8 +475,42 @@ Hooks.once("init", () => {
   }
 });
 
+/**
+ * Report sidebar launch failures via console and Foundry notifications.
+ * @param {unknown} err
+ */
+function handleSidebarLauncherError(err) {
+  console.error(`${MODULE_ID} | Failed to open browser from sidebar`, err);
+  const message = err instanceof Error ? err.message : String(err);
+  if (typeof ui !== "undefined") {
+    ui.notifications?.error?.(message);
+  }
+}
+
+/**
+ * Synchronize the top-level Neptunium launcher button in Foundry's right sidebar.
+ * @param {unknown} [htmlOrElement]
+ */
+function syncSidebarLauncher(htmlOrElement = null) {
+  const sidebarRoot = resolveHtmlElement(htmlOrElement)
+    ?? (typeof ui !== "undefined" ? resolveHtmlElement(ui.sidebar?.element) : null);
+  syncSidebarLauncherButton(sidebarRoot, {
+    canBrowse,
+    getLabel: () => localizeKey("NEPTUNIUM.Sidebar.Launcher"),
+    onOpen: () => openBrowser(),
+    onError: handleSidebarLauncherError,
+  });
+}
+
 Hooks.once("ready", () => {
   isReady = true;
+  registerSidebarLayoutAction({
+    canBrowse,
+    getLabel: () => localizeKey("NEPTUNIUM.Sidebar.Launcher"),
+    onOpen: () => openBrowser(),
+    onError: handleSidebarLauncherError,
+  });
+  syncSidebarLauncher(null);
   console.info(`${MODULE_ID} | ${game.i18n?.localize("NEPTUNIUM.Status.Ready") ?? "Ready"}`);
 });
 
@@ -500,6 +564,14 @@ Hooks.on("renderItemDirectory", (_app, html) => {
 
 Hooks.on("renderActorDirectory", (_app, html) => {
   attachDirectoryOpenButton(html, "monsters", "NEPTUNIUM.Browser.OpenMonstersButton");
+});
+
+Hooks.on("renderSidebar", (app, html) => {
+  syncSidebarLauncher(html ?? app?.element);
+});
+
+Hooks.on("sidebarLayoutApplied", () => {
+  syncSidebarLauncher(null);
 });
 
 Hooks.on("preUpdateItem", (doc, changes, options) => {

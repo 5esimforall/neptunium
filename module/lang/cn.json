@@ -15,6 +15,7 @@
   "NEPTUNIUM.Menu.Open.Name": "Neptunium 资料浏览器",
   "NEPTUNIUM.Menu.Open.Label": "打开浏览器",
   "NEPTUNIUM.Menu.Open.Hint": "浏览本地不可变 5etools 快照、显式切换或回退激活版本，并按需导入法术与怪物。",
+  "NEPTUNIUM.Sidebar.Launcher": "Neptunium — 5etools 资料浏览器",
   "NEPTUNIUM.Settings.ActiveSnapshot.Name": "当前激活快照 ID",
   "NEPTUNIUM.Settings.ActiveSnapshot.Hint": "当前用于检索与按需导入的本地不可变快照标识。",
   "NEPTUNIUM.Settings.SnapshotStorePath.Name": "快照存放路径",

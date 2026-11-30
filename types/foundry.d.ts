@@ -14,6 +14,18 @@ declare module "fvtt-types/configuration" {
     neptunium: {
       api?: NeptuniumModuleApi;
     };
+    "sidebar-layout": {
+      api?: {
+        registerAction?: (action: {
+          id: string;
+          label: string;
+          icon: string;
+          onClick: () => void;
+          visible?: () => boolean;
+        }) => boolean;
+        refresh?: () => unknown;
+      };
+    };
   }
 
   interface SettingConfig {
@@ -28,6 +40,7 @@ declare module "fvtt-types/configuration" {
   namespace Hooks {
     interface HookConfig {
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
+      sidebarLayoutApplied: (resolved: unknown) => void;
     }
   }
 }

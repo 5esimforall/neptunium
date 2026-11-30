@@ -42,8 +42,19 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
   const hooks = new Map();
   const registeredSettings = new Map();
   const registeredMenus = new Map();
+  const registeredActions = [];
   const storedValues = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
+  const sidebarLayoutRecord = {
+    id: "sidebar-layout",
+    active: true,
+    api: {
+      registerAction(action) {
+        registeredActions.push(action);
+        return true;
+      },
+    },
+  };
 
   const prevHooks = globalThis.Hooks;
   const prevGame = globalThis.game;
@@ -64,7 +75,9 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
   };
   globalThis.game = {
     user: { id: "gm1", isGM: true },
-    modules: { get: id => (id === "neptunium" ? modRecord : undefined) },
+    modules: {
+      get: id => (id === "neptunium" ? modRecord : id === "sidebar-layout" ? sidebarLayoutRecord : undefined),
+    },
     settings: {
       register(ns, key, def) {
         registeredSettings.set(`${ns}.${key}`, def);
@@ -89,6 +102,8 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("ready"));
     assert.ok(hooks.has("renderItemDirectory"));
     assert.ok(hooks.has("renderActorDirectory"));
+    assert.ok(hooks.has("renderSidebar"));
+    assert.ok(hooks.has("sidebarLayoutApplied"));
     assert.ok(hooks.has("preUpdateItem"));
     assert.ok(hooks.has("preUpdateActor"));
 
@@ -131,6 +146,11 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
 
     await storedValues.set("neptunium.activeSnapshotId", "snap-2026-11-29");
     for (const fn of hooks.get("ready")) fn();
+    assert.equal(registeredActions.length, 1);
+    assert.equal(registeredActions[0].id, "neptunium.open");
+    assert.equal(registeredActions[0].icon, "fa-solid fa-book-sparkles");
+    assert.equal(registeredActions[0].label, "NEPTUNIUM.Sidebar.Launcher");
+    assert.equal(registeredActions[0].visible(), true);
     assert.deepEqual(mod.getStatus(), {
       moduleId: "neptunium",
       version: "0.1.0",
