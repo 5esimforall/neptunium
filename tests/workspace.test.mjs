@@ -184,6 +184,17 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       fn(actorDoc, actorChanges, { diff: false, recursive: false });
     }
     assert.deepEqual(actorChanges.flags.neptunium, actorDoc.flags.neptunium);
+
+    delete globalThis.game;
+    assert.deepEqual(mod.getStatus(), {
+      moduleId: "neptunium",
+      version: "0.0.0",
+      ready: true,
+      activeSnapshotId: null,
+      snapshotStorePath: "neptunium-snapshots",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+    });
   } finally {
     globalThis.Hooks = prevHooks;
     globalThis.game = prevGame;

@@ -15,11 +15,11 @@
 ## 常用命令
 
 ```bash
-npm test
-npm run typecheck
-npm run check
-npm run package
-npm run snapshot -- --help
+pnpm test
+pnpm run typecheck
+pnpm run check
+pnpm run package
+pnpm run snapshot -- --help
 ```
 
 ## 本地不可变快照存放约定

@@ -132,7 +132,7 @@ const importer = createSpellImporter({
  * @returns {NeptuniumStatus}
  */
 export function getStatus() {
-  const mod = game.modules?.get(MODULE_ID);
+  const mod = typeof game !== "undefined" ? game.modules?.get(MODULE_ID) : undefined;
   const settings = getRuntimeSettings();
   return {
     moduleId: MODULE_ID,
@@ -150,7 +150,7 @@ export function getStatus() {
  * @returns {boolean}
  */
 function canBrowse() {
-  if (game.user?.isGM) return true;
+  if (typeof game !== "undefined" && game.user?.isGM) return true;
   return getRuntimeSettings().allowPlayerBrowse;
 }
 
@@ -160,7 +160,7 @@ function canBrowse() {
  * @returns {Promise<void>}
  */
 export async function activateSnapshot(snapshotId) {
-  if (game.user && !game.user.isGM) {
+  if (typeof game !== "undefined" && game.user && !game.user.isGM) {
     throw new Error(localizeKey("NEPTUNIUM.Error.Forbidden"));
   }
   if (!isValidSnapshotId(snapshotId)) {
@@ -170,7 +170,9 @@ export async function activateSnapshot(snapshotId) {
   const { snapshotStorePath } = getRuntimeSettings();
   await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
   snapshotClient.clearCache();
-  await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
+  if (typeof game !== "undefined") {
+    await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
+  }
   Hooks.callAll("neptuniumSnapshotChanged", { snapshotId, storePath: snapshotStorePath });
 }
 
@@ -180,7 +182,7 @@ export async function activateSnapshot(snapshotId) {
  * @returns {Promise<unknown>}
  */
 export async function openBrowser(options = {}) {
-  if (game.user && !canBrowse()) {
+  if (typeof game !== "undefined" && game.user && !canBrowse()) {
     throw new Error(localizeKey("NEPTUNIUM.Error.Forbidden"));
   }
 

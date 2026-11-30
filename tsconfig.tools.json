@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2023"]
+  },
+  "include": [
+    "types/fiveetools.d.ts",
+    "types/foundry-dnd5e.d.ts",
+    "types/rule-semantics.d.ts",
+    "types/snapshot.d.ts",
+    "tools/**/*.mjs"
+  ]
+}

@@ -21,7 +21,7 @@
   - 建立项目专属 `AGENTS.md`、`README.md`、`package.json`（`test`、`typecheck`、`check`、`package` 脚本）与 `tsconfig.json`（`strict: true`、`allowJs: true`、`noEmit: true`）。
   - 在 `types/` 下沉淀三份核心契约：本地快照清单与分片契约、双语配对与规范身份契约、`dnd5e` `5.3.x` 文档边界契约。
   - 建立 `module/module.json`（声明原生 ESM 入口、`lang/en.json` 与 `lang/cn.json` 本地化资源）及最小启动骨架。
-- **验收门槛**：`npm run check`（静态校验与 `tsc --noEmit`）零报错；执行 `node tools/fvtt-dev.mjs --world <world> --link neptunium --prepare-only` 可正确软链模组到隔离实例。
+- **验收门槛**：`pnpm run check`（静态校验与 `tsc --noEmit`）零报错；执行 `node tools/fvtt-dev.mjs --world <world> --link neptunium --prepare-only` 可正确软链模组到隔离实例。
 
 ### M1 · 本地不可变快照与法术双语构建 CLI
 
@@ -37,7 +37,7 @@
   - 在纯逻辑模块中启用 `// @ts-check`，实现脱离浏览器即可运行的法术转换函数。
   - 以英文结构化字段产出施法时间、距离、成分、持续时间、专注/仪式属性、原生 `Activities`（攻击、豁免、伤害、治疗、通用、施法/召唤等）、升阶缩放、基础 `ActiveEffect` / `statuses` 及可选声明式侧载合并。
   - 以配对中文填充显示名称（支持纯中文、双语、英文展示策略）与富文本说明，并将英文原名、出版来源、规则代际、所属快照与转换指纹写入稳定的 `flags.neptunium` 身份元数据。
-- **验收门槛**：单元测试与回归测试覆盖 2014/2024 同名法术、多活动与伤害/豁免/治疗法术、高环升阶、含表正文渲染，以及“仅英文 / 仅中文”安全退化，全部通过 `npm test` 与 `npm run check`。
+- **验收门槛**：单元测试与回归测试覆盖 2014/2024 同名法术、多活动与伤害/豁免/治疗法术、高环升阶、含表正文渲染，以及“仅英文 / 仅中文”安全退化，全部通过 `pnpm test` 与 `pnpm run check`。
 
 ### M3 · Foundry V13 最小壳层与法术实机闭环
 

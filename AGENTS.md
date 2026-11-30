@@ -21,5 +21,5 @@
 
 ## 验证
 
-- 变更后运行 `npm test` 与 `npm run check`（含 `node tools/check.mjs` 与 `tsc --noEmit`）。
+- 变更后运行 `pnpm test` 与 `pnpm run check`（含 `node tools/check.mjs` 与 `tsc --noEmit`）。
 - 界面或 Foundry 实机交互变更通过工作区隔离调试入口 `node ../../tools/fvtt-dev.mjs --world <world> --link neptunium` 在真实 Foundry V13 页面验证，并明确区分夹具测试与实机观察。

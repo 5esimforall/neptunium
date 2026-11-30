@@ -4,14 +4,14 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "typecheck": "tsc --noEmit",
-    "check": "node tools/check.mjs && tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.domain.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
+    "check": "node tools/check.mjs && tsc --noEmit && tsc -p tsconfig.domain.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
     "package": "node tools/package.mjs",
     "snapshot": "node tools/snapshot.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "fvtt-types": "github:5esimforall/fvtt-types-v13#v13.351.0",
+    "fvtt-types": "github:5esimforall/fvtt-types-v13#v13.351.1",
     "typescript": "^7.0.2"
   }
 }
