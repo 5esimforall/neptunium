@@ -1,31 +1,20 @@
 // @ts-check
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { parseAuditCsv } from "../../module/scripts/domain/builder/audit-csv.mjs";
 import {
-  compareAuditRows,
-  formatAuditCsv,
-  parseAuditCsv,
-} from "../../module/scripts/domain/builder/audit-csv.mjs";
-import {
-  SNAPSHOT_SCHEMA_VERSION,
   isValidSnapshotId,
   validateSnapshotManifest,
 } from "../../module/scripts/domain/snapshot-contract.mjs";
 
 /** @typedef {import('../../types/snapshot.d.ts').BuiltSnapshotArtifacts} BuiltSnapshotArtifacts */
-/** @typedef {import('../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
-/** @typedef {import('../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
-/** @typedef {import('../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
-/** @typedef {import('../../types/snapshot.d.ts').SnapshotCounts} SnapshotCounts */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotInspectResult} SnapshotInspectResult */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotListItem} SnapshotListItem */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotListResult} SnapshotListResult */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
-/** @typedef {import('../../types/snapshot.d.ts').SnapshotSourceInfo} SnapshotSourceInfo */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotStoreRegistry} SnapshotStoreRegistry */
-/** @typedef {import('../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 
 const REGISTRY_FILE = "registry.json";
 
@@ -157,33 +146,25 @@ async function scanSnapshots(storeDir, activeSnapshotId) {
 }
 
 /**
- * Write a strictly immutable snapshot directory into `storeDir`.
+ * Write a strictly immutable snapshot directory into `storeDir` from prebuilt `artifacts`.
  * Refuses to overwrite an existing snapshot with the same ID.
- * Supports either prebuilt `artifacts` (multi-entity pure-ESM builder) or legacy `paired` arguments.
  * @param {{
  *   storeDir: string,
  *   snapshotId: string,
- *   createdAt?: string,
- *   artifacts?: BuiltSnapshotArtifacts | null,
- *   sourcesMeta?: { english: SnapshotSourceInfo, chinese: SnapshotSourceInfo },
- *   paired?: PairedSpellDataset,
- *   pairedMonsters?: PairedMonsterDataset | null,
- *   sourcesCatalog?: SourceCatalogEntry[] | null,
+ *   artifacts: BuiltSnapshotArtifacts,
  * }} params
  * @returns {Promise<SnapshotManifest>}
  */
 export async function writeImmutableSnapshot({
   storeDir,
   snapshotId,
-  createdAt = new Date().toISOString(),
-  artifacts = null,
-  sourcesMeta,
-  paired,
-  pairedMonsters = null,
-  sourcesCatalog = null,
+  artifacts,
 }) {
   if (!isValidSnapshotId(snapshotId)) {
     throw new Error(`Invalid snapshot ID "${snapshotId}".`);
+  }
+  if (!artifacts || artifacts.manifest.id !== snapshotId) {
+    throw new Error(`Artifact manifest id "${artifacts?.manifest?.id ?? ""}" does not match snapshotId "${snapshotId}".`);
   }
 
   await mkdir(storeDir, { recursive: true });
@@ -192,131 +173,25 @@ export async function writeImmutableSnapshot({
     throw new Error(`Snapshot "${snapshotId}" already exists. Immutable snapshots cannot be overwritten.`);
   }
 
-  if (artifacts) {
-    if (artifacts.manifest.id !== snapshotId) {
-      throw new Error(`Artifact manifest id "${artifacts.manifest.id}" does not match snapshotId "${snapshotId}".`);
-    }
-    const tmpDir = join(storeDir, `.tmp-${snapshotId}-${randomBytes(4).toString("hex")}`);
-    try {
-      const orderedPaths = [...artifacts.files.keys()]
-        .filter(rel => rel !== "manifest.json")
-        .sort();
-      orderedPaths.push("manifest.json");
-
-      for (const relPath of orderedPaths) {
-        const content = artifacts.files.get(relPath);
-        if (content === undefined) continue;
-        const fullPath = join(tmpDir, relPath);
-        await mkdir(dirname(fullPath), { recursive: true });
-        await writeFile(fullPath, content, "utf8");
-      }
-
-      await rename(tmpDir, targetDir);
-      const existingRegistry = await readRegistry(storeDir);
-      await syncRegistry(storeDir, existingRegistry.activeSnapshotId, existingRegistry.archivedSnapshotIds);
-      return artifacts.manifest;
-    } catch (error) {
-      await rm(tmpDir, { recursive: true, force: true });
-      throw error;
-    }
-  }
-
-  if (!paired || !sourcesMeta) {
-    throw new Error("writeImmutableSnapshot requires either `artifacts` or legacy `{ sourcesMeta, paired }`.");
-  }
-
   const tmpDir = join(storeDir, `.tmp-${snapshotId}-${randomBytes(4).toString("hex")}`);
   try {
-    await mkdir(join(tmpDir, "index"), { recursive: true });
-    await mkdir(join(tmpDir, "shards", "spell"), { recursive: true });
-    await mkdir(join(tmpDir, "audit"), { recursive: true });
+    const orderedPaths = [...artifacts.files.keys()]
+      .filter(rel => rel !== "manifest.json")
+      .sort();
+    orderedPaths.push("manifest.json");
 
-    const indexJson = `${JSON.stringify(paired.index, null, 2)}\n`;
-    await writeFile(join(tmpDir, "index", "spell.json"), indexJson, "utf8");
-
-    const hash = createHash("sha256");
-    hash.update(`index/spell.json\n${indexJson}`);
-
-    const sortedBuckets = [...paired.shards.keys()].sort();
-    for (const bucket of sortedBuckets) {
-      const shardJson = `${JSON.stringify(paired.shards.get(bucket), null, 2)}\n`;
-      await writeFile(join(tmpDir, "shards", "spell", `${bucket}.json`), shardJson, "utf8");
-      hash.update(`shards/spell/${bucket}.json\n${shardJson}`);
+    for (const relPath of orderedPaths) {
+      const content = artifacts.files.get(relPath);
+      if (content === undefined) continue;
+      const fullPath = join(tmpDir, relPath);
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, content, "utf8");
     }
-
-    const hasMonsters = Boolean(
-      pairedMonsters && (pairedMonsters.index.length > 0 || pairedMonsters.audit.length > 0),
-    );
-    const entityTypes = hasMonsters ? ["spell", "monster"] : ["spell"];
-    /** @type {SnapshotCounts} */
-    let aggregateCounts = paired.counts;
-    /** @type {Record<string, SnapshotCounts> | undefined} */
-    let countsByType;
-    /** @type {PairingAuditRow[]} */
-    let combinedAudit = paired.audit;
-
-    if (hasMonsters && pairedMonsters) {
-      await mkdir(join(tmpDir, "shards", "monster"), { recursive: true });
-      const monsterIndexJson = `${JSON.stringify(pairedMonsters.index, null, 2)}\n`;
-      await writeFile(join(tmpDir, "index", "monster.json"), monsterIndexJson, "utf8");
-      hash.update(`index/monster.json\n${monsterIndexJson}`);
-
-      const sortedMonsterBuckets = [...pairedMonsters.shards.keys()].sort();
-      for (const bucket of sortedMonsterBuckets) {
-        const shardJson = `${JSON.stringify(pairedMonsters.shards.get(bucket), null, 2)}\n`;
-        await writeFile(join(tmpDir, "shards", "monster", `${bucket}.json`), shardJson, "utf8");
-        hash.update(`shards/monster/${bucket}.json\n${shardJson}`);
-      }
-
-      aggregateCounts = {
-        total: paired.counts.total + pairedMonsters.counts.total,
-        bilingual: paired.counts.bilingual + pairedMonsters.counts.bilingual,
-        enOnly: paired.counts.enOnly + pairedMonsters.counts.enOnly,
-        zhOnly: paired.counts.zhOnly + pairedMonsters.counts.zhOnly,
-        conflicts: paired.counts.conflicts + pairedMonsters.counts.conflicts,
-        withSideData: paired.counts.withSideData + pairedMonsters.counts.withSideData,
-      };
-      countsByType = {
-        spell: paired.counts,
-        monster: pairedMonsters.counts,
-      };
-      combinedAudit = [...paired.audit, ...pairedMonsters.audit].sort(compareAuditRows);
-    }
-
-    if (Array.isArray(sourcesCatalog) && sourcesCatalog.length > 0) {
-      const sourcesJson = `${JSON.stringify(sourcesCatalog, null, 2)}\n`;
-      await writeFile(join(tmpDir, "index", "sources.json"), sourcesJson, "utf8");
-      hash.update(`index/sources.json\n${sourcesJson}`);
-    }
-
-    const contentHash = hash.digest("hex");
-
-    /** @type {SnapshotManifest} */
-    const manifest = {
-      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
-      id: snapshotId,
-      createdAt,
-      entityTypes,
-      contentHash,
-      sources: sourcesMeta,
-      counts: aggregateCounts,
-      ...(countsByType ? { countsByType } : {}),
-    };
-
-    const validation = validateSnapshotManifest(manifest);
-    if (!validation.ok) {
-      throw new Error(`Generated manifest failed validation: ${validation.errors.join("; ")}`);
-    }
-
-    await writeFile(join(tmpDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-    await writeFile(join(tmpDir, "audit", "skipped.csv"), formatAuditCsv(combinedAudit), "utf8");
 
     await rename(tmpDir, targetDir);
-
     const existingRegistry = await readRegistry(storeDir);
-    await syncRegistry(storeDir, existingRegistry.activeSnapshotId);
-
-    return manifest;
+    await syncRegistry(storeDir, existingRegistry.activeSnapshotId, existingRegistry.archivedSnapshotIds);
+    return artifacts.manifest;
   } catch (error) {
     await rm(tmpDir, { recursive: true, force: true });
     throw error;

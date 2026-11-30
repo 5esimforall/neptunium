@@ -18,6 +18,8 @@ import { buildSpellIdentifier } from "./spell-converter.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualMonsterIndexDocument} VirtualMonsterIndexDocument */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualSpellIndexDocument} VirtualSpellIndexDocument */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').TruesightPublicationInputLike} TruesightPublicationInputLike */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
@@ -153,7 +155,7 @@ export function parseVirtualCompendiumUuid(rawUuid) {
  * without loading any shard JSON.
  * @param {SpellIndexEntry} entry
  * @param {{ nameMode?: SpellDisplayNameMode, defaultImg?: string }} [options]
- * @returns {Record<string, any>}
+ * @returns {VirtualSpellIndexDocument}
  */
 export function reconstructSpellIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
@@ -194,7 +196,7 @@ export function reconstructSpellIndexShape(entry, options = {}) {
     ];
   }
 
-  /** @type {Record<string, any>} */
+  /** @type {VirtualSpellIndexDocument["system"]} */
   const system = {
     source,
     level: entry.level,
@@ -212,7 +214,7 @@ export function reconstructSpellIndexShape(entry, options = {}) {
     };
   }
 
-  /** @type {Record<string, any>} */
+  /** @type {VirtualSpellIndexDocument["flags"]} */
   const flags = {
     ...(originalName ? { babele: { originalName } } : {}),
     neptunium: {
@@ -244,7 +246,7 @@ export function reconstructSpellIndexShape(entry, options = {}) {
  * without loading any shard JSON.
  * @param {MonsterIndexEntry} entry
  * @param {{ nameMode?: SpellDisplayNameMode, defaultImg?: string }} [options]
- * @returns {Record<string, any>}
+ * @returns {VirtualMonsterIndexDocument}
  */
 export function reconstructMonsterIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
@@ -272,7 +274,7 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
   const creatureType = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "";
   const cr = typeof entry.crNumeric === "number" && Number.isFinite(entry.crNumeric) ? entry.crNumeric : null;
 
-  /** @type {Record<string, any>} */
+  /** @type {VirtualMonsterIndexDocument["system"]} */
   const system = {
     source,
     details: {
@@ -286,7 +288,7 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
   };
   if (identifier) system.identifier = identifier;
 
-  /** @type {Record<string, any>} */
+  /** @type {VirtualMonsterIndexDocument["flags"]} */
   const flags = {
     ...(originalName ? { babele: { originalName } } : {}),
     neptunium: {

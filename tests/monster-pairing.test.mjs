@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { pairMonsterDataset } from "../tools/lib/monster-pairing.mjs";
+import { pairMonsterDataset } from "../module/scripts/domain/builder/monster-pairing.mjs";
 
 test("pairMonsterDataset isolates 2014 vs 2024 monsters, expands _copy, and attaches legendaryGroups & sideData", () => {
   const enMonsters = [

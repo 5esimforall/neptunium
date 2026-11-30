@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { pairSpellDataset } from "../tools/lib/spell-pairing.mjs";
+import { pairSpellDataset } from "../module/scripts/domain/builder/spell-pairing.mjs";
 
 const BOOKS = [
   { source: "PHB", name: "Player's Handbook (2014)", published: "2014-08-19" },

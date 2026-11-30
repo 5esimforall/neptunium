@@ -2,11 +2,16 @@
 
 import {
   buildEntityCanonicalKey,
-  chooseShardBucketCount,
   normalizeKeyPart,
   resolveRulesEdition,
-  shardBucket,
 } from "../identity.mjs";
+import {
+  buildBookLookupMap,
+  createAuditCollector,
+  createChineseLibraryBuckets,
+  finalizePairedDataset,
+  partitionByUniqueKey,
+} from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -17,7 +22,6 @@ import {
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedGenericEntityDataset} PairedGenericEntityDataset */
-/** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 
 const DEFAULT_CLASS_ZH_TO_EN = Object.freeze({
   "野蛮人": "barbarian",
@@ -34,16 +38,6 @@ const DEFAULT_CLASS_ZH_TO_EN = Object.freeze({
   "法师": "wizard",
   "奇械师": "artificer",
 });
-
-/**
- * Deterministic code-point comparator (locale-independent across platforms).
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /**
  * Resolve effective source code for a raw 5etools entity (`inherits.source` fallback for `magicvariant`).
@@ -63,37 +57,6 @@ function extractEntitySource(raw, subprop) {
     }
   }
   return "";
-}
-
-/**
- * Index records by lookup key and separate unique entries from duplicate keys.
- * @template T
- * @param {readonly T[]} items
- * @param {(item: T) => string | null} getKey
- * @returns {{ unique: Map<string, T>, duplicates: Map<string, T[]> }}
- */
-function partitionByUniqueKey(items, getKey) {
-  /** @type {Map<string, T[]>} */
-  const grouped = new Map();
-  for (const item of items) {
-    const key = getKey(item);
-    if (!key) continue;
-    const list = grouped.get(key) ?? [];
-    list.push(item);
-    grouped.set(key, list);
-  }
-  /** @type {Map<string, T>} */
-  const unique = new Map();
-  /** @type {Map<string, T[]>} */
-  const duplicates = new Map();
-  for (const [key, list] of grouped.entries()) {
-    if (list.length === 1) {
-      unique.set(key, list[0]);
-    } else {
-      duplicates.set(key, list);
-    }
-  }
-  return { unique, duplicates };
 }
 
 /**
@@ -439,24 +402,8 @@ export function pairGenericEntityDataset({
 }) {
   const effectiveLookup = qualifierLookup ?? buildEntityQualifierLookup();
 
-  /** @type {Map<string, Raw5etoolsBookMeta>} */
-  const bookMap = new Map();
-  for (const book of books) {
-    const code = normalizeKeyPart(book?.source);
-    if (code && !bookMap.has(code)) {
-      bookMap.set(code, book);
-    }
-  }
-
-  /** @type {PairingAuditRow[]} */
-  const audit = [];
-  let conflictCount = 0;
-
-  /** @param {PairingAuditRow} row */
-  function pushAudit(row) {
-    if (row.status === "conflict") conflictCount += 1;
-    audit.push(row);
-  }
+  const bookMap = buildBookLookupMap(books);
+  const { audit, pushAudit, getConflictCount } = createAuditCollector();
 
   /** @type {Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>} */
   const validEnglish = [];
@@ -522,12 +469,9 @@ export function pairGenericEntityDataset({
     }
   }
 
-  /** @type {Map<LibraryKind, Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>>} */
-  const chineseByLib = new Map([
-    ["official", []],
-    ["third-party", []],
-    ["ours", []],
-  ]);
+  const chineseByLib = /** @type {Map<LibraryKind, Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>>} */ (
+    createChineseLibraryBuckets()
+  );
 
   for (const rec of chineseEntries) {
     const raw = rec?.raw;
@@ -862,61 +806,13 @@ export function pairGenericEntityDataset({
     }
   }
 
-  const resolvedBucketCount = bucketCount === "adaptive"
-    ? chooseShardBucketCount(emitted.size)
-    : bucketCount;
-
-  const index = [...emitted.values()]
-    .map(item => ({
-      ...item.index,
-      bucket: shardBucket(item.index.key, resolvedBucketCount),
-    }))
-    .sort((a, b) => compareCodePoints(a.key, b.key));
-
-  /** @type {Map<string, Record<string, GenericEntityShardRecord>>} */
-  const shards = new Map();
-  for (const item of index) {
-    const full = emitted.get(item.key);
-    if (!full) continue;
-    let bucketObj = shards.get(item.bucket);
-    if (!bucketObj) {
-      bucketObj = {};
-      shards.set(item.bucket, bucketObj);
-    }
-    bucketObj[item.key] = full.record;
-  }
-
-  audit.sort((a, b) => (
-    compareCodePoints(a.status, b.status)
-    || compareCodePoints(a.library, b.library)
-    || compareCodePoints(a.source, b.source)
-    || compareCodePoints(a.chineseName, b.chineseName)
-    || compareCodePoints(a.englishName, b.englishName)
-    || compareCodePoints(a.reason, b.reason)
-  ));
-
-  let bilingual = 0;
-  let enOnly = 0;
-  let zhOnly = 0;
-  for (const item of index) {
-    if (item.pairingStatus === "bilingual") bilingual += 1;
-    else if (item.pairingStatus === "en-only") enOnly += 1;
-    else zhOnly += 1;
-  }
-
   return {
     prop,
-    bucketCount: resolvedBucketCount,
-    index,
-    shards,
-    audit,
-    counts: {
-      total: index.length,
-      bilingual,
-      enOnly,
-      zhOnly,
-      conflicts: conflictCount,
-      withSideData: 0,
-    },
+    ...finalizePairedDataset({
+      emitted,
+      audit,
+      conflictCount: getConflictCount(),
+      bucketCount,
+    }),
   };
 }

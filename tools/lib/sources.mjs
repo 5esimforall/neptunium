@@ -13,19 +13,9 @@ import { createNodeSourceFS } from "./node-source-fs.mjs";
 import { openZipArchive } from "./zip-reader.mjs";
 
 /** @typedef {import('../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
-/** @typedef {import('../../types/fiveetools.d.ts').LoadedMonsterRecord} LoadedMonsterRecord */
-/** @typedef {import('../../types/fiveetools.d.ts').LoadedSpellRecord} LoadedSpellRecord */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsMonsterTemplate} Raw5etoolsMonsterTemplate */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
 /** @typedef {import('../../types/snapshot.d.ts').LoadedChineseDataset} LoadedChineseDataset */
 /** @typedef {import('../../types/snapshot.d.ts').LoadedEnglishDataset} LoadedEnglishDataset */
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
-/** @typedef {import('../../types/snapshot.d.ts').SnapshotSourceInfo} SnapshotSourceInfo */
 
 export { DEFAULT_ENGLISH_REPO, DEFAULT_ENGLISH_REV };
 
@@ -110,104 +100,4 @@ export async function loadEnglishAllSources({
     offline,
     onProgress,
   });
-}
-
-/**
- * Compatibility helper: load English 5etools spell data, books metadata, and Foundry side-data.
- * @param {{
- *   zipPath?: string | null,
- *   repo?: string,
- *   rev?: string,
- *   fetchImpl?: typeof fetch,
- *   concurrency?: number,
- * }} [options]
- * @returns {Promise<{
- *   entries: LoadedSpellRecord[],
- *   sideData: Raw5etoolsSideDataSpell[],
- *   books: Raw5etoolsBookMeta[],
- *   meta: SnapshotSourceInfo,
- * }>}
- */
-export async function loadEnglishSpellSource(options = {}) {
-  const ds = await loadEnglishAllSources({ ...options, entityTypes: ["spell"] });
-  return {
-    entries: ds.spells,
-    sideData: ds.spellSideData,
-    books: ds.books,
-    meta: ds.meta,
-  };
-}
-
-/**
- * Compatibility helper: load local Chinese 5etools spells from `site.zip`, `brew/`, and `ours/brew/`.
- * @param {{ chineseDir: string }} options
- * @returns {Promise<{
- *   entries: LoadedSpellRecord[],
- *   books: Raw5etoolsBookMeta[],
- *   sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>,
- *   meta: SnapshotSourceInfo,
- * }>}
- */
-export async function loadChineseSpellSource({ chineseDir }) {
-  const ds = await loadChineseAllSources({ chineseDir, entityTypes: ["spell"] });
-  return {
-    entries: ds.spells,
-    books: ds.books,
-    sourceMetas: ds.sourceMetas,
-    meta: ds.meta,
-  };
-}
-
-/**
- * Compatibility helper: load English 5etools bestiary monsters, templates, legendaryGroups, and side-data.
- * @param {{
- *   zipPath?: string | null,
- *   repo?: string,
- *   rev?: string,
- *   fetchImpl?: typeof fetch,
- *   concurrency?: number,
- * }} [options]
- * @returns {Promise<{
- *   entries: LoadedMonsterRecord[],
- *   templates: Raw5etoolsMonsterTemplate[],
- *   legendaryGroups: Raw5etoolsLegendaryGroup[],
- *   sideData: Raw5etoolsSideDataMonster[],
- *   books: Raw5etoolsBookMeta[],
- *   meta: SnapshotSourceInfo,
- * }>}
- */
-export async function loadEnglishBestiarySource(options = {}) {
-  const ds = await loadEnglishAllSources({ ...options, entityTypes: ["monster"] });
-  return {
-    entries: ds.monsters,
-    templates: ds.monsterTemplates,
-    legendaryGroups: ds.legendaryGroups,
-    sideData: ds.monsterSideData,
-    books: ds.books,
-    meta: ds.meta,
-  };
-}
-
-/**
- * Compatibility helper: load local Chinese 5etools bestiary monsters, templates, and legendaryGroups.
- * @param {{ chineseDir: string }} options
- * @returns {Promise<{
- *   entries: LoadedMonsterRecord[],
- *   templates: Raw5etoolsMonsterTemplate[],
- *   legendaryGroups: Raw5etoolsLegendaryGroup[],
- *   books: Raw5etoolsBookMeta[],
- *   sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>,
- *   meta: SnapshotSourceInfo,
- * }>}
- */
-export async function loadChineseBestiarySource({ chineseDir }) {
-  const ds = await loadChineseAllSources({ chineseDir, entityTypes: ["monster"] });
-  return {
-    entries: ds.monsters,
-    templates: ds.monsterTemplates,
-    legendaryGroups: ds.legendaryGroups,
-    books: ds.books,
-    sourceMetas: ds.sourceMetas,
-    meta: ds.meta,
-  };
 }

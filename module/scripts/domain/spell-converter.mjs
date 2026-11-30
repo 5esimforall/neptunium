@@ -525,7 +525,7 @@ export function convertSpellRecord(record, options) {
   };
 
   const merged = mergeSideData({
-    system: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (system)),
+    system,
     generatedActivities: generated.activities,
     generatedEffects: generated.effects,
     sideData: record.sideData,

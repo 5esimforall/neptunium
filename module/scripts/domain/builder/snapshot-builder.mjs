@@ -3,6 +3,7 @@
 import {
   ALL_ENTITY_TYPES,
   GENERIC_ENTITY_TYPES,
+  compareCodePoints,
 } from "../identity.mjs";
 import {
   SNAPSHOT_SCHEMA_VERSION,
@@ -18,6 +19,7 @@ import { resolveEntityTypeSet } from "./source-loader.mjs";
 import { pairSpellDataset } from "./spell-pairing.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../../types/snapshot.d.ts').BuiltSnapshotArtifacts} BuiltSnapshotArtifacts */
 /** @typedef {import('../../../../types/snapshot.d.ts').LoadedChineseDataset} LoadedChineseDataset */
 /** @typedef {import('../../../../types/snapshot.d.ts').LoadedEnglishDataset} LoadedEnglishDataset */
@@ -37,16 +39,6 @@ const UTF8_ENCODER = new TextEncoder();
  */
 function yieldTick() {
   return new Promise(resolve => setTimeout(resolve, 0));
-}
-
-/**
- * Deterministic code-point comparator.
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -159,8 +151,8 @@ export async function buildSnapshotArtifacts({
    * @param {EntityType} prop
    * @param {{
    *   bucketCount?: number,
-   *   index: Array<Record<string, any>>,
-   *   shards: Map<string, Record<string, any>>,
+   *   index: ReadonlyArray<{ source: string, library: LibraryKind }>,
+   *   shards: ReadonlyMap<string, object>,
    *   audit: PairingAuditRow[],
    *   counts: SnapshotCounts,
    * }} dataset

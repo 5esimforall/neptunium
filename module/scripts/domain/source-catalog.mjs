@@ -1,6 +1,6 @@
 // @ts-check
 
-import { normalizeKeyPart } from "./identity.mjs";
+import { compareCodePoints, normalizeKeyPart } from "./identity.mjs";
 import { OFFICIAL_SOURCE_ENTRIES } from "./official-sources.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -11,16 +11,6 @@ import { OFFICIAL_SOURCE_ENTRIES } from "./official-sources.mjs";
 
 const HAN_SCRIPT_RE = /\p{Script=Han}/u;
 const ZH_LOCALE_RE = /^(?:zh|cn)(?:$|[-_])/i;
-
-/**
- * Deterministic code-point comparator (locale-independent across platforms).
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /**
  * Pick a deterministic non-empty string when two values collide across input ordering.

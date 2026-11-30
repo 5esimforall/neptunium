@@ -109,6 +109,19 @@ export interface Dnd5eActivityTarget {
   prompt: boolean;
 }
 
+export interface Dnd5eUsesRecoveryRule {
+  period?: string;
+  type?: string;
+  formula?: string;
+  [key: string]: unknown;
+}
+
+export interface Dnd5eUsesData {
+  spent: number;
+  max: string;
+  recovery: Dnd5eUsesRecoveryRule[];
+}
+
 export interface Dnd5eActivityEffectRef {
   _id: string;
   onSave?: boolean;
@@ -130,12 +143,20 @@ export interface Dnd5eActivity {
   effects: Dnd5eActivityEffectRef[];
   range: Dnd5eActivityRange;
   target: Dnd5eActivityTarget;
-  uses: {
-    spent: number;
-    max: string;
-    recovery: unknown[];
+  uses: Dnd5eUsesData;
+  attack?: {
+    ability?: string;
+    bonus?: string;
+    flat?: boolean;
+    type?: {
+      value?: string;
+      classification?: string;
+    };
+    critical?: {
+      threshold?: number | null;
+    };
+    [key: string]: unknown;
   };
-  attack?: Record<string, unknown>;
   save?: {
     ability: string[];
     dc: {
@@ -260,11 +281,7 @@ export interface Dnd5eSpellSystemData {
   prepared: number;
   ability: string;
   activities: Record<string, Dnd5eActivity>;
-  uses: {
-    spent: number;
-    max: string;
-    recovery: unknown[];
-  };
+  uses: Dnd5eUsesData;
   advancement: unknown[];
 }
 
@@ -393,15 +410,156 @@ export interface RegistryFetchResult {
   error?: string;
 }
 
+export interface Dnd5eNpcWeaponSystemData {
+  identifier: string;
+  source: Dnd5eSpellSource;
+  description: { value: string; chat: string };
+  type: { value: string; baseItem: string };
+  properties: string[];
+  proficient: number;
+  equipped: boolean;
+  identified: boolean;
+  quantity: number;
+  weight: { value: number; units: string };
+  price: { value: number; denomination: string };
+  range: {
+    value: number | null;
+    long: number | null;
+    units: string;
+    reach: number | null;
+  };
+  damage: {
+    base: Dnd5eDamagePart;
+    versatile: Dnd5eDamagePart;
+  };
+  uses: Dnd5eUsesData;
+  activities: Record<string, Dnd5eActivity>;
+}
+
+export interface Dnd5eNpcFeatSystemData {
+  identifier: string;
+  source: Dnd5eSpellSource;
+  description: { value: string; chat: string };
+  type: { value: string; subtype: string };
+  properties: string[];
+  requirements: string;
+  prerequisites: { level: number | null; items: string[]; repeatable: boolean };
+  uses: Dnd5eUsesData;
+  activities: Record<string, Dnd5eActivity>;
+  advancement: unknown[];
+}
+
+export interface Dnd5eNpcSideItemSystemData {
+  identifier: string;
+  source: Dnd5eSpellSource;
+  description: { value: string; chat: string };
+  uses: Dnd5eUsesData;
+  activities: Record<string, Dnd5eActivity>;
+  [key: string]: unknown;
+}
+
+export type Dnd5eNpcEmbeddedSystemData =
+  | Dnd5eNpcWeaponSystemData
+  | Dnd5eNpcFeatSystemData
+  | Dnd5eSpellSystemData
+  | Dnd5eNpcSideItemSystemData;
+
+export type NpcFeatureSection =
+  | "trait"
+  | "action"
+  | "bonus"
+  | "reaction"
+  | "legendary"
+  | "mythic"
+  | "lair"
+  | "spellcasting"
+  | "side-data";
+
+export interface Dnd5eNpcEmbeddedItemFlags {
+  neptunium:
+    | NeptuniumFlags
+    | {
+        section: NpcFeatureSection;
+        englishName: string | null;
+        rawEnglishName?: string;
+        chineseName: string | null;
+      };
+  dnd5e?: {
+    riders?: { activity: string[]; effect: string[] };
+    [key: string]: unknown;
+  };
+  [moduleId: string]: unknown;
+}
+
 export interface Dnd5eNpcEmbeddedItem {
   _id: string;
   name: string;
   type: "weapon" | "feat" | "spell" | string;
   img: string;
-  system: Record<string, unknown>;
+  system: Dnd5eNpcEmbeddedSystemData;
   effects: Dnd5eActiveEffectData[];
-  flags: Record<string, unknown>;
+  flags: Dnd5eNpcEmbeddedItemFlags;
 }
+
+export interface VirtualIndexNeptuniumFlags {
+  key: string;
+  prop: "spell" | "monster";
+  source: string;
+  rulesEdition: RulesEdition;
+  library: LibraryKind;
+  pairingStatus: PairingStatus;
+  englishName: string | null;
+  chineseName: string | null;
+}
+
+export type VirtualSpellIndexDocument = {
+  _id: string;
+  uuid: string;
+  name: string;
+  type: "spell";
+  img: string;
+  originalName?: string;
+  _stats?: { compendiumSource?: string | null };
+  flags: {
+    babele?: { originalName: string };
+    neptunium: VirtualIndexNeptuniumFlags;
+  };
+  system: {
+    source: Dnd5eSpellSource;
+    level: number;
+    school: string;
+    identifier?: string;
+    properties?: string[];
+    activation?: { type: string };
+    materials?: { cost: number; consumed: boolean };
+  };
+};
+
+export type VirtualMonsterIndexDocument = {
+  _id: string;
+  uuid: string;
+  name: string;
+  type: "npc";
+  img: string;
+  originalName?: string;
+  _stats?: { compendiumSource?: string | null };
+  flags: {
+    babele?: { originalName: string };
+    neptunium: VirtualIndexNeptuniumFlags;
+  };
+  system: {
+    source: Dnd5eSpellSource;
+    identifier?: string;
+    details: {
+      cr: number | null;
+      type: { value: string };
+    };
+    traits: { size: string };
+    resources: {
+      legact: { max: number };
+    };
+  };
+};
 
 export interface Dnd5eNpcSystemData {
   identifier: string;

@@ -1,16 +1,8 @@
 // @ts-check
 
-/** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
+import { compareCodePoints } from "../identity.mjs";
 
-/**
- * Deterministic code-point comparator for audit row fields.
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+/** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 
 /**
  * Compare two pairing audit rows deterministically.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { expandMonsterCopies } from "../tools/lib/copy-expander.mjs";
+import { expandMonsterCopies } from "../module/scripts/domain/builder/copy-expander.mjs";
 
 test("expandMonsterCopies resolves multi-level _copy inheritance, _preserve, _templates, and _mod modes", () => {
   const templates = [

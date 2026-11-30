@@ -3,11 +3,18 @@
 import { TIME_UNIT_MAP } from "../conversion-utils.mjs";
 import {
   buildSpellCanonicalKey,
-  chooseShardBucketCount,
   normalizeKeyPart,
   resolveRulesEdition,
-  shardBucket,
 } from "../identity.mjs";
+import {
+  buildBookLookupMap,
+  buildLookupPairKey,
+  createAuditCollector,
+  createChineseLibraryBuckets,
+  finalizePairedDataset,
+  hasPageMismatch,
+  partitionByUniqueKey,
+} from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedSpellRecord} LoadedSpellRecord */
@@ -16,29 +23,8 @@ import {
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
-/** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
-
-/**
- * Deterministic code-point comparator (locale-independent across platforms).
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/**
- * Build a lookup key `(norm(source), norm(name))` for exact zero-guess pairing.
- * @param {string} source
- * @param {string} name
- * @returns {string}
- */
-function buildLookupPairKey(source, name) {
-  return `${normalizeKeyPart(source)}|${normalizeKeyPart(name)}`;
-}
 
 /**
  * Detect whether a spell entry requires copy/mod inheritance expansion before safe use.
@@ -72,53 +58,6 @@ function isRitual(raw) {
 }
 
 /**
- * Check whether two numeric `page` values disagree when both are positive integers.
- * @param {Raw5etoolsSpell} cn
- * @param {Raw5etoolsSpell} en
- * @returns {boolean}
- */
-function hasPageMismatch(cn, en) {
-  return (
-    typeof cn.page === "number"
-    && cn.page > 0
-    && typeof en.page === "number"
-    && en.page > 0
-    && cn.page !== en.page
-  );
-}
-
-/**
- * Index records by lookup key and separate unique entries from duplicate keys.
- * @template T
- * @param {readonly T[]} items
- * @param {(item: T) => string | null} getKey
- * @returns {{ unique: Map<string, T>, duplicates: Map<string, T[]> }}
- */
-function partitionByUniqueKey(items, getKey) {
-  /** @type {Map<string, T[]>} */
-  const grouped = new Map();
-  for (const item of items) {
-    const key = getKey(item);
-    if (!key) continue;
-    const list = grouped.get(key) ?? [];
-    list.push(item);
-    grouped.set(key, list);
-  }
-  /** @type {Map<string, T>} */
-  const unique = new Map();
-  /** @type {Map<string, T[]>} */
-  const duplicates = new Map();
-  for (const [key, list] of grouped.entries()) {
-    if (list.length === 1) {
-      unique.set(key, list[0]);
-    } else {
-      duplicates.set(key, list);
-    }
-  }
-  return { unique, duplicates };
-}
-
-/**
  * Strictly pair English 5etools spells with local Chinese spells and optional Foundry side-data.
  * Never guesses by fuzzy similarity; preserves bilingual / en-only / zh-only tri-state and
  * logs every skipped or conflicting entry into `audit`.
@@ -138,24 +77,8 @@ export function pairSpellDataset({
   books = [],
   bucketCount = 256,
 }) {
-  /** @type {Map<string, Raw5etoolsBookMeta>} */
-  const bookMap = new Map();
-  for (const book of books) {
-    const code = normalizeKeyPart(book?.source);
-    if (code && !bookMap.has(code)) {
-      bookMap.set(code, book);
-    }
-  }
-
-  /** @type {PairingAuditRow[]} */
-  const audit = [];
-  let conflictCount = 0;
-
-  /** @param {PairingAuditRow} row */
-  function pushAudit(row) {
-    if (row.status === "conflict") conflictCount += 1;
-    audit.push(row);
-  }
+  const bookMap = buildBookLookupMap(books);
+  const { audit, pushAudit, getConflictCount } = createAuditCollector();
 
   const { unique: sideDataMap } = partitionByUniqueKey(sideDataEntries, sd => {
     const src = normalizeKeyPart(sd?.source);
@@ -213,12 +136,7 @@ export function pairSpellDataset({
     }
   }
 
-  /** @type {Map<string, LoadedSpellRecord[]>} */
-  const chineseByLib = new Map([
-    ["official", []],
-    ["third-party", []],
-    ["ours", []],
-  ]);
+  const chineseByLib = /** @type {Map<LibraryKind, LoadedSpellRecord[]>} */ (createChineseLibraryBuckets());
 
   for (const rec of chineseEntries) {
     const raw = rec.raw;
@@ -557,62 +475,10 @@ export function pairSpellDataset({
     }
   }
 
-  const resolvedBucketCount = bucketCount === "adaptive"
-    ? chooseShardBucketCount(emitted.size)
-    : bucketCount;
-
-  const index = [...emitted.values()]
-    .map(item => ({
-      ...item.index,
-      bucket: shardBucket(item.index.key, resolvedBucketCount),
-    }))
-    .sort((a, b) => compareCodePoints(a.key, b.key));
-
-  /** @type {Map<string, Record<string, SpellShardRecord>>} */
-  const shards = new Map();
-  for (const item of index) {
-    const full = emitted.get(item.key);
-    if (!full) continue;
-    let bucketObj = shards.get(item.bucket);
-    if (!bucketObj) {
-      bucketObj = {};
-      shards.set(item.bucket, bucketObj);
-    }
-    bucketObj[item.key] = full.record;
-  }
-
-  audit.sort((a, b) => (
-    compareCodePoints(a.status, b.status)
-    || compareCodePoints(a.library, b.library)
-    || compareCodePoints(a.source, b.source)
-    || compareCodePoints(a.chineseName, b.chineseName)
-    || compareCodePoints(a.englishName, b.englishName)
-    || compareCodePoints(a.reason, b.reason)
-  ));
-
-  let bilingual = 0;
-  let enOnly = 0;
-  let zhOnly = 0;
-  let withSideData = 0;
-  for (const item of index) {
-    if (item.pairingStatus === "bilingual") bilingual += 1;
-    else if (item.pairingStatus === "en-only") enOnly += 1;
-    else if (item.pairingStatus === "zh-only") zhOnly += 1;
-    if (item.hasSideData) withSideData += 1;
-  }
-
-  return {
-    bucketCount: resolvedBucketCount,
-    index,
-    shards,
+  return finalizePairedDataset({
+    emitted,
     audit,
-    counts: {
-      total: index.length,
-      bilingual,
-      enOnly,
-      zhOnly,
-      conflicts: conflictCount,
-      withSideData,
-    },
-  };
+    conflictCount: getConflictCount(),
+    bucketCount,
+  });
 }

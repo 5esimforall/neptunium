@@ -2,12 +2,19 @@
 
 import {
   buildMonsterCanonicalKey,
-  chooseShardBucketCount,
   normalizeKeyPart,
   resolveRulesEdition,
-  shardBucket,
 } from "../identity.mjs";
 import { expandMonsterCopies } from "./copy-expander.mjs";
+import {
+  buildBookLookupMap,
+  buildLookupPairKey,
+  createAuditCollector,
+  createChineseLibraryBuckets,
+  finalizePairedDataset,
+  hasPageMismatch,
+  partitionByUniqueKey,
+} from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedMonsterRecord} LoadedMonsterRecord */
@@ -20,27 +27,6 @@ import { expandMonsterCopies } from "./copy-expander.mjs";
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
-/** @typedef {import('../../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
-
-/**
- * Deterministic code-point comparator (locale-independent across platforms).
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/**
- * Build lookup key `(norm(source), norm(name))`.
- * @param {string} source
- * @param {string} name
- * @returns {string}
- */
-function buildLookupPairKey(source, name) {
-  return `${normalizeKeyPart(source)}|${normalizeKeyPart(name)}`;
-}
 
 /**
  * Normalize 5etools CR value (`string` or `{ cr }`) into display string and numeric value.
@@ -82,53 +68,6 @@ function extractCreatureType(rawType) {
     }
   }
   return "";
-}
-
-/**
- * Check whether two numeric `page` values disagree when both are positive integers.
- * @param {Raw5etoolsMonster} cn
- * @param {Raw5etoolsMonster} en
- * @returns {boolean}
- */
-function hasPageMismatch(cn, en) {
-  return (
-    typeof cn.page === "number"
-    && cn.page > 0
-    && typeof en.page === "number"
-    && en.page > 0
-    && cn.page !== en.page
-  );
-}
-
-/**
- * Index records by lookup key and partition unique keys vs duplicates.
- * @template T
- * @param {readonly T[]} items
- * @param {(item: T) => string | null} getKey
- * @returns {{ unique: Map<string, T>, duplicates: Map<string, T[]> }}
- */
-function partitionByUniqueKey(items, getKey) {
-  /** @type {Map<string, T[]>} */
-  const grouped = new Map();
-  for (const item of items) {
-    const key = getKey(item);
-    if (!key) continue;
-    const list = grouped.get(key) ?? [];
-    list.push(item);
-    grouped.set(key, list);
-  }
-  /** @type {Map<string, T>} */
-  const unique = new Map();
-  /** @type {Map<string, T[]>} */
-  const duplicates = new Map();
-  for (const [key, list] of grouped.entries()) {
-    if (list.length === 1) {
-      unique.set(key, list[0]);
-    } else {
-      duplicates.set(key, list);
-    }
-  }
-  return { unique, duplicates };
 }
 
 /**
@@ -199,24 +138,8 @@ export function pairMonsterDataset({
   books = [],
   bucketCount = 256,
 }) {
-  /** @type {Map<string, Raw5etoolsBookMeta>} */
-  const bookMap = new Map();
-  for (const book of books) {
-    const code = normalizeKeyPart(book?.source);
-    if (code && !bookMap.has(code)) {
-      bookMap.set(code, book);
-    }
-  }
-
-  /** @type {PairingAuditRow[]} */
-  const audit = [];
-  let conflictCount = 0;
-
-  /** @param {PairingAuditRow} row */
-  function pushAudit(row) {
-    if (row.status === "conflict") conflictCount += 1;
-    audit.push(row);
-  }
+  const bookMap = buildBookLookupMap(books);
+  const { audit, pushAudit, getConflictCount } = createAuditCollector();
 
   const enExpandedRes = expandMonsterCopies(englishEntries, englishTemplates);
   const cnExpandedRes = expandMonsterCopies(chineseEntries, chineseTemplates);
@@ -271,12 +194,7 @@ export function pairMonsterDataset({
     }
   }
 
-  /** @type {Map<LibraryKind, LoadedMonsterRecord[]>} */
-  const chineseByLib = new Map([
-    ["official", []],
-    ["third-party", []],
-    ["ours", []],
-  ]);
+  const chineseByLib = /** @type {Map<LibraryKind, LoadedMonsterRecord[]>} */ (createChineseLibraryBuckets());
 
   for (const rec of cnExpandedRes.expanded) {
     const raw = rec?.raw;
@@ -576,58 +494,10 @@ export function pairMonsterDataset({
     }
   }
 
-  const resolvedBucketCount = bucketCount === "adaptive"
-    ? chooseShardBucketCount(emitted.size)
-    : bucketCount;
-
-  const sortedItems = [...emitted.values()].sort((a, b) => compareCodePoints(a.index.key, b.index.key));
-  /** @type {MonsterIndexEntry[]} */
-  const index = [];
-  /** @type {Map<string, Record<string, MonsterShardRecord>>} */
-  const shards = new Map();
-
-  let bilingual = 0;
-  let enOnly = 0;
-  let zhOnly = 0;
-  let withSideData = 0;
-
-  for (const { index: rawIndexEntry, record } of sortedItems) {
-    const indexEntry = {
-      ...rawIndexEntry,
-      bucket: shardBucket(rawIndexEntry.key, resolvedBucketCount),
-    };
-    index.push(indexEntry);
-    const bucketMap = shards.get(indexEntry.bucket) ?? {};
-    bucketMap[indexEntry.key] = record;
-    shards.set(indexEntry.bucket, bucketMap);
-
-    if (indexEntry.pairingStatus === "bilingual") bilingual += 1;
-    else if (indexEntry.pairingStatus === "en-only") enOnly += 1;
-    else zhOnly += 1;
-    if (indexEntry.hasSideData) withSideData += 1;
-  }
-
-  audit.sort((a, b) =>
-    compareCodePoints(a.library, b.library)
-    || compareCodePoints(a.source, b.source)
-    || compareCodePoints(a.prop, b.prop)
-    || compareCodePoints(a.status, b.status)
-    || compareCodePoints(a.englishName, b.englishName)
-    || compareCodePoints(a.chineseName, b.chineseName),
-  );
-
-  return {
-    bucketCount: resolvedBucketCount,
-    index,
-    shards,
+  return finalizePairedDataset({
+    emitted,
     audit,
-    counts: {
-      total: index.length,
-      bilingual,
-      enOnly,
-      zhOnly,
-      conflicts: conflictCount,
-      withSideData,
-    },
-  };
+    conflictCount: getConflictCount(),
+    bucketCount,
+  });
 }

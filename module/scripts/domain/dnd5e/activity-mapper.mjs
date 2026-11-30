@@ -12,6 +12,7 @@ import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule} Dnd5eUsesRecoveryRule */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ActivityMappingOptions} ActivityMappingOptions */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').MappedAutomationResult} MappedAutomationResult */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ResolvedCreatureAttack} ResolvedCreatureAttack */
@@ -97,7 +98,7 @@ function formatDamageBlockLabel(block, idx) {
  *   saveDc: { calculation: string, formula: string },
  *   damageBlock?: ResolvedDamageBlock | null,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,
@@ -150,7 +151,7 @@ function buildSaveActivity(p) {
  *   attackFlat: boolean,
  *   damageBlock?: ResolvedDamageBlock | null,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,
@@ -201,7 +202,7 @@ function buildAttackActivity(p) {
  *   spellSlot: boolean,
  *   damageBlock: ResolvedDamageBlock,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,
@@ -238,7 +239,7 @@ function buildHealActivity(p) {
  *   spellSlot: boolean,
  *   damageBlock: ResolvedDamageBlock,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,
@@ -276,7 +277,7 @@ function buildDamageActivity(p) {
  *   activation: { type: string, value: number | null, condition: string, override?: boolean },
  *   spellSlot: boolean,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,
@@ -311,7 +312,7 @@ function buildSummonActivity(p) {
  *   activation: { type: string, value: number | null, condition: string, override?: boolean },
  *   spellSlot: boolean,
  *   effects?: Array<{ _id: string }>,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: Dnd5eUsesRecoveryRule[] },
  *   consumptionTargets?: Record<string, unknown>[],
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   target?: TargetAreaIr | Record<string, unknown>,

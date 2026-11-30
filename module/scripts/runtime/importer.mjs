@@ -11,6 +11,7 @@ import {
   selectCandidateMonsterPackIds,
   selectCandidatePackIds,
 } from "../domain/srd-reuse.mjs";
+import { collectionValues } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
@@ -31,21 +32,6 @@ import {
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
-
-/**
- * Iterate values of a Foundry collection or plain iterable safely.
- * @template T
- * @param {unknown} collection
- * @returns {T[]}
- */
-function collectionValues(collection) {
-  if (!collection || typeof collection !== "object") return [];
-  const obj = /** @type {{ values?: () => Iterable<T>, contents?: T[], [Symbol.iterator]?: () => Iterator<T> }} */ (collection);
-  if (typeof obj.values === "function") return [...obj.values()];
-  if (Array.isArray(obj.contents)) return obj.contents;
-  if (typeof obj[Symbol.iterator] === "function") return [.../** @type {Iterable<T>} */ (collection)];
-  return [];
-}
 
 /**
  * Create an on-demand spell loader, SRD reuse resolver, and Foundry Item importer.
@@ -612,7 +598,7 @@ export function createSpellImporter(deps) {
                 name: spellDoc.name,
                 type: "spell",
                 img: spellDoc.img,
-                system: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (spellDoc.system)),
+                system: spellDoc.system,
                 effects: spellDoc.effects,
                 flags: spellDoc.flags,
               });

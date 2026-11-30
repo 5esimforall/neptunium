@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 
-import { loadEnglishSpellSource } from "../tools/lib/sources.mjs";
-import { pairSpellDataset } from "../tools/lib/spell-pairing.mjs";
+import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
+import { loadEnglishAllSources } from "../tools/lib/sources.mjs";
 import {
   deleteSnapshot,
   inspectSnapshot,
@@ -180,20 +180,22 @@ function createMockEnglishFetch(overrides = {}) {
   };
 }
 
-test("loadEnglishSpellSource fetches pinned GitHub files and rejects HTTP errors", async () => {
-  const ok = await loadEnglishSpellSource({
+test("loadEnglishAllSources fetches pinned GitHub files and rejects HTTP errors", async () => {
+  const ok = await loadEnglishAllSources({
     repo: "owner/repo",
     rev: "abc123",
+    entityTypes: ["spell"],
     fetchImpl: createMockEnglishFetch(),
   });
-  assert.equal(ok.entries.length, 3);
-  assert.equal(ok.sideData.length, 0);
+  assert.equal(ok.spells.length, 3);
+  assert.equal(ok.spellSideData.length, 0);
   assert.equal(ok.meta.kind, "github-pinned");
 
   await assert.rejects(
-    () => loadEnglishSpellSource({
+    () => loadEnglishAllSources({
       repo: "owner/repo",
       rev: "abc123",
+      entityTypes: ["spell"],
       fetchImpl: createMockEnglishFetch({ "data/spells/index.json": { status: 500, body: "boom" } }),
     }),
     /HTTP 500/,
@@ -203,40 +205,66 @@ test("loadEnglishSpellSource fetches pinned GitHub files and rejects HTTP errors
 test("snapshot-store enforces immutability, activation switching, active-delete protection, and deterministic hashes", async () => {
   const storeDir = await mkdtemp(join(tmpdir(), "nep-store-"));
   try {
-    const paired = pairSpellDataset({
-      englishEntries: [{ raw: { name: "Divine Favor", source: "PHB", level: 1, school: "V" }, library: "english" }],
-      chineseEntries: [
+    const chineseData = {
+      spells: [
         { raw: { name: "神恩", ENG_name: "Divine Favor", source: "PHB", level: 1, school: "V" }, library: "official" },
         { raw: { name: '引号,"测试"', source: "OursBook", level: 0, school: "V" }, library: "ours" },
       ],
-    });
-    const sourcesMeta = {
-      english: { kind: "github-pinned", repo: "o/r", rev: "123" },
-      chinese: { kind: "local-5etools-zh", dirPath: "/tmp/cn", inputSignature: "sig" },
+      monsters: [],
+      monsterTemplates: [],
+      legendaryGroups: [],
+      entitiesByType: {},
+      books: [],
+      sourceMetas: [],
+      warnings: [],
+      meta: { kind: "local-5etools-zh", dirPath: "/tmp/cn", inputSignature: "sig" },
     };
+    const englishData = {
+      spells: [{ raw: { name: "Divine Favor", source: "PHB", level: 1, school: "V" }, library: "english" }],
+      spellSideData: [],
+      monsters: [],
+      monsterTemplates: [],
+      legendaryGroups: [],
+      monsterSideData: [],
+      entitiesByType: {},
+      books: [],
+      warnings: [],
+      meta: { kind: "github-pinned", repo: "o/r", rev: "123" },
+    };
+
+    const artifacts1 = await buildSnapshotArtifacts({
+      snapshotId: "snap-1",
+      createdAt: "2026-11-29T04:00:00.000Z",
+      entityTypes: ["spell"],
+      chineseData,
+      englishData,
+    });
+    const artifacts2 = await buildSnapshotArtifacts({
+      snapshotId: "snap-2",
+      createdAt: "2026-11-29T04:10:00.000Z",
+      entityTypes: ["spell"],
+      chineseData,
+      englishData,
+    });
 
     const m1 = await writeImmutableSnapshot({
       storeDir,
       snapshotId: "snap-1",
-      createdAt: "2026-11-29T04:00:00.000Z",
-      sourcesMeta,
-      paired,
+      artifacts: artifacts1,
     });
     const m2 = await writeImmutableSnapshot({
       storeDir,
       snapshotId: "snap-2",
-      createdAt: "2026-11-29T04:10:00.000Z",
-      sourcesMeta,
-      paired,
+      artifacts: artifacts2,
     });
 
     assert.equal(m1.contentHash, m2.contentHash);
     await assert.rejects(
-      () => writeImmutableSnapshot({ storeDir, snapshotId: "snap-1", sourcesMeta, paired }),
+      () => writeImmutableSnapshot({ storeDir, snapshotId: "snap-1", artifacts: artifacts1 }),
       /already exists/i,
     );
     await assert.rejects(
-      () => writeImmutableSnapshot({ storeDir, snapshotId: "../evil", sourcesMeta, paired }),
+      () => writeImmutableSnapshot({ storeDir, snapshotId: "../evil", artifacts: artifacts1 }),
       /invalid snapshot id/i,
     );
 

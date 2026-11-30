@@ -1,5 +1,6 @@
 // @ts-check
 
+import { compareCodePoints } from "../identity.mjs";
 import { parseRechargeFromName, stripRechargeTag } from "../monster-features.mjs";
 import { renderEntries } from "../text-renderer.mjs";
 import {
@@ -40,16 +41,6 @@ const TRAILING_PAREN_RE = /\s*\([^)]*\)\s*$/;
  */
 function yieldTick() {
   return new Promise(resolve => setTimeout(resolve, 0));
-}
-
-/**
- * Deterministic code-point string comparator.
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**

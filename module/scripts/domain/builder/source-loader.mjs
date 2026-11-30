@@ -1,6 +1,6 @@
 // @ts-check
 
-import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, normalizeKeyPart } from "../identity.mjs";
+import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, mapWithConcurrency, normalizeKeyPart } from "../identity.mjs";
 import { sha256Hex } from "./hash-utils.mjs";
 import { parseZipBytes } from "./zip-core.mjs";
 
@@ -177,31 +177,6 @@ export function detectDataZipPrefix(entryNames, relMarkerPath = "data/spells/ind
     throw new Error(`Could not locate "${relMarkerPath}" inside ZIP archive.`);
   }
   return null;
-}
-
-/**
- * Run async tasks over `items` with bounded worker concurrency.
- * @template T, R
- * @param {readonly T[]} items
- * @param {number} concurrency
- * @param {(item: T) => Promise<R>} worker
- * @returns {Promise<R[]>}
- */
-async function mapWithConcurrency(items, concurrency, worker) {
-  const results = new Array(items.length);
-  let cursor = 0;
-
-  async function runWorker() {
-    while (cursor < items.length) {
-      const index = cursor;
-      cursor += 1;
-      results[index] = await worker(items[index]);
-    }
-  }
-
-  const workerCount = Math.max(1, Math.min(concurrency, items.length));
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return results;
 }
 
 /**

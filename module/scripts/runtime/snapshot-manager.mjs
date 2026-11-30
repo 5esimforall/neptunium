@@ -7,6 +7,7 @@ import {
   loadChineseDatasetFromFS,
   loadEnglishDataset,
 } from "../domain/builder/source-loader.mjs";
+import { compareCodePoints } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import {
   createBrowserFileListFS,
@@ -28,16 +29,6 @@ import { createFoundrySnapshotStoreWriter } from "./foundry-file-store.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 
 const DEFAULT_UPLOAD_CONCURRENCY = 6;
-
-/**
- * Code-point comparator for deterministic snapshot/archive sorting.
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /**
  * Increment a string counter inside a telemetry map.

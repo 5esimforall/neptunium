@@ -68,6 +68,42 @@ const FNV1A_PRIME = 16777619;
 const UTF8_ENCODER = new TextEncoder();
 
 /**
+ * Deterministic code-point comparator (locale-independent across platforms).
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+export function compareCodePoints(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Execute async `worker` over `items` with bounded concurrency while preserving output order.
+ * @template T, R
+ * @param {readonly T[]} items
+ * @param {number} concurrency
+ * @param {(item: T, index: number) => Promise<R>} worker
+ * @returns {Promise<R[]>}
+ */
+export async function mapWithConcurrency(items, concurrency, worker) {
+  /** @type {R[]} */
+  const results = new Array(items.length);
+  let cursor = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+
+  async function next() {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => next()));
+  return results;
+}
+
+/**
  * Normalize an identifier component using NFC, trimming, and ASCII/Unicode lowercase.
  * @param {unknown} value
  * @returns {string}

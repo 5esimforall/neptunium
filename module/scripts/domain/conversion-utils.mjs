@@ -727,7 +727,7 @@ export function expandDotPathObject(input, sourceLabel = "override") {
 /**
  * Recursively merge expanded `sideData.system` overrides onto `rootObj`, handling string coercions.
  * Also supports flat dot-path keys directly on `overrides`.
- * @param {Record<string, unknown>} rootObj
+ * @param {object} rootObj
  * @param {Record<string, unknown>} overrides
  */
 export function applySystemDotOverrides(rootObj, overrides) {
@@ -792,7 +792,7 @@ export function applySystemDotOverrides(rootObj, overrides) {
     }
   };
 
-  assignRecursive(rootObj, overrides, "");
+  assignRecursive(/** @type {Record<string, unknown>} */ (rootObj), overrides, "");
 }
 
 /**
@@ -805,7 +805,7 @@ export function applySystemDotOverrides(rootObj, overrides) {
  *   img?: string,
  *   activation?: Partial<Dnd5eActivityActivation>,
  *   spellSlot?: boolean,
- *   uses?: { spent?: number, max?: string, recovery?: unknown[] },
+ *   uses?: { spent?: number, max?: string, recovery?: import('../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule[] },
  *   range?: { value?: string, units?: string, special?: string, override?: boolean },
  *   duration?: { value?: string, units?: string, special?: string, concentration?: boolean, override?: boolean },
  *   target?: Record<string, unknown>,

@@ -3,22 +3,32 @@
 import {
   ABILITY_CODE_MAP,
   ACTIVE_EFFECT_MODE_MAP,
+  DEFAULT_FEAT_IMG,
   DEFAULT_SPELL_IMG,
   STANDARD_DND5E_CONDITIONS,
   applySystemDotOverrides,
+  buildAsciiIdentifier,
   createBaseActivity,
   deterministicFoundryId,
   expandDotPathObject,
   normalizeRawDamagePart,
 } from "./conversion-utils.mjs";
+import { normalizeKeyPart } from "./identity.mjs";
+import { parseCreatureFeatureUses, stripRechargeTag } from "./monster-features.mjs";
 import { renderEntries } from "./text-renderer.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivityActivation} Dnd5eActivityActivation */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivityEffectRef} Dnd5eActivityEffectRef */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eDamagePart} Dnd5eDamagePart */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItemFlags} Dnd5eNpcEmbeddedItemFlags */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcSideItemSystemData} Dnd5eNpcSideItemSystemData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellSource} Dnd5eSpellSource */
 
 /**
  * Convert an `ActiveEffect` change value to a Foundry-safe string.
@@ -527,7 +537,7 @@ export function collectItemActivityRiders(activities) {
  * 3. Else generated activities remain; if `sideData.effects` is present alone, effects are linked to them.
  * System-only overrides (without activities or effects) preserve `usedSideDataAutomation = false`.
  * @param {{
- *   system: Record<string, unknown>,
+ *   system: object,
  *   generatedActivities: Record<string, Dnd5eActivity>,
  *   generatedEffects?: Dnd5eActiveEffectData[],
  *   sideData: Record<string, unknown> | null | undefined,
@@ -642,4 +652,202 @@ export function mergeSideData({
     usedSideDataAutomation,
     riders: collectItemActivityRiders(activities),
   };
+}
+
+/**
+ * Apply monster `sideData` (`img`, `system`, `prototypeToken`, `effects`, `items`, `flags`)
+ * onto converted NPC structures and embedded items.
+ * @param {{
+ *   sideData: Raw5etoolsSideDataMonster | null | undefined,
+ *   canonicalKey: string,
+ *   displayName: string,
+ *   defaultImg: string,
+ *   sourceMeta: Dnd5eSpellSource,
+ *   system: object,
+ *   prototypeToken: Dnd5eNpcDocumentData["prototypeToken"],
+ *   items: Dnd5eNpcEmbeddedItem[],
+ *   warnings: string[],
+ * }} params
+ * @returns {{
+ *   actorImg: string,
+ *   actorEffects: Dnd5eActiveEffectData[],
+ *   extraActorFlags: Record<string, unknown>,
+ *   appliedSideData: boolean,
+ * }}
+ */
+export function applyMonsterSideData({
+  sideData,
+  canonicalKey,
+  displayName,
+  defaultImg,
+  sourceMeta,
+  system,
+  prototypeToken,
+  items,
+  warnings,
+}) {
+  const actorImg = typeof sideData?.img === "string" && sideData.img.trim()
+    ? sideData.img.trim()
+    : defaultImg;
+  prototypeToken.texture.src = actorImg;
+
+  /** @type {Dnd5eActiveEffectData[]} */
+  let actorEffects = [];
+  /** @type {Record<string, unknown>} */
+  const extraActorFlags = {};
+  let appliedSideData = actorImg !== defaultImg;
+
+  if (!sideData || typeof sideData !== "object") {
+    return { actorImg, actorEffects, extraActorFlags, appliedSideData };
+  }
+
+  if (sideData.system && typeof sideData.system === "object" && !Array.isArray(sideData.system)) {
+    applySystemDotOverrides(system, sideData.system);
+    appliedSideData = true;
+  }
+  if (sideData.prototypeToken && typeof sideData.prototypeToken === "object") {
+    Object.assign(prototypeToken, structuredClone(sideData.prototypeToken), { name: displayName });
+    appliedSideData = true;
+  }
+  if (Array.isArray(sideData.effects) && sideData.effects.length > 0) {
+    actorEffects = convertSideDataEffects(
+      /** @type {unknown[]} */ (sideData.effects),
+      canonicalKey,
+      warnings,
+      actorImg,
+    ).effects;
+    if (actorEffects.length > 0) appliedSideData = true;
+  }
+  if (Array.isArray(sideData.items) && sideData.items.length > 0) {
+    for (let idx = 0; idx < sideData.items.length; idx += 1) {
+      const rawSideItem = sideData.items[idx];
+      if (!rawSideItem || typeof rawSideItem !== "object" || Array.isArray(rawSideItem)) continue;
+      const sideItem = /** @type {Record<string, unknown>} */ (rawSideItem);
+      const rawSideName = typeof sideItem.name === "string" ? sideItem.name.trim() : "";
+      const cleanSideName = parseCreatureFeatureUses(rawSideName).cleanName || stripRechargeTag(rawSideName);
+      const targetKeys = new Set([normalizeKeyPart(rawSideName), normalizeKeyPart(cleanSideName)]);
+      targetKeys.delete("");
+
+      const matchedItem = targetKeys.size > 0
+        ? items.find(candidate => {
+            const np = /** @type {Record<string, unknown> | undefined} */ (candidate.flags?.neptunium);
+            const candidateNames = [
+              np?.englishName,
+              np?.rawEnglishName,
+              np?.chineseName,
+              candidate.name,
+            ];
+            return candidateNames.some(n => typeof n === "string" && targetKeys.has(normalizeKeyPart(n)));
+          })
+        : undefined;
+
+      if (matchedItem) {
+        if (typeof sideItem.img === "string" && sideItem.img.trim()) {
+          matchedItem.img = sideItem.img.trim();
+        }
+        if (typeof sideItem.type === "string" && sideItem.type.trim()) {
+          matchedItem.type = sideItem.type.trim();
+        }
+        const existingActs = matchedItem.system.activities ?? {};
+        const firstAct = Object.values(existingActs)[0];
+        const baseActivation = firstAct?.activation
+          ? {
+              type: firstAct.activation.type || "action",
+              value: firstAct.activation.value ?? 1,
+              condition: firstAct.activation.condition || "",
+            }
+          : { type: "action", value: 1, condition: "" };
+
+        const mergedItem = mergeSideData({
+          system: matchedItem.system,
+          generatedActivities: existingActs,
+          generatedEffects: matchedItem.effects,
+          sideData: sideItem,
+          canonicalKey: `${canonicalKey}|item|${matchedItem._id}`,
+          level: 0,
+          activation: baseActivation,
+          warnings,
+          fallbackImg: matchedItem.img,
+          defaultSpellSlot: false,
+        });
+        matchedItem.system.activities = mergedItem.activities;
+        matchedItem.effects = mergedItem.effects;
+        if (mergedItem.riders) {
+          const prevDnd5e = matchedItem.flags.dnd5e && typeof matchedItem.flags.dnd5e === "object"
+            ? /** @type {Record<string, unknown>} */ (matchedItem.flags.dnd5e)
+            : {};
+          matchedItem.flags.dnd5e = { ...prevDnd5e, riders: mergedItem.riders };
+        }
+        if (sideItem.flags && typeof sideItem.flags === "object" && !Array.isArray(sideItem.flags)) {
+          for (const [ns, val] of Object.entries(sideItem.flags)) {
+            if (ns === "neptunium" || !val || typeof val !== "object") continue;
+            matchedItem.flags[ns] = structuredClone(val);
+          }
+        }
+        appliedSideData = true;
+      } else {
+        const fallbackName = cleanSideName || rawSideName || `Item ${idx + 1}`;
+        const newItemId = deterministicFoundryId(`${canonicalKey}|side-item|${idx}|${fallbackName}`);
+        const newItemImg = typeof sideItem.img === "string" && sideItem.img.trim() ? sideItem.img.trim() : DEFAULT_FEAT_IMG;
+        const newItemType = typeof sideItem.type === "string" && sideItem.type.trim() ? sideItem.type.trim() : "feat";
+        /** @type {Dnd5eNpcSideItemSystemData} */
+        const newSystem = {
+          identifier: buildAsciiIdentifier(cleanSideName || rawSideName),
+          source: structuredClone(sourceMeta),
+          description: { value: "", chat: "" },
+          uses: { spent: 0, max: "", recovery: [] },
+          activities: {},
+        };
+        const mergedNew = mergeSideData({
+          system: newSystem,
+          generatedActivities: {},
+          generatedEffects: [],
+          sideData: sideItem,
+          canonicalKey: `${canonicalKey}|item|${newItemId}`,
+          level: 0,
+          activation: { type: "action", value: 1, condition: "" },
+          warnings,
+          fallbackImg: newItemImg,
+          defaultSpellSlot: false,
+        });
+        newSystem.activities = mergedNew.activities;
+        /** @type {Dnd5eNpcEmbeddedItemFlags} */
+        const newFlags = {
+          neptunium: {
+            section: "side-data",
+            englishName: cleanSideName || rawSideName || null,
+            chineseName: null,
+          },
+        };
+        if (mergedNew.riders) {
+          newFlags.dnd5e = { riders: mergedNew.riders };
+        }
+        if (sideItem.flags && typeof sideItem.flags === "object" && !Array.isArray(sideItem.flags)) {
+          for (const [ns, val] of Object.entries(sideItem.flags)) {
+            if (ns === "neptunium" || !val || typeof val !== "object") continue;
+            newFlags[ns] = structuredClone(val);
+          }
+        }
+        items.push({
+          _id: newItemId,
+          name: fallbackName,
+          type: newItemType,
+          img: newItemImg,
+          system: newSystem,
+          effects: mergedNew.effects,
+          flags: newFlags,
+        });
+        appliedSideData = true;
+      }
+    }
+  }
+  if (sideData.flags && typeof sideData.flags === "object" && !Array.isArray(sideData.flags)) {
+    for (const [ns, val] of Object.entries(sideData.flags)) {
+      if (ns === "neptunium" || !val || typeof val !== "object") continue;
+      extraActorFlags[ns] = structuredClone(val);
+      appliedSideData = true;
+    }
+  }
+
+  return { actorImg, actorEffects, extraActorFlags, appliedSideData };
 }

@@ -8,9 +8,10 @@ import {
   DEFAULT_SKIP_ASSET_MODULES,
 } from "../domain/babele/gap-matcher.mjs";
 import { resolveItemArmorKind } from "../domain/babele/name-sanitizer.mjs";
-import { ALL_ENTITY_TYPES } from "../domain/identity.mjs";
+import { ALL_ENTITY_TYPES, mapWithConcurrency } from "../domain/identity.mjs";
 import { normalizeStoreBasePath } from "../domain/spell-index.mjs";
 import { createFoundryDataUploader } from "./foundry-file-store.mjs";
+import { collectionValues, normalizeRelDataPath } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/babele.d.ts').BabeleCollectionFile} BabeleCollectionFile */
 /** @typedef {import('../../../types/babele.d.ts').BabeleFacadeLike} BabeleFacadeLike */
@@ -39,46 +40,6 @@ const LIBRARY_ZH_DIR = "translations/library-zh/cn";
 const IGNORED_META_JSON = new Set(["labels.json", "mapping.json", "mappings.json", "neptunium-manifest.json"]);
 
 /**
- * Run async tasks with bounded worker concurrency.
- * @template T, R
- * @param {readonly T[]} items
- * @param {number} concurrency
- * @param {(item: T) => Promise<R>} worker
- * @returns {Promise<R[]>}
- */
-async function mapWithConcurrency(items, concurrency, worker) {
-  const results = new Array(items.length);
-  let cursor = 0;
-
-  async function runWorker() {
-    while (cursor < items.length) {
-      const idx = cursor;
-      cursor += 1;
-      results[idx] = await worker(items[idx]);
-    }
-  }
-
-  const count = Math.max(1, Math.min(concurrency, items.length));
-  await Promise.all(Array.from({ length: count }, () => runWorker()));
-  return results;
-}
-
-/**
- * Iterate values of a Foundry collection or iterable safely.
- * @template T
- * @param {unknown} collection
- * @returns {T[]}
- */
-function collectionValues(collection) {
-  if (!collection || typeof collection !== "object") return [];
-  const obj = /** @type {{ values?: () => Iterable<T>, contents?: T[], [Symbol.iterator]?: () => Iterator<T> }} */ (collection);
-  if (typeof obj.values === "function") return [...obj.values()];
-  if (Array.isArray(obj.contents)) return obj.contents;
-  if (typeof obj[Symbol.iterator] === "function") return [.../** @type {Iterable<T>} */ (collection)];
-  return [];
-}
-
-/**
  * Resolve Foundry Data URL cleanly.
  * @param {string} relPath
  * @returns {string}
@@ -89,21 +50,6 @@ function resolveDataUrl(relPath) {
     return foundry.utils.getRoute(cleaned);
   }
   return `/${cleaned}`;
-}
-
-/**
- * Normalize relative path or URL into `data`-root relative path.
- * @param {string} raw
- * @returns {string}
- */
-function normalizeRelDataPath(raw) {
-  let cleaned = String(raw ?? "").replace(/\\/g, "/");
-  try {
-    cleaned = decodeURIComponent(cleaned);
-  } catch {
-    // preserve raw if percent sequence invalid
-  }
-  return cleaned.replace(/^\/+/, "").replace(/\/+/g, "/");
 }
 
 /**
@@ -143,6 +89,21 @@ function parseNumericCr(crVal) {
 }
 
 /**
+ * Narrow unknown parsed JSON into a valid `BabeleCollectionFile` carrying an `entries` dictionary.
+ * @param {unknown} parsed
+ * @returns {parsed is BabeleCollectionFile}
+ */
+function isBabeleCollectionFile(parsed) {
+  return Boolean(
+    parsed
+    && typeof parsed === "object"
+    && "entries" in parsed
+    && parsed.entries
+    && typeof parsed.entries === "object",
+  );
+}
+
+/**
  * Merge two Babele collection payloads cleanly (newer `next` entries override older `prev` entries).
  * @param {BabeleCollectionFile | null | undefined} prev
  * @param {BabeleCollectionFile} next
@@ -159,8 +120,35 @@ function mergeBabeleCollectionFile(prev, next) {
 }
 
 /**
+ * @typedef {{
+ *   getManifest?: () => Promise<{ packs?: Array<{ collection?: string, documentType?: string, moduleId?: string, label?: string }> }>,
+ *   searchCatalog?: (opts: { collection: string, offset: number, limit: number }) => Promise<{
+ *     total?: number,
+ *     entries?: Array<{
+ *       id?: string,
+ *       name?: string,
+ *       originalName?: string,
+ *       meta?: {
+ *         subType?: string,
+ *         itemType?: { value?: string },
+ *         source?: { book?: string, rules?: unknown },
+ *         level?: number,
+ *         cr?: unknown,
+ *       },
+ *     }>,
+ *   }>,
+ * }} ColdFishApiLike
+ */
+
+/**
+ * @typedef {{
+ *   get?: (id: string) => { active?: boolean, api?: ColdFishApiLike } | undefined,
+ * }} FoundryModuleRegistryLike
+ */
+
+/**
  * Resolve `"2014" | "2024" | "unknown"` rules edition from pack index metadata or package ID heuristics.
- * @param {Record<string, any>} sysSource
+ * @param {{ rules?: unknown } | null | undefined} sysSource
  * @param {string} packageId
  * @returns {RulesEdition}
  */
@@ -233,7 +221,7 @@ export function createBabelePackManager({
     }
   }
 
-  /** @param {string} relPath @returns {Promise<any | null>} */
+  /** @param {string} relPath @returns {Promise<unknown>} */
   async function fetchJsonOptional(relPath) {
     if (typeof fetchImpl !== "function") return null;
     try {
@@ -246,7 +234,7 @@ export function createBabelePackManager({
     }
   }
 
-  /** @param {string} relPath @returns {Promise<{ parsed: any | null, rawText: string | null }>} */
+  /** @param {string} relPath @returns {Promise<{ parsed: unknown, rawText: string | null }>} */
   async function fetchTextAndJsonOptional(relPath) {
     if (typeof fetchImpl !== "function") return { parsed: null, rawText: null };
     try {
@@ -278,10 +266,10 @@ export function createBabelePackManager({
       const col = collectionFromJsonPath(filePath);
       if (!col) return null;
       const { parsed, rawText } = await fetchTextAndJsonOptional(filePath);
-      if (!parsed || typeof parsed !== "object" || !parsed.entries || typeof parsed.entries !== "object") {
+      if (!isBabeleCollectionFile(parsed)) {
         return null;
       }
-      return { col, filePath, parsed: /** @type {BabeleCollectionFile} */ (parsed), rawText };
+      return { col, filePath, parsed, rawText };
     });
 
     for (const item of loaded) {
@@ -303,8 +291,9 @@ export function createBabelePackManager({
     const gameSettings = getGameSettings();
     const babele = getBabele();
 
-    /** @type {{ get?: (id: string) => { active?: boolean } | undefined }} */
-    const modLookup = /** @type {any} */ (modules ?? {});
+    const modLookup = /** @type {FoundryModuleRegistryLike} */ (
+      modules && typeof modules === "object" ? modules : {}
+    );
 
     const [persistedCuratedFiles, fix512Files, libraryZhFiles, previousManifest] = await Promise.all([
       listCollectionFiles(`${outputPath}/curated`),
@@ -326,6 +315,8 @@ export function createBabelePackManager({
       coreLanguage = "en";
     }
 
+    const cfMod = modLookup.get?.("cold-fish");
+
     return {
       persistedCuratedFiles,
       fix512Files,
@@ -333,7 +324,7 @@ export function createBabelePackManager({
       babeleActive: Boolean(modLookup.get?.("babele")?.active || babele),
       babeleDirectory,
       coreLanguage,
-      coldFishActive: Boolean(modLookup.get?.("cold-fish")?.active && /** @type {any} */ (modLookup.get?.("cold-fish"))?.api),
+      coldFishActive: Boolean(cfMod?.active && cfMod.api),
       previousManifest: previousManifest?.schemaVersion === 1 ? previousManifest : null,
     };
   }
@@ -409,10 +400,10 @@ export function createBabelePackManager({
       let acc = /** @type {BabeleCollectionFile | null} */ (null);
       for (const file of files) {
         const parsed = await fetchJsonOptional(file);
-        if (!parsed || typeof parsed !== "object" || !parsed.entries || typeof parsed.entries !== "object") {
+        if (!isBabeleCollectionFile(parsed)) {
           continue;
         }
-        acc = mergeBabeleCollectionFile(acc, /** @type {BabeleCollectionFile} */ (parsed));
+        acc = mergeBabeleCollectionFile(acc, parsed);
       }
       if (acc) {
         mergedMap.set(collection, acc);
@@ -474,7 +465,22 @@ export function createBabelePackManager({
       const docs = [];
 
       for (const row of rows) {
-        const rec = /** @type {Record<string, any>} */ (row);
+        const rec = /** @type {{
+          _id?: unknown,
+          name?: unknown,
+          originalName?: unknown,
+          type?: unknown,
+          flags?: { babele?: { originalName?: unknown } },
+          system?: {
+            source?: { book?: unknown, custom?: unknown, rules?: unknown },
+            type?: { value?: unknown },
+            armor?: { type?: unknown },
+            level?: unknown,
+            details?: { cr?: unknown },
+            description?: { value?: unknown },
+          },
+          items?: unknown,
+        }} */ (row);
         const origName = typeof rec.originalName === "string" && rec.originalName.trim()
           ? rec.originalName.trim()
           : typeof rec.flags?.babele?.originalName === "string" && rec.flags.babele.originalName.trim()
@@ -488,15 +494,15 @@ export function createBabelePackManager({
         const sysSource = sys.source ?? {};
         const itemSubType = resolveItemArmorKind(rec);
         const featSubType = rec.type === "feat" && typeof sys.type?.value === "string" ? sys.type.value : null;
-        const rawEmbedded = Array.isArray(rec.items)
-          ? rec.items
-          : (rec.items && typeof rec.items.values === "function" ? [...rec.items.values()] : null);
-        const embeddedItems = rawEmbedded && rawEmbedded.length > 0
+        const rawEmbedded = collectionValues(rec.items);
+        const embeddedItems = rawEmbedded.length > 0
           ? rawEmbedded
-              .filter(it => it && typeof it === "object" && typeof it.name === "string" && it.name.trim())
+              .filter(/** @returns {it is { _id?: unknown, name: string, type?: unknown, system?: Record<string, unknown> }} */ it => (
+                Boolean(it && typeof it === "object" && "name" in it && typeof it.name === "string" && it.name.trim())
+              ))
               .map(it => ({
                 ...(it._id ? { id: String(it._id) } : {}),
-                name: String(it.name).trim(),
+                name: it.name.trim(),
                 ...(typeof it.type === "string" ? { type: it.type } : {}),
                 subType: resolveItemArmorKind(it),
               }))
@@ -534,8 +540,9 @@ export function createBabelePackManager({
     }
 
     if (includeColdFish) {
-      const modules = /** @type {{ get?: (id: string) => { active?: boolean, api?: Record<string, any> } | undefined } | undefined} */ (
-        getModules()
+      const rawModules = getModules();
+      const modules = /** @type {FoundryModuleRegistryLike | undefined} */ (
+        rawModules && typeof rawModules === "object" ? rawModules : undefined
       );
       const cfMod = modules?.get?.("cold-fish");
       const cfApi = cfMod?.active ? cfMod.api : null;

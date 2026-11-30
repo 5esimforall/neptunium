@@ -15,6 +15,7 @@ import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/sourc
 import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
 import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
 import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
+import { collectionValues } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
@@ -23,6 +24,8 @@ import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualMonsterIndexDocument} VirtualMonsterIndexDocument */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualSpellIndexDocument} VirtualSpellIndexDocument */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').DropTargetClassLike} DropTargetClassLike */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').QuickInsertApiLike} QuickInsertApiLike */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').TruesightCatalogApiLike} TruesightCatalogApiLike */
@@ -37,37 +40,54 @@ const PROVIDER_ID = "neptunium";
 const DROP_SYMBOL_KEY = "neptunium.wrappedFromDropData";
 
 /**
- * Iterate values of a Foundry collection or iterable safely.
- * @param {unknown} collection
- * @returns {Record<string, any>[]}
- */
-function collectionValues(collection) {
-  if (!collection || typeof collection !== "object") return [];
-  const obj = /** @type {{ values?: () => Iterable<Record<string, any>>, contents?: Record<string, any>[], [Symbol.iterator]?: () => Iterator<Record<string, any>> }} */ (collection);
-  if (typeof obj.values === "function") return [...obj.values()];
-  if (Array.isArray(obj.contents)) return obj.contents;
-  if (typeof obj[Symbol.iterator] === "function") return [.../** @type {Iterable<Record<string, any>>} */ (collection)];
-  return [];
-}
-
-/**
  * Strip any defensive `Compendium.neptunium.*` source pointer so imported documents never carry dangling virtual UUIDs.
- * @param {Record<string, any>} docData
+ * @param {object} docData
  */
 function sanitizeVirtualProvenance(docData) {
   if (!docData || typeof docData !== "object") return;
-  const src = docData._stats?.compendiumSource;
+  const obj = /** @type {{ _stats?: Record<string, unknown> }} */ (docData);
+  const src = obj._stats?.compendiumSource;
   if (typeof src === "string" && src.startsWith("Compendium.neptunium.")) {
-    delete docData._stats.compendiumSource;
-    if (Object.keys(docData._stats).length === 0) {
-      delete docData._stats;
+    delete obj._stats?.compendiumSource;
+    if (obj._stats && Object.keys(obj._stats).length === 0) {
+      delete obj._stats;
     }
   }
 }
 
 /**
+ * @typedef {{
+ *   catalog?: TruesightCatalogApiLike & {
+ *     sourceEnvironment?: () => { publicationProviders?: Map<string, unknown>, [key: string]: unknown },
+ *   },
+ *   sources?: {
+ *     buildPublicationCatalog?: (env: Record<string, unknown>) => { lookup?: (term: string) => unknown[] },
+ *     DEFAULT_PUBLICATION_CATALOG?: { lookup?: (term: string) => unknown[] },
+ *   },
+ * }} TruesightModuleApiLike
+ */
+
+/**
+ * @typedef {{
+ *   id?: string,
+ *   _id?: string,
+ *   uuid?: string,
+ *   visible?: boolean,
+ *   flags?: {
+ *     neptunium?: {
+ *       prop?: string,
+ *       key?: string,
+ *       snapshotId?: string,
+ *     },
+ *     [moduleId: string]: unknown,
+ *   },
+ *   [key: string]: unknown,
+ * }} WorldNeptuniumDocLike
+ */
+
+/**
  * Build a read-only publication lookup checker from Truesight's active catalog excluding Neptunium's own provider.
- * @param {any} truesightApi
+ * @param {TruesightModuleApiLike | null | undefined} truesightApi
  * @returns {((term: string) => boolean) | null}
  */
 function buildKnownPublicationChecker(truesightApi) {
@@ -93,7 +113,8 @@ function buildKnownPublicationChecker(truesightApi) {
         ...(filteredProviders ? { publicationProviders: filteredProviders } : {}),
       });
       if (typeof baselineCatalog?.lookup === "function") {
-        return term => baselineCatalog.lookup(term).length > 0;
+        const lookup = baselineCatalog.lookup.bind(baselineCatalog);
+        return term => lookup(term).length > 0;
       }
     } catch {
       // Truesight may still be initializing; fall back cleanly below.
@@ -102,7 +123,8 @@ function buildKnownPublicationChecker(truesightApi) {
 
   const defaultCatalog = truesightApi.sources.DEFAULT_PUBLICATION_CATALOG;
   if (typeof defaultCatalog?.lookup === "function") {
-    return term => defaultCatalog.lookup(term).length > 0;
+    const lookup = defaultCatalog.lookup.bind(defaultCatalog);
+    return term => lookup(term).length > 0;
   }
 
   return null;
@@ -130,7 +152,7 @@ function buildKnownPublicationChecker(truesightApi) {
  *   localize?: (key: string, data?: Record<string, unknown>) => string,
  *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
  *   getQuickInsert?: () => QuickInsertApiLike | undefined,
- *   getTruesightApi?: () => any,
+ *   getTruesightApi?: () => TruesightModuleApiLike | undefined,
  *   getWorldCollection?: (docType: "Item" | "Actor") => unknown,
  *   getDocumentDropTargets?: (docType: string) => DropTargetClassLike[],
  *   getLang?: () => string,
@@ -158,7 +180,7 @@ export function createNeptuniumEcosystemBridge(deps) {
     getQuickInsert = () => /** @type {{ QuickInsert?: QuickInsertApiLike }} */ (globalThis).QuickInsert,
     getTruesightApi = () => {
       const mod = typeof game !== "undefined" ? game?.modules?.get?.("truesight") : undefined;
-      return mod?.active ? mod.api : undefined;
+      return mod?.active ? /** @type {TruesightModuleApiLike | undefined} */ (mod.api) : undefined;
     },
     getWorldCollection = docType => {
       if (typeof game === "undefined") return undefined;
@@ -191,9 +213,9 @@ export function createNeptuniumEcosystemBridge(deps) {
   let preparedSpellById = new Map();
   /** @type {Map<string, MonsterIndexEntry>} */
   let preparedMonsterById = new Map();
-  /** @type {Map<string, Record<string, any>>} */
+  /** @type {Map<string, VirtualSpellIndexDocument>} */
   let preparedSpellIndexMap = new Map();
-  /** @type {Map<string, Record<string, any>>} */
+  /** @type {Map<string, VirtualMonsterIndexDocument>} */
   let preparedMonsterIndexMap = new Map();
   /** @type {VirtualSearchItemSpec[]} */
   let preparedQuickSpecs = [];
@@ -221,17 +243,18 @@ export function createNeptuniumEcosystemBridge(deps) {
    * @param {"spell" | "monster"} prop
    * @param {string} key
    * @param {string | null} [preferredSnapshotId]
-   * @returns {{ uuid: string, id: string, document: Record<string, any> } | null}
+   * @returns {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null}
    */
   function findExistingWorldDocument(prop, key, preferredSnapshotId = null) {
     if (!key) return null;
     const docType = prop === "monster" ? "Actor" : "Item";
     const docs = collectionValues(getWorldCollection(docType));
-    /** @type {{ uuid: string, id: string, document: Record<string, any> } | null} */
+    /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */
     let fallback = null;
 
-    for (const doc of docs) {
-      if (!doc || typeof doc !== "object") continue;
+    for (const rawDoc of docs) {
+      if (!rawDoc || typeof rawDoc !== "object") continue;
+      const doc = /** @type {WorldNeptuniumDocLike} */ (rawDoc);
       if (doc.visible === false) continue;
       const npFlags = doc.flags?.neptunium;
       if (!npFlags || npFlags.prop !== prop || npFlags.key !== key) continue;
@@ -254,7 +277,7 @@ export function createNeptuniumEcosystemBridge(deps) {
    * Build a `VirtualSearchItemSpec` for a spell or monster index entry.
    * @param {"spell" | "monster"} prop
    * @param {SpellIndexEntry | MonsterIndexEntry} entry
-   * @param {Record<string, any>} shaped
+   * @param {VirtualSpellIndexDocument | VirtualMonsterIndexDocument} shaped
    * @param {string} snapshotId
    * @param {SpellDisplayNameMode} nameMode
    * @param {ReadonlyMap<string, SourceCatalogEntry>} sourceCatalog
@@ -563,9 +586,9 @@ export function createNeptuniumEcosystemBridge(deps) {
         const spellById = new Map();
         /** @type {Map<string, MonsterIndexEntry>} */
         const monsterById = new Map();
-        /** @type {Map<string, Record<string, any>>} */
+        /** @type {Map<string, VirtualSpellIndexDocument>} */
         const spellIndexMap = new Map();
-        /** @type {Map<string, Record<string, any>>} */
+        /** @type {Map<string, VirtualMonsterIndexDocument>} */
         const monsterIndexMap = new Map();
         /** @type {VirtualSearchItemSpec[]} */
         const quickSpecs = [];

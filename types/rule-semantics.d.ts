@@ -2,6 +2,7 @@ import type {
   Dnd5eActiveEffectData,
   Dnd5eActivity,
   Dnd5eDamagePart,
+  Dnd5eUsesRecoveryRule,
 } from "./foundry-dnd5e.d.ts";
 
 export type AbilityCode = "str" | "dex" | "con" | "int" | "wis" | "cha";
@@ -198,7 +199,7 @@ export interface ActivityMappingOptions {
   uses?: {
     spent?: number;
     max?: string;
-    recovery?: unknown[];
+    recovery?: Dnd5eUsesRecoveryRule[];
   };
   consumptionTargets?: Record<string, unknown>[];
   rangeOverride?: {
