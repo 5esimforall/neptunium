@@ -779,6 +779,13 @@ export interface GenericEntityPreviewResult {
 
 export interface SpellImporter {
   resolveActiveContext(): Promise<{ snapshotId: string | null; storePath: string }>;
+  resolveBatchIndexIcons?(params: {
+    spells?: readonly SpellIndexEntry[];
+    monsters?: readonly MonsterIndexEntry[];
+    generics?: readonly GenericEntityIndexEntry[];
+    snapshotId: string | null;
+    storePath: string;
+  }): Promise<Map<string, string>>;
   findOfficialSrdSpell(record: SpellShardRecord): Promise<SrdSpellLike | null>;
   loadRecordForKey(
     key: string,

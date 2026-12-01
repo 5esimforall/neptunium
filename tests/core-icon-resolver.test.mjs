@@ -90,10 +90,22 @@ test("100% of curated-core-icons palette, table indices, and core-icon-resolver 
       totalCuratedKeys += 1;
       assert.equal(Number.isInteger(idx), true, `Non-integer palette index for ${category}:${key}`);
       assert.ok(idx >= 0 && idx < ICON_PALETTE.length, `Out-of-range palette index ${idx} for ${category}:${key}`);
-      assert.equal(lookupCuratedCoreIcon(category, key), ICON_PALETTE[idx]);
+      const resolvedPath = ICON_PALETTE[idx];
+      assert.equal(lookupCuratedCoreIcon(category, key), resolvedPath);
+      assert.equal(resolvedPath.endsWith(".svg"), false, `Curated table must not store monochrome SVG: ${category}:${key} -> ${resolvedPath}`);
     }
   }
-  assert.ok(totalCuratedKeys > 10000, `Expected >10,000 curated icon mappings, got ${totalCuratedKeys}`);
+  assert.ok(totalCuratedKeys > 3000, `Expected >3,000 high-specificity curated icon mappings, got ${totalCuratedKeys}`);
+
+  // Anti-stamp invariant: no single spell icon in CURATED_ICON_TABLES.spell may repeat across > 6 keys
+  const spellFreq = new Map();
+  for (const idx of Object.values(CURATED_ICON_TABLES.spell)) {
+    const p = ICON_PALETTE[idx];
+    spellFreq.set(p, (spellFreq.get(p) ?? 0) + 1);
+  }
+  for (const [p, count] of spellFreq.entries()) {
+    assert.ok(count <= 6, `Batch-stamped spell icon leaked into CURATED_ICON_TABLES.spell: "${p}" (${count} keys)`);
+  }
 
   const resolverPaths = collectAllResolverIconPaths();
   assert.ok(resolverPaths.length >= 200);
@@ -199,7 +211,38 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
   );
 
   // Precedence check through convertSpellRecord:
-  // 1) Heuristic school SVG when uncurated and no sideData/defaultImg
+  // 1) Heuristic school SVG when uncurated, opaque name, and no damage/healing/sideData/defaultImg
+  const opaqueSpellRecord = {
+    identity: {
+      key: "spell|brew|unmapped cantrip",
+      prop: "spell",
+      source: "BREW",
+      rulesEdition: "2014",
+      englishName: "Unmapped Cantrip",
+      chineseName: "未知戏法",
+      library: "ours",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Unmapped Cantrip",
+      source: "BREW",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "instant" }],
+      entries: ["A faint hum echoes harmlessly."],
+    },
+    chinese: null,
+    sideData: null,
+    auditNotes: [],
+  };
+  assert.equal(
+    convertSpellRecord(/** @type {any} */ (opaqueSpellRecord), { snapshotId: "snap-1" }).document.img,
+    "systems/dnd5e/icons/svg/schools/evocation.svg",
+  );
+
+  // 2) Curated official spell (Fireball / 火球术) and bilingual semantic rules beat school SVG
   const baseSpellRecord = {
     identity: {
       key: "spell|phb|fireball",
@@ -227,11 +270,10 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
   };
   assert.equal(
     convertSpellRecord(/** @type {any} */ (baseSpellRecord), { snapshotId: "snap-1" }).document.img,
-    "systems/dnd5e/icons/svg/schools/evocation.svg",
+    "icons/magic/fire/projectile-fireball-smoke-strong-orange.webp",
   );
 
-  // 2) Curated 512-library spell beats school SVG
-  const curatedSpell = convertSpellRecord(
+  const semanticSpell = convertSpellRecord(
     /** @type {any} */ ({
       ...baseSpellRecord,
       identity: {
@@ -246,10 +288,9 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
     }),
     { snapshotId: "snap-1" },
   ).document;
-  assert.equal(curatedSpell.img, lookupCuratedCoreIcon("spell", "Prismatic Bolt", "七彩箭"));
-  assert.notEqual(curatedSpell.img, "systems/dnd5e/icons/svg/schools/evocation.svg");
+  assert.equal(semanticSpell.img, "icons/magic/control/buff-luck-fortune-rainbow.webp");
 
-  // 3) Explicit caller `options.defaultImg` beats curated & school SVG
+  // 3) Explicit caller `options.defaultImg` beats curated & semantic rules
   const callerOverrideSpell = convertSpellRecord(
     /** @type {any} */ (baseSpellRecord),
     { snapshotId: "snap-1", defaultImg: "assets/custom/fireball-override.webp" },
@@ -271,13 +312,13 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
   assert.equal(sideDataTypoSpell.document.img, "icons/magic/fire/explosion-flame-blue.webp");
   assert.equal(sideDataTypoSpell.warnings.length, 0);
 
-  // 5) Invalid external `sideData.img` falls back cleanly to `options.defaultImg` / school SVG with warning
+  // 5) Invalid external `sideData.img` falls back cleanly to enriched default icon with warning
   const invalidSideDataSpell = convertSpellRecord(
     /** @type {any} */ ({
-      ...baseSpellRecord,
+      ...opaqueSpellRecord,
       sideData: {
-        name: "Fireball",
-        source: "PHB",
+        name: "Unmapped Cantrip",
+        source: "BREW",
         img: "https://evil.example.com/fireball.webp",
       },
     }),
@@ -616,7 +657,7 @@ test("monster natural weapons, differentiated breath weapons, traits, and ecosys
     concentration: false,
     hasSideData: false,
   });
-  assert.equal(spellPreview.img, "systems/dnd5e/icons/svg/schools/abjuration.svg");
+  assert.equal(spellPreview.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
 
   const spellPreviewOverride = reconstructSpellIndexShape(
     {
@@ -772,4 +813,68 @@ test("monster natural weapons, differentiated breath weapons, traits, and ecosys
   ];
   const lintReport = lintConvertedCorpus(/** @type {any} */ (sampleDocs));
   assert.equal(lintReport.errorCount, 0);
+});
+
+test("regression: spell and feature resolution avoids batch-stamped school buckets and maps bilingual elements accurately", () => {
+  // Exact live regressions observed in Slow Insert:
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "V", englishName: "Ice Arrow", chineseName: "冰箭" }),
+    "icons/magic/water/projectile-arrow-ice-gray-blue.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "T", englishName: "Ice Weapon", chineseName: "冰霜武器" }),
+    "icons/magic/water/strike-weapon-blade-ice-blue.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "I", englishName: "Shadow Knife", chineseName: "暗影匕首" }),
+    "icons/skills/melee/strike-dagger-arcane-pink.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "T", englishName: "Arcing Arrow", chineseName: "弧光箭" }),
+    "icons/skills/ranged/arrow-flying-spiral-blue.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "V", englishName: "Aganazzar's Scorcher", chineseName: "阿迦纳萨喷火术" }),
+    "icons/magic/fire/projectile-fireball-smoke-orange.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "N", englishName: "Abi-Dalzim's Horrid Wilting", chineseName: "亚比达奇凋死术" }),
+    "icons/magic/unholy/strike-body-explode-disintegrate.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "C", chineseName: "奥术涂鸦" }),
+    "icons/magic/symbols/runes-carved-stone-purple.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "A", chineseName: "绊不倒" }),
+    "icons/magic/defensive/shield-barrier-glowing-triangle-blue.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "T", chineseName: "叶盾" }),
+    "icons/magic/nature/barrier-shield-wood-vines.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "A", chineseName: "血色盾牌" }),
+    "icons/magic/defensive/shield-barrier-flaming-pentagon-red.webp",
+  );
+
+  // Opaque spell title falls back to damageType / healing before school SVG
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "V", englishName: "Xylophone Formula", damageTypes: ["cold"] }),
+    "icons/magic/water/snowflake-ice-blue-white.webp",
+  );
+  assert.equal(
+    resolveSpellDefaultIcon({ school: "T", englishName: "Quiet Benediction", isHealing: true }),
+    "icons/magic/life/heart-cross-strong-green.webp",
+  );
+
+  // Feature bilingual semantic rules and Chinese parent class fallback
+  assert.equal(
+    resolveFeatureDefaultIcon({ prop: "classFeature", chineseName: "幻术师魔法特性", className: "法师" }),
+    "icons/magic/defensive/illusion-evasion-echo-purple.webp",
+  );
+  assert.equal(
+    resolveFeatureDefaultIcon({ prop: "classFeature", chineseName: "高阶秘传", className: "法师" }),
+    "systems/dnd5e/icons/classes/wizard.webp",
+  );
 });

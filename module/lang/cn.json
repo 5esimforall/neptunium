@@ -28,7 +28,7 @@
   "NEPTUNIUM.Settings.ReuseOfficialSrd.Name": "复用官方 SRD 动作与立绘",
   "NEPTUNIUM.Settings.ReuseOfficialSrd.Hint": "启用后，将同规则代际的官方 2014/2024 合集原生法术动作/图标与怪物立绘复用至导入条目，同时保留中文文本与 Neptunium 身份元数据。",
   "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Name": "借用已安装合集图标与立绘",
-  "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint": "启用后，若官方规则书合集未提供图标，可从本机其他已安装内容合集中仅借用图标与怪物立绘/指示物（绝不混入第三方规则机制），并在可用时优先替换为轻量缩略图。",
+  "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint": "默认开启；当官方规则书合集未提供图标时，从本机其他已安装内容合集中仅借用图标与怪物立绘/指示物（同步富化全局检索虚拟条目与按需预览/导入，绝不混入第三方规则机制），并在可用时优先替换为轻量缩略图。",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Name": "允许玩家浏览与导入",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint": "允许非主持人玩家打开资料浏览器，并将内容导入其拥有权限的实体。",
   "NEPTUNIUM.Settings.GlobalSearchEntities.Name": "Quick Insert 全局检索范围",

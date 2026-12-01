@@ -5,44 +5,70 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { repairUpstreamIconPath } from "../module/scripts/domain/core-icon-resolver.mjs";
 import { getCoreIconsSet } from "./lib/core-icons.mjs";
+import { openZipArchive } from "./lib/zip-reader.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, "..");
 const DEFAULT_SRC_DIR = resolve(PROJECT_ROOT, "../../KuroNeko-fvtt-work/512-library/src");
+const DEFAULT_PLUTONIUM_ZIP = resolve(PROJECT_ROOT, "../../plutonium-next/plutonium-foundry13.zip");
+const DEFAULT_ZH_SITE_ZIP = resolve(PROJECT_ROOT, "../../KuroNeko-local-5etools/5etools-local/site.zip");
 const DEFAULT_OUT_FILE = resolve(PROJECT_ROOT, "module/scripts/domain/curated-core-icons.mjs");
 
 const SCAN_SUBDIRS = Object.freeze(["features", "items", "monsters", "options"]);
 
 /**
- * Placeholder or generic fallback icons that must NEVER enter the curated icon map.
+ * Placeholder, monochrome wireframe SVG, or cross-category generic icons that must NEVER enter the curated icon map.
+ * All `.svg` icons under `systems/dnd5e/icons/svg/` and `icons/svg/` are excluded so curated tables only carry painted core `.webp`/`.png` art.
  */
 const EXCLUDED_PLACEHOLDER_ICON_RE = new RegExp(
   [
-    "(?:^|/)(?:mystery-man|mystery-man-black|blank|placeholder)\\.(?:svg|webp|png)$",
-    "^systems/dnd5e/icons/svg/items/[^/]+\\.svg$",
-    "^systems/dnd5e/icons/svg/abilities/[^/]+\\.svg$",
-    "^icons/svg/(?:book|d20-grey|d20-black|d20|combat|aura|item-bag|angel)\\.svg$",
+    "(?:^|/)(?:mystery-man|mystery-man-black|blank|placeholder)(?:[-_][^/]*)?\\.(?:svg|webp|png)$",
+    "^systems/dnd5e/icons/svg/",
+    "^icons/svg/",
   ].join("|"),
   "i",
 );
 
 /**
  * Generic fallback icons that converters or batch scripts often stamp onto broad categories.
- * Excluded when a more specific core icon exists for the same `(category, normalizedName)`,
- * and excluded outright on weapon/race/subclass batch fallbacks where structural heuristics are superior.
  */
-const LOW_PRIORITY_GENERIC_ICONS = new Set([
+const EXCLUDED_BATCH_FALLBACK_ICONS = new Set([
   "icons/skills/melee/strike-sword-slashing-red.webp",
   "icons/weapons/bows/shortbow-recurve-leather.webp",
   "icons/skills/social/intimidation-impressing.webp",
   "icons/sundries/books/book-embossed-jewel-gold-purple.webp",
   "icons/sundries/books/book-worn-brown.webp",
+  "icons/skills/melee/sword-damaged-broken-purple.webp",
+  "icons/sundries/lights/candles-lit-red-evil.webp",
+  "icons/magic/fire/barrier-shield-explosion-yellow.webp",
+  "icons/magic/time/clock-spinning-gold-pink.webp",
+  "icons/sundries/gaming/playing-cards.webp",
+  "icons/skills/social/diplomacy-handshake-yellow.webp",
+  "icons/creatures/mammals/spirit-deer-herd-blue.webp",
 ]);
 
 /**
+ * Per-category anti-stamp frequency ceilings for `512-library` observations (measured in distinct base entity names
+ * so `+1/+2/+3` or rarity variants of the same item count once, while batch/school stamps across unrelated entries are rejected).
+ * Authoritative 1-to-1 entries from `plutonium/data/icon-spell.json` bypass these heuristic batch limits.
+ * @type {Readonly<Record<string, { maxPerBatch: number, maxGlobal: number }>>}
+ */
+const CATEGORY_STAMP_LIMITS = Object.freeze({
+  spell: { maxPerBatch: 2, maxGlobal: 3 },
+  item: { maxPerBatch: 3, maxGlobal: 6 },
+  feat: { maxPerBatch: 3, maxGlobal: 5 },
+  class: { maxPerBatch: 2, maxGlobal: 3 },
+  subclass: { maxPerBatch: 2, maxGlobal: 3 },
+  race: { maxPerBatch: 3, maxGlobal: 4 },
+  background: { maxPerBatch: 2, maxGlobal: 3 },
+  monster: { maxPerBatch: 8, maxGlobal: 12 },
+});
+
+/**
  * Bare canonical SRD class / species / background names whose official `systems/dnd5e/icons/{classes,species,backgrounds}/*.webp`
- * artwork is authoritative and must not be shadowed by a setting-specific homebrew entry sharing the bare name (e.g. Obojima `#race/Elf`).
+ * artwork is authoritative and must not be shadowed by a setting-specific homebrew entry sharing the bare name.
  */
 const PROTECTED_CANONICAL_ORIGIN_CLASS_KEYS = new Set([
   "barbarian", "bard", "cleric", "druid", "fighter", "monk", "paladin", "ranger", "rogue", "sorcerer", "warlock", "wizard",
@@ -70,6 +96,21 @@ export function normalizeCuratedKey(raw) {
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/\s+/g, " ");
+}
+
+/**
+ * Collapse tier/rarity/level suffixes (`+1`, `+2`, `(Rare)`, `（极珍稀）`, `（休眠）`, `（11级）`) into a base entity stem
+ * strictly for counting distinct base entities per icon when detecting batch stamps.
+ * @param {string} rawName
+ * @returns {string}
+ */
+function normalizeBaseStemForStampCount(rawName) {
+  return normalizeCuratedKey(rawName)
+    .replace(/^[+-]\d+\s*/g, "")
+    .replace(/\s*(?:\([^)]*\)|（[^）]*）)\s*/g, " ")
+    .replace(/\s+\d+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
@@ -107,8 +148,6 @@ function resolveCuratedCategory(docType) {
 
 /**
  * Extract clean English original name(s) from a 512-library Foundry JSON document.
- * Reads `flags.babele.originalName`, `#<kind>/<EnglishName>` in `flags["512-library"].source`,
- * and unambiguous bilingual `"中文名 English Name"` titles.
  * @param {Record<string, unknown>} doc
  * @returns {string[]}
  */
@@ -202,33 +241,30 @@ export function extractDocumentEnglishNames(doc) {
 }
 
 /**
- * Determine whether a candidate icon should be skipped for a specific `(category, docType, key)`.
+ * Determine whether a candidate icon from `512-library` should be skipped for `(category, key, img)`.
  * @param {{
  *   category: string,
- *   docType: string,
  *   key: string,
  *   img: string,
  *   coreSet: ReadonlySet<string>,
+ *   fromAuthoritativeSpellMap?: boolean,
  * }} params
  * @returns {boolean}
  */
-function shouldSkipObservation({ category, docType, key, img, coreSet }) {
+function shouldSkipObservation({ category, key, img, coreSet, fromAuthoritativeSpellMap = false }) {
   if (!img || !coreSet.has(img)) return true;
   if (EXCLUDED_PLACEHOLDER_ICON_RE.test(img)) return true;
 
-  // Skip generic melee/ranged defaults on weapons so `baseItem` weapon heuristics aren't shadowed
-  if (
-    docType === "weapon"
-    && (img === "icons/skills/melee/strike-sword-slashing-red.webp"
-      || img === "icons/weapons/bows/shortbow-recurve-leather.webp")
-  ) {
+  if (!fromAuthoritativeSpellMap && EXCLUDED_BATCH_FALLBACK_ICONS.has(img)) {
     return true;
   }
 
-  // Skip batch-converter generic social icon stamped across unrelated races/subclasses
+  // Never allow class/species/background system emblems on spells, items, feats, or monsters
   if (
-    (category === "race" || category === "subclass")
-    && img === "icons/skills/social/intimidation-impressing.webp"
+    img.startsWith("systems/dnd5e/icons/")
+    && category !== "class"
+    && category !== "race"
+    && category !== "background"
   ) {
     return true;
   }
@@ -248,14 +284,109 @@ function shouldSkipObservation({ category, docType, key, img, coreSet }) {
 }
 
 /**
- * Scan `512-library/src/{features,items,monsters,options}/*.json` and build a deterministic
- * palette + per-category index table.
- * @param {string} srcDir
+ * Load canonical 1-to-1 official spell core icons from `plutonium/data/icon-spell.json` and pair Chinese names
+ * from `site.zip` (`data/spells/spells-*.json`) when present.
+ * @param {{
+ *   plutoniumZipPath?: string | null,
+ *   zhSiteZipPath?: string | null,
+ *   coreSet: ReadonlySet<string>,
+ * }} params
+ * @returns {Promise<Array<{ key: string, img: string }>>}
  */
-export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
+async function loadAuthoritativeSpellCoreIcons({ plutoniumZipPath, zhSiteZipPath, coreSet }) {
+  if (!plutoniumZipPath || !existsSync(plutoniumZipPath)) {
+    return [];
+  }
+
+  const pZip = await openZipArchive(plutoniumZipPath);
+  /** @type {Record<string, Record<string, string>> | null} */
+  let iconSpellJson = null;
+  try {
+    if (pZip.has("plutonium/data/icon-spell.json")) {
+      iconSpellJson = /** @type {Record<string, Record<string, string>>} */ (
+        await pZip.readJson("plutonium/data/icon-spell.json")
+      );
+    }
+  } finally {
+    await pZip.close();
+  }
+  if (!iconSpellJson || typeof iconSpellJson !== "object") {
+    return [];
+  }
+
+  /** @type {Map<string, string>} */
+  const zhBySrcAndEn = new Map();
+  /** @type {Map<string, string>} */
+  const zhByEn = new Map();
+
+  if (zhSiteZipPath && existsSync(zhSiteZipPath)) {
+    const sZip = await openZipArchive(zhSiteZipPath);
+    try {
+      const spellEntries = sZip
+        .listEntries()
+        .filter(e => /^data\/spells\/spells-[^/]+\.json$/i.test(e) && !/fluff/i.test(e))
+        .sort();
+      for (const entryName of spellEntries) {
+        const data = /** @type {{ spell?: Array<Record<string, unknown>> }} */ (await sZip.readJson(entryName));
+        for (const sp of data.spell ?? []) {
+          const enRaw = typeof sp.ENG_name === "string" ? sp.ENG_name.trim() : "";
+          const zhRaw = typeof sp.name === "string" ? sp.name.trim() : "";
+          const srcRaw = typeof sp.source === "string" ? sp.source.trim().toUpperCase() : "";
+          if (!enRaw || !zhRaw) continue;
+          const enNorm = normalizeCuratedKey(enRaw);
+          if (!enNorm) continue;
+          if (srcRaw) {
+            zhBySrcAndEn.set(`${srcRaw}|${enNorm}`, zhRaw);
+          }
+          if (!zhByEn.has(enNorm)) {
+            zhByEn.set(enNorm, zhRaw);
+          }
+        }
+      }
+    } finally {
+      await sZip.close();
+    }
+  }
+
+  /** @type {Array<{ key: string, img: string }>} */
+  const out = [];
+  for (const [rawSrc, spellMap] of Object.entries(iconSpellJson)) {
+    if (!spellMap || typeof spellMap !== "object") continue;
+    const srcUpper = rawSrc.trim().toUpperCase();
+    for (const [enName, rawImg] of Object.entries(spellMap)) {
+      if (typeof rawImg !== "string") continue;
+      const repaired = repairUpstreamIconPath(rawImg.trim());
+      const enKey = normalizeCuratedKey(enName);
+      if (!enKey) continue;
+      if (shouldSkipObservation({ category: "spell", key: enKey, img: repaired, coreSet, fromAuthoritativeSpellMap: true })) {
+        continue;
+      }
+      out.push({ key: enKey, img: repaired });
+
+      const zhName = zhBySrcAndEn.get(`${srcUpper}|${enKey}`) ?? zhByEn.get(enKey) ?? "";
+      const zhKey = normalizeCuratedKey(zhName);
+      if (zhKey && zhKey !== enKey) {
+        out.push({ key: zhKey, img: repaired });
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Scan authoritative official spell core icons + `512-library/src/{features,items,monsters,options}/*.json`
+ * (purging batch/category stamps) and build a deterministic palette + per-category index table.
+ * @param {string} [srcDir]
+ * @param {{ plutoniumZipPath?: string | null, zhSiteZipPath?: string | null }} [options]
+ */
+export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR, options = {}) {
   if (!existsSync(srcDir)) {
     throw new Error(`512-library source directory not found: ${srcDir}`);
   }
+  const plutoniumZipPath = options.plutoniumZipPath !== undefined ? options.plutoniumZipPath : DEFAULT_PLUTONIUM_ZIP;
+  const zhSiteZipPath = options.zhSiteZipPath !== undefined ? options.zhSiteZipPath : DEFAULT_ZH_SITE_ZIP;
+
   const coreSet = getCoreIconsSet();
   /** @type {readonly ("spell" | "item" | "feat" | "class" | "subclass" | "race" | "background" | "monster")[]} */
   const categories = ["spell", "item", "feat", "class", "subclass", "race", "background", "monster"];
@@ -266,14 +397,15 @@ export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
 
   /**
    * @param {string} category
-   * @param {string} docType
-   * @param {string} rawName
+   * @param {string} rawKey
    * @param {string} img
+   * @param {number} weight
+   * @param {boolean} [fromAuthoritativeSpellMap]
    */
-  const recordCandidate = (category, docType, rawName, img) => {
-    const key = normalizeCuratedKey(rawName);
+  const recordCandidate = (category, rawKey, img, weight, fromAuthoritativeSpellMap = false) => {
+    const key = normalizeCuratedKey(rawKey);
     if (!key || key.includes("\t") || key.includes("\n") || key.includes("\r")) return;
-    if (shouldSkipObservation({ category, docType, key, img, coreSet })) return;
+    if (shouldSkipObservation({ category, key, img, coreSet, fromAuthoritativeSpellMap })) return;
 
     const catMap = countsByCatAndKey.get(category);
     if (!catMap) return;
@@ -282,8 +414,26 @@ export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
       imgCounts = new Map();
       catMap.set(key, imgCounts);
     }
-    imgCounts.set(img, (imgCounts.get(img) ?? 0) + 1);
+    imgCounts.set(img, (imgCounts.get(img) ?? 0) + weight);
   };
+
+  // 1. Authoritative 1-to-1 official spell core icons (weight 100 so they always win over community observations)
+  const authoritativeSpells = await loadAuthoritativeSpellCoreIcons({
+    plutoniumZipPath,
+    zhSiteZipPath,
+    coreSet,
+  });
+  for (const { key, img } of authoritativeSpells) {
+    recordCandidate("spell", key, img, 100, true);
+  }
+
+  // 2. First pass over 512-library/src to measure distinct base entity stems per (batch, category, img) & (category, img)
+  /** @type {Array<{ category: string, batch: string, img: string, names: string[] }>} */
+  const rawLibraryRecords = [];
+  /** @type {Map<string, Set<string>>} */
+  const stemsByBatchCatImg = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const stemsByCatImg = new Map();
 
   for (const sub of SCAN_SUBDIRS) {
     const dir = join(srcDir, sub);
@@ -296,15 +446,71 @@ export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
       const docType = typeof doc.type === "string" ? doc.type.trim() : "";
       const category = resolveCuratedCategory(docType);
       if (!category) continue;
-      const img = typeof doc.img === "string" ? doc.img.trim() : "";
-      if (!img) continue;
+      const rawImg = typeof doc.img === "string" ? doc.img.trim() : "";
+      if (!rawImg) continue;
+      const img = repairUpstreamIconPath(rawImg);
+      if (!coreSet.has(img) || EXCLUDED_PLACEHOLDER_ICON_RE.test(img) || EXCLUDED_BATCH_FALLBACK_ICONS.has(img)) {
+        continue;
+      }
+      if (
+        img.startsWith("systems/dnd5e/icons/")
+        && category !== "class"
+        && category !== "race"
+        && category !== "background"
+      ) {
+        continue;
+      }
 
+      const flags = doc.flags && typeof doc.flags === "object"
+        ? /** @type {Record<string, unknown>} */ (doc.flags)
+        : null;
+      const lib512 = flags?.["512-library"] && typeof flags["512-library"] === "object"
+        ? /** @type {Record<string, unknown>} */ (flags["512-library"])
+        : null;
+      const batch = typeof lib512?.batch === "string" && lib512.batch.trim() ? lib512.batch.trim() : sub;
+
+      /** @type {string[]} */
+      const names = [];
       if (typeof doc.name === "string" && doc.name.trim()) {
-        recordCandidate(category, docType, doc.name, img);
+        names.push(doc.name.trim());
       }
       for (const enName of extractDocumentEnglishNames(doc)) {
-        recordCandidate(category, docType, enName, img);
+        names.push(enName);
       }
+      if (names.length === 0) continue;
+
+      const primaryStem = normalizeBaseStemForStampCount(names[names.length - 1] || names[0]) || file;
+      const batchKey = `${batch}|${category}|${img}`;
+      const catKey = `${category}|${img}`;
+
+      let bSet = stemsByBatchCatImg.get(batchKey);
+      if (!bSet) {
+        bSet = new Set();
+        stemsByBatchCatImg.set(batchKey, bSet);
+      }
+      bSet.add(primaryStem);
+
+      let cSet = stemsByCatImg.get(catKey);
+      if (!cSet) {
+        cSet = new Set();
+        stemsByCatImg.set(catKey, cSet);
+      }
+      cSet.add(primaryStem);
+
+      rawLibraryRecords.push({ category, batch, img, names });
+    }
+  }
+
+  // 3. Second pass: keep ONLY genuinely specific per-entry icons that do not exceed batch/category stamp thresholds
+  for (const rec of rawLibraryRecords) {
+    const limits = CATEGORY_STAMP_LIMITS[rec.category] ?? { maxPerBatch: 2, maxGlobal: 4 };
+    const batchCount = stemsByBatchCatImg.get(`${rec.batch}|${rec.category}|${rec.img}`)?.size ?? 0;
+    const globalCount = stemsByCatImg.get(`${rec.category}|${rec.img}`)?.size ?? 0;
+    if (batchCount > limits.maxPerBatch || globalCount > limits.maxGlobal) {
+      continue;
+    }
+    for (const rawName of rec.names) {
+      recordCandidate(rec.category, rawName, rec.img, 1, false);
     }
   }
 
@@ -321,12 +527,7 @@ export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
 
     for (const key of sortedKeys) {
       const imgCounts = /** @type {Map<string, number>} */ (catMap.get(key));
-      let candidates = [...imgCounts.entries()];
-      const nonLowPriority = candidates.filter(([img]) => !LOW_PRIORITY_GENERIC_ICONS.has(img));
-      if (nonLowPriority.length > 0) {
-        candidates = nonLowPriority;
-      }
-      // Deterministic selection: highest frequency first, then lexicographical icon path
+      const candidates = [...imgCounts.entries()];
       candidates.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
       const chosenImg = candidates[0][0];
       paletteSet.add(chosenImg);
@@ -354,6 +555,7 @@ export async function extractCuratedCoreIconData(srcDir = DEFAULT_SRC_DIR) {
 
   return {
     scannedFiles,
+    authoritativeSpellMappings: authoritativeSpells.length,
     palette,
     indexedByCategory,
     totalMappings,
@@ -511,23 +713,31 @@ export function lookupCuratedCoreIcon(propOrCategory, englishName = null, chines
  */
 export async function runExtractCoreIconMapCli(argv) {
   let srcDir = DEFAULT_SRC_DIR;
+  let plutoniumZipPath = DEFAULT_PLUTONIUM_ZIP;
+  let zhSiteZipPath = DEFAULT_ZH_SITE_ZIP;
   let outFile = DEFAULT_OUT_FILE;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--src") {
       srcDir = resolve(argv[++i] ?? "");
+    } else if (arg === "--plutonium-zip") {
+      plutoniumZipPath = resolve(argv[++i] ?? "");
+    } else if (arg === "--zh-site-zip") {
+      zhSiteZipPath = resolve(argv[++i] ?? "");
     } else if (arg === "--out") {
       outFile = resolve(argv[++i] ?? "");
     } else if (arg === "--help" || arg === "-h") {
-      console.log("Usage: node tools/extract-core-icon-map.mjs [--src <512-library/src>] [--out <curated-core-icons.mjs>]");
+      console.log(
+        "Usage: node tools/extract-core-icon-map.mjs [--src <512-library/src>] [--plutonium-zip <plutonium.zip>] [--zh-site-zip <site.zip>] [--out <curated-core-icons.mjs>]",
+      );
       return;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
 
-  const extracted = await extractCuratedCoreIconData(srcDir);
+  const extracted = await extractCuratedCoreIconData(srcDir, { plutoniumZipPath, zhSiteZipPath });
   const content = renderCuratedCoreIconsModule(extracted);
   await writeFile(outFile, content, "utf8");
 
@@ -535,7 +745,7 @@ export async function runExtractCoreIconMapCli(argv) {
     Object.entries(extracted.indexedByCategory).map(([k, v]) => [k, v.length]),
   );
   console.log(
-    `Generated ${outFile} from ${extracted.scannedFiles} files: `
+    `Generated ${outFile} from ${extracted.scannedFiles} files + ${extracted.authoritativeSpellMappings} official spell keys: `
       + `${extracted.palette.length} palette icons, ${extracted.totalMappings} keys (${JSON.stringify(summary)}), `
       + `${(Buffer.byteLength(content, "utf8") / 1024).toFixed(1)} KB`,
   );

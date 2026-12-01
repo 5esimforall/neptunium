@@ -180,7 +180,7 @@ function getRuntimeSettings() {
     defaultNameMode,
     defaultDescriptionLanguage,
     reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
-    reuseInstalledPackIcons: readBooleanSetting(SETTING_REUSE_INSTALLED_PACK_ICONS, false),
+    reuseInstalledPackIcons: readBooleanSetting(SETTING_REUSE_INSTALLED_PACK_ICONS, true),
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
@@ -753,6 +753,7 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: true,
+    onChange: () => triggerEcosystemSync("official srd reuse change"),
   });
 
   game.settings?.register(MODULE_ID, SETTING_REUSE_INSTALLED_PACK_ICONS, {
@@ -761,7 +762,8 @@ Hooks.once("init", () => {
     scope: "world",
     config: true,
     type: Boolean,
-    default: false,
+    default: true,
+    onChange: () => triggerEcosystemSync("installed pack icon reuse change"),
   });
 
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {

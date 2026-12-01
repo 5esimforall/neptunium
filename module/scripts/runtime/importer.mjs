@@ -45,6 +45,7 @@ import {
 } from "../domain/origin-converter.mjs";
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
 import {
+  ALL_OFFICIAL_PACK_IDS,
   applyGenericSrdReuse,
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
@@ -2652,8 +2653,285 @@ export function createSpellImporter(deps) {
     throw new Error(`Unsupported monster import target "${targetId}".`);
   }
 
+  /**
+   * Resolve visual icons in a single O(N) pass across official and installed compendium pack indexes
+   * for virtual search registration (`Slow Insert` / `Quick Insert` / `Truesight`) without fetching full documents.
+   * Builds at most one `FoundryCorrespondenceIndex` per `(documentName, pool)` across the entire batch.
+   * @param {{
+   *   spells?: readonly SpellIndexEntry[],
+   *   monsters?: readonly MonsterIndexEntry[],
+   *   generics?: readonly GenericEntityIndexEntry[],
+   *   snapshotId: string | null,
+   *   storePath: string,
+   * }} params
+   * @returns {Promise<Map<string, string>>}
+   */
+  async function resolveBatchIndexIcons({
+    spells = [],
+    monsters = [],
+    generics = [],
+    snapshotId,
+    storePath,
+  }) {
+    /** @type {Map<string, string>} */
+    const out = new Map();
+    const settings = getSettings();
+    if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
+      return out;
+    }
+    if (spells.length === 0 && monsters.length === 0 && generics.length === 0) {
+      return out;
+    }
+
+    const [sourceAliasMap, thumbMap] = await Promise.all([
+      getSnapshotSourceAliasMap(storePath, snapshotId),
+      settings.reuseInstalledPackIcons ? getThumbLookupMap() : Promise.resolve(new Map()),
+    ]);
+
+    /**
+     * Build cached `{ officialIndex, officialPackIds, installedIndex, installedPackIds }` for one Foundry `documentName`.
+     * @param {"Item" | "Actor" | "RollTable"} documentName
+     */
+    const buildVisualPoolsForDocName = async documentName => {
+      const packMap = getPacksByDocumentName(documentName);
+      if (packMap.size === 0) {
+        return {
+          officialIndex: null,
+          /** @type {string[]} */ officialPackIds: [],
+          installedIndex: null,
+          /** @type {string[]} */ installedPackIds: [],
+        };
+      }
+
+      /** @type {string[]} */
+      const officialPackIds = [];
+      for (const pid of ALL_OFFICIAL_PACK_IDS) {
+        if (packMap.has(pid)) officialPackIds.push(pid);
+      }
+      const officialSet = new Set(officialPackIds);
+
+      let officialIndex = null;
+      if (settings.reuseOfficialSrd && officialPackIds.length > 0) {
+        const descLists = await Promise.all(
+          officialPackIds.map(pid => {
+            const p = packMap.get(pid);
+            return p ? getPackCorrespondenceDescriptors(p, sourceAliasMap).catch(() => []) : Promise.resolve([]);
+          }),
+        );
+        /** @type {FoundryEntryDescriptor<SrdSpellLike>[]} */
+        const filtered = [];
+        for (const list of descLists) {
+          for (const d of list) {
+            const rawImg = d.raw?.img;
+            if (typeof rawImg !== "string" || isGenericSystemSvgIcon(rawImg)) continue;
+            filtered.push(d);
+          }
+        }
+        if (filtered.length > 0) {
+          officialIndex = buildFoundryCorrespondenceIndex(filtered, {
+            packPriority: officialPackIds,
+            sourceAliasMap,
+          });
+        }
+      }
+
+      const installedPackIds = settings.reuseInstalledPackIcons
+        ? selectInstalledVisualFallbackPackIds(documentName, packMap, officialSet)
+        : [];
+      let installedIndex = null;
+      if (installedPackIds.length > 0) {
+        const descLists = await Promise.all(
+          installedPackIds.map(pid => {
+            const p = packMap.get(pid);
+            return p ? getPackCorrespondenceDescriptors(p, sourceAliasMap).catch(() => []) : Promise.resolve([]);
+          }),
+        );
+        /** @type {FoundryEntryDescriptor<SrdSpellLike>[]} */
+        const filtered = [];
+        for (const list of descLists) {
+          for (const d of list) {
+            const rawImg = d.raw?.img;
+            if (typeof rawImg !== "string" || isGenericSystemSvgIcon(rawImg)) continue;
+            filtered.push(d);
+          }
+        }
+        if (filtered.length > 0) {
+          installedIndex = buildFoundryCorrespondenceIndex(filtered, {
+            packPriority: installedPackIds,
+            sourceAliasMap,
+          });
+        }
+      }
+
+      return { officialIndex, officialPackIds, installedIndex, installedPackIds };
+    };
+
+    const hasItems = spells.length > 0 || generics.some(e => getEntityDocumentName(e.prop) === "Item");
+    const hasActors = monsters.length > 0;
+    const hasTables = generics.some(e => e.prop === "table");
+
+    const [itemPools, actorPools, tablePools] = await Promise.all([
+      hasItems ? buildVisualPoolsForDocName("Item") : Promise.resolve(null),
+      hasActors ? buildVisualPoolsForDocName("Actor") : Promise.resolve(null),
+      hasTables ? buildVisualPoolsForDocName("RollTable") : Promise.resolve(null),
+    ]);
+
+    /**
+     * Precompute confirmed Truesight non-virtual peer sets in a single catalog read across the batch
+     * so `matchOne` never scans `game.items` or invokes `catalog.read()` 60k times.
+     * @type {Map<string, Set<string>>}
+     */
+    const batchExplicitPeers = new Map();
+    try {
+      const catalog = /** @type {{
+        getStatus?: () => { status?: string } | null | undefined,
+        read?: (uuids?: readonly string[]) => {
+          status?: string,
+          entries?: Map<string, { key?: string | null, status?: string }> | Record<string, { key?: string | null, status?: string }>,
+          groups?: Map<string, { members?: string[] }> | Record<string, { members?: string[] }>,
+        } | null | undefined,
+      } | null} */ (getTruesightCatalog());
+      if (catalog && typeof catalog.read === "function") {
+        const statusObj = typeof catalog.getStatus === "function" ? catalog.getStatus() : null;
+        if (!statusObj?.status || statusObj.status === "ready") {
+          /** @type {Map<string, string>} */
+          const worldItemUuidByPropKey = new Map();
+          for (const rawItem of collectionValues(getItems())) {
+            if (!rawItem || typeof rawItem !== "object") continue;
+            const doc = /** @type {{ id?: string, _id?: string, uuid?: string, flags?: { neptunium?: { prop?: string, key?: string } } }} */ (rawItem);
+            const np = doc.flags?.neptunium;
+            if (!np?.prop || !np?.key) continue;
+            const id = String(doc.id ?? doc._id ?? "");
+            const uuid = typeof doc.uuid === "string" && doc.uuid ? doc.uuid : (id ? `Item.${id}` : "");
+            if (uuid && !worldItemUuidByPropKey.has(`${np.prop}|${np.key}`)) {
+              worldItemUuidByPropKey.set(`${np.prop}|${np.key}`, uuid);
+            }
+          }
+
+          /** @type {Array<{ entryKey: string, seeds: string[] }>} */
+          const seedRecords = [];
+          /** @type {string[]} */
+          const allSeeds = [];
+          /**
+           * @param {EntityType} prop
+           * @param {string} entryKey
+           */
+          const pushEntrySeeds = (prop, entryKey) => {
+            const vUuid = buildVirtualCompendiumUuid(prop, entryKey);
+            const wUuid = prop !== "monster" ? worldItemUuidByPropKey.get(`${prop}|${entryKey}`) : undefined;
+            const seeds = wUuid ? [vUuid, wUuid] : [vUuid];
+            seedRecords.push({ entryKey, seeds });
+            allSeeds.push(...seeds);
+          };
+
+          for (const s of spells) pushEntrySeeds("spell", s.key);
+          for (const m of monsters) pushEntrySeeds("monster", m.key);
+          for (const g of generics) pushEntrySeeds(g.prop, g.key);
+
+          const readRes = allSeeds.length > 0 ? catalog.read(allSeeds) : null;
+          if (readRes && (!readRes.status || readRes.status === "ready") && readRes.entries && readRes.groups) {
+            for (const { entryKey, seeds } of seedRecords) {
+              /** @type {Set<string> | null} */
+              let realPeers = null;
+              for (const seed of seeds) {
+                const member = readRes.entries instanceof Map ? readRes.entries.get(seed) : readRes.entries[seed];
+                if (!member || member.status !== "member" || typeof member.key !== "string" || !member.key) continue;
+                const grp = readRes.groups instanceof Map ? readRes.groups.get(member.key) : readRes.groups[member.key];
+                if (!Array.isArray(grp?.members)) continue;
+                for (const pUuid of grp.members) {
+                  if (typeof pUuid === "string" && pUuid.trim() && !pUuid.trim().startsWith("Compendium.neptunium.")) {
+                    if (!realPeers) realPeers = new Set();
+                    realPeers.add(pUuid.trim());
+                  }
+                }
+              }
+              if (realPeers && realPeers.size > 0) {
+                batchExplicitPeers.set(entryKey, realPeers);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Truesight peer enrichment is optional; continue cleanly with correspondence index matching.
+    }
+
+    /**
+     * Match a single `SnapshotEntryDescriptor` against `pools` and store any non-generic icon into `out`.
+     * @param {string} key
+     * @param {SnapshotEntryDescriptor} snapDesc
+     * @param {Awaited<ReturnType<typeof buildVisualPoolsForDocName>> | null} pools
+     */
+    const matchOne = (key, snapDesc, pools) => {
+      if (!pools) return;
+      const explicitPeerUuids = batchExplicitPeers.get(key) ?? null;
+
+      if (pools.officialIndex) {
+        const hit = matchSnapshotToFoundryIndex(snapDesc, pools.officialIndex, {
+          allowVisualSibling: true,
+          requireConcreteEdition: false,
+          explicitPeerUuids,
+          packPriority: pools.officialPackIds,
+          sourceAliasMap,
+        });
+        const img = hit.matched ? hit.candidate.raw?.img : undefined;
+        if (typeof img === "string" && !isGenericSystemSvgIcon(img)) {
+          out.set(key, img.trim());
+          return;
+        }
+      }
+
+      if (pools.installedIndex) {
+        const hit = matchSnapshotToFoundryIndex(snapDesc, pools.installedIndex, {
+          allowVisualSibling: true,
+          requireConcreteEdition: false,
+          explicitPeerUuids,
+          packPriority: pools.installedPackIds,
+          sourceAliasMap,
+        });
+        const img = hit.matched ? hit.candidate.raw?.img : undefined;
+        if (typeof img === "string" && !isGenericSystemSvgIcon(img)) {
+          const rewritten = lookupThumbPath(img.trim(), thumbMap);
+          if (typeof rewritten === "string" && rewritten.trim()) {
+            out.set(key, rewritten.trim());
+          }
+        }
+      }
+    };
+
+    if (itemPools && (itemPools.officialIndex || itemPools.installedIndex)) {
+      for (const entry of spells) {
+        matchOne(entry.key, describeSnapshotEntry(entry, { sourceAliasMap }), itemPools);
+      }
+      for (const entry of generics) {
+        if (getEntityDocumentName(entry.prop) !== "Item") continue;
+        matchOne(
+          entry.key,
+          describeSnapshotEntry(entry.prop ? entry : { ...entry, prop: "item" }, { sourceAliasMap }),
+          itemPools,
+        );
+      }
+    }
+
+    if (actorPools && (actorPools.officialIndex || actorPools.installedIndex)) {
+      for (const entry of monsters) {
+        matchOne(entry.key, describeSnapshotEntry(entry, { sourceAliasMap }), actorPools);
+      }
+    }
+
+    if (tablePools && (tablePools.officialIndex || tablePools.installedIndex)) {
+      for (const entry of generics) {
+        if (entry.prop !== "table") continue;
+        matchOne(entry.key, describeSnapshotEntry(entry, { sourceAliasMap }), tablePools);
+      }
+    }
+
+    return out;
+  }
+
   return {
     resolveActiveContext,
+    resolveBatchIndexIcons,
     findOfficialSrdSpell,
     findOfficialSrdEntityDocument,
     loadRecordForKey,

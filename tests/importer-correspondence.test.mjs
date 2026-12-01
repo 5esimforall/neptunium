@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
+import { buildVirtualCompendiumUuid, buildVirtualEntryId } from "../module/scripts/domain/ecosystem.mjs";
+import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { root } from "../tools/workspace.mjs";
 
@@ -913,7 +914,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
 
-test("main.mjs registers reuseInstalledPackIcons world setting (default false) and exposes matchWorldDocumentToSnapshot on module API", async () => {
+test("main.mjs registers reuseInstalledPackIcons world setting (default true) with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
   const registeredSettings = new Map();
   const hooks = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
@@ -956,8 +957,11 @@ test("main.mjs registers reuseInstalledPackIcons world setting (default false) a
     const settingDef = registeredSettings.get("neptunium.reuseInstalledPackIcons");
     assert.ok(settingDef, "Expected neptunium.reuseInstalledPackIcons to be registered");
     assert.equal(settingDef.scope, "world");
-    assert.equal(settingDef.default, false);
+    assert.equal(settingDef.default, true);
     assert.equal(settingDef.type, Boolean);
+    assert.equal(typeof settingDef.onChange, "function");
+    const srdDef = registeredSettings.get("neptunium.reuseOfficialSrd");
+    assert.equal(typeof srdDef?.onChange, "function");
     assert.equal(typeof mod.api.matchWorldDocumentToSnapshot, "function");
   } finally {
     globalThis.Hooks = prevHooks;
@@ -1207,4 +1211,247 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
   });
   assert.equal(silveryBarbs.srdReused, false);
   assert.equal(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
+});
+
+test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs from official and installed compendiums with thumb rewrites", async () => {
+  let reuseInstalledPackIcons = true;
+
+  const packs = [
+    {
+      collection: "dnd-players-handbook.spells",
+      documentName: "Item",
+      metadata: { packageName: "dnd-players-handbook" },
+      async getIndex() {
+        return new Map([
+          [
+            "phb24Fireball001",
+            {
+              _id: "phb24Fireball001",
+              uuid: "Compendium.dnd-players-handbook.spells.Item.phb24Fireball001",
+              name: "Fireball",
+              type: "spell",
+              img: "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
+              system: { level: 3, source: { book: "PHB", rules: "2024" } },
+            },
+          ],
+        ]);
+      },
+    },
+    {
+      collection: "helianas-guide.spells",
+      documentName: "Item",
+      metadata: { packageName: "helianas-guide" },
+      async getIndex() {
+        return new Map([
+          [
+            "hgtmhUnshakable1",
+            {
+              _id: "hgtmhUnshakable1",
+              uuid: "Compendium.helianas-guide.spells.Item.hgtmhUnshakable1",
+              name: "绊不倒 Unshakeable",
+              type: "spell",
+              img: "modules/helianas-guide/assets/spells/unshakeable-full.png",
+              flags: { babele: { originalName: "Unshakeable" } },
+              system: { level: 0, source: { book: "HGtMH" } },
+            },
+          ],
+        ]);
+      },
+    },
+    {
+      collection: "flee-mortals.monsters",
+      documentName: "Actor",
+      metadata: { packageName: "flee-mortals" },
+      async getIndex() {
+        return new Map([
+          [
+            "fmGoblinBoss0001",
+            {
+              _id: "fmGoblinBoss0001",
+              uuid: "Compendium.flee-mortals.monsters.Actor.fmGoblinBoss0001",
+              name: "Goblin Monarch",
+              type: "npc",
+              img: "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
+              system: { details: { cr: 4 }, source: { book: "FM" } },
+            },
+          ],
+        ]);
+      },
+    },
+  ];
+
+  const spellIndex = [
+    {
+      key: "spell|xphb|fireball",
+      bucket: "01",
+      source: "XPHB",
+      rulesEdition: "2024",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Fireball",
+      chineseName: "火球术",
+      level: 3,
+      school: "V",
+      ritual: false,
+      concentration: false,
+      hasSideData: false,
+    },
+    {
+      key: "spell|hgtmh|unshakeable",
+      bucket: "02",
+      source: "HGtMH",
+      rulesEdition: "2014",
+      library: "third-party",
+      pairingStatus: "bilingual",
+      englishName: "Unshakeable",
+      chineseName: "绊不倒",
+      level: 0,
+      school: "A",
+      ritual: false,
+      concentration: false,
+      hasSideData: false,
+    },
+    {
+      key: "spell|kcc|ice arrow",
+      bucket: "03",
+      source: "KCC",
+      rulesEdition: "2014",
+      library: "third-party",
+      pairingStatus: "bilingual",
+      englishName: "Ice Arrow",
+      chineseName: "冰箭",
+      level: 1,
+      school: "V",
+      ritual: false,
+      concentration: false,
+      hasSideData: false,
+    },
+  ];
+
+  const monsterIndex = [
+    {
+      key: "monster|fm|goblin monarch",
+      bucket: "01",
+      source: "FM",
+      rulesEdition: "2014",
+      library: "third-party",
+      pairingStatus: "bilingual",
+      englishName: "Goblin Monarch",
+      chineseName: "地精君王",
+      cr: "4",
+      crNumeric: 4,
+      type: "humanoid",
+      size: "S",
+      hasSpellcasting: false,
+      hasLegendary: false,
+      hasSideData: false,
+    },
+  ];
+
+  const snapshotClient = {
+    async fetchRegistry() {
+      return { ok: true, registry: { activeSnapshotId: "snap-icons", snapshots: [] } };
+    },
+    async fetchSourceCatalog() {
+      return [];
+    },
+    async fetchSpellIndex() {
+      return spellIndex;
+    },
+    async fetchMonsterIndex() {
+      return monsterIndex;
+    },
+    async fetchEntityIndex() {
+      return [];
+    },
+  };
+
+  const getSettings = () => ({
+    activeSnapshotId: "snap-icons",
+    snapshotStorePath: "neptunium-snapshots",
+    defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh",
+    reuseOfficialSrd: true,
+    reuseInstalledPackIcons,
+    allowPlayerBrowse: true,
+    globalSearchEntities: "all",
+    globalSearchLibraries: "all",
+  });
+
+  const importer = createSpellImporter({
+    snapshotClient,
+    getSettings,
+    getPacks: () => packs,
+    fetchThumbMap: async () => ({
+      "modules/helianas-guide/assets/spells/unshakeable-full.png": "modules/512-zh-fix/thumbs/hgtmh-unshakeable.webp",
+    }),
+  });
+
+  /** @type {Map<string, any>} */
+  let registeredPacks = new Map();
+  const bridge = createNeptuniumEcosystemBridge({
+    snapshotClient,
+    importer,
+    getSettings,
+    canBrowse: () => true,
+    canCreateWorldActor: () => true,
+    openBrowser: async () => {},
+    getTruesightApi: () => ({
+      catalog: {
+        registerPackProvider(_id, packMap) {
+          registeredPacks = packMap;
+        },
+        unregisterPackProvider() {
+          registeredPacks = new Map();
+        },
+        registerPublications() {},
+        unregisterPublications() {},
+      },
+    }),
+  });
+
+  await bridge.syncEcosystem();
+  const spellPack = registeredPacks.get("neptunium.spells");
+  const monsterPack = registeredPacks.get("neptunium.monsters");
+  assert.ok(spellPack);
+  assert.ok(monsterPack);
+
+  // 1. Official XPHB Fireball gets official PHB 2024 pack icon in virtual index
+  assert.equal(
+    spellPack.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
+    "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
+  );
+  // 2. Installed 3rd-party HGtMH spell gets installed pack icon rewritten via 512-zh-fix thumbMap!
+  assert.equal(
+    spellPack.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
+    "modules/512-zh-fix/thumbs/hgtmh-unshakeable.webp",
+  );
+  // 3. Uninstalled homebrew KCC Ice Arrow gets element-accurate semantic ice arrow icon (never fire explosion!)
+  assert.equal(
+    spellPack.index.get(buildVirtualEntryId("spell|kcc|ice arrow"))?.img,
+    "icons/magic/water/projectile-arrow-ice-gray-blue.webp",
+  );
+  // 4. Installed 3rd-party monster gets real portrait instead of mystery-man.svg
+  assert.equal(
+    monsterPack.index.get(buildVirtualEntryId("monster|fm|goblin monarch"))?.img,
+    "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
+  );
+
+  // 5. Turning reuseInstalledPackIcons = false and re-syncing invalidates dataset cache and drops 3rd-party borrowed icons
+  reuseInstalledPackIcons = false;
+  await bridge.syncEcosystem();
+  const spellPackAfterOff = registeredPacks.get("neptunium.spells");
+  const monsterPackAfterOff = registeredPacks.get("neptunium.monsters");
+  assert.equal(
+    spellPackAfterOff.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
+    "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
+  );
+  assert.equal(
+    spellPackAfterOff.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
+    "icons/magic/defensive/shield-barrier-glowing-triangle-blue.webp",
+  );
+  assert.equal(
+    monsterPackAfterOff.index.get(buildVirtualEntryId("monster|fm|goblin monarch"))?.img,
+    "icons/svg/mystery-man.svg",
+  );
 });

@@ -1321,6 +1321,7 @@ export function convertFeatureRecord(record, options) {
     englishName,
     chineseName,
     parentClassSlug: parentClassSlug ?? null,
+    className: typeof structural.className === "string" ? structural.className : null,
     featureTypes: Array.isArray(structural.featureType) ? structural.featureType.map(String) : null,
     featCategory: typeof structural.category === "string" ? structural.category : null,
     facilityOrders: Array.isArray(structural.orders) ? structural.orders.map(String) : null,

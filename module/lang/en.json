@@ -28,7 +28,7 @@
   "NEPTUNIUM.Settings.ReuseOfficialSrd.Name": "Reuse Official SRD Activities & Icons",
   "NEPTUNIUM.Settings.ReuseOfficialSrd.Hint": "When enabled, inherit native spell activities/icons and official monster portraits from installed 2014/2024 dnd5e compendiums while keeping Chinese text and Neptunium identity metadata.",
   "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Name": "Borrow Icons from Installed Compendiums",
-  "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint": "When enabled and official rulebook packs do not provide an icon, borrow visual icons and monster portraits/tokens only (never third-party mechanics) from other installed compendiums, preferring lightweight thumbnails when available.",
+  "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint": "Enabled by default; when official rulebook packs do not provide an icon, borrow visual icons and monster portraits/tokens only (never third-party mechanics) from other installed compendiums across both global search virtual entries and on-demand preview/import, preferring lightweight thumbnails when available.",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Name": "Allow Players to Browse Content",
   "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint": "Allow non-GM players to open the browser and import into actors they own.",
   "NEPTUNIUM.Settings.GlobalSearchEntities.Name": "Quick Insert Global Search Scope",

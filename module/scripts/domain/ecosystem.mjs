@@ -374,12 +374,15 @@ function inferGenericVirtualMeta(entry) {
  * Reconstruct a lightweight index-level virtual document shape from a `GenericEntityIndexEntry`
  * without loading any shard JSON.
  * @param {GenericEntityIndexEntry} entry
- * @param {{ nameMode?: SpellDisplayNameMode }} [options]
+ * @param {{ nameMode?: SpellDisplayNameMode, defaultImg?: string }} [options]
  * @returns {VirtualGenericIndexDocument}
  */
 export function reconstructGenericEntityIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
-  const { subType, img } = inferGenericVirtualMeta(entry);
+  const { subType, img: heuristicImg } = inferGenericVirtualMeta(entry);
+  const img = (typeof options.defaultImg === "string" && options.defaultImg.trim())
+    ? sanitizeIconPath(options.defaultImg.trim(), heuristicImg)
+    : heuristicImg;
   const id = buildVirtualEntryId(entry.key);
   const uuid = buildVirtualCompendiumUuid(entry.prop, entry.key);
   const name = formatDisplayName({

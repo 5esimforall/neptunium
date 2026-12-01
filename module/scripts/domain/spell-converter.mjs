@@ -498,10 +498,31 @@ export function convertSpellRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
+  /** @type {string[]} */
+  const spellDamageTypes = Array.isArray(structuralSpell.damageInflict)
+    ? structuralSpell.damageInflict.filter(d => typeof d === "string")
+    : [];
+  if (semantics?.clauses) {
+    for (const cl of semantics.clauses) {
+      if (cl.role === "heal") continue;
+      for (const term of cl.terms) {
+        for (const dt of term.types) {
+          if (dt && !spellDamageTypes.includes(dt)) {
+            spellDamageTypes.push(dt);
+          }
+        }
+      }
+    }
+  }
+  const spellIsHealing = (Array.isArray(structuralSpell.miscTags) && structuralSpell.miscTags.includes("HL"))
+    || Boolean(semantics?.clauses?.some(cl => cl.role === "heal"));
+
   const enrichedSpellImg = resolveSpellDefaultIcon({
     school: school || rawSchoolCode,
     englishName,
     chineseName,
+    damageTypes: spellDamageTypes.length > 0 ? spellDamageTypes : null,
+    isHealing: spellIsHealing,
   });
   const img = resolveEntityIconWithPrecedence({
     sideDataImg: effectiveSideData?.img,

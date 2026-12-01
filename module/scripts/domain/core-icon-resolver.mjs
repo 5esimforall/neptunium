@@ -98,17 +98,301 @@ export const SPELL_SCHOOL_ICON_MAP = Object.freeze({
 });
 
 /**
- * Resolve default core icon for a spell (`curated` > `school SVG` > `DEFAULT_SPELL_IMG`).
+ * Damage-type fallback icons for spells whose shard specifies `damageInflict` / `damageParts`
+ * when the spell title itself is opaque.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const SPELL_DAMAGE_ICON_MAP = Object.freeze({
+  fire: "icons/magic/fire/explosion-fireball-medium-red-orange.webp",
+  cold: "icons/magic/water/snowflake-ice-blue-white.webp",
+  lightning: "icons/magic/lightning/bolt-beam-strike-blue.webp",
+  thunder: "icons/magic/sonic/explosion-impact-shock-wave.webp",
+  acid: "icons/magic/acid/projectile-faceted-glob.webp",
+  poison: "icons/skills/toxins/cauldron-bubbles-overflow-green.webp",
+  necrotic: "icons/magic/unholy/beam-ringed-impact-purple.webp",
+  radiant: "icons/magic/light/explosion-star-glow-yellow.webp",
+  psychic: "icons/magic/perception/eye-tendrils-web-purple.webp",
+  force: "icons/magic/light/projectiles-pink-purple.webp",
+  slashing: "icons/skills/melee/strike-slashes-orange.webp",
+  piercing: "icons/skills/ranged/arrow-flying-spiral-blue.webp",
+  bludgeoning: "icons/magic/earth/projectile-boulder-debris.webp",
+});
+
+/**
+ * Ordered bilingual (`English` + `Chinese`) spell semantic rules mapping element + form combinations
+ * to verified Foundry V13 painted `.webp` core icons before falling back to monochrome school SVGs.
+ * @type {readonly { re: RegExp, img: string }[]}
+ */
+export const SPELL_KEYWORD_RULES = Object.freeze([
+  // 1. Compound element + weapon/projectile/barrier forms (most specific first)
+  {
+    re: /\b(?:ice|frost|cold|glacial|rime)\b.*\b(?:arrow|bolt|shot)\b|\b(?:arrow|bolt|shot)\b.*\b(?:ice|frost|cold|glacial|rime)\b|冰箭|寒冰箭|霜箭|冰矢/i,
+    img: "icons/magic/water/projectile-arrow-ice-gray-blue.webp",
+  },
+  {
+    re: /\b(?:ice|frost|cold|rime)\b.*\b(?:blade|sword|weapon|scythe|knife|slash|smite)\b|\b(?:blade|sword|weapon|scythe|knife)\b.*\b(?:ice|frost|cold|rime)\b|冰霜武器|冰霜之镰|覆霜之刃|冰刃|霜刃|寒冰刃|霜寒打击/i,
+    img: "icons/magic/water/strike-weapon-blade-ice-blue.webp",
+  },
+  {
+    re: /\b(?:ice|frost|glacial)\b.*\b(?:wall|barrier|prison|cage|shield|armor)\b|\b(?:wall|barrier|prison|shield|armor)\b.*\b(?:ice|frost|glacial)\b|冰墙|冰牢|冰晶屏障|冰封囚困|雪墙|霜甲|冰铠/i,
+    img: "icons/magic/water/barrier-ice-crystal-wall-faceted-blue.webp",
+  },
+  {
+    re: /\b(?:ice|frost|glacial)\b.*\b(?:spear|lance|spike|shard|icicle|needle)\b|冰枪|冰矛|寒冰尖刺|冰冻长枪|冰锥|冰刺/i,
+    img: "icons/magic/water/projectile-icecicle-glowing.webp",
+  },
+  {
+    re: /\b(?:ice|frost|cold)\b.*\b(?:ball|sphere|orb|blast|burst|nova|explosion)\b|冰爆|冰球|冰霜新星|寒冰爆/i,
+    img: "icons/magic/water/projectiles-ice-explosion.webp",
+  },
+  {
+    re: /\b(?:blizzard|snowstorm|sleet|hail|ice\s+storm)\b|暴风雪|冰风暴|冰雹|雪崩|霜风/i,
+    img: "icons/magic/air/wind-weather-snow-gusts.webp",
+  },
+  {
+    re: /\b(?:fire|flame|blazing|searing)\b.*\b(?:arrow|bolt|shot)\b|\b(?:arrow|bolt)\b.*\b(?:fire|flame)\b|火箭|烈焰箭|火焰箭|炎矢/i,
+    img: "icons/magic/fire/projectile-arrow-fire-orange-yellow.webp",
+  },
+  {
+    re: /\b(?:fire|flame|searing|blazing|burning)\b.*\b(?:blade|sword|weapon|knife|smite|slash)\b|火花剑|火焰刀|烈焰之刃|炽焰斩|燃烧打击/i,
+    img: "icons/magic/fire/dagger-rune-enchant-flame-strong-orange.webp",
+  },
+  {
+    re: /\b(?:fire|flame)\b.*\b(?:wall|shield|barrier|ring)\b|\b(?:wall|shield)\b.*\b(?:fire|flame)\b|火墙|火焰护盾|火盾|炎障/i,
+    img: "icons/magic/fire/barrier-wall-explosion-orange.webp",
+  },
+  {
+    re: /\b(?:meteor|meteors|volcan|lava|magma|pyroclast|fire\s+rain|rain\s+of\s+fire)\b|流星|火雨|火焰之雨|火山|熔岩|岩浆/i,
+    img: "icons/magic/fire/projectile-meteor-salvo-heavy-red.webp",
+  },
+  {
+    re: /\b(?:bonfire|campfire|hearth)\b|篝火|炉火|营火/i,
+    img: "icons/magic/fire/flame-burning-campfire-orange.webp",
+  },
+  {
+    re: /\b(?:lightning|thunder|shock|storm)\b.*\b(?:fist|punch|palm)\b|雷鸣拳|雷拳|闪电拳|奔雷掌/i,
+    img: "icons/magic/lightning/fist-unarmed-strike-blue.webp",
+  },
+  {
+    re: /\b(?:lightning|thunder|booming|storm)\b.*\b(?:blade|sword|weapon|slash|smite)\b|轰雷剑|雷霆斩|雷电之刃|闪电刃|风暴少女之刃/i,
+    img: "icons/magic/lightning/bolt-strike-sparks-teal.webp",
+  },
+  {
+    re: /\b(?:shadow|umbral|dark|night)\b.*\b(?:blade|dagger|knife|sword|slash)\b|暗影匕首|暗影之刃|夜刃|影刃/i,
+    img: "icons/skills/melee/strike-dagger-arcane-pink.webp",
+  },
+  {
+    re: /\b(?:necrotic|death|grim|bone|soul|wither)\b.*\b(?:blade|scythe|sword|slash|smite)\b|暗蚀之刃|死神之镰|彻骨斩|掠魂者之刃|收割圣斩/i,
+    img: "icons/magic/death/weapon-sword-skull-purple.webp",
+  },
+  {
+    re: /\b(?:wind|air|gale|hurricane|storm|steel\s+wind)\b.*\b(?:blade|slash|strike|cutter)\b|暴风之刃|风刃|空气斩|风击|钢风斩|铁风斩|飓风斩|新月风斩/i,
+    img: "icons/magic/air/wind-vortex-swirl-blue.webp",
+  },
+  {
+    re: /\b(?:smite|holy\s+weapon|divine\s+blade|spiritual\s+weapon|radiant\s+blade)\b|圣斩|光耀之刃|神圣武器|神之兵器|传世锋刃/i,
+    img: "icons/skills/melee/sword-winged-holy-orange.webp",
+  },
+  {
+    re: /\b(?:prismatic|rainbow|color\s+spray|chromatic)\b|虹光|七彩|彩色喷射/i,
+    img: "icons/magic/control/buff-luck-fortune-rainbow.webp",
+  },
+  {
+    re: /\b(?:magic\s+missile|arcane\s+arrow|arcing\s+arrow|force\s+bolt|eldritch\s+blast|seeking\s+arrow|volley|multishot|arrow|shot)\b|弧光箭|魔法飞弹|力场箭|魔能爆|磁力弹|多重射击|齐射|穿刺射击|蓄能射击|必中射击/i,
+    img: "icons/skills/ranged/arrow-flying-spiral-blue.webp",
+  },
+  {
+    re: /\b(?:blade|sword|dagger|knife|slash|cleave)\b|锋刃|剑雨|刀刃|利刃|眩晕斩|闪烁打击|旋刃/i,
+    img: "icons/skills/melee/sword-engraved-glow-purple.webp",
+  },
+
+  // 2. Shields, Wards, Countermagic & Abjuration Barriers
+  {
+    re: /\b(?:blood|crimson|sanguine)\b.*\b(?:shield|ward|barrier)\b|血色盾牌|鲜血护盾/i,
+    img: "icons/magic/defensive/shield-barrier-flaming-pentagon-red.webp",
+  },
+  {
+    re: /\b(?:leaf|bark|wood|thorn|bramble|verdant|nature)\b.*\b(?:shield|ward|barrier|skin)\b|叶盾|树肤|荆棘屏障|翠绿守护/i,
+    img: "icons/magic/nature/barrier-shield-wood-vines.webp",
+  },
+  {
+    re: /\b(?:counterspell|dispel|antimagic|abjur|banish|repel|nullif|entropy\s+shield)\b|法术反制|解除魔法|反魔法|破法|放逐|斥退|熵盾|无效化/i,
+    img: "icons/magic/defensive/shield-barrier-deflect-teal.webp",
+  },
+  {
+    re: /\b(?:shield|ward|barrier|bulwark|sanctuary|aegis|fortif|mage\s+armor)\b|护盾|屏障|结界|守护|持盾|盾墙|庇护|法师护甲|固守|绊不倒|拌不倒/i,
+    img: "icons/magic/defensive/shield-barrier-glowing-triangle-blue.webp",
+  },
+
+  // 3. Core Elemental, Sonic, Acid, Poison, Healing & Repair
+  {
+    re: /\b(?:fireball|fire|flame|flaming|blaze|blazing|scorch|burn|burning|immolat|inferno|incinerat|pyro|ember|heat|ash)\b|火球|喷火|火焰|烈焰|燃烧|灼烧|灼热|焚烧|余烬|爆炎|火柱|火舞|潮热/i,
+    img: "icons/magic/fire/explosion-fireball-medium-red-orange.webp",
+  },
+  {
+    re: /\b(?:ice|icy|frost|cold|freeze|freezing|glacial|arctic|cryo|winter|chill|rime)\b|寒冰|冰霜|寒冷|冻结|急冻|极地|严冬|冰面|冰|霜/i,
+    img: "icons/magic/water/snowflake-ice-blue-white.webp",
+  },
+  {
+    re: /\b(?:call\s+lightning|lightning\s+storm|thunderstorm|tempest|thunder\s+step)\b|召雷|雷暴|风暴步|春雷|怒雷/i,
+    img: "icons/magic/lightning/bolt-strike-clouds-blue.webp",
+  },
+  {
+    re: /\b(?:lightning|electric|electr|shock|volt|spark|jolt|crackle)\b|闪电|电光|电弧|电击|雷电|电流|静电|噼啪/i,
+    img: "icons/magic/lightning/bolt-beam-strike-blue.webp",
+  },
+  {
+    re: /\b(?:thunder|thunderwave|shatter|shockwave|sonic\s+boom|concuss|impact)\b|雷鸣|雷霆|爆裂雷霆|震碎|冲击波|冲击|轰鸣|震荡/i,
+    img: "icons/magic/sonic/explosion-impact-shock-wave.webp",
+  },
+  {
+    re: /\b(?:song|hymn|ballad|melody|chord|chant|roar|scream|wail|shriek|whistle)\b|之歌|圣歌|歌谣|旋律|和弦|号子|欢歌|咆哮|尖啸|哀嚎|哨声/i,
+    img: "icons/magic/sonic/projectile-sound-rings-wave.webp",
+  },
+  {
+    re: /\b(?:acid|acidic|corrod|corros|caustic|vitriol|ooze|slime|dissolv)\b|强酸|酸液|酸雨|腐蚀|融蚀|软泥|黏液/i,
+    img: "icons/magic/acid/projectile-faceted-glob.webp",
+  },
+  {
+    re: /\b(?:poison|venom|toxic|toxin|plague|disease|contagion|epidemic|miasma|spore|fungus|fungi|myconid)\b|毒素|毒液|剧毒|毒气|下毒|瘟疫|疫病|瘴气|孢子|真菌|蕈/i,
+    img: "icons/skills/toxins/cauldron-bubbles-overflow-green.webp",
+  },
+  {
+    re: /\b(?:heal|healing|cure|restor|reviv|resurrect|regenerat|vitality|rejuvenat|metabolis|preserve|preservation)\b|治疗|治愈|疗伤|复生|复活|再生|回春|生命维持|愈合|存护|代谢|补养/i,
+    img: "icons/magic/life/heart-cross-strong-green.webp",
+  },
+  {
+    re: /\b(?:mending|repair|reconstruct|fabricate|forge|construct|clockwork)\b|修复|修理|修缮|重构|锻造|构装|构建/i,
+    img: "icons/magic/light/hand-sparks-glow-yellow.webp",
+  },
+
+  // 4. Necromancy, Blood, Shadow, Radiant, Cosmic, Time, Teleport & Summoning
+  {
+    re: /\b(?:blood|bloody|sanguine|crimson|hemorrhag|exsanguin|vampir)\b|鲜血|血腥|血色|血液|汲血|吸血|坏血|血棘/i,
+    img: "icons/magic/unholy/strike-beam-blood-red-purple.webp",
+  },
+  {
+    re: /\b(?:bone|skull|skeleton|undead|zombie|ghoul|grave|tomb|corpse|casket)\b|白骨|骸骨|骷髅|颅骨|亡灵|尸|墓|石棺/i,
+    img: "icons/magic/death/skull-energy-light-purple.webp",
+  },
+  {
+    re: /\b(?:necrotic|wither|blight|decay|rot|soul|curse|hex|bane|maledict|tendril|tentacle)\b|暗蚀|凋死|枯萎|腐朽|腐化|灵魂|诅咒|妖术|降祸|触须|触手/i,
+    img: "icons/magic/unholy/beam-ringed-impact-purple.webp",
+  },
+  {
+    re: /\b(?:shadow|darkness|dark|umbral|shade|gloom|night|dusk|eclipse)\b|暗影|黑暗|幽影|黑夜|暮色|黄昏|暗夜/i,
+    img: "icons/magic/perception/shadow-stealth-eyes-purple.webp",
+  },
+  {
+    re: /\b(?:radiant|radiance|sunbeam|sunburst|sunlight|daylight|dawn|light|flash|gleam|glimmer|halo|divine|sacred|holy|celestial|angel)\b|光耀|光墙|昼明|阳光|烈阳|闪光|闪耀|神圣|圣光|天使|天界/i,
+    img: "icons/magic/light/explosion-star-glow-yellow.webp",
+  },
+  {
+    re: /\b(?:star|stars|starlight|stellar|astral|cosmos|cosmic|moon|moonbeam|lunar|twilight|gravity|gravitic|singularity|blackhole|void|comet)\b|星光|星辰|星尘|星界|月火|月光|暮光|引力|重力|黑洞|奇点|虚空|彗星/i,
+    img: "icons/magic/light/explosion-star-glow-blue-purple.webp",
+  },
+  {
+    re: /\b(?:time|temporal|chrono|haste|accelerate|decelerate|slow)\b|时间|时流|溯时|岁月|加速|缓慢/i,
+    img: "icons/magic/time/hourglass-tilted-glowing-gold.webp",
+  },
+  {
+    re: /\b(?:teleport|misty\s+step|portal|gate|dimension|planar|plane\s+shift|blink|ethereal|jaunt)\b|迷踪|传送|次元|位面|闪烁|以太|门扉|跃迁/i,
+    img: "icons/magic/movement/portal-vortex-orange.webp",
+  },
+  {
+    re: /\b(?:summon|conjure|familiar|find\s+steed|magic\s+circle|call\s+spirit)\b|召唤|咒唤|寻获魔宠|寻获坐骑|法阵|唤灵/i,
+    img: "icons/magic/symbols/runes-star-pentagon-blue.webp",
+  },
+
+  // 5. Mind, Illusion, Divination, Nature, Water, Earth & Wind
+  {
+    re: /\b(?:fear|fright|frighten|terror|terrifying|nightmare|horror|dread|phantasm)\b|恐惧|恐吓|惊骇|梦魇|恐怖|骇人/i,
+    img: "icons/magic/control/fear-fright-monster-grin-red-orange.webp",
+  },
+  {
+    re: /\b(?:puppet|marionette|dominate|charm|command|compel|suggest|hypno|enthrall|sleep|slumber|dream)\b|布偶|傀儡|木偶|支配|魅惑|命令|暗示|催眠|睡眠|入眠|梦境|梦游/i,
+    img: "icons/magic/control/hypnosis-mesmerism-eye.webp",
+  },
+  {
+    re: /\b(?:telepath|mind\s+link|sending|message|tether|bond|communicat)\b|传达意念|心灵拴绳|心灵链路|短讯|传讯|通言|系索|羁绊/i,
+    img: "icons/magic/control/energy-stream-link-spiral-blue.webp",
+  },
+  {
+    re: /\b(?:psychic|psion|mind|mental|thought|memory|intellect|synap|ego|cerebr|telekine)\b|心灵|心智|精神|思想|意念|读心|记忆|智识|念动|念力|突触|心障/i,
+    img: "icons/magic/perception/eye-tendrils-web-purple.webp",
+  },
+  {
+    re: /\b(?:illusion|illusory|invisib|blur|mirror|disguise|seeming|mirage|clone|simulacrum|veil|stealth)\b|幻象|幻影|隐形|匿形|模糊|镜像|易容|海市蜃楼|分身|潜踪/i,
+    img: "icons/magic/defensive/illusion-evasion-echo-purple.webp",
+  },
+  {
+    re: /\b(?:detect|locate|scry|identify|divin|augury|omen|foresight|premonit|prescien|true\s+seeing|sight|vision|eye|mark|hunters?\s+mark|scribe|comprehend)\b|侦测|定位|探知|鉴定|卜筮|预言|预知|前兆|视界|视觉|之眼|印记|标记|抄写|通晓|观视/i,
+    img: "icons/magic/perception/orb-crystal-ball-scrying-blue.webp",
+  },
+  {
+    re: /\b(?:vine|vines|root|roots|thorn|bramble|entangle|plant|tree|bark|leaf|leaves|flower|bloom|floral|forest|grove|web)\b|藤蔓|根须|荆棘|缠绕|植物|树木|催生|鞭笞之叶|阳光花|花|森林|蛛网|巢织/i,
+    img: "icons/magic/nature/vines-thorned-curled-glow-green.webp",
+  },
+  {
+    re: /\b(?:water|aqua|wave|waves|tide|tidal|ocean|sea|tsunami|whirlpool|maelstrom|geyser|rain|flood|drown)\b|操水|水之|流水|波涛|潮汐|怒潮|海洋|海啸|漩涡|水龙卷|暴雨/i,
+    img: "icons/magic/water/wave-water-blue.webp",
+  },
+  {
+    re: /\b(?:fog|mist|cloud|cloudkill|smoke|vapor|haze)\b|云雾|迷雾|浓雾|烟雾|蒸汽/i,
+    img: "icons/magic/air/fog-gas-smoke-dense-white.webp",
+  },
+  {
+    re: /\b(?:earth|earthquake|fissure|tremor|stone|rock|boulder|pebble|sand|quicksand|mud|clay|pillar|metal|iron)\b|大地|地震|裂地|土石|岩石|石心|巨石|流沙|粘土|石柱|金属|铁/i,
+    img: "icons/magic/earth/barrier-stone-explosion-spiked.webp",
+  },
+  {
+    re: /\b(?:wind|gust|gale|whirlwind|tornado|cyclone|breeze|air|fly|flight|levitate|feather\s+fall|jump|leap|stride|expeditious)\b|风化|疾风|狂风|旋风|龙卷|气流|上升气流|飞行|浮空|羽落|跳跃|蹦跳|大步|行军|漫游/i,
+    img: "icons/magic/air/air-burst-spiral-large-blue.webp",
+  },
+  {
+    re: /\b(?:polymorph|shapechange|alter\s+self|enlarge|reduce|giant|beast|animal|steed|wolf|bear|hawk|raven|serpent|snake|spider)\b|变形|变身|化兽|巨物化|动物|野兽|小兽|群狼|战熊|乌鸦|渡鸦|毒蛇|巨蛇|蜘蛛/i,
+    img: "icons/magic/nature/wolf-paw-glow-large-green.webp",
+  },
+  {
+    re: /\b(?:arcane|eldritch|glyph|rune|sigil|magic\s+mouth|prestidigitation|thaumaturgy)\b|奥术|秘术|魔能|符文|刻文|涂鸦|奇术/i,
+    img: "icons/magic/symbols/runes-carved-stone-purple.webp",
+  },
+]);
+
+/**
+ * Resolve default core icon for a spell (`curated` > `bilingual semantic keyword` > `damage/healing tag` > `school SVG` > `DEFAULT_SPELL_IMG`).
  * @param {{
  *   school?: unknown,
  *   englishName?: string | null,
  *   chineseName?: string | null,
+ *   damageTypes?: readonly string[] | null,
+ *   isHealing?: boolean,
  * }} params
  * @returns {string}
  */
-export function resolveSpellDefaultIcon({ school, englishName = null, chineseName = null } = {}) {
+export function resolveSpellDefaultIcon({
+  school,
+  englishName = null,
+  chineseName = null,
+  damageTypes = null,
+  isHealing = false,
+} = {}) {
   const curated = lookupCuratedCoreIcon("spell", englishName, chineseName);
   if (curated) return curated;
+
+  const combinedText = `${englishName ?? ""} ${chineseName ?? ""}`.trim();
+  const byKeyword = matchFirstIconRule(combinedText, SPELL_KEYWORD_RULES);
+  if (byKeyword) return byKeyword;
+
+  if (isHealing) {
+    return "icons/magic/life/heart-cross-strong-green.webp";
+  }
+  if (Array.isArray(damageTypes)) {
+    for (const rawDt of damageTypes) {
+      const mapped = SPELL_DAMAGE_ICON_MAP[String(rawDt ?? "").trim().toLowerCase()];
+      if (mapped) return mapped;
+    }
+  }
 
   if (typeof school === "string" && school.trim()) {
     const raw = school.trim();
@@ -972,12 +1256,47 @@ export const OPTIONAL_FEATURE_ICON_MAP = Object.freeze({
 });
 
 /**
+ * Bilingual semantic rules for `feat`, `optionalfeature`, `classFeature`, `subclassFeature`, and `reward`
+ * so uncurated features resolve to thematic painted `.webp` core icons instead of generic wireframes.
+ * @type {readonly { re: RegExp, img: string }[]}
+ */
+export const FEATURE_KEYWORD_RULES = Object.freeze([
+  { re: /\brage\b|\bfrenzy\b|\bberserk\b|狂暴|狂怒|暴怒/i, img: "icons/magic/control/buff-strength-muscle-damage-red.webp" },
+  { re: /\bsneak\s+attack\b|\bcunning\s+action\b|\bassassinat\b|偷袭|诡诈行动|暗杀|背刺/i, img: "icons/skills/melee/strike-dagger-blood-red.webp" },
+  { re: /\bsmite\b|\bchannel\s+divinity\b|\blay\s+on\s+hands\b|\bdivine\b|\bsacred\b|\bholy\b|圣斩|引导神力|圣疗|神圣|圣誓/i, img: "icons/magic/holy/prayer-hands-glowing-yellow-white.webp" },
+  { re: /\bwild\s+shape\b|\bdruidic\b|\bprimal\b|\bbeast\b|荒野形态|德鲁伊|原初|化兽|野性/i, img: "icons/magic/nature/wolf-paw-glow-large-green.webp" },
+  { re: /\bflurry\s+of\s+blows\b|\bmonk'?s?\s+focus\b|\bmartial\s+arts\b|\bunarmed\b|\bki\b|疾风连击|武艺|徒手|内气|散打/i, img: "icons/skills/melee/unarmed-punch-fist-yellow-red.webp" },
+  { re: /\bbardic\b|\binspiration\b|\bsong\b|\bperformance\b|\bmelody\b|吟游|激励|之歌|演艺|乐曲/i, img: "icons/skills/trades/music-notes-sound-blue.webp" },
+  { re: /\bmetamagic\b|\bsorcery\b|\bfont\s+of\s+magic\b|超魔|术法点|魔力泉涌/i, img: "icons/magic/light/explosion-star-glow-purple.webp" },
+  { re: /\beldritch\b|\bpact\b|\bpatron\b|\binvocation\b|魔能|契约|宗主|祈唤/i, img: "icons/magic/unholy/hand-claw-fire-blue.webp" },
+  { re: /\billusion\b|\billusory\b|\bphantasm\b|\bmirage\b|幻术|幻象|幻影/i, img: "icons/magic/defensive/illusion-evasion-echo-purple.webp" },
+  { re: /\bspellcasting\b|\barcane\b|\bmagic\b|\bcantrip\b|\britual\b|\bwizardry\b|施法|奥术|魔法|戏法|仪式|秘法/i, img: "icons/magic/symbols/runes-star-pentagon-blue.webp" },
+  { re: /\bpsionic\b|\bpsychic\b|\btelepath\b|\bmind\b|\bmental\b|灵能|心灵|心智|精神|念力/i, img: "icons/magic/perception/third-eye-blue-red.webp" },
+  { re: /\bdragon\b|\bdraconic\b|\bwyrm\b|\bbreath\b|巨龙|龙族|龙脉|吐息|龙鳞/i, img: "icons/creatures/abilities/dragon-fire-breath-orange.webp" },
+  { re: /\bfiend\b|\binfernal\b|\bhellish\b|\bdevil\b|\bdemon\b|\babyssal\b|邪魔|炼狱|地狱|魔鬼|恶魔|深渊/i, img: "icons/magic/fire/flame-burning-skull-orange.webp" },
+  { re: /\bundead\b|\bnecrotic\b|\bgrave\b|\bdeath\b|\bsoul\b|\bshadow\s+magic\b|亡灵|死灵|暗蚀|坟墓|死亡|灵魂/i, img: "icons/magic/death/skull-energy-light-purple.webp" },
+  { re: /\bblood\b|\bcrimson\b|\bsanguine\b|\bhemocraft\b|鲜血|血咒|血猎|猩红/i, img: "icons/skills/wounds/blood-drip-droplet-red.webp" },
+  { re: /\bfey\b|\barchfey\b|\bglamour\b|\bcharm\b|妖精|至高妖精|魅惑|迷人/i, img: "icons/magic/nature/leaf-flower-wreath-glow-green-blue.webp" },
+  { re: /\brune\b|\binfus\b|\bartifice\b|\btinker\b|\bsmith\b|\bforge\b|\bcraft\b|符文|注魔|奇械|修补|锻造|工匠/i, img: "icons/magic/symbols/cog-glowing-green.webp" },
+  { re: /\bsecond\s+wind\b|\bheal\b|\brecovery\b|\bvitality\b|\bresilien\b|\btough\b|回气|治疗|恢复|生命|坚韧|健壮/i, img: "icons/magic/life/heart-cross-strong-green.webp" },
+  { re: /\baction\s+surge\b|\bextra\s+attack\b|\bweapon\s+mastery\b|\bslasher\b|\bpiercer\b|\bcrusher\b|\bgreat\s+weapon\b|\bdual\s+wield\b|\bsavage\s+attacker\b|\bmartial\b|\bcombat\b|\bstrike\b|动作如潮|额外攻击|武器精通|巨武器|双持|凶蛮打手|战技|战斗|打击|猛击/i, img: "icons/skills/melee/maneuver-greatsword-yellow.webp" },
+  { re: /\bsharpshooter\b|\bcrossbow\b|\barchery\b|\branged\b|\bmark\b|\bsniper\b|神射手|弩|箭术|远程|猎人印记|狙击/i, img: "icons/skills/ranged/target-bullseye-arrow-glowing.webp" },
+  { re: /\bevasion\b|\buncanny\s+dodge\b|\bdeflect\b|\bparry\b|\bshield\b|\barmor\b|\bdefense\b|\bward\b|\bindomitable\b|闪避|直觉闪避|偏导|招架|护盾|盾牌|重甲|中甲|轻甲|防御|不屈|守护/i, img: "icons/magic/defensive/shield-barrier-deflect-gold.webp" },
+  { re: /\bstealth\b|\bshadow\b|\bambush\b|\bskulk\b|\binvisib\b|潜行|暗影|伏击|隐匿|无踪/i, img: "icons/magic/perception/shadow-stealth-eyes-purple.webp" },
+  { re: /\bspeed\b|\bmobile\b|\bdash\b|\bflight\b|\bwings\b|\bstep\b|\bteleport\b|\bathlete\b|移动|机动|疾走|飞行|羽翼|迷踪|传送|运动健将/i, img: "icons/skills/movement/feet-winged-boots-glowing-yellow.webp" },
+  { re: /\balert\b|\bobservant\b|\bkeen\b|\bpercept\b|\bsight\b|\bvision\b|警觉|洞察|敏锐|察觉|视觉|视界/i, img: "icons/magic/perception/eye-ringed-glow-angry-small-teal.webp" },
+  { re: /\bluck\b|\blucky\b|\bfortune\b|\bboon\b|\bblessing\b|幸运|好运|恩惠|祝福/i, img: "icons/magic/control/buff-luck-fortune-clover-green.webp" },
+  { re: /\bactor\b|\bdiplomat\b|\binsight\b|\bleader\b|\binspiring\b|\bcommand\b|演员|外交|领袖|鼓舞|指挥/i, img: "icons/skills/social/diplomacy-unity-alliance.webp" },
+]);
+
+/**
  * Resolve default core icon for `feat`, `optionalfeature`, `classFeature`, `subclassFeature`, `reward`, or `bastion`.
  * @param {{
  *   prop: string,
  *   englishName?: string | null,
  *   chineseName?: string | null,
  *   parentClassSlug?: string | null,
+ *   className?: string | null,
  *   featureTypes?: readonly string[] | null,
  *   featCategory?: string | null,
  *   facilityOrders?: readonly string[] | null,
@@ -989,6 +1308,7 @@ export function resolveFeatureDefaultIcon({
   englishName = null,
   chineseName = null,
   parentClassSlug = null,
+  className = null,
   featureTypes = null,
   featCategory = null,
   facilityOrders = null,
@@ -1013,11 +1333,27 @@ export function resolveFeatureDefaultIcon({
     const cat = featCategory.trim().toUpperCase();
     if (cat === "FS") return OPTIONAL_FEATURE_ICON_MAP.FS;
     if (cat === "EB") return "icons/magic/holy/angel-wings-gray.webp";
+    if (cat === "O") {
+      const byOriginTheme = matchFirstIconRule(`${englishName ?? ""} ${chineseName ?? ""}`.trim(), FEATURE_KEYWORD_RULES);
+      if (byOriginTheme) return byOriginTheme;
+      return "icons/magic/symbols/clover-luck-white-green.webp";
+    }
   }
 
-  if ((prop === "classFeature" || prop === "subclassFeature") && parentClassSlug) {
-    const clsSvg = CLASS_FEATURE_SVG_MAP[parentClassSlug] ?? CLASS_ICON_MAP[parentClassSlug];
-    if (clsSvg) return clsSvg;
+  const combinedText = `${englishName ?? ""} ${chineseName ?? ""}`.trim();
+  const byFeatureKeyword = matchFirstIconRule(combinedText, FEATURE_KEYWORD_RULES);
+  if (byFeatureKeyword) return byFeatureKeyword;
+
+  if (prop === "classFeature" || prop === "subclassFeature") {
+    const rawCls = typeof className === "string" ? className.trim() : "";
+    const resolvedSlug = (parentClassSlug && CLASS_ICON_MAP[parentClassSlug] ? parentClassSlug : null)
+      ?? (rawCls && ZH_CLASS_ICON_KEY_MAP[rawCls] ? ZH_CLASS_ICON_KEY_MAP[rawCls] : null)
+      ?? (rawCls ? buildAsciiIdentifier(rawCls) : null)
+      ?? parentClassSlug;
+    if (resolvedSlug) {
+      const clsImg = CLASS_ICON_MAP[resolvedSlug] ?? CLASS_FEATURE_SVG_MAP[resolvedSlug];
+      if (clsImg) return clsImg;
+    }
   }
 
   return DEFAULT_FEAT_IMG;
@@ -1259,6 +1595,7 @@ export function resolveVirtualEntityPreviewMeta(entry) {
           englishName: entry.englishName,
           chineseName: entry.chineseName,
           parentClassSlug: parentSlug,
+          className: entry.className ?? null,
           featureTypes: entry.featureType ?? null,
         }),
       };
@@ -1332,10 +1669,14 @@ export function collectAllResolverIconPaths() {
     "icons/commodities/materials/glass-orb-blue-gold.webp",
     "icons/containers/bags/pack-leather-gold-brown.webp",
     "icons/magic/holy/angel-wings-gray.webp",
+    "icons/magic/life/heart-cross-strong-green.webp",
+    "icons/magic/symbols/clover-luck-white-green.webp",
     "icons/magic/symbols/runes-star-pentagon-blue.webp",
     "icons/environment/wilderness/cave-entrance-mountain.webp",
     ...Object.values(UPSTREAM_ICON_TYPO_REPAIRS),
     ...Object.values(SPELL_SCHOOL_ICON_MAP),
+    ...Object.values(SPELL_DAMAGE_ICON_MAP),
+    ...SPELL_KEYWORD_RULES.map(r => r.img),
     ...Object.values(WEAPON_BASE_ICON_MAP),
     ...WEAPON_KEYWORD_RULES.map(r => r.img),
     ...Object.values(ARMOR_BASE_ICON_MAP),
@@ -1352,6 +1693,7 @@ export function collectAllResolverIconPaths() {
     ...BASTION_FACILITY_ICON_RULES.map(r => r.img),
     ...Object.values(CLASS_FEATURE_SVG_MAP),
     ...Object.values(OPTIONAL_FEATURE_ICON_MAP),
+    ...FEATURE_KEYWORD_RULES.map(r => r.img),
     ...Object.values(MONSTER_BREATH_ICON_BY_DAMAGE),
     ...MONSTER_FEATURE_ICON_RULES.map(r => r.img),
     ...Object.values(CONDITION_STATUS_ICON_MAP),

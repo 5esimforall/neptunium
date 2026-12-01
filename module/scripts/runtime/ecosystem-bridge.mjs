@@ -148,6 +148,7 @@ function buildKnownPublicationChecker(truesightApi) {
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
+ *     reuseInstalledPackIcons?: boolean,
  *     allowPlayerBrowse: boolean,
  *     globalSearchEntities: NeptuniumGlobalSearchEntities,
  *     globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -363,7 +364,7 @@ export function createNeptuniumEcosystemBridge(deps) {
       packLabel,
       system: shaped.system,
       flags: shaped.flags,
-      revisionKey: `${snapshotId}|${nameMode}|${shaped.name}`,
+      revisionKey: `${snapshotId}|${nameMode}|${shaped.name}|${shaped.img}`,
       extraProps: {
         snapshotId,
         neptuniumKey: entry.key,
@@ -668,7 +669,9 @@ export function createNeptuniumEcosystemBridge(deps) {
       const snapshotId = ctx.snapshotId;
       const storePath = ctx.storePath;
       const lang = getLang();
-      const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}`;
+      const reuseSrdKey = settings.reuseOfficialSrd === false ? "0" : "1";
+      const reuseInstKey = settings.reuseInstalledPackIcons ? "1" : "0";
+      const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${reuseSrdKey}|${reuseInstKey}`;
 
       if (preparedDatasetKey !== nextKey) {
         const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
@@ -684,6 +687,30 @@ export function createNeptuniumEcosystemBridge(deps) {
               )
             : []),
         ]);
+        if (seq !== syncSeq) return lastSummary;
+
+        const scopedSpells = spellEntries.filter(entry => scope.libraries.has(entry.library));
+        const scopedMonsters = monsterEntries.filter(entry => scope.libraries.has(entry.library));
+        /** @type {GenericEntityIndexEntry[]} */
+        const scopedGenerics = [];
+        for (const list of genericEntryLists) {
+          for (const entry of list) {
+            if (!scope.libraries.has(entry.library)) continue;
+            const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
+            if (!packMeta || packMeta.docType === "Actor") continue;
+            scopedGenerics.push(entry);
+          }
+        }
+
+        const batchIconMap = typeof importer.resolveBatchIndexIcons === "function"
+          ? await importer.resolveBatchIndexIcons({
+              spells: scopedSpells,
+              monsters: scopedMonsters,
+              generics: scopedGenerics,
+              snapshotId,
+              storePath,
+            })
+          : new Map();
         if (seq !== syncSeq) return lastSummary;
 
         const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
@@ -706,9 +733,11 @@ export function createNeptuniumEcosystemBridge(deps) {
         /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
         const usedSources = [];
 
-        for (const entry of spellEntries) {
-          if (!scope.libraries.has(entry.library)) continue;
-          const shaped = reconstructSpellIndexShape(entry, { nameMode: settings.defaultNameMode });
+        for (const entry of scopedSpells) {
+          const shaped = reconstructSpellIndexShape(entry, {
+            nameMode: settings.defaultNameMode,
+            defaultImg: batchIconMap.get(entry.key),
+          });
           uuidMap.set(shaped.uuid, { prop: "spell", key: entry.key });
           spellById.set(shaped._id, entry);
           spellIndexMap.set(shaped._id, shaped);
@@ -718,9 +747,11 @@ export function createNeptuniumEcosystemBridge(deps) {
           );
         }
 
-        for (const entry of monsterEntries) {
-          if (!scope.libraries.has(entry.library)) continue;
-          const shaped = reconstructMonsterIndexShape(entry, { nameMode: settings.defaultNameMode });
+        for (const entry of scopedMonsters) {
+          const shaped = reconstructMonsterIndexShape(entry, {
+            nameMode: settings.defaultNameMode,
+            defaultImg: batchIconMap.get(entry.key),
+          });
           uuidMap.set(shaped.uuid, { prop: "monster", key: entry.key });
           monsterById.set(shaped._id, entry);
           monsterIndexMap.set(shaped._id, shaped);
@@ -730,30 +761,30 @@ export function createNeptuniumEcosystemBridge(deps) {
           );
         }
 
-        for (const list of genericEntryLists) {
-          for (const entry of list) {
-            if (!scope.libraries.has(entry.library)) continue;
-            const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
-            if (!packMeta || packMeta.docType === "Actor") continue;
-            const shaped = reconstructGenericEntityIndexShape(entry, { nameMode: settings.defaultNameMode });
-            uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
-            genericById.set(shaped._id, entry);
-            let packBucket = genericPacks.get(packMeta.collection);
-            if (!packBucket) {
-              packBucket = {
-                packName: packMeta.packName,
-                docType: packMeta.docType,
-                labelKey: packMeta.labelKey,
-                indexMap: new Map(),
-              };
-              genericPacks.set(packMeta.collection, packBucket);
-            }
-            packBucket.indexMap.set(shaped._id, shaped);
-            usedSources.push({ source: entry.source, library: entry.library });
-            quickSpecs.push(
-              buildQuickSpec(entry.prop, entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
-            );
+        for (const entry of scopedGenerics) {
+          const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
+          if (!packMeta || packMeta.docType === "Actor") continue;
+          const shaped = reconstructGenericEntityIndexShape(entry, {
+            nameMode: settings.defaultNameMode,
+            defaultImg: batchIconMap.get(entry.key),
+          });
+          uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
+          genericById.set(shaped._id, entry);
+          let packBucket = genericPacks.get(packMeta.collection);
+          if (!packBucket) {
+            packBucket = {
+              packName: packMeta.packName,
+              docType: packMeta.docType,
+              labelKey: packMeta.labelKey,
+              indexMap: new Map(),
+            };
+            genericPacks.set(packMeta.collection, packBucket);
           }
+          packBucket.indexMap.set(shaped._id, shaped);
+          usedSources.push({ source: entry.source, library: entry.library });
+          quickSpecs.push(
+            buildQuickSpec(entry.prop, entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+          );
         }
 
         preparedDatasetKey = nextKey;
