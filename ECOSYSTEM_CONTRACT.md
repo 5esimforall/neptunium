@@ -1,0 +1,122 @@
+# Neptunium 生态只读协作契约
+
+本文定义 Neptunium（Foundry V13 + `dnd5e` `5.3.x`）向工作区生态模组暴露的稳定契约，涵盖单向证据边界、`flags.neptunium` 文档身份与写保护、虚拟合集与 [Bifrost](../bifrost/README.md) 桥接协议、公开模块 API（`apiVersion: 1`）、生命周期 Hook 与无损退场保证。产品愿景见 [DESIGN.md](DESIGN.md)，阶段基线见 [ROADMAP.md](ROADMAP.md)。
+
+## 一、协作拓扑与单向证据边界
+
+Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗自动化与规则源按需转换属于彼此独立的问题域。Neptunium 仅负责 5etools 规则源的本地不可变双语快照与按需规范化转换，通过**只读证据**和**标准原生 `dnd5e` 文档**与相邻模组解耦协作：
+
+| 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
+| --- | --- | --- |
+| **Neptunium** | 5etools 离线双语快照、按需原生转换、Babele 补缺导出、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`；向检索层提供 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook。 |
+| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化与人工审核同组关系 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已审核的同组 UUID，不修改 Truesight 状态。 |
+| **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
+| **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 在 Babele 缺口扫描时可选只读读取 Cold Fish 冷库索引并补齐译文，两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
+| **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 只读消费已导入世界文档上的 `flags.neptunium.englishName` 与 `chineseName`，实现纯中文展示文档的英文原名反查。 |
+| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识；在 Babele 补缺导出与 M7 可控刷新中显式识别 `chris-premades`、`gambits-premades`、`midi-item-showcase-community` 接管状态，保护其动作、效果、标志与英文查找名。 |
+
+所有共享的零依赖跨模组适配层（`truesight-pack-bridge.mjs`、`quick-insert-bridge.mjs`、`drop-interceptor.mjs`、`lru-cache.mjs`）均由 [Bifrost](../bifrost/README.md) 统一维护并同步至 `module/scripts/shared/`，消费方只需依赖稳定契约结构而无需硬编码模块内部实现。
+
+## 二、文档身份契约：`flags.neptunium`（`schemaVersion: 1`）
+
+### 1. 字段结构
+
+Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `JournalEntry`（以及 M7 认领并刷新的既有世界文档）都在 `flags.neptunium` 下写入结构化身份元数据（类型定义见 [types/foundry-dnd5e.d.ts](types/foundry-dnd5e.d.ts) 中的 `NeptuniumFlags`）：
+
+| 字段 | 类型 | 语义说明 |
+| --- | --- | --- |
+| `schemaVersion` | `1` | 元数据结构主版本；外部消费方在读取前应校验 `schemaVersion === 1`。 |
+| `snapshotId` | `string` | 来源本地不可变快照标识（如 `2026-04`）。 |
+| `key` | `string` | 规范复合身份键（含实体类、资料库、来源代号与规范名，如 `spell\|official\|phb\|fireball`）。 |
+| `prop` | `EntityType` | 5etools 源实体类别（`spell`、`monster`、`item`、`feat`、`class`、`subclass`、`classFeature`、`subclassFeature`、`race`、`background`、`optionalfeature`、`action`、`condition`、`table` 等）。 |
+| `source` | `string` | 出版物或自家扩充来源代号（如 `PHB`、`XPHB`、`MM`、`XMM`）。 |
+| `rulesEdition` | `"2014" \| "2024" \| "unknown"` | 严格隔离的规则代际标记，避免 2014 与 2024 同名条目串台。 |
+| `library` | `"official" \| "third-party" \| "ours"` | 资料库归属层级。 |
+| `pairingStatus` | `"matched" \| "en-only" \| "zh-only"` | 离线双语配对三态。 |
+| `englishName` | `string \| null` | 规范英文原名；供 Truesight、`fvtt-zh-aliases` 与外部自动化工具在纯中文展示名下准确溯源。 |
+| `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
+| `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
+| `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
+| `automationSource` | `"srd-reuse" \| "side-data" \| "english-structured" \| "zh-degraded"` | 规则机制来源分级，标明是否复用官方 SRD、声明式侧载、英文结构推导或仅中文保守降级。 |
+| `degraded` | `boolean` | 是否发生保守降级（如缺少英文结构源）。 |
+| `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
+| `srdSourceUuid` | `string \| null \| undefined` | 启用官方 SRD 同代际机制复用时记录的权威来源 UUID（仅限真实官方合集 UUID）。 |
+
+### 2. `preUpdate*` 写保护保证
+
+外部自动化医疗包（如 CPR Medkit）在接管物品或怪物时，常以 `{ diff: false, recursive: false }` 执行全量覆盖更新，容易无意抹除原有来源身份。Neptunium 在 `preUpdateItem`、`preUpdateActor`、`preUpdateRollTable` 与 `preUpdateJournalEntry` 四个 Hook 中运行纯函数守卫 `preserveNeptuniumFlagsOnUpdate`：
+
+- 当目标文档已有合法 `flags.neptunium`（`schemaVersion === 1` 且 `key` 非空）时，守卫自动拦截 `flags.-=neptunium`、`flags.neptunium = null`、全量覆盖缺失 `flags.neptunium` 及单个必填身份字段被置空或删除的操作，并将其恢复为既有值。
+- 守卫仅操作 `flags.neptunium` 命名空间，绝不修改或删除任何同级模块标志（如 `flags["chris-premades"]`、`flags["gambits-premades"]`、`flags["midi-item-showcase-community"]`、`flags["midi-qol"]`、`flags.dae`、`flags.babele`、`flags.dnd5e`）。
+- 仅当调用方在更新选项中显式传入 `{ neptuniumAllowClear: true }` 时，守卫放行主动清除。
+
+## 三、虚拟合集与 Bifrost 桥接契约
+
+### 1. 虚拟合集集合与交付层级
+
+启用全局检索且用户具备浏览权限时，Neptunium 通过 Bifrost 的 `createTruesightPackBridge` 以提供者 ID `"neptunium"` 先注册出版物目录（`registerPublications`），再注册以下 8 个只读虚拟合集（`registerPackProvider`）：
+
+| 虚拟合集 ID | Foundry 文档类型 | 涵盖 `EntityType` | Truesight 交付层级 |
+| --- | --- | --- | --- |
+| `neptunium.spells` | `Item` | `spell` | `fallback` |
+| `neptunium.monsters` | `Actor` | `monster` | `fallback` |
+| `neptunium.items` | `Item` | `item` | `fallback` |
+| `neptunium.classes` | `Item` | `class`、`subclass` | `fallback` |
+| `neptunium.features` | `Item` | `feat`、`optionalfeature`、`classFeature`、`subclassFeature` | `fallback` |
+| `neptunium.origins` | `Item` | `race`、`background` | `fallback` |
+| `neptunium.tables` | `RollTable` | `table` | `fallback` |
+| `neptunium.rules` | `JournalEntry` | `action`、`condition` | `fallback` |
+
+Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.truesight.delivery`。该标记向 Truesight 与 Slow Insert 明确表达优先级：当已安装热合集或 Cold Fish 冷库（`delivery: "cold"`）存在同源成品资产时，规则源按需转换的 Neptunium 虚拟条目作为兜底候选共存，不抢占热合集与成品冷库的首选排序。
+
+所有虚拟合集的 `visible` 随 `allowPlayerBrowse` 与当前用户权限动态计算；未进入世界权限范围或设为 `globalSearchEntities = "none"` 时，提供者会主动调用 `unregisterPackProvider("neptunium")` 与 `unregisterPublications("neptunium")` 清理注册。
+
+### 2. 瞬态虚拟 UUID 与持久化剥离规则
+
+运行期检索索引在内存中为每条未导入条目分配确定性虚拟 UUID：`Compendium.neptunium.<packName>.<DocumentName>.<16位ID>`。该 UUID **严禁落盘到任何持久化世界文档**：
+
+- **拖放与按需物化**：`installDocumentDropInterceptor` 在 `Item`、`Actor`、`RollTable`、`JournalEntry` 的 `fromDropData` 上拦截 Neptunium 拖放载荷，按需拉取分片并转换为原生文档；对 `Actor`、`RollTable`、`JournalEntry` 先按 `flags.neptunium.key` 复用当前快照已存在的世界文档，避免重复创建。
+- **来源指针剥离**：在 `getDocument`、`fromDropData` 与所有 `import*Data` 写入路径之前，均强制执行 `Compendium.neptunium.*` 剥离（清除 `_stats.compendiumSource` 中的虚拟前缀）。
+- **日志链接边界**：Quick Insert 的 `getJournalLink()` 仅在世界内已存在真实持久化文档时返回 `@UUID[<真实UUID>]{<名称>}`；未导入条目仅返回纯文本名称，不向日志正文注入失效虚拟链接。
+- **M6 依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，优先绑定同代际真实官方合集 UUID，否则先在托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。
+
+## 四、公开模块 API（`apiVersion: 1`）与生命周期 Hook
+
+### 1. 模块 API 清单
+
+消费方通过 `game.modules.get("neptunium")?.api` 访问公开接口，并在调用前检查 `api?.apiVersion === 1`（完整 TypeScript 契约见 [types/foundry-dnd5e.d.ts](types/foundry-dnd5e.d.ts) 中的 `NeptuniumModuleApi`）：
+
+| 接口 | 性质 | 权限与用途 |
+| --- | --- | --- |
+| `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及核心开关摘要。 |
+| `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数。 |
+| `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
+| `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
+| `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量 `index/*.json` 离线检索，不加载正文分片。 |
+| `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 按需拉取单条分片并在内存中完成原生文档转换，不写入世界或依赖文档。 |
+| `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
+| `matchWorldDocumentToSnapshot(worldDoc, options?)` | 只读 | 统一将带 `flags.neptunium` 或无标记的历史世界文档无歧义对齐至目标快照；默认 `allowVisualSibling: false`，歧义时显式返回候选列表。 |
+| `scanWorldUpdates(options?)` | 只读 | 只读扫描世界文档（可选含角色卡内嵌物品与无标记旧版文档）相对激活快照的差异状态（`up-to-date` / `text-changed` / `mechanics-changed` / `both-changed` / `missing-in-snapshot` / `ambiguous`），绝不触发世界写入或依赖物化。 |
+| `getBabelePackStatus()` / `previewBabeleGapPack(options?)` | 只读 | 检查 Babele 配置与可吸收词库并执行只读缺口预演。 |
+| `openBrowser(options?)` / `syncEcosystem()` | 客户端交互 | 打开并聚焦指定标签页/条目，或显式刷新检索生态同步状态。 |
+| `applyWorldUpdates(options)` | GM 显式写入 | 按 `text` / `mechanics` / `full` 三维度对选定 UUID 执行受控刷新，保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
+| `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
+| `importSpell` / `importMonster` / `importEntity` / `generateBabeleGapPack` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡，或生成并部署静态 Babele 补缺包。 |
+
+### 2. 生命周期 Hook
+
+| Hook 名称 | 方向 | 载荷与语义 |
+| --- | --- | --- |
+| `neptuniumSnapshotChanged` | Neptunium 触发 | 载荷为 `{ snapshotId: string \| null, storePath: string }`。在 GM 显式切换激活快照或修改快照存储路径后触发；缓存与虚拟合集状态已先清空并安排重建，外部只读监听方可据此刷新派生缓存。 |
+| `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
+| `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
+| `babele.translateDocumentData` | Neptunium 监听 | 在启用 `enableBabeleNameSanitizer` 且 `512-zh-fix` 未启用时净化外部 Babele 译名中的非法占位符。 |
+
+## 五、干净退场保证
+
+停用或卸载 Neptunium 后，世界与生态保持完整自洽：
+
+1. **已导入文档完全独立**：世界目录、角色卡与自建合集中的 `Item`、`Actor`、`RollTable`、`JournalEntry` 均为标准原生 `dnd5e` `5.3.x` 数据模型；全部 `Activities`、`Advancement`、`ActiveEffect` 与依赖 UUID 均指向真实官方合集或真实世界文档，不含任何 `Compendium.neptunium.*` 或私有脚本依赖。
+2. **角色成长不受影响**：1–20 级职业与子职文档使用原生 `Advancement` 与已落盘的真实特性/法术 UUID，卸载 Neptunium 后仍可正常升级、降级与掷骰结算。
+3. **Babele 静态翻译包独立存续**：由 Neptunium 导出至 `Data/translations/neptunium-babele/` 的标准静态 JSON 与沉淀的 `curated/` 目录不依赖 Neptunium 运行时，卸载模组后 Babele 继续照常加载。
+4. **零服务端与核心补丁**：Neptunium 不修改 Foundry 服务端代码、不篡改 `CONST` 或全局 `fromUuid`，停用后所有内存虚拟合集与 `fromDropData` 拦截随刷新自动消失，不残留运行时副作用。

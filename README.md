@@ -1,6 +1,6 @@
 # Neptunium
 
-面向 Foundry V13 + `dnd5e` `5.3.x` 的 5etools 按需内容桥梁：以本地不可变双语快照为基础，按英文规则结构生成标准原生 `dnd5e` 文档，并按桌面偏好语言呈现展示名称与说明文本。产品目标与路线分别见 [DESIGN.md](DESIGN.md) 与 [ROADMAP.md](ROADMAP.md)。
+面向 Foundry V13 + `dnd5e` `5.3.x` 的 5etools 按需内容桥梁：以本地不可变双语快照为基础，按英文规则结构生成标准原生 `dnd5e` 文档，并按桌面偏好语言呈现展示名称与说明文本。产品目标、开发路线与跨模组只读协作契约分别见 [DESIGN.md](DESIGN.md)、[ROADMAP.md](ROADMAP.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ## 目录结构
 
@@ -46,7 +46,8 @@ node tools/snapshot.mjs delete --store "<Data>/neptunium-snapshots" --id "<snaps
 
 - **机制与视觉分层复用**：启用 `reuseOfficialSrd` 时，原生 `Activities`、`Advancement` 与 `ActiveEffect` 仅在同代际官方规则书及扩展合集的精确或重印对应（`explicit` / `strict-identity` / `same-edition-reprint`）下继承；未命中同代际合集且无显式 `sideData.img` 时，允许按 `visual-sibling` 借用跨代际同名条目或基础武器/护甲图标（怪物同步只读对齐内嵌动作图标，保留转换后的数值与伤害骰）。
 - **受控本地合集图标借用**：世界设置 `reuseInstalledPackIcons` 默认关闭；启用后可在官方合集未提供图标时从其他已安装内容合集中仅借用图标与立绘（绝不混入第三方规则机制），并在检测到 `modules/512-zh-fix/thumbs/map.json` 时自动映射为轻量缩略图。
-- **存量世界文档认领**：`api.matchWorldDocumentToSnapshot(worldDoc, options)` 同时支持凭 `flags.neptunium` 显式回溯，以及将世界中既有的非 Neptunium 法术、物品、特性与怪物无歧义对齐至当前激活快照，遇到缺少代际或来源消歧依据的同名条目时显式报告歧义。
+- **存量世界文档认领与可控刷新**：`api.matchWorldDocumentToSnapshot(worldDoc, options)` 同时支持凭 `flags.neptunium` 显式回溯及将既有非 Neptunium 文档无歧义对齐至当前快照；配合 `api.scanWorldUpdates(options)`、`api.applyWorldUpdates(options)` 与快照管理页中的“世界文档差异检查与可控刷新”面板，GM 可在切换快照后只读比对差异并按“仅文本 / 仅机制 / 完整刷新”显式更新，同时保留自定义立绘、Token、GM 笔记、外部自动化接管状态与角色已选进度。
+- **跨模组只读协作契约**：面向 Truesight、Slow Insert、Cold Fish、`fvtt-zh-aliases` 与重度自动化模组的 `flags.neptunium` 写保护、虚拟合集 `delivery: "fallback"` 分层、公开 `api`（`apiVersion: 1`）及 `neptuniumSnapshotChanged` Hook 约定见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ## 规则质量防线与隔离实机验收
 

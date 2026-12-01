@@ -16,7 +16,7 @@
 
 ## 二、阶段路线与验收门槛（M0 – M8）
 
-> **当前进展快照**：已完成 **M0 – M6** 全链路交付，并提前落地 **M8** 核心生态能力（浏览器内全 19 类实体自适应分片快照工作台、配置驱动多实体浏览器、物品/专长/种族/背景/动作/状态/掷骰表及职业/子职 1–20 原生 `Advancement` 转换器、严格区分 2014/2024 的官方 SRD 优先复用与幂等世界依赖物化器、Quick Insert / Truesight 虚拟合集与全实体面板拖拽导入、已导入纯中文文档与 Truesight / `fvtt-zh-aliases` 的 `flags.neptunium.englishName` 身份闭环、静态 Babele 补缺翻译包导出与译名净化）；下一阶段主线为 **M7** 规范条目对应、分层图标富化与存量文档差异更新。
+> **当前进展快照**：Foundry V13 + `dnd5e` `5.3.x` 路线 **M0 – M8** 已全部落地：完成浏览器内全 19 类实体自适应分片快照工作台、配置驱动多实体浏览器、法术/怪物/物品/专长/种族/背景/动作/状态/随机表及职业/子职 1–20 原生 `Advancement` 转换器、严格区分 2014/2024 的官方 SRD 优先复用与幂等世界依赖物化器、纯领域双向规范条目对应器与分层内置/合集视觉富化、存量世界文档差异扫描与三维度可控刷新（`scanWorldUpdates` / `applyWorldUpdates` 与快照页 GM 面板）、Quick Insert / Truesight `delivery: "fallback"` 虚拟合集与全实体拖放导入、静态 Babele 补缺翻译包导出与译名净化，以及完整的只读生态协作契约（[ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)）。后续将视工作区整体运行环境节奏按需推进 Foundry V14 与 `dnd5e` `6.x` 演进适配。
 
 ### M0 · 仓库地基与类型契约
 
@@ -90,7 +90,7 @@
 
 - **交付内容**：
   - 复用同一套离线双语配对层与规范条目对应器，提供独立的 Babele 翻译包导出工具及本机全合集覆盖/冲突离线审计能力，为 Foundry 中既有的外部英文静态合集生成标准 Babele JSON。
-  - 整理面向 [Truesight](../truesight/DESIGN.md)、[Slow Insert](../slow-insert/DESIGN.md) 与 [Cold Fish](../cold-fish/DESIGN.md)（通过 [Bifrost](../bifrost/README.md) 共享无依赖契约）的只读协作契约，支持直接消费 Neptunium 的快照来源与双语身份证据，并在查阅扩充内容时识别冷封存合集中的同源成品资产。
+  - 整理面向 [Truesight](../truesight/DESIGN.md)、[Slow Insert](../slow-insert/DESIGN.md) 与 [Cold Fish](../cold-fish/DESIGN.md)（通过 [Bifrost](../bifrost/README.md) 共享无依赖契约）的只读协作契约（已沉淀为 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)），支持直接消费 Neptunium 的快照来源与双语身份证据，并在查阅扩充内容时识别冷封存合集中的同源成品资产。
   - 视工作区整体运行环境节奏，开展面向 Foundry V14 与 `dnd5e` `6.x` 的适配评估与迁移。
 - **验收门槛**：导出的 Babele 翻译包通过独立回归验证并兼容工作区双语去重规则；跨模块集成验证无破坏性变更。
 
