@@ -132,13 +132,26 @@ export function unwrapDocumentObject(doc) {
 }
 
 /**
- * Normalize string/HTML values for noise-free diff comparison.
+ * Normalize string values for noise-free diff comparison.
  * @param {unknown} value
  * @returns {string}
  */
 function normalizeTextValue(value) {
   if (typeof value !== "string") return "";
   return value.replace(/\r\n/g, "\n").trim();
+}
+
+/**
+ * Normalize HTML / rich-text values for diff comparison, unifying quote entities
+ * (`&quot;`, `&#34;`, `&#x22;`, `&#39;`, `&#x27;`, `&apos;`) that Foundry V13 `HTMLField`
+ * unescapes upon persistence.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function normalizeHtmlValue(value) {
+  return normalizeTextValue(value)
+    .replace(/&quot;|&#34;|&#x22;/gi, '"')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'");
 }
 
 /**
@@ -334,12 +347,12 @@ function matchesTargetSubset(existingVal, targetVal, keyHint = "") {
 
   if (typeof targetVal === "string") {
     if (existingVal === null || existingVal === undefined) {
-      return normalizeTextValue(targetVal) === "";
+      return normalizeHtmlValue(targetVal) === "";
     }
     if (typeof existingVal === "number") {
       return String(existingVal) === targetVal.trim();
     }
-    return typeof existingVal === "string" && normalizeTextValue(existingVal) === normalizeTextValue(targetVal);
+    return typeof existingVal === "string" && normalizeHtmlValue(existingVal) === normalizeHtmlValue(targetVal);
   }
 
   if (typeof targetVal === "number") {
@@ -600,6 +613,10 @@ function planActivitiesUpdate(existingRaw, targetRaw, preservedCustomizations) {
 
   for (const id of targetIds) {
     const targetAct = structuredClone(targetMap[id]);
+    // dnd5e 5.3.x AttackActivity schema only persists `damage.critical.bonus` (strips `allow`).
+    if (targetAct.type === "attack" && isPlainObject(targetAct.damage) && isPlainObject(targetAct.damage.critical)) {
+      delete targetAct.damage.critical.allow;
+    }
     const existingAct = existingMap[id];
 
     if (!existingAct) {
@@ -868,8 +885,8 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
 
   const existingDescObj = isPlainObject(existingSystem.description) ? existingSystem.description : {};
   const targetDescObj = isPlainObject(targetSystem.description) ? targetSystem.description : {};
-  const existingDesc = normalizeTextValue(existingDescObj.value);
-  const targetDesc = normalizeTextValue(targetDescObj.value);
+  const existingDesc = normalizeHtmlValue(existingDescObj.value);
+  const targetDesc = normalizeHtmlValue(targetDescObj.value);
   if (existingDesc !== targetDesc) {
     changes.push({ path: "system.description.value", category: "text", label: "description" });
     if (applyText) {
@@ -879,11 +896,11 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   }
 
   // Preserve GM / unidentified / custom chat notes
-  if (normalizeTextValue(existingDescObj.chat) && normalizeTextValue(existingDescObj.chat) !== normalizeTextValue(targetDescObj.chat)) {
+  if (normalizeHtmlValue(existingDescObj.chat) && normalizeHtmlValue(existingDescObj.chat) !== normalizeHtmlValue(targetDescObj.chat)) {
     pushUnique(preservedCustomizations, "custom-notes");
   }
   const existingUnid = isPlainObject(existingSystem.unidentified) ? existingSystem.unidentified : null;
-  if (existingUnid && normalizeTextValue(existingUnid.description)) {
+  if (existingUnid && normalizeHtmlValue(existingUnid.description)) {
     pushUnique(preservedCustomizations, "unidentified-notes");
   }
 
@@ -901,8 +918,15 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
 
   // 3. Mechanics dimension: core system fields, uses, hd, activities, advancement, effects, riders
+  const itemDocType = typeof existing.type === "string" && existing.type
+    ? existing.type
+    : (typeof target.type === "string" ? target.type : "");
   for (const [sysKey, targetVal] of Object.entries(targetSystem)) {
     if (ITEM_TEXT_SYSTEM_KEYS.has(sysKey) || ITEM_PRESERVED_STATE_KEYS.has(sysKey) || ITEM_SPECIAL_MECHANICS_KEYS.has(sysKey)) {
+      continue;
+    }
+    // dnd5e 5.3.x only persists `system.requirements` on `feat` items (stripped on weapon/equipment/consumable/etc.).
+    if (sysKey === "requirements" && itemDocType && itemDocType !== "feat") {
       continue;
     }
     if (targetVal === undefined) continue;
@@ -1102,9 +1126,9 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
 
   const existingBio = isPlainObject(existingDetails.biography) ? existingDetails.biography : {};
   const targetBio = isPlainObject(targetDetails.biography) ? targetDetails.biography : {};
-  const existingBioVal = normalizeTextValue(existingBio.value);
-  const targetBioVal = normalizeTextValue(targetBio.value);
-  if (normalizeTextValue(existingBio.public)) {
+  const existingBioVal = normalizeHtmlValue(existingBio.value);
+  const targetBioVal = normalizeHtmlValue(targetBio.value);
+  if (normalizeHtmlValue(existingBio.public)) {
     pushUnique(preservedCustomizations, "custom-biography");
   }
   if (existingBioVal !== targetBioVal) {
@@ -1119,8 +1143,8 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
     }
   }
 
-  // Mechanical details (`type`, `cr`, `spellLevel`)
-  for (const detailKey of ["type", "cr", "spellLevel"]) {
+  // Mechanical details (`type`, `cr`; dnd5e 5.3.x NPCData strips `details.spellLevel` in favor of `attributes.spell.level`)
+  for (const detailKey of ["type", "cr"]) {
     if (targetDetails[detailKey] === undefined) continue;
     if (!matchesTargetSubset(existingDetails[detailKey], targetDetails[detailKey], detailKey)) {
       changes.push({ path: `system.details.${detailKey}`, category: "mechanics", label: detailKey });
@@ -1131,8 +1155,8 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
     }
   }
 
-  // 4. Core mechanical Actor system blocks (`identifier`, `source`, `abilities`, `skills`, `traits`)
-  for (const sysKey of ["identifier", "source", "abilities", "skills", "traits"]) {
+  // 4. Core mechanical Actor system blocks (dnd5e 5.3.x NPCData has no persisted `system.identifier`)
+  for (const sysKey of ["source", "abilities", "skills", "traits"]) {
     const targetVal = targetSystem[sysKey];
     if (targetVal === undefined) continue;
     if (!matchesTargetSubset(existingSystem[sysKey], targetVal, sysKey)) {
@@ -1225,28 +1249,30 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
     }
   }
 
-  // 7. Spell slots (`system.spells`) preserving spent slot counts
+  // 7. Spell slots (`system.spells`): compare persisted `override` (dnd5e 5.3.x strips derived `max`),
+  // never mutate `override: null` into `0`, and preserve spent slot counts cleanly.
   if (isPlainObject(targetSystem.spells)) {
     const existingSpells = isPlainObject(existingSystem.spells) ? existingSystem.spells : {};
     for (const [slotKey, targetSlot] of Object.entries(targetSystem.spells)) {
-      if (!isPlainObject(targetSlot)) continue;
+      if (slotKey === "spell0" || !isPlainObject(targetSlot)) continue;
       const existingSlot = isPlainObject(existingSpells[slotKey]) ? existingSpells[slotKey] : {};
-      const targetMax = typeof targetSlot.max === "number" ? targetSlot.max : (typeof targetSlot.override === "number" ? targetSlot.override : null);
-      const existingMax = typeof existingSlot.max === "number" ? existingSlot.max : (typeof existingSlot.override === "number" ? existingSlot.override : null);
-      const targetLevel = typeof targetSlot.level === "number" ? targetSlot.level : undefined;
-      const existingLevel = typeof existingSlot.level === "number" ? existingSlot.level : undefined;
-      if (existingMax !== targetMax || (targetLevel !== undefined && existingLevel !== targetLevel)) {
+      const targetOverride = typeof targetSlot.override === "number" && Number.isFinite(targetSlot.override)
+        ? targetSlot.override
+        : null;
+      const existingOverride = typeof existingSlot.override === "number" && Number.isFinite(existingSlot.override)
+        ? existingSlot.override
+        : null;
+      if (existingOverride !== targetOverride) {
         changes.push({ path: `system.spells.${slotKey}`, category: "mechanics", label: slotKey });
         if (applyMechanics) {
-          if (targetMax !== null) {
-            documentUpdate[`system.spells.${slotKey}.override`] = targetSlot.override ?? targetMax;
-            const existingVal = typeof existingSlot.value === "number" ? existingSlot.value : existingMax;
-            documentUpdate[`system.spells.${slotKey}.value`] = (existingVal === null || existingVal === existingMax)
-              ? targetMax
-              : Math.min(existingVal, targetMax);
-          }
-          if (targetLevel !== undefined) {
-            documentUpdate[`system.spells.${slotKey}.level`] = targetLevel;
+          documentUpdate[`system.spells.${slotKey}.override`] = targetOverride;
+          if (targetOverride !== null) {
+            const existingVal = typeof existingSlot.value === "number" ? existingSlot.value : existingOverride;
+            documentUpdate[`system.spells.${slotKey}.value`] = (existingVal === null || existingVal === existingOverride)
+              ? targetOverride
+              : Math.min(existingVal, targetOverride);
+          } else if (typeof existingSlot.value === "number" && existingSlot.value !== 0) {
+            documentUpdate[`system.spells.${slotKey}.value`] = 0;
           }
           appliedPaths.push(`system.spells.${slotKey}`);
         }
@@ -1271,6 +1297,8 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
   }
 
   // 9. Embedded NPC Items (actions / traits / spells) — preserve GM-added custom items!
+  /** @type {Record<string, WorldRefreshEmbeddedOps>} */
+  const embeddedItemEffectsOps = {};
   const existingItems = normalizeEmbeddedArray(existing.items);
   const targetItems = normalizeEmbeddedArray(target.items);
 
@@ -1345,6 +1373,10 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
       });
       appliedPaths.push(`items.${eId}`);
     }
+    if (hasEmbeddedOps(subEval.effectsOps) && eId) {
+      embeddedItemEffectsOps[eId] = subEval.effectsOps;
+      appliedPaths.push(`items.${eId}.effects`);
+    }
   }
 
   for (const existingItem of existingItems) {
@@ -1356,7 +1388,8 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
 
   const hasContentUpdates = Object.keys(documentUpdate).length > 0
     || hasEmbeddedOps(effectsOps)
-    || hasEmbeddedOps(embeddedItemOps);
+    || hasEmbeddedOps(embeddedItemOps)
+    || Object.keys(embeddedItemEffectsOps).length > 0;
   const { snapshotMismatch, conversionHashMismatch } = finalizeNeptuniumFlags(state, mode, hasContentUpdates);
 
   return {
@@ -1369,6 +1402,7 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
     documentUpdate,
     effectsOps,
     embeddedItemOps,
+    embeddedItemEffectsOps,
     appliedPaths,
   };
 }
@@ -1401,7 +1435,7 @@ function evaluateRollTableRefresh(existing, target, mode) {
     }
   }
 
-  if (normalizeTextValue(existing.description) !== normalizeTextValue(target.description)) {
+  if (normalizeHtmlValue(existing.description) !== normalizeHtmlValue(target.description)) {
     changes.push({ path: "description", category: "text", label: "description" });
     if (applyText) {
       documentUpdate.description = typeof target.description === "string" ? target.description : "";
@@ -1464,11 +1498,11 @@ function evaluateRollTableRefresh(existing, target, mode) {
 
     /** @type {Record<string, unknown>} */
     const rowPatch = {};
-    if (normalizeTextValue(eRow.name) !== normalizeTextValue(tRow.name)) {
+    if (normalizeHtmlValue(eRow.name) !== normalizeHtmlValue(tRow.name)) {
       changes.push({ path: `results.${eId || i}.name`, category: "text", label: `result #${i + 1} name` });
       if (applyText) rowPatch.name = tRow.name;
     }
-    if (normalizeTextValue(eRow.description) !== normalizeTextValue(tRow.description)) {
+    if (normalizeHtmlValue(eRow.description) !== normalizeHtmlValue(tRow.description)) {
       changes.push({ path: `results.${eId || i}.description`, category: "text", label: `result #${i + 1} text` });
       if (applyText) rowPatch.description = tRow.description;
     }
@@ -1585,11 +1619,11 @@ function evaluateJournalRefresh(existing, target, mode) {
     const tTextObj = isPlainObject(tPage.text) ? tPage.text : {};
     /** @type {Record<string, unknown>} */
     const pagePatch = {};
-    if (normalizeTextValue(ePage.name) !== normalizeTextValue(tPage.name)) {
+    if (normalizeHtmlValue(ePage.name) !== normalizeHtmlValue(tPage.name)) {
       changes.push({ path: `pages.${eId || i}.name`, category: "text", label: `page #${i + 1} title` });
       if (applyText) pagePatch.name = tPage.name;
     }
-    if (normalizeTextValue(eTextObj.content) !== normalizeTextValue(tTextObj.content)) {
+    if (normalizeHtmlValue(eTextObj.content) !== normalizeHtmlValue(tTextObj.content)) {
       changes.push({ path: `pages.${eId || i}.text.content`, category: "text", label: `page #${i + 1} content` });
       if (applyText) pagePatch["text.content"] = typeof tTextObj.content === "string" ? tTextObj.content : "";
     }
@@ -1659,20 +1693,22 @@ function summarizeChangeStatus(changes) {
  */
 function evaluateDocumentByName(documentName, existing, target, mode, options = {}) {
   const empty = createEmptyEmbeddedOps();
+  /** @type {Record<string, WorldRefreshEmbeddedOps>} */
+  const emptyItemEffects = {};
   if (documentName === "Actor") {
     const res = evaluateActorRefresh(existing, target, mode, options);
     return { ...res, tableResultOps: empty, journalPageOps: empty };
   }
   if (documentName === "RollTable") {
     const res = evaluateRollTableRefresh(existing, target, mode);
-    return { ...res, effectsOps: empty, embeddedItemOps: empty, journalPageOps: empty };
+    return { ...res, effectsOps: empty, embeddedItemOps: empty, embeddedItemEffectsOps: emptyItemEffects, journalPageOps: empty };
   }
   if (documentName === "JournalEntry") {
     const res = evaluateJournalRefresh(existing, target, mode);
-    return { ...res, effectsOps: empty, embeddedItemOps: empty, tableResultOps: empty };
+    return { ...res, effectsOps: empty, embeddedItemOps: empty, embeddedItemEffectsOps: emptyItemEffects, tableResultOps: empty };
   }
   const res = evaluateItemRefresh(existing, target, mode);
-  return { ...res, embeddedItemOps: empty, tableResultOps: empty, journalPageOps: empty };
+  return { ...res, embeddedItemOps: empty, embeddedItemEffectsOps: emptyItemEffects, tableResultOps: empty, journalPageOps: empty };
 }
 
 /**
@@ -1723,6 +1759,7 @@ export function buildWorldDocumentRefreshPlan(documentName, existingDoc, targetD
   const hasChanges = Object.keys(res.documentUpdate).length > 0
     || hasEmbeddedOps(res.effectsOps)
     || hasEmbeddedOps(res.embeddedItemOps)
+    || Object.keys(res.embeddedItemEffectsOps).length > 0
     || hasEmbeddedOps(res.tableResultOps)
     || hasEmbeddedOps(res.journalPageOps);
 
@@ -1738,6 +1775,7 @@ export function buildWorldDocumentRefreshPlan(documentName, existingDoc, targetD
     documentUpdate: res.documentUpdate,
     effectsOps: res.effectsOps,
     embeddedItemOps: res.embeddedItemOps,
+    embeddedItemEffectsOps: res.embeddedItemEffectsOps,
     tableResultOps: res.tableResultOps,
     journalPageOps: res.journalPageOps,
     appliedPaths: res.appliedPaths,

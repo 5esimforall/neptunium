@@ -27,12 +27,12 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | --- | --- | --- |
 | `schemaVersion` | `1` | 元数据结构主版本；外部消费方在读取前应校验 `schemaVersion === 1`。 |
 | `snapshotId` | `string` | 来源本地不可变快照标识（如 `2026-04`）。 |
-| `key` | `string` | 规范复合身份键（含实体类、资料库、来源代号与规范名，如 `spell\|official\|phb\|fireball`）。 |
+| `key` | `string` | 规范复合身份键，格式为 `<prop>\|<source>\|<name>` 或 `<prop>\|<source>\|<qualifier>\|<name>`（如 `spell\|phb\|fireball`、`classFeature\|phb\|fighter:phb:2\|action surge`；仅中文条目以 `zh:` 为名称前缀，不含 `library` 段）。 |
 | `prop` | `EntityType` | 5etools 源实体类别（`spell`、`monster`、`item`、`feat`、`class`、`subclass`、`classFeature`、`subclassFeature`、`race`、`background`、`optionalfeature`、`action`、`condition`、`table` 等）。 |
 | `source` | `string` | 出版物或自家扩充来源代号（如 `PHB`、`XPHB`、`MM`、`XMM`）。 |
 | `rulesEdition` | `"2014" \| "2024" \| "unknown"` | 严格隔离的规则代际标记，避免 2014 与 2024 同名条目串台。 |
 | `library` | `"official" \| "third-party" \| "ours"` | 资料库归属层级。 |
-| `pairingStatus` | `"matched" \| "en-only" \| "zh-only"` | 离线双语配对三态。 |
+| `pairingStatus` | `"bilingual" \| "en-only" \| "zh-only"` | 离线双语配对三态。 |
 | `englishName` | `string \| null` | 规范英文原名；供 Truesight、`fvtt-zh-aliases` 与外部自动化工具在纯中文展示名下准确溯源。 |
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
 | `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |

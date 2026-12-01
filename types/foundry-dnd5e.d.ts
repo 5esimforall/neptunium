@@ -1176,6 +1176,7 @@ export interface WorldRefreshPlan {
   documentUpdate: Record<string, unknown>;
   effectsOps: WorldRefreshEmbeddedOps;
   embeddedItemOps: WorldRefreshEmbeddedOps;
+  embeddedItemEffectsOps?: Record<string, WorldRefreshEmbeddedOps>;
   tableResultOps: WorldRefreshEmbeddedOps;
   journalPageOps: WorldRefreshEmbeddedOps;
   appliedPaths: string[];

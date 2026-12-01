@@ -663,7 +663,7 @@ export function convertItemRecord(record, options) {
       critical: { threshold: null },
     };
     atkAct.damage = {
-      critical: { allow: true, bonus: "" },
+      critical: { bonus: "" },
       includeBase: true,
       parts: [],
     };

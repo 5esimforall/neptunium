@@ -881,6 +881,21 @@ export function createWorldRefreshService(deps) {
 
         await applyEmbeddedOps(doc, "ActiveEffect", plan.effectsOps);
         await applyEmbeddedOps(doc, "Item", plan.embeddedItemOps);
+        if (plan.embeddedItemEffectsOps && Object.keys(plan.embeddedItemEffectsOps).length > 0) {
+          const liveItems = collectionValues(doc.items);
+          for (const [itemId, itemEffectOps] of Object.entries(plan.embeddedItemEffectsOps)) {
+            if (!hasEmbeddedOps(itemEffectOps)) continue;
+            const liveItem = /** @type {FoundryLiveDocLike | undefined} */ (
+              liveItems.find(entry => {
+                const candidate = /** @type {FoundryLiveDocLike} */ (entry);
+                return candidate?.id === itemId || candidate?._id === itemId;
+              })
+            );
+            if (liveItem) {
+              await applyEmbeddedOps(liveItem, "ActiveEffect", itemEffectOps);
+            }
+          }
+        }
         await applyEmbeddedOps(doc, "TableResult", plan.tableResultOps);
         await applyEmbeddedOps(doc, "JournalEntryPage", plan.journalPageOps);
 

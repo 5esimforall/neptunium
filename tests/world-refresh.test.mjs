@@ -1440,3 +1440,284 @@ test("GM world refresh panel mounts in snapshots tab, scans, filters modes, appl
     globalThis.Hooks = prevHooks;
   }
 });
+
+test("regression: Foundry V13 HTMLField unescaped quotes do not trigger false text diffs", () => {
+  // 1. Spell / embedded spell description: `"啪"` vs `&quot;啪&quot;`
+  const existingSpell = makeSpellDoc();
+  existingSpell.system.description.value = '<p>伴随着轻微的"啪"一声，目标消失在半位面。</p>';
+  const targetSpell = makeSpellDoc();
+  targetSpell.system.description.value = "<p>伴随着轻微的&quot;啪&quot;一声，目标消失在半位面。</p>";
+
+  const spellCmp = compareWorldDocumentWithTarget("Item", existingSpell, targetSpell);
+  assert.equal(spellCmp.status, "up-to-date");
+  assert.equal(spellCmp.textChanged, false);
+  const spellPlan = buildWorldDocumentRefreshPlan("Item", existingSpell, targetSpell, "text");
+  assert.equal(spellPlan.hasChanges, false);
+
+  // 2. RollTable result description: `'创造食物和水'` vs `&#39;创造食物和水&#39;` / `&#x27;` / `&apos;`
+  const existingTable = {
+    _id: "tblHtml000000001",
+    name: "有益显现",
+    img: "icons/svg/d20-grey.svg",
+    description: '<p>说明"引用"</p>',
+    formula: "1d4",
+    replacement: true,
+    displayRoll: true,
+    results: [
+      { _id: "res1", type: "text", name: "施放'创造食物和水'。", description: "<p>施放'创造食物和水'与'净化饮食'。</p>", range: [1, 4], weight: 1, drawn: false },
+    ],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "m7-snap-a", key: "table|aitfr-avt|beneficial manifestations", prop: "table", source: "AitFR-AVT", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Beneficial Manifestations", chineseName: "有益显现", conversionHash: "t1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const targetTable = structuredClone(existingTable);
+  targetTable.description = "<p>说明&quot;引用&quot;</p>";
+  targetTable.results[0].name = "施放&#39;创造食物和水&#x27;。";
+  targetTable.results[0].description = "<p>施放&#39;创造食物和水&#39;与&apos;净化饮食&apos;。</p>";
+
+  const tblCmp = compareWorldDocumentWithTarget("RollTable", existingTable, targetTable);
+  assert.equal(tblCmp.status, "up-to-date");
+  assert.equal(buildWorldDocumentRefreshPlan("RollTable", existingTable, targetTable, "text").hasChanges, false);
+
+  // 3. Real quote/content edits still diff accurately
+  targetTable.results[0].description = "<p>施放&quot;创造食物和水&quot;与&apos;净化饮食&apos;。</p>";
+  assert.equal(compareWorldDocumentWithTarget("RollTable", existingTable, targetTable).status, "text-changed");
+});
+
+test("regression: dnd5e 5.3.3 schema-stripped fields (equipment requirements, weapon critical.allow, NPC identifier/details.spellLevel/spells.pact.max) stay up-to-date and never mutate pact.override", () => {
+  // 1. Equipment item (`+1 Bloodwell Vial`): dnd5e 5.3.3 strips `system.requirements` on non-feat items
+  const targetEquip = {
+    _id: "eqBloodwell00001",
+    name: "+1 血源瓶",
+    type: "equipment",
+    img: "icons/consumables/potions/bottle-bulb-corked-red.webp",
+    system: {
+      identifier: "bloodwell-vial-1",
+      description: { value: "<p>需术士同调。</p>", chat: "" },
+      requirements: "由术士",
+      rarity: "uncommon",
+      attunement: "required",
+      activities: {},
+    },
+    effects: [],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "m7-snap-a", key: "item|tce|+1 bloodwell vial", prop: "item", source: "TCE", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "+1 Bloodwell Vial", chineseName: "+1 血源瓶", conversionHash: "e1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const persistedEquip = structuredClone(targetEquip);
+  delete persistedEquip.system.requirements;
+
+  assert.equal(compareWorldDocumentWithTarget("Item", persistedEquip, targetEquip).status, "up-to-date");
+  assert.equal(buildWorldDocumentRefreshPlan("Item", persistedEquip, targetEquip, "mechanics").hasChanges, false);
+
+  // Contrast: `feat` items DO persist `system.requirements` and detect changes
+  const persistedFeat = structuredClone(persistedEquip);
+  persistedFeat.type = "feat";
+  persistedFeat.system.requirements = "Fighter 2";
+  const targetFeat = structuredClone(persistedFeat);
+  targetFeat.system.requirements = "Fighter 3";
+  assert.equal(compareWorldDocumentWithTarget("Item", persistedFeat, targetFeat).status, "mechanics-changed");
+
+  // 2. Weapon (`Vicious +1 Longsword`): dnd5e 5.3.3 strips `damage.critical.allow` inside AttackActivity
+  const targetWeapon = {
+    _id: "wpnVicious000001",
+    name: "凶恶+1长剑",
+    type: "weapon",
+    img: "icons/weapons/swords/sword-broad.webp",
+    system: {
+      identifier: "vicious-1-longsword",
+      description: { value: "<p>暴击额外造成 2d6。</p>", chat: "" },
+      activities: {
+        atkAct0000000001: {
+          _id: "atkAct0000000001",
+          type: "attack",
+          sort: 100000,
+          name: "",
+          activation: { type: "action", value: 1, condition: "", override: false },
+          attack: { ability: "", bonus: "", flat: false, type: { value: "melee", classification: "weapon" }, critical: { threshold: null } },
+          damage: { critical: { allow: true, bonus: "" }, includeBase: true, parts: [] },
+        },
+      },
+    },
+    effects: [],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "m7-snap-a", key: "item|ai|vicious +1 longsword", prop: "item", source: "AI", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Vicious +1 Longsword", chineseName: "凶恶+1长剑", conversionHash: "w1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const persistedWeapon = structuredClone(targetWeapon);
+  delete persistedWeapon.system.activities.atkAct0000000001.damage.critical.allow;
+
+  assert.equal(compareWorldDocumentWithTarget("Item", persistedWeapon, targetWeapon).status, "up-to-date");
+  assert.equal(buildWorldDocumentRefreshPlan("Item", persistedWeapon, targetWeapon, "mechanics").hasChanges, false);
+
+  // 3. NPC (`Abjurer Wizard`): dnd5e 5.3.3 strips `identifier`, `details.spellLevel`, and derived `spells.pact.max`
+  const targetNpc = {
+    _id: "npcAbjurer000001",
+    name: "防护师",
+    type: "npc",
+    img: "icons/svg/mystery-man.svg",
+    prototypeToken: { name: "防护师", width: 1, height: 1, texture: { src: "icons/svg/mystery-man.svg" }, actorLink: false, disposition: -1 },
+    system: {
+      identifier: "abjurer-wizard",
+      source: { book: "MPMM", page: "259", rules: "2014", revision: 1 },
+      abilities: { int: { value: 18, proficient: 1, bonuses: { save: "" } } },
+      skills: {},
+      attributes: {
+        ac: { flat: 12, calc: "default" },
+        hp: { value: 84, max: 84, temp: 0, formula: "13d8 + 26" },
+        init: { ability: "", bonus: "" },
+        movement: { walk: 30, units: "ft" },
+        senses: { units: "ft" },
+        spellcasting: "int",
+        spell: { level: 13 },
+      },
+      details: {
+        type: { value: "humanoid", subtype: "", custom: "" },
+        alignment: "任意阵营",
+        cr: 9,
+        spellLevel: 13,
+        biography: { value: "", public: "" },
+      },
+      traits: { size: "med", di: { value: [], custom: "", bypasses: [] }, dr: { value: [], custom: "", bypasses: [] }, dv: { value: [], custom: "", bypasses: [] }, ci: { value: [], custom: "" }, languages: { value: ["common"], custom: "" } },
+      resources: { legact: { value: 0, max: 0 }, legres: { value: 0, max: 0 }, lair: { value: false, initiative: null } },
+      spells: {
+        spell1: { value: 4, max: 4, override: 4 },
+        spell2: { value: 0, override: null },
+        pact: { value: 0, max: 0, override: null },
+        spell0: { value: 0 },
+      },
+    },
+    items: [],
+    effects: [],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "m7-snap-a", key: "monster|mpmm|abjurer wizard", prop: "monster", source: "MPMM", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Abjurer Wizard", chineseName: "防护师", conversionHash: "m1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const persistedNpc = structuredClone(targetNpc);
+  delete persistedNpc.system.identifier;
+  delete persistedNpc.system.details.spellLevel;
+  persistedNpc.system.spells = {
+    spell1: { value: 4, override: 4 },
+    spell2: { value: 0, override: null },
+    pact: { value: 0, override: null },
+  };
+
+  assert.equal(compareWorldDocumentWithTarget("Actor", persistedNpc, targetNpc).status, "up-to-date");
+  const npcMechPlan = buildWorldDocumentRefreshPlan("Actor", persistedNpc, targetNpc, "mechanics");
+  assert.equal(npcMechPlan.hasChanges, false);
+  assert.equal(npcMechPlan.documentUpdate["system.spells.pact.override"], undefined);
+
+  // Real spell slot cap change (e.g. spell1 override 4 -> 5 while 1 slot spent) updates override & preserves spent slot
+  const upgradedNpc = structuredClone(targetNpc);
+  upgradedNpc.system.spells.spell1 = { value: 5, max: 5, override: 5 };
+  persistedNpc.system.spells.spell1 = { value: 3, override: 4 };
+  const slotPlan = buildWorldDocumentRefreshPlan("Actor", persistedNpc, upgradedNpc, "mechanics");
+  assert.equal(slotPlan.hasChanges, true);
+  assert.equal(slotPlan.documentUpdate["system.spells.spell1.override"], 5);
+  assert.equal(slotPlan.documentUpdate["system.spells.spell1.value"], 3, "spent slot count preserved when cap increases");
+  assert.equal(slotPlan.documentUpdate["system.spells.pact.override"], undefined, "pact.override remains untouched null");
+});
+
+test("regression: NPC embedded item ActiveEffect changes propagate through embeddedItemEffectsOps and apply idempotently", async () => {
+  const initialEmbeddedAction = {
+    _id: "npcActPoison0001",
+    name: "剧毒啃咬",
+    type: "weapon",
+    img: "icons/creatures/abilities/fangs-teeth-bite.webp",
+    system: {
+      identifier: "poison-bite",
+      description: { value: "<p>附带中毒状态。</p>", chat: "" },
+      activities: {},
+    },
+    effects: [
+      { _id: "effOld0000000001", name: "Stale Effect", disabled: false, transfer: false, changes: [], statuses: ["prone"] },
+      { _id: "effKeep000000001", name: "Poisoned", disabled: false, transfer: false, changes: [{ key: "foo", mode: 2, value: "1" }], statuses: ["poisoned"] },
+    ],
+  };
+
+  const liveEmbeddedAction = createLiveDocStub("Item", initialEmbeddedAction, {
+    parentActorUuid: "Actor.npcSpider0000001",
+  });
+
+  const initialActorData = {
+    _id: "npcSpider0000001",
+    name: "巨型毒蛛",
+    type: "npc",
+    img: "icons/svg/mystery-man.svg",
+    prototypeToken: { name: "巨型毒蛛", width: 1, height: 1, texture: { src: "icons/svg/mystery-man.svg" }, actorLink: false, disposition: -1 },
+    system: {
+      source: { book: "MM", page: "328", rules: "2014", revision: 1 },
+      abilities: { str: { value: 14, proficient: 0, bonuses: { save: "" } } },
+      skills: {},
+      attributes: { ac: { flat: 14, calc: "natural" }, hp: { value: 26, max: 26, temp: 0, formula: "4d10 + 4" }, init: { ability: "", bonus: "" }, movement: { walk: 30, units: "ft" }, senses: { units: "ft" }, spellcasting: "", spell: { level: 0 } },
+      details: { type: { value: "beast", subtype: "", custom: "" }, alignment: "无阵营", cr: 1, biography: { value: "", public: "" } },
+      traits: { size: "lg", di: { value: [], custom: "", bypasses: [] }, dr: { value: [], custom: "", bypasses: [] }, dv: { value: [], custom: "", bypasses: [] }, ci: { value: [], custom: "" }, languages: { value: [], custom: "" } },
+      resources: { legact: { value: 0, max: 0 }, legres: { value: 0, max: 0 }, lair: { value: false, initiative: null } },
+      spells: {},
+    },
+    items: [initialEmbeddedAction],
+    effects: [],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "2026-03", key: "monster|mm|giant spider", prop: "monster", source: "MM", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Giant Spider", chineseName: "巨型毒蛛", conversionHash: "sp1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+
+  const liveActor = createLiveDocStub("Actor", initialActorData, {
+    liveItems: [liveEmbeddedAction],
+  });
+  // Keep Actor.toObject().items synced with liveEmbeddedAction's mutated data (just like Foundry V13)
+  const origToObject = liveActor.toObject.bind(liveActor);
+  liveActor.toObject = () => {
+    const obj = origToObject();
+    obj.items = [liveEmbeddedAction.toObject()];
+    return obj;
+  };
+
+  const targetActor = structuredClone(initialActorData);
+  targetActor.flags.neptunium.snapshotId = "2026-04";
+  targetActor.items[0].effects = [
+    { _id: "effKeep000000001", name: "Poisoned", disabled: false, transfer: false, changes: [{ key: "foo", mode: 2, value: "2" }], statuses: ["poisoned"] },
+    { _id: "effNew0000000001", name: "Paralyzed", disabled: false, transfer: false, changes: [], statuses: ["paralyzed"] },
+  ];
+
+  // 1. Domain plan exposes `embeddedItemEffectsOps` cleanly
+  const plan = buildWorldDocumentRefreshPlan("Actor", liveActor.toObject(), targetActor, "mechanics");
+  assert.equal(plan.hasChanges, true);
+  assert.ok(plan.embeddedItemEffectsOps?.npcActPoison0001);
+  assert.deepEqual(plan.embeddedItemEffectsOps.npcActPoison0001.deleteIds, ["effOld0000000001"]);
+  assert.equal(plan.embeddedItemEffectsOps.npcActPoison0001.update.length, 1);
+  assert.equal(plan.embeddedItemEffectsOps.npcActPoison0001.create.length, 1);
+
+  // 2. Runtime service applies embedded item ActiveEffect ops onto the live embedded Item & second pass is 100% idempotent
+  const service = createWorldRefreshService({
+    snapshotClient: /** @type {any} */ ({
+      async fetchMonsterIndex() {
+        return [{ key: "monster|mm|giant spider", source: "MM", rulesEdition: "2014" }];
+      },
+    }),
+    importer: /** @type {any} */ ({
+      async resolveActiveContext() {
+        return { snapshotId: "2026-04", storePath: "neptunium/snapshots" };
+      },
+      async loadMonsterRecordForKey() {
+        return { record: { identity: { key: "monster|mm|giant spider" } }, snapshotId: "2026-04" };
+      },
+      async prepareMonsterDocument() {
+        return { document: structuredClone(targetActor), spellReferences: [], warnings: [], degraded: false, srdReused: false, srdSourceUuid: null };
+      },
+    }),
+    getSettings: () => ({
+      activeSnapshotId: "2026-04",
+      snapshotStorePath: "neptunium/snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+    }),
+    getUser: () => ({ isGM: true }),
+    getWorldCollections: () => ({ items: [], actors: [liveActor], tables: [], journal: [] }),
+  });
+
+  const firstApply = await service.applyWorldUpdates({ uuids: ["Actor.npcSpider0000001"], mode: "mechanics" });
+  assert.equal(firstApply.updated.length, 1);
+  assert.equal(firstApply.failed.length, 0);
+  assert.deepEqual(
+    liveEmbeddedAction._data.effects.map(e => e._id).sort(),
+    ["effKeep000000001", "effNew0000000001"],
+  );
+  assert.equal(liveEmbeddedAction._data.effects.find(e => e._id === "effKeep000000001").changes[0].value, "2");
+
+  const rescan = await service.scanWorldUpdates();
+  assert.equal(rescan.entries[0].status, "up-to-date");
+  const secondApply = await service.applyWorldUpdates({ uuids: ["Actor.npcSpider0000001"], mode: "mechanics" });
+  assert.equal(secondApply.updated.length, 0);
+  assert.equal(secondApply.skipped.length, 1);
+});
