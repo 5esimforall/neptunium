@@ -327,6 +327,7 @@
   "NEPTUNIUM.Filter.RarityAll": "全部稀有度",
   "NEPTUNIUM.Filter.ItemTypeAll": "全部物品类别",
   "NEPTUNIUM.Filter.ClassAll": "全部职业",
+  "NEPTUNIUM.Filter.ClassLevelAll": "全部等级",
   "NEPTUNIUM.Filter.SubclassAll": "全部子职业",
   "NEPTUNIUM.Filter.FeatureTypeAll": "全部特性类别",
   "NEPTUNIUM.Filter.SubtypeAll": "全部子分类",

@@ -327,6 +327,7 @@
   "NEPTUNIUM.Filter.RarityAll": "All Rarities",
   "NEPTUNIUM.Filter.ItemTypeAll": "All Item Types",
   "NEPTUNIUM.Filter.ClassAll": "All Classes",
+  "NEPTUNIUM.Filter.ClassLevelAll": "All Levels",
   "NEPTUNIUM.Filter.SubclassAll": "All Subclasses",
   "NEPTUNIUM.Filter.FeatureTypeAll": "All Feature Types",
   "NEPTUNIUM.Filter.SubtypeAll": "All Subtypes",

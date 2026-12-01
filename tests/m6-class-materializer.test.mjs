@@ -641,3 +641,323 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   const lint = lintConvertedCorpus(worldItems.map(doc => ({ document: doc })));
   assert.equal(lint.errorCount, 0);
 });
+
+test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclass identifier parity, and third-party/cross-class SRD isolation", async () => {
+  // 1. Pure-Chinese (zh-only) class & subclass share identical classIdentifier
+  const vampireClass = convertClassRecord(
+    {
+      identity: {
+        key: "class|oursvtmbb|zh:血族",
+        prop: "class",
+        source: "OURSVTMBB",
+        rulesEdition: "2014",
+        englishName: null,
+        chineseName: "血族",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "血族",
+        source: "OURSVTMBB",
+        hd: { number: 1, faces: 8 },
+        classFeatures: [{ classFeature: "血族氏族|血族|OURSVTMBB|1", gainSubclassFeature: true }],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-m6-reg" },
+  ).document;
+
+  const gangrelSub = convertSubclassRecord(
+    {
+      identity: {
+        key: "subclass|oursvtmbb|血族:oursvtmbb|zh:冈格罗",
+        prop: "subclass",
+        source: "OURSVTMBB",
+        rulesEdition: "2014",
+        englishName: null,
+        chineseName: "冈格罗",
+        library: "ours",
+        qualifier: "血族:oursvtmbb",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "冈格罗",
+        shortName: "冈格罗",
+        source: "OURSVTMBB",
+        className: "血族",
+        classSource: "OURSVTMBB",
+        subclassFeatures: [],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-m6-reg" },
+  ).document;
+
+  assert.match(vampireClass.system.identifier, /^class-[0-9a-f]{8}$/);
+  assert.equal(
+    gangrelSub.system.classIdentifier,
+    vampireClass.system.identifier,
+    "zh-only subclass.system.classIdentifier must equal parent class.system.identifier",
+  );
+
+  // 2. Foundry V13 / dnd5e 5.3.3 AdvancementCollection (Map subclass) is detected as non-empty -> 0 orphaned World Items
+  class FakeAdvancementCollection extends Map {
+    toObject() {
+      return [...this.values()];
+    }
+  }
+  const clericSrdAdv = new FakeAdvancementCollection([
+    ["srdHp00000000001", { _id: "srdHp00000000001", type: "HitPoints", level: 0, configuration: {} }],
+    [
+      "srdGr00000000002",
+      {
+        _id: "srdGr00000000002",
+        type: "ItemGrant",
+        level: 2,
+        title: "Features",
+        configuration: { items: [{ uuid: "Compendium.dnd5e.classfeatures.Item.srdChannelDiv001", optional: false }] },
+      },
+    ],
+  ]);
+  assert.equal(Array.isArray(clericSrdAdv), false);
+  assert.equal(Object.keys(clericSrdAdv).length, 0);
+  assert.equal(clericSrdAdv.size, 2);
+
+  const officialPacks = [
+    {
+      collection: "dnd5e.classes",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          ["srdCleric0000001", { _id: "srdCleric0000001", uuid: "Compendium.dnd5e.classes.Item.srdCleric0000001", name: "Cleric", type: "class", system: { identifier: "cleric" } }],
+        ]);
+      },
+      async getDocument(id) {
+        if (id !== "srdCleric0000001") return null;
+        return {
+          uuid: "Compendium.dnd5e.classes.Item.srdCleric0000001",
+          name: "Cleric",
+          img: "icons/magic/holy/chalice-glowing-gold.webp",
+          system: { advancement: clericSrdAdv },
+          effects: [],
+        };
+      },
+    },
+    {
+      collection: "dnd5e.classfeatures",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          [
+            "Ho7dVxBlOYFlfBHk",
+            {
+              _id: "Ho7dVxBlOYFlfBHk",
+              uuid: "Compendium.dnd5e.classfeatures.Item.Ho7dVxBlOYFlfBHk",
+              name: "Fighting Style",
+              type: "feat",
+              system: { identifier: "fighting-style", requirements: "Paladin 2" },
+            },
+          ],
+          [
+            "srdExtraAtkFtr01",
+            {
+              _id: "srdExtraAtkFtr01",
+              uuid: "Compendium.dnd5e.classfeatures.Item.srdExtraAtkFtr01",
+              name: "Extra Attack",
+              type: "feat",
+              system: { identifier: "extra-attack", requirements: "Fighter 5" },
+            },
+          ],
+        ]);
+      },
+      async getDocument(id) {
+        if (id === "Ho7dVxBlOYFlfBHk") {
+          return {
+            uuid: "Compendium.dnd5e.classfeatures.Item.Ho7dVxBlOYFlfBHk",
+            name: "Fighting Style",
+            img: "icons/skills/melee/sword-shield-stylized-white.webp",
+            system: { requirements: "Paladin 2" },
+          };
+        }
+        return null;
+      },
+    },
+    {
+      collection: "dnd5e.items",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          ["srdLongsword0001", { _id: "srdLongsword0001", uuid: "Compendium.dnd5e.items.Item.srdLongsword0001", name: "Longsword", type: "weapon" }],
+        ]);
+      },
+      async getDocument(id) {
+        if (id !== "srdLongsword0001") return null;
+        return {
+          uuid: "Compendium.dnd5e.items.Item.srdLongsword0001",
+          name: "Longsword",
+          img: "icons/weapons/swords/sword-broad-steel.webp",
+          system: { activities: { srdAtk0000000001: { _id: "srdAtk0000000001", type: "attack" } } },
+        };
+      },
+    },
+  ];
+
+  const recordsByType = {
+    class: {
+      "class|phb|cleric": {
+        identity: { key: "class|phb|cleric", prop: "class", source: "PHB", rulesEdition: "2014", englishName: "Cleric", chineseName: "牧师", library: "official" },
+        pairingStatus: "bilingual",
+        english: { name: "Cleric", source: "PHB", hd: { number: 1, faces: 8 }, classFeatures: ["Harness Divine Power|Cleric|PHB|2"] },
+        chinese: { name: "牧师", ENG_name: "Cleric", source: "PHB" },
+        auditNotes: [],
+      },
+      "class|bh2022|blood hunter": {
+        identity: { key: "class|bh2022|blood hunter", prop: "class", source: "BH2022", rulesEdition: "2014", englishName: "Blood Hunter", chineseName: "血猎人", library: "third-party" },
+        pairingStatus: "bilingual",
+        english: {
+          name: "Blood Hunter",
+          source: "BH2022",
+          hd: { number: 1, faces: 10 },
+          classFeatures: [
+            "Fighting Style|Blood Hunter|BH2022|2",
+            "Extra Attack|Blood Hunter|BH2022|5",
+          ],
+        },
+        chinese: { name: "血猎人", ENG_name: "Blood Hunter", source: "BH2022" },
+        auditNotes: [],
+      },
+    },
+    classFeature: {
+      "classFeature|phb|cleric:phb@2|harness divine power": {
+        identity: { key: "classFeature|phb|cleric:phb@2|harness divine power", prop: "classFeature", source: "PHB", rulesEdition: "2014", englishName: "Harness Divine Power", chineseName: "神力掌控", library: "official", qualifier: "cleric:phb@2" },
+        pairingStatus: "bilingual",
+        english: { name: "Harness Divine Power", source: "PHB", className: "Cleric", level: 2, entries: ["Regain a spell slot."] },
+        chinese: { name: "神力掌控", ENG_name: "Harness Divine Power", source: "PHB", className: "牧师", level: 2 },
+        auditNotes: [],
+      },
+      "classFeature|bh2022|blood hunter:bh2022@2|fighting style": {
+        identity: { key: "classFeature|bh2022|blood hunter:bh2022@2|fighting style", prop: "classFeature", source: "BH2022", rulesEdition: "2014", englishName: "Fighting Style", chineseName: "战斗风格", library: "third-party", qualifier: "blood hunter:bh2022@2" },
+        pairingStatus: "bilingual",
+        english: { name: "Fighting Style", source: "BH2022", className: "Blood Hunter", level: 2, entries: ["Adopt a Blood Hunter fighting style."] },
+        chinese: { name: "战斗风格", ENG_name: "Fighting Style", source: "BH2022", className: "血猎人", level: 2 },
+        auditNotes: [],
+      },
+      "classFeature|bh2022|blood hunter:bh2022@5|extra attack": {
+        identity: { key: "classFeature|bh2022|blood hunter:bh2022@5|extra attack", prop: "classFeature", source: "BH2022", rulesEdition: "2014", englishName: "Extra Attack", chineseName: "额外攻击", library: "third-party", qualifier: "blood hunter:bh2022@5" },
+        pairingStatus: "bilingual",
+        english: { name: "Extra Attack", source: "BH2022", className: "Blood Hunter", level: 5, entries: ["Attack twice."] },
+        chinese: { name: "额外攻击", ENG_name: "Extra Attack", source: "BH2022", className: "血猎人", level: 5 },
+        auditNotes: [],
+      },
+    },
+    item: {
+      "item|hb|longsword": {
+        identity: { key: "item|hb|longsword", prop: "item", source: "HB", rulesEdition: "2014", englishName: "Longsword", chineseName: "自制长剑", library: "third-party" },
+        pairingStatus: "bilingual",
+        english: { name: "Longsword", source: "HB", type: "M", weaponCategory: "martial", dmg1: "2d6", dmgType: "S" },
+        chinese: { name: "自制长剑", ENG_name: "Longsword", source: "HB" },
+        auditNotes: [],
+      },
+    },
+  };
+
+  const worldItems = [];
+  const worldFolders = [];
+  let seq = 0;
+
+  const importer = createSpellImporter({
+    snapshotClient: /** @type {any} */ ({
+      async fetchEntityIndex(_store, _snap, prop) {
+        return Object.values(recordsByType[prop] ?? {}).map(r => ({
+          key: r.identity.key,
+          prop: r.identity.prop,
+          bucket: "00",
+          source: r.identity.source,
+          rulesEdition: r.identity.rulesEdition,
+          library: r.identity.library,
+          pairingStatus: r.pairingStatus,
+          englishName: r.identity.englishName,
+          chineseName: r.identity.chineseName,
+          qualifier: r.identity.qualifier ?? null,
+          className: r.english?.className ?? null,
+          level: r.english?.level ?? null,
+          hasSideData: false,
+        }));
+      },
+      async fetchEntityRecord(_store, _snap, prop, key) {
+        return recordsByType[prop]?.[key] ?? null;
+      },
+      async fetchSpellIndex() { return []; },
+      async fetchSpellRecord() { return null; },
+    }),
+    getSettings: () => ({
+      activeSnapshotId: "snap-m6-reg",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+    }),
+    getPacks: () => officialPacks,
+    getItems: () => worldItems,
+    getFolders: () => worldFolders,
+    getUser: () => ({ id: "gm1", isGM: true }),
+    canCreateWorldItem: () => true,
+    createFolder: async data => {
+      const f = { id: "fldReg0000000001", ...data };
+      worldFolders.push(f);
+      return f;
+    },
+    createItem: async data => {
+      seq += 1;
+      const id = `regItm${String(seq).padStart(10, "0")}`;
+      const doc = { id, _id: id, uuid: `Item.${id}`, ...data };
+      worldItems.push(doc);
+      return doc;
+    },
+    localize: k => k,
+  });
+
+  // A. Official Cleric with Map-based AdvancementCollection creates 0 orphaned World Feature Items
+  const clericImport = /** @type {any} */ (await importer.importEntityByKey("class", "class|phb|cleric", "world"));
+  assert.equal(clericImport.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.classes.Item.srdCleric0000001");
+  assert.equal(worldItems.length, 1, "AdvancementCollection SRD class must create 0 orphaned World feature items");
+  assert.equal(worldFolders.length, 0);
+
+  // B. Third-party Blood Hunter materializes its own Fighting Style & Extra Attack, NEVER hijacked by Paladin 2 / Fighter 5 SRD
+  const bhImport = /** @type {any} */ (await importer.importEntityByKey("class", "class|bh2022|blood hunter", "world"));
+  const bhFs = worldItems.find(it => it.flags?.neptunium?.key === "classFeature|bh2022|blood hunter:bh2022@2|fighting style");
+  const bhEa = worldItems.find(it => it.flags?.neptunium?.key === "classFeature|bh2022|blood hunter:bh2022@5|extra attack");
+  assert.ok(bhFs, "Third-party Blood Hunter Fighting Style must materialize as its own World Item");
+  assert.ok(bhEa, "Third-party Blood Hunter Extra Attack must materialize as its own World Item");
+  assert.equal(bhFs.flags.neptunium.srdSourceUuid, null, "Third-party classFeature must never reuse official SRD");
+  assert.equal(bhEa.flags.neptunium.srdSourceUuid, null, "Third-party classFeature must never reuse official SRD");
+  const bhLv2Grant = bhImport.system.advancement.find(a => a.type === "ItemGrant" && a.level === 2);
+  const bhLv5Grant = bhImport.system.advancement.find(a => a.type === "ItemGrant" && a.level === 5);
+  assert.deepEqual(bhLv2Grant.configuration.items, [{ uuid: bhFs.uuid, optional: false }]);
+  assert.deepEqual(bhLv5Grant.configuration.items, [{ uuid: bhEa.uuid, optional: false }]);
+
+  // C. Direct cross-class SRD check: single-match Paladin 2 Fighting Style must NOT match Fighter or Blood Hunter, only Paladin
+  const wrongClassHit = await importer.findOfficialSrdEntityDocument("classFeature", "2014", "Fighting Style", {
+    expectedType: "feat",
+    classIdentifier: "fighter",
+  });
+  assert.equal(wrongClassHit, null, "Cross-class SRD feature must be rejected even when matches.length === 1");
+  const rightClassHit = await importer.findOfficialSrdEntityDocument("classFeature", "2014", "Fighting Style", {
+    expectedType: "feat",
+    classIdentifier: "paladin",
+  });
+  assert.equal(rightClassHit?.uuid, "Compendium.dnd5e.classfeatures.Item.Ho7dVxBlOYFlfBHk");
+
+  // D. Third-party item sharing official SRD name is immune to official SRD overwrite
+  const customSword = await importer.prepareEntityDocument("item", recordsByType.item["item|hb|longsword"], {
+    snapshotId: "snap-m6-reg",
+  });
+  assert.equal(customSword.srdReused, false);
+  assert.equal(customSword.srdSourceUuid, null);
+  assert.equal(customSword.document.system.damage.base.number, 2);
+});

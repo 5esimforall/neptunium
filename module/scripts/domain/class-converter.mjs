@@ -18,7 +18,7 @@ import {
   deterministicFoundryId,
   formatDisplayName,
 } from "./conversion-utils.mjs";
-import { fnv1a32 } from "./identity.mjs";
+import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
 import {
   ZH_CLASS_SLUG_MAP,
   buildAdditionalSpellGrants,
@@ -236,24 +236,59 @@ function buildOptionalFeatureChoiceAdvancements(rawProgressions, canonicalKey) {
 }
 
 /**
+ * Derive a deterministic ASCII class identifier shared identically by a `class` document
+ * (`system.identifier`) and its `subclass` / `classFeature` / `subclassFeature` (`system.classIdentifier`),
+ * including pure-Chinese (`zh-only`) custom classes not in `ZH_CLASS_SLUG_MAP`.
+ * @param {string | null | undefined} englishName
+ * @param {string | null | undefined} chineseName
+ * @param {string} fallbackKey
+ * @returns {string}
+ */
+export function resolveCanonicalClassIdentifier(englishName, chineseName, fallbackKey) {
+  const fromEn = buildAsciiIdentifier(englishName);
+  if (fromEn) return fromEn;
+  const trimmedZh = typeof chineseName === "string" ? chineseName.trim() : "";
+  if (trimmedZh) {
+    const mappedZh = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (trimmedZh)];
+    if (mappedZh) return mappedZh;
+    const fromZhAscii = buildAsciiIdentifier(trimmedZh);
+    if (fromZhAscii) return fromZhAscii;
+    const normZh = normalizeKeyPart(trimmedZh);
+    if (normZh) return `class-${fnv1a32(normZh).toString(16).padStart(8, "0")}`;
+  }
+  const normEn = normalizeKeyPart(englishName);
+  if (normEn) return `class-${fnv1a32(normEn).toString(16).padStart(8, "0")}`;
+  return `class-${fnv1a32(fallbackKey).toString(16).padStart(8, "0")}`;
+}
+
+/**
  * Resolve parent `classIdentifier` on a subclass or class/subclass feature into a clean ASCII identifier.
+ * Guaranteed to match `resolveCanonicalClassIdentifier` on the parent `class` record, including `zh-only` classes.
  * @param {unknown} rawClassName
  * @param {string | null | undefined} qualifier
  * @param {string} fallbackKey
  * @returns {string}
  */
 export function resolveParentClassIdentifier(rawClassName, qualifier, fallbackKey) {
-  if (typeof qualifier === "string" && qualifier.trim()) {
-    const clsPart = qualifier.split(/[/:@]/)[0]?.trim() ?? "";
-    const fromQual = buildAsciiIdentifier(clsPart);
+  const clsFromQual = typeof qualifier === "string" && qualifier.trim()
+    ? (qualifier.split(/[/:@]/)[0]?.trim() ?? "")
+    : "";
+  const clsFromRaw = typeof rawClassName === "string" ? rawClassName.trim() : "";
+  if (clsFromQual) {
+    const mappedQual = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (clsFromQual)];
+    if (mappedQual) return mappedQual;
+    const fromQual = buildAsciiIdentifier(clsFromQual);
     if (fromQual) return fromQual;
   }
-  if (typeof rawClassName === "string" && rawClassName.trim()) {
-    const trimmed = rawClassName.trim();
-    const mappedZh = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (trimmed)];
+  if (clsFromRaw) {
+    const mappedZh = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (clsFromRaw)];
     if (mappedZh) return mappedZh;
-    const fromRaw = buildAsciiIdentifier(trimmed);
+    const fromRaw = buildAsciiIdentifier(clsFromRaw);
     if (fromRaw) return fromRaw;
+  }
+  const canonicalSeed = normalizeKeyPart(clsFromQual || clsFromRaw);
+  if (canonicalSeed) {
+    return `class-${fnv1a32(canonicalSeed).toString(16).padStart(8, "0")}`;
   }
   return `class-${fnv1a32(fallbackKey).toString(16).padStart(8, "0")}`;
 }
@@ -613,7 +648,11 @@ export function convertClassRecord(record, options) {
     ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `class "${displayName}" sideData.img`)
     : fallbackImg;
 
-  const identifier = resolveSafeAsciiIdentifier(englishName, chineseName, "class", record.identity.key);
+  const identifier = resolveCanonicalClassIdentifier(
+    englishName,
+    chineseName || (typeof structural.name === "string" ? structural.name : null),
+    record.identity.key,
+  );
   const sourceMeta = convertSourceMeta(
     record.identity,
     { page: typeof structural.page === "number" ? structural.page : undefined },

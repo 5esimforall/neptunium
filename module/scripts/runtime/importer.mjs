@@ -13,6 +13,7 @@ import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertItemRecord, extractItemAttachedSpellRefs } from "../domain/item-converter.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
+import { OFFICIAL_SOURCE_ENTRIES } from "../domain/official-sources.mjs";
 import {
   convertBackgroundRecord,
   convertRaceRecord,
@@ -64,6 +65,35 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const SPELL_TAG_RE = /@spell\[([^|\]]+)(?:\|([^\]]+))?\]/gi;
+const OFFICIAL_SOURCE_SET = new Set(OFFICIAL_SOURCE_ENTRIES.map(e => normalizeKeyPart(e.source)));
+
+/**
+ * Check whether a 5etools source abbreviation belongs to the built-in official catalog.
+ * @param {string | null | undefined} rawSource
+ * @returns {boolean}
+ */
+function isOfficialSourceRef(rawSource) {
+  return Boolean(rawSource && OFFICIAL_SOURCE_SET.has(normalizeKeyPart(rawSource)));
+}
+
+/**
+ * Determine whether a Foundry Document `system.advancement` container (Array, `AdvancementCollection`/`Map`,
+ * DataModel with `.toObject()`, or plain object) has at least one advancement entry.
+ * @param {unknown} rawAdv
+ * @returns {boolean}
+ */
+function hasNonEmptyAdvancement(rawAdv) {
+  if (!rawAdv || typeof rawAdv !== "object") return false;
+  if (Array.isArray(rawAdv)) return rawAdv.length > 0;
+  const coll = /** @type {{ size?: unknown, toObject?: () => unknown }} */ (rawAdv);
+  if (typeof coll.size === "number") return coll.size > 0;
+  if (typeof coll.toObject === "function") {
+    const plain = coll.toObject();
+    if (Array.isArray(plain)) return plain.length > 0;
+    if (plain && typeof plain === "object") return Object.keys(plain).length > 0;
+  }
+  return Object.keys(rawAdv).length > 0;
+}
 
 /**
  * Strip any defensive `Compendium.neptunium.*` source pointer so imported documents never persist virtual UUIDs.
@@ -354,6 +384,14 @@ export function createSpellImporter(deps) {
       ? options.expectedType
       : expectedFoundryItemSubtype(entityType);
     const classIdent = options.classIdentifier ? buildAsciiIdentifier(options.classIdentifier) : "";
+    const classIdentSpaced = classIdent ? classIdent.replace(/-/g, " ") : "";
+    const escapeRe = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const classWordRe = classIdentSpaced
+      ? new RegExp(`(?:^|[^a-z0-9])${escapeRe(classIdentSpaced)}(?:$|[^a-z0-9])`, "i")
+      : null;
+    const classSlugRe = classIdent
+      ? new RegExp(`(?:^|[^a-z0-9])${escapeRe(classIdent)}(?:$|[^a-z0-9])`, "i")
+      : null;
 
     const packs = collectionValues(/** @type {unknown} */ (getPacks()));
     /** @type {Map<string, FoundryPackLike>} */
@@ -378,15 +416,16 @@ export function createSpellImporter(deps) {
       );
       if (matches.length === 0) continue;
 
-      let chosen = matches[0];
-      if (matches.length > 1 && classIdent) {
+      if (classIdent) {
         const classMatch = matches.find(r =>
           r.classIdentifier === classIdent
-          || r.requirements.includes(classIdent)
-          || r.identifier.includes(classIdent),
+          || (r.requirements && (Boolean(classSlugRe?.test(r.requirements)) || Boolean(classWordRe?.test(r.requirements))))
+          || (r.identifier && Boolean(classSlugRe?.test(r.identifier))),
         );
-        if (classMatch) chosen = classMatch;
+        if (!classMatch) continue;
+        return { pack, id: classMatch.id, uuid: classMatch.uuid };
       }
+      const chosen = matches[0];
       return { pack, id: chosen.id, uuid: chosen.uuid };
     }
     return null;
@@ -965,14 +1004,18 @@ export function createSpellImporter(deps) {
       `${normalizeKeyPart(r.name)}|${normalizeKeyPart(r.source)}`;
 
     // 1. Resolve feature dependencies
+    const parentIsOfficial = record.identity.library === "official";
     for (const fRef of featureRefs) {
       const fKey = makeFeatureLookupKey(fRef);
       if (featureUuidMap.has(fKey)) continue;
 
       let resolvedUuid = null;
       const clsIdent = fRef.className ? resolveParentClassIdentifier(fRef.className, null, fRef.className) : null;
+      const allowFeatureSrd = fRef.prop === "feat"
+        ? (parentIsOfficial || isOfficialSourceRef(fRef.source))
+        : parentIsOfficial;
 
-      if (settings.reuseOfficialSrd && fRef.rulesEdition !== "unknown") {
+      if (settings.reuseOfficialSrd && allowFeatureSrd && fRef.rulesEdition !== "unknown") {
         const srdHit = await findOfficialSrdIndexMatch(fRef.prop, fRef.rulesEdition, fRef.name, {
           expectedType: "feat",
           classIdentifier: clsIdent,
@@ -1053,7 +1096,8 @@ export function createSpellImporter(deps) {
       if (spellUuidMap.has(sKey)) continue;
 
       let resolvedUuid = null;
-      if (settings.reuseOfficialSrd && sRef.rulesEdition !== "unknown") {
+      const allowSpellSrd = !sRef.source || isOfficialSourceRef(sRef.source);
+      if (settings.reuseOfficialSrd && allowSpellSrd && sRef.rulesEdition !== "unknown") {
         const srdHit = await findOfficialSrdIndexMatch("spell", sRef.rulesEdition, sRef.name, {
           expectedType: "spell",
           selectFn: selectCandidatePackIds,
@@ -1195,10 +1239,12 @@ export function createSpellImporter(deps) {
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const descriptionLanguage = overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage;
 
+    const allowOfficialSrdReuse = settings.reuseOfficialSrd && record.identity.library === "official";
+
     // 1. Table -> Foundry V13 RollTable
     if (entityType === "table") {
       const converted = convertTableRecord(record, { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg });
-      if (settings.reuseOfficialSrd) {
+      if (allowOfficialSrdReuse) {
         const srdDoc = await findOfficialSrdEntityDocument("table", record.identity.rulesEdition, record.identity.englishName);
         if (srdDoc) {
           const reused = applyTableSrdReuse(converted.document, srdDoc);
@@ -1238,9 +1284,9 @@ export function createSpellImporter(deps) {
       };
     }
 
-    // 3. Official SRD check first for classes/subclasses/origins/items/feats so we can skip unnecessary World materialization
-    // when an edition-matching official SRD document already provides valid Compendium Advancements.
-    const srdDoc = settings.reuseOfficialSrd
+    // 3. Official SRD check first for official classes/subclasses/origins/items/feats so we can skip unnecessary World
+    // materialization when an edition-matching official SRD document already provides valid Compendium Advancements.
+    const srdDoc = allowOfficialSrdReuse
       ? await findOfficialSrdEntityDocument(entityType, record.identity.rulesEdition, record.identity.englishName, {
           expectedType: expectedFoundryItemSubtype(entityType),
           classIdentifier: entityType === "classFeature" || entityType === "subclassFeature" || entityType === "subclass"
@@ -1253,12 +1299,7 @@ export function createSpellImporter(deps) {
         })
       : null;
 
-    const srdHasAdvancement = Boolean(
-      srdDoc?.system?.advancement
-      && (Array.isArray(srdDoc.system.advancement)
-        ? srdDoc.system.advancement.length > 0
-        : Object.keys(/** @type {object} */ (srdDoc.system.advancement)).length > 0),
-    );
+    const srdHasAdvancement = hasNonEmptyAdvancement(srdDoc?.system?.advancement);
     const needsDependencies = ["class", "subclass", "background", "race", "item"].includes(entityType);
     const shouldMaterialize = Boolean(overrides.materializeDependencies) && !(srdHasAdvancement && ["class", "subclass", "background", "race"].includes(entityType));
 

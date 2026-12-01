@@ -279,7 +279,7 @@ export function createGenericEntityTabController(ctx) {
       fillSelect(subclassSelect, t("Filter.SubclassAll"), facets.subclassShortNames.map(v => ({ value: v, label: v })), filterState.subclassShortName ?? "");
       fillSelect(
         levelSelect,
-        t("Filter.LevelAll"),
+        t("Filter.ClassLevelAll"),
         facets.levels.map(lv => ({ value: String(lv), label: `Lv ${lv}` })),
         filterState.level === null ? "" : String(filterState.level),
       );

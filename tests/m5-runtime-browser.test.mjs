@@ -413,6 +413,10 @@ test("config-driven generic entity browser switches categories, focuses entries,
     assert.match(progList.textContent, /Lv 3/);
     assert.match(progList.textContent, /Lv 4/);
 
+    // Verify classFeature level filter uses Filter.ClassLevelAll (not spell LevelAll)
+    const levelAllOption = findAll(compendiumView, n => n.tagName === "OPTION" && n.textContent === "NEPTUNIUM.Filter.ClassLevelAll");
+    assert.ok(levelAllOption.length >= 1, "Generic entity level filter must use NEPTUNIUM.Filter.ClassLevelAll");
+
     // Clicking import imports using importEntityData
     const importBtn = findAll(compendiumView, n => hasClass(n, "np-btn-primary"))[0];
     await importBtn.onclick();
