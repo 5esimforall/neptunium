@@ -1,6 +1,6 @@
 // @ts-check
 
-import { rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -11,7 +11,7 @@ import {
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
 import { deterministicFoundryId } from "../module/scripts/domain/conversion-utils.mjs";
-import { lintConvertedCorpus } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { lintConvertedCorpus } from "./lib/corpus-linter.mjs";
 import { sanitizeInnateSpellActivities } from "../module/scripts/domain/dnd5e/dnd5e-rules.mjs";
 import { normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
@@ -28,7 +28,7 @@ import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs"
 /** @typedef {import('../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const DEFAULT_FIXTURE_OUT = join(PROJECT_ROOT, "module", "live-verify-fixture.json");
+export const DEFAULT_FIXTURE_OUT = join(PROJECT_ROOT, "output", "live-verify-fixture.json");
 
 /**
  * Parse CLI arguments for `tools/verify-foundry.mjs`.
@@ -571,6 +571,7 @@ export async function runVerifyFoundryCli(argv) {
     return 1;
   }
 
+  await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
   console.log(
     `Staged live verification fixture -> ${outPath}\n`

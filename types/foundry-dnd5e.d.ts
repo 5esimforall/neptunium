@@ -1102,10 +1102,6 @@ export interface NeptuniumModuleApi {
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
   previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions>): Promise<GenericEntityPreviewResult>;
   importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions>): Promise<unknown>;
-  runLiveVerification?(
-    fixtureOrUrl?: LiveVerificationFixture | string,
-    options?: LiveVerificationOptions,
-  ): Promise<LiveVerificationSummary>;
 }
 
 export interface FoundryPackLike {

@@ -6,7 +6,7 @@ import {
   convertFeatureRecord,
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
-import { lintConvertedCorpus } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 
 test("M6 class & subclass converter generates complete 2014/2024 1-20 advancements, proficiencies, ScaleValues, and ItemChoices", () => {

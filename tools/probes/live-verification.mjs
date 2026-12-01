@@ -1,14 +1,14 @@
 // @ts-check
 
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveActivitySuiteReport} LiveActivitySuiteReport */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveAdvancementBundleResult} LiveAdvancementBundleResult */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveClassProgressionBundle} LiveClassProgressionBundle */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveDataModelSuiteReport} LiveDataModelSuiteReport */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveVerificationFixture} LiveVerificationFixture */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveVerificationOptions} LiveVerificationOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').LiveVerificationSummary} LiveVerificationSummary */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveActivitySuiteReport} LiveActivitySuiteReport */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveAdvancementBundleResult} LiveAdvancementBundleResult */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveClassProgressionBundle} LiveClassProgressionBundle */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveDataModelSuiteReport} LiveDataModelSuiteReport */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveVerificationFixture} LiveVerificationFixture */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveVerificationOptions} LiveVerificationOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').LiveVerificationSummary} LiveVerificationSummary */
 
-export const DEFAULT_LIVE_FIXTURE_URL = "/modules/neptunium/live-verify-fixture.json";
+export const DEFAULT_LIVE_FIXTURE_URL = "/output/live-verify-fixture.json";
 
 const DEFAULT_SAFE_TEST_WORLDS = new Set(["5r-test", "lordtob-harrowing"]);
 

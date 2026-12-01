@@ -5,11 +5,11 @@ import {
   normalizeKeyPart,
   resolveRulesEdition,
 } from "../identity.mjs";
+import { expandEntityCopies } from "./copy-expander.mjs";
 import {
   buildSpecificVariantRaw,
   canCombineMagicVariant,
-  expandEntityCopies,
-} from "./copy-expander.mjs";
+} from "./magic-variant-expander.mjs";
 import {
   buildBookLookupMap,
   createAuditCollector,

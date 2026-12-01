@@ -6,7 +6,7 @@ import {
   convertFeatureRecord,
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
-import { lintConvertedCorpus } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 
 test("convertItemRecord handles ammunition subtypes (Rule 32), weapon range/reach/versatile (Rule 16), attunement prerequisites (Rule 26), and Torch errata", () => {

@@ -6,471 +6,255 @@ import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mj
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
 
 /**
- * Standardized declarative `sideData` entries for core mechanics that prose parsing cannot
- * unambiguously reconstruct, strictly isolated by source/edition (`PHB`/`DMG` 2014 vs `XPHB`/`XDMG` 2024)
- * and completely free of third-party compendium UUIDs.
- *
- * `priority: "default"` applies beneath upstream `foundry*.json` `sideData`;
- * `priority: "errata"` overrides known broken upstream `foundry*.json` templates (such as Torch's 40-ft attack template)
- * while still yielding to explicit inline `foundry*` overrides in local homebrew (`ours`).
- *
- * @type {ReadonlyArray<{
+ * @typedef {{
  *   prop: EntityType,
  *   source: string,
  *   englishName: string,
  *   className?: string,
  *   priority?: "default" | "errata",
  *   sideData: Record<string, unknown>,
- * }>}
+ * }} CuratedSideDataEntry
+ */
+
+/**
+ * Torch errata: melee attack targets 1 creature at 5-ft reach, never a 40-ft illumination AoE template.
+ * @param {"PHB" | "XPHB"} source
+ * @param {string} idSuffix
+ * @param {string} lightActivationType
+ * @returns {CuratedSideDataEntry}
+ */
+function makeTorchErrata(source, idSuffix, lightActivationType) {
+  return {
+    prop: "item",
+    source,
+    englishName: "Torch",
+    priority: "errata",
+    sideData: {
+      name: "Torch",
+      source,
+      type: "equipment",
+      img: "icons/sundries/lights/torch-brown-lit.webp",
+      activities: [
+        {
+          foundryId: `torchAttack${idSuffix}`,
+          name: "Attack",
+          type: "attack",
+          activation: { type: "action", value: 1 },
+          attack: { ability: "str", bonus: "", flat: false, type: { value: "melee", classification: "weapon" } },
+          range: { value: "5", units: "ft", override: true },
+          target: {
+            template: { contiguous: false, units: "ft" },
+            affects: { count: "1", type: "creature", choice: false },
+            override: true,
+            prompt: true,
+          },
+          damage: {
+            includeBase: false,
+            parts: [{ custom: { enabled: true, formula: "1" }, types: ["fire"] }],
+          },
+          otherActivityId: "none",
+        },
+        {
+          foundryId: `torchLight${idSuffix}`,
+          name: "Illuminate",
+          type: "utility",
+          activation: { type: lightActivationType, value: 1 },
+          duration: { value: "1", units: "hour", override: true },
+          range: { units: "self", override: true },
+          target: {
+            template: { type: "radius", size: "40", units: "ft", contiguous: false },
+            affects: { choice: false },
+            override: true,
+            prompt: false,
+          },
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Rule 48: Single-button variable resource scaling for Paladin Lay on Hands (2014 PHB vs 2024 XPHB).
+ * @param {"PHB" | "XPHB"} source
+ * @param {string} englishName
+ * @param {string} healId
+ * @param {string} secondaryId
+ * @param {string} secondaryName
+ * @param {"action" | "bonus"} activationType
+ * @returns {CuratedSideDataEntry}
+ */
+function makeLayOnHandsErrata(source, englishName, healId, secondaryId, secondaryName, activationType) {
+  const touchTarget = {
+    activation: { type: activationType, value: 1 },
+    range: { units: "touch", override: true },
+    target: { affects: { count: "1", type: "creature" }, override: true, prompt: true },
+  };
+  return {
+    prop: "classFeature",
+    source,
+    className: "Paladin",
+    englishName,
+    priority: "errata",
+    sideData: {
+      name: englishName,
+      source,
+      identifier: "lay-on-hands",
+      system: {
+        "uses.max": "5 * @classes.paladin.levels",
+        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
+      },
+      activities: [
+        {
+          foundryId: healId,
+          name: "Heal",
+          type: "heal",
+          ...touchTarget,
+          consumption: {
+            spellSlot: false,
+            scaling: { allowed: true, max: "@item.uses.value" },
+            targets: [{ type: "itemUses", target: "", value: "1", scaling: { mode: "amount", formula: "1" } }],
+          },
+          healing: { custom: { enabled: true, formula: "@scaling" }, types: ["healing"] },
+        },
+        {
+          foundryId: secondaryId,
+          name: secondaryName,
+          type: "utility",
+          ...touchTarget,
+          consumption: {
+            spellSlot: false,
+            scaling: { allowed: false, max: "" },
+            targets: [{ type: "itemUses", target: "", value: "5" }],
+          },
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Rule 14: Barbarian Primal Champion ability cap > 20 (24 in 2014 PHB vs 25 in 2024 XPHB).
+ * @param {"PHB" | "XPHB"} source
+ * @param {number} maxCap
+ * @returns {CuratedSideDataEntry}
+ */
+function makePrimalChampionErrata(source, maxCap) {
+  return {
+    prop: "classFeature",
+    source,
+    className: "Barbarian",
+    englishName: "Primal Champion",
+    priority: "errata",
+    sideData: {
+      name: "Primal Champion",
+      source,
+      identifier: "primal-champion",
+      advancement: [
+        {
+          type: "AbilityScoreImprovement",
+          level: 20,
+          title: "Primal Champion",
+          configuration: {
+            points: 0,
+            cap: 4,
+            max: maxCap,
+            fixed: { str: 4, dex: 0, con: 4, int: 0, wis: 0, cha: 0 },
+            locked: ["dex", "int", "wis", "cha"],
+          },
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Rules 21 & 54: Monk Stunning Strike (2014 `ki` + `turnEndSource` vs 2024 `monks-focus` + `turnStartSource`).
+ * @param {"PHB" | "XPHB"} source
+ * @param {string} suffix
+ * @param {"ki" | "monks-focus"} resourceTarget
+ * @param {"turnEndSource" | "turnStartSource"} turnDuration
+ * @param {string} condition
+ * @returns {CuratedSideDataEntry}
+ */
+function makeStunningStrikeErrata(source, suffix, resourceTarget, turnDuration, condition) {
+  const effId = `stun${suffix}`;
+  return {
+    prop: "classFeature",
+    source,
+    className: "Monk",
+    englishName: "Stunning Strike",
+    priority: "errata",
+    sideData: {
+      name: "Stunning Strike",
+      source,
+      identifier: "stunning-strike",
+      effects: [{ foundryId: effId, name: "Stunned", statuses: ["stunned"], turnDuration }],
+      activities: [
+        {
+          foundryId: `stunningStrike${suffix}`,
+          name: "Stunning Strike",
+          type: "save",
+          activation: { type: "", condition },
+          consumption: { spellSlot: false, targets: [{ type: "itemUses", target: resourceTarget, value: "1" }] },
+          save: { ability: ["con"], dc: { calculation: "wis", formula: "" } },
+          effects: [{ foundryId: effId, onSave: false }],
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Rule 13: Canonical shared class resource pool identifier + recovery formula.
+ * @param {"PHB" | "XPHB"} source
+ * @param {string} className
+ * @param {string} englishName
+ * @param {string} identifier
+ * @param {string} usesMax
+ * @param {"sr" | "lr"} period
+ * @returns {CuratedSideDataEntry}
+ */
+function makeResourcePoolErrata(source, className, englishName, identifier, usesMax, period) {
+  return {
+    prop: "classFeature",
+    source,
+    className,
+    englishName,
+    priority: "errata",
+    sideData: {
+      name: englishName,
+      source,
+      identifier,
+      system: {
+        "uses.max": usesMax,
+        "uses.recovery": [{ period, type: "recoverAll" }],
+      },
+    },
+  };
+}
+
+/**
+ * Minimal pure-errata declarative `sideData` table for core mechanics that prose parsing cannot
+ * unambiguously reconstruct, strictly isolated by 2014 (`PHB`) vs 2024 (`XPHB`).
+ * @type {readonly CuratedSideDataEntry[]}
  */
 export const CURATED_SIDE_DATA = Object.freeze([
-  // Errata: Torch melee attack must target 1 creature at 5-ft reach, never a 40-ft illumination AoE template
-  {
-    prop: "item",
-    source: "PHB",
-    englishName: "Torch",
-    priority: "errata",
-    sideData: {
-      name: "Torch",
-      source: "PHB",
-      type: "equipment",
-      img: "icons/sundries/lights/torch-brown-lit.webp",
-      activities: [
-        {
-          foundryId: "torchAttack",
-          name: "Attack",
-          type: "attack",
-          activation: { type: "action", value: 1 },
-          attack: { ability: "str", bonus: "", flat: false, type: { value: "melee", classification: "weapon" } },
-          range: { value: "5", units: "ft", override: true },
-          target: {
-            template: { contiguous: false, units: "ft" },
-            affects: { count: "1", type: "creature", choice: false },
-            override: true,
-            prompt: true,
-          },
-          damage: {
-            includeBase: false,
-            parts: [{ custom: { enabled: true, formula: "1" }, types: ["fire"] }],
-          },
-          otherActivityId: "none",
-        },
-        {
-          foundryId: "torchLight",
-          name: "Illuminate",
-          type: "utility",
-          activation: { type: "action", value: 1 },
-          duration: { value: "1", units: "hour", override: true },
-          range: { units: "self", override: true },
-          target: {
-            template: { type: "radius", size: "40", units: "ft", contiguous: false },
-            affects: { choice: false },
-            override: true,
-            prompt: false,
-          },
-        },
-      ],
-    },
-  },
-  {
-    prop: "item",
-    source: "XPHB",
-    englishName: "Torch",
-    priority: "errata",
-    sideData: {
-      name: "Torch",
-      source: "XPHB",
-      type: "equipment",
-      img: "icons/sundries/lights/torch-brown-lit.webp",
-      activities: [
-        {
-          foundryId: "torchAttack24",
-          name: "Attack",
-          type: "attack",
-          activation: { type: "action", value: 1 },
-          attack: { ability: "str", bonus: "", flat: false, type: { value: "melee", classification: "weapon" } },
-          range: { value: "5", units: "ft", override: true },
-          target: {
-            template: { contiguous: false, units: "ft" },
-            affects: { count: "1", type: "creature", choice: false },
-            override: true,
-            prompt: true,
-          },
-          damage: {
-            includeBase: false,
-            parts: [{ custom: { enabled: true, formula: "1" }, types: ["fire"] }],
-          },
-          otherActivityId: "none",
-        },
-        {
-          foundryId: "torchLight24",
-          name: "Illuminate",
-          type: "utility",
-          activation: { type: "util", value: 1 },
-          duration: { value: "1", units: "hour", override: true },
-          range: { units: "self", override: true },
-          target: {
-            template: { type: "radius", size: "40", units: "ft", contiguous: false },
-            affects: { choice: false },
-            override: true,
-            prompt: false,
-          },
-        },
-      ],
-    },
-  },
-
-  // Rule 48: Single-button variable resource scaling for Paladin Lay on Hands (2014 PHB vs 2024 XPHB)
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Paladin",
-    englishName: "Lay on Hands",
-    priority: "errata",
-    sideData: {
-      name: "Lay on Hands",
-      source: "PHB",
-      identifier: "lay-on-hands",
-      system: {
-        "uses.max": "5 * @classes.paladin.levels",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-      activities: [
-        {
-          foundryId: "lohHeal14",
-          name: "Heal",
-          type: "heal",
-          activation: { type: "action", value: 1 },
-          range: { units: "touch", override: true },
-          target: { affects: { count: "1", type: "creature" }, override: true, prompt: true },
-          consumption: {
-            spellSlot: false,
-            scaling: { allowed: true, max: "@item.uses.value" },
-            targets: [{ type: "itemUses", target: "", value: "1", scaling: { mode: "amount", formula: "1" } }],
-          },
-          healing: {
-            custom: { enabled: true, formula: "@scaling" },
-            types: ["healing"],
-          },
-        },
-        {
-          foundryId: "lohCure14",
-          name: "Cure Disease / Poison",
-          type: "utility",
-          activation: { type: "action", value: 1 },
-          range: { units: "touch", override: true },
-          target: { affects: { count: "1", type: "creature" }, override: true, prompt: true },
-          consumption: {
-            spellSlot: false,
-            scaling: { allowed: false, max: "" },
-            targets: [{ type: "itemUses", target: "", value: "5" }],
-          },
-        },
-      ],
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Paladin",
-    englishName: "Lay On Hands",
-    priority: "errata",
-    sideData: {
-      name: "Lay On Hands",
-      source: "XPHB",
-      identifier: "lay-on-hands",
-      system: {
-        "uses.max": "5 * @classes.paladin.levels",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-      activities: [
-        {
-          foundryId: "lohHeal24",
-          name: "Heal",
-          type: "heal",
-          activation: { type: "bonus", value: 1 },
-          range: { units: "touch", override: true },
-          target: { affects: { count: "1", type: "creature" }, override: true, prompt: true },
-          consumption: {
-            spellSlot: false,
-            scaling: { allowed: true, max: "@item.uses.value" },
-            targets: [{ type: "itemUses", target: "", value: "1", scaling: { mode: "amount", formula: "1" } }],
-          },
-          healing: {
-            custom: { enabled: true, formula: "@scaling" },
-            types: ["healing"],
-          },
-        },
-        {
-          foundryId: "lohPurify24",
-          name: "Purify Poison",
-          type: "utility",
-          activation: { type: "bonus", value: 1 },
-          range: { units: "touch", override: true },
-          target: { affects: { count: "1", type: "creature" }, override: true, prompt: true },
-          consumption: {
-            spellSlot: false,
-            scaling: { allowed: false, max: "" },
-            targets: [{ type: "itemUses", target: "", value: "5" }],
-          },
-        },
-      ],
-    },
-  },
-
-  // Rule 14: Barbarian Primal Champion ability cap > 20 (24 in 2014 PHB vs 25 in 2024 XPHB)
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Barbarian",
-    englishName: "Primal Champion",
-    priority: "errata",
-    sideData: {
-      name: "Primal Champion",
-      source: "PHB",
-      identifier: "primal-champion",
-      advancement: [
-        {
-          type: "AbilityScoreImprovement",
-          level: 20,
-          title: "Primal Champion",
-          configuration: {
-            points: 0,
-            cap: 4,
-            max: 24,
-            fixed: { str: 4, dex: 0, con: 4, int: 0, wis: 0, cha: 0 },
-            locked: ["dex", "int", "wis", "cha"],
-          },
-        },
-      ],
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Barbarian",
-    englishName: "Primal Champion",
-    priority: "errata",
-    sideData: {
-      name: "Primal Champion",
-      source: "XPHB",
-      identifier: "primal-champion",
-      advancement: [
-        {
-          type: "AbilityScoreImprovement",
-          level: 20,
-          title: "Primal Champion",
-          configuration: {
-            points: 0,
-            cap: 4,
-            max: 25,
-            fixed: { str: 4, dex: 0, con: 4, int: 0, wis: 0, cha: 0 },
-            locked: ["dex", "int", "wis", "cha"],
-          },
-        },
-      ],
-    },
-  },
-
-  // Rules 21 & 54: Monk Ki / Monk's Focus & Stunning Strike (2014 "ki" + turnEndSource vs 2024 "monks-focus" + turnStartSource)
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Monk",
-    englishName: "Ki",
-    priority: "errata",
-    sideData: {
-      name: "Ki",
-      source: "PHB",
-      identifier: "ki",
-      system: {
-        "uses.max": "@classes.monk.levels",
-        "uses.recovery": [{ period: "sr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Monk",
-    englishName: "Monk's Focus",
-    priority: "errata",
-    sideData: {
-      name: "Monk's Focus",
-      source: "XPHB",
-      identifier: "monks-focus",
-      system: {
-        "uses.max": "@classes.monk.levels",
-        "uses.recovery": [{ period: "sr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Monk",
-    englishName: "Stunning Strike",
-    priority: "errata",
-    sideData: {
-      name: "Stunning Strike",
-      source: "PHB",
-      identifier: "stunning-strike",
-      effects: [
-        {
-          foundryId: "stun14",
-          name: "Stunned",
-          statuses: ["stunned"],
-          turnDuration: "turnEndSource",
-        },
-      ],
-      activities: [
-        {
-          foundryId: "stunningStrike14",
-          name: "Stunning Strike",
-          type: "save",
-          activation: { type: "", condition: "When you hit another creature with a melee weapon attack" },
-          consumption: {
-            spellSlot: false,
-            targets: [{ type: "itemUses", target: "ki", value: "1" }],
-          },
-          save: { ability: ["con"], dc: { calculation: "wis", formula: "" } },
-          effects: [{ foundryId: "stun14", onSave: false }],
-        },
-      ],
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Monk",
-    englishName: "Stunning Strike",
-    priority: "errata",
-    sideData: {
-      name: "Stunning Strike",
-      source: "XPHB",
-      identifier: "stunning-strike",
-      effects: [
-        {
-          foundryId: "stun24",
-          name: "Stunned",
-          statuses: ["stunned"],
-          turnDuration: "turnStartSource",
-        },
-      ],
-      activities: [
-        {
-          foundryId: "stunningStrike24",
-          name: "Stunning Strike",
-          type: "save",
-          activation: { type: "", condition: "Once per turn when you hit with a Monk weapon or Unarmed Strike" },
-          consumption: {
-            spellSlot: false,
-            targets: [{ type: "itemUses", target: "monks-focus", value: "1" }],
-          },
-          save: { ability: ["con"], dc: { calculation: "wis", formula: "" } },
-          effects: [{ foundryId: "stun24", onSave: false }],
-        },
-      ],
-    },
-  },
-
-  // Canonical shared class resource identifiers (Rule 13)
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Cleric",
-    englishName: "Channel Divinity",
-    priority: "errata",
-    sideData: {
-      name: "Channel Divinity",
-      source: "PHB",
-      identifier: "channel-divinity",
-      system: {
-        "uses.max": "@scale.cleric.channel-divinity",
-        "uses.recovery": [{ period: "sr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Cleric",
-    englishName: "Channel Divinity",
-    priority: "errata",
-    sideData: {
-      name: "Channel Divinity",
-      source: "XPHB",
-      identifier: "channel-divinity",
-      system: {
-        "uses.max": "@scale.cleric.channel-divinity",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Bard",
-    englishName: "Bardic Inspiration",
-    priority: "errata",
-    sideData: {
-      name: "Bardic Inspiration",
-      source: "PHB",
-      identifier: "bardic-inspiration",
-      system: {
-        "uses.max": "max(1, @abilities.cha.mod)",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Bard",
-    englishName: "Bardic Inspiration",
-    priority: "errata",
-    sideData: {
-      name: "Bardic Inspiration",
-      source: "XPHB",
-      identifier: "bardic-inspiration",
-      system: {
-        "uses.max": "max(1, @abilities.cha.mod)",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "PHB",
-    className: "Barbarian",
-    englishName: "Rage",
-    priority: "errata",
-    sideData: {
-      name: "Rage",
-      source: "PHB",
-      identifier: "rage",
-      system: {
-        "uses.max": "@scale.barbarian.rages",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-    },
-  },
-  {
-    prop: "classFeature",
-    source: "XPHB",
-    className: "Barbarian",
-    englishName: "Rage",
-    priority: "errata",
-    sideData: {
-      name: "Rage",
-      source: "XPHB",
-      identifier: "rage",
-      system: {
-        "uses.max": "@scale.barbarian.rages",
-        "uses.recovery": [{ period: "lr", type: "recoverAll" }],
-      },
-    },
-  },
+  makeTorchErrata("PHB", "", "action"),
+  makeTorchErrata("XPHB", "24", "util"),
+  makeLayOnHandsErrata("PHB", "Lay on Hands", "lohHeal14", "lohCure14", "Cure Disease / Poison", "action"),
+  makeLayOnHandsErrata("XPHB", "Lay On Hands", "lohHeal24", "lohPurify24", "Purify Poison", "bonus"),
+  makePrimalChampionErrata("PHB", 24),
+  makePrimalChampionErrata("XPHB", 25),
+  makeResourcePoolErrata("PHB", "Monk", "Ki", "ki", "@classes.monk.levels", "sr"),
+  makeResourcePoolErrata("XPHB", "Monk", "Monk's Focus", "monks-focus", "@classes.monk.levels", "sr"),
+  makeStunningStrikeErrata("PHB", "14", "ki", "turnEndSource", "When you hit another creature with a melee weapon attack"),
+  makeStunningStrikeErrata("XPHB", "24", "monks-focus", "turnStartSource", "Once per turn when you hit with a Monk weapon or Unarmed Strike"),
+  makeResourcePoolErrata("PHB", "Cleric", "Channel Divinity", "channel-divinity", "@scale.cleric.channel-divinity", "sr"),
+  makeResourcePoolErrata("XPHB", "Cleric", "Channel Divinity", "channel-divinity", "@scale.cleric.channel-divinity", "lr"),
+  makeResourcePoolErrata("PHB", "Bard", "Bardic Inspiration", "bardic-inspiration", "max(1, @abilities.cha.mod)", "lr"),
+  makeResourcePoolErrata("XPHB", "Bard", "Bardic Inspiration", "bardic-inspiration", "max(1, @abilities.cha.mod)", "lr"),
+  makeResourcePoolErrata("PHB", "Barbarian", "Rage", "rage", "@scale.barbarian.rages", "lr"),
+  makeResourcePoolErrata("XPHB", "Barbarian", "Rage", "rage", "@scale.barbarian.rages", "lr"),
 ]);
 
 /**
@@ -504,13 +288,7 @@ export function findCuratedSideData(query) {
 
 /**
  * Resolve the effective merged `sideData` for an entity record across all declarative layers:
- * 1. Curated default `sideData`
- * 2. Upstream/paired `recordSideData` (`foundry.json` / `foundry-*.json` / brew `foundry*`)
- * 3. Curated errata `sideData` (fixes known broken upstream templates like Torch's 40-ft attack template)
- * 4. Inline `foundry*` fields on `englishRaw`
- * 5. Inline `foundry*` fields on `chineseRaw`
- * 6. Caller-provided `extraSideData`
- *
+ * curated defaults -> paired `recordSideData` -> curated errata -> inline `englishRaw`/`chineseRaw` -> `extraSideData`.
  * @param {{
  *   prop: EntityType,
  *   source: string,

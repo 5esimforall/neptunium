@@ -51,7 +51,7 @@ node tools/lint-corpus.mjs --chinese-dir "<5etools-local>" --english-zip "<pluto
 node tools/lint-corpus.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>"
 ```
 
-验证真实 Foundry V13 + `dnd5e` `5.3.x` 运行行为时，先生成临时实机验收夹具，再通过工作区隔离调试启动器软链本模块并在测试世界浏览器中调用 `game.modules.get("neptunium").api.runLiveVerification()`，一次性检验 `DataModel` 持久化字段保留、伤害骰/DC/扣费结算与 `AdvancementManager` 1→20→3→20 升降级一致性：
+验证真实 Foundry V13 + `dnd5e` `5.3.x` 运行行为时，先生成临时实机验收夹具（默认输出到 `output/live-verify-fixture.json`，不写入可发行 `module/` 目录），再通过工作区隔离调试启动器软链本模块并在测试世界浏览器控制台中执行 `tools/probes/live-verification.mjs` 的 `runLiveVerificationSuite(fixture)`，一次性检验 `DataModel` 持久化字段保留、伤害骰/DC/扣费结算与 `AdvancementManager` 1→20→3→20 升降级一致性：
 
 ```bash
 node tools/verify-foundry.mjs stage --chinese-dir "<5etools-local>" --english-zip "<plutonium.zip>"

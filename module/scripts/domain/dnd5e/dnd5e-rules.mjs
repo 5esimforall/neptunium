@@ -1,12 +1,37 @@
 // @ts-check
 
-import { getCoreIconsSet, isCoreOrSystemIconPrefix, isValidFoundryIconPath } from "./core-icons.mjs";
-
 /** @typedef {import('../../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eDamagePart} Dnd5eDamagePart */
 
-export { getCoreIconsSet, isCoreOrSystemIconPrefix, isValidFoundryIconPath };
+const IMAGE_EXT_RE = /\.(?:webp|png|jpe?g|svg|gif|avif|webm)$/i;
+const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
+const PLUTONIUM_MEDIA_RE = /(?:^|\/)modules\/plutonium(?:-cn)?\//i;
+const PATH_TRAVERSAL_RE = /(?:^|\/)\.\.(?:\/|$)/;
+const KNOWN_BROKEN_UPSTREAM_ICON_RE = /^icons\/(?:commodities\/treasure\/broach-|magic\/air\/angel-winged-humanoid-blue\.webp$|magic\/nature\/(?:explosion-flame-blue|vines-throned-entwined-glow-green)\.webp$|creatures\/abilities\/fish-man-eye-green\.webp$)/i;
+
+/**
+ * Lightweight runtime icon path guard (rejects empty strings, external URLs, Plutonium media paths,
+ * `..` path traversal, non-image paths, and known broken upstream core-icon typos; full 6,563-file
+ * Foundry manifest verification lives offline in `tools/lib/core-icons.mjs`).
+ * @param {unknown} path
+ * @returns {boolean}
+ */
+export function isValidFoundryIconPath(path) {
+  if (typeof path !== "string") return false;
+  const trimmed = path.trim();
+  if (
+    !trimmed
+    || EXTERNAL_URL_RE.test(trimmed)
+    || PLUTONIUM_MEDIA_RE.test(trimmed)
+    || PATH_TRAVERSAL_RE.test(trimmed)
+    || KNOWN_BROKEN_UPSTREAM_ICON_RE.test(trimmed)
+  ) {
+    return false;
+  }
+  const cleanPath = trimmed.split(/[?#]/, 1)[0] ?? "";
+  return IMAGE_EXT_RE.test(cleanPath);
+}
 
 /** Valid actor sizes in `dnd5e` `5.3.x` (`CONFIG.DND5E.actorSizes`, Rule 50). */
 export const VALID_ACTOR_SIZES = Object.freeze(new Set(["tiny", "sm", "med", "lg", "huge", "grg"]));

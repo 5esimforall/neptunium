@@ -11,7 +11,7 @@ import {
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
 import { deterministicFoundryId } from "../module/scripts/domain/conversion-utils.mjs";
-import { lintConvertedCorpus } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { lintConvertedCorpus } from "./lib/corpus-linter.mjs";
 import { sanitizeInnateSpellActivities } from "../module/scripts/domain/dnd5e/dnd5e-rules.mjs";
 import { normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";

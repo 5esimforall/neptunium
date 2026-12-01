@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { lintConvertedCorpus } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertBackgroundRecord, convertRaceRecord } from "../module/scripts/domain/origin-converter.mjs";
 import { convertJournalRecord, convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";

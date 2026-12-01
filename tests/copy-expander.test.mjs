@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  buildSpecificVariantRaw,
-  canCombineMagicVariant,
   expandEntityCopies,
   expandMonsterCopies,
 } from "../module/scripts/domain/builder/copy-expander.mjs";
+import {
+  buildSpecificVariantRaw,
+  canCombineMagicVariant,
+} from "../module/scripts/domain/builder/magic-variant-expander.mjs";
 
 test("expandMonsterCopies resolves multi-level _copy inheritance, _preserve, _templates, and _mod modes", () => {
   const templates = [

@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { getCoreIconsSet, isValidFoundryIconPath } from "../module/scripts/domain/dnd5e/core-icons.mjs";
-import { lintConvertedCorpus, lintSingleDocument } from "../module/scripts/domain/dnd5e/corpus-linter.mjs";
+import { getCoreIconsSet, isValidFoundryIconPath as isValidCoreIconPath } from "../tools/lib/core-icons.mjs";
+import { lintConvertedCorpus, lintSingleDocument } from "../tools/lib/corpus-linter.mjs";
 import {
   applyAttackOtherActivityPolicy,
   hasBareFunctionDice,
+  isValidFoundryIconPath,
   normalizeActiveEffectChangeKey,
   normalizeConsumptionTargets,
   normalizeDnd5eFormula,
@@ -16,22 +17,31 @@ import {
   wrapBareFunctionDice,
 } from "../module/scripts/domain/dnd5e/dnd5e-rules.mjs";
 
-test("core-icons manifest contains all 6,563 Foundry V13 + dnd5e 5.3.3 icons and rejects fabricated or external paths", () => {
+test("offline core-icons manifest has all 6,563 icons and runtime sanitizeIconPath stays lightweight and safe", () => {
   const icons = getCoreIconsSet();
   assert.equal(icons.size, 6563);
-  assert.equal(isValidFoundryIconPath("icons/weapons/bows/shortbow-recurve-leather.webp"), true);
-  assert.equal(isValidFoundryIconPath("systems/dnd5e/icons/svg/items/spell.svg"), true);
-  assert.equal(isValidFoundryIconPath("assets/custom/token.webp"), true);
+  assert.equal(isValidCoreIconPath("icons/weapons/bows/shortbow-recurve-leather.webp"), true);
+  assert.equal(isValidCoreIconPath("systems/dnd5e/icons/svg/items/spell.svg"), true);
+  assert.equal(isValidCoreIconPath("assets/custom/token.webp"), true);
 
-  // Fabricated core icon filenames and external / plutonium URLs are rejected
-  assert.equal(isValidFoundryIconPath("icons/weapons/bows/shortbow-recurve-brown.webp"), false);
-  assert.equal(isValidFoundryIconPath("icons/creatures/invertebrates/octopus-attack-blue.webp"), false);
+  // Offline 6,563-icon manifest rejects fabricated core filenames, external URLs, and plutonium paths
+  assert.equal(isValidCoreIconPath("icons/weapons/bows/shortbow-recurve-brown.webp"), false);
+  assert.equal(isValidCoreIconPath("icons/creatures/invertebrates/octopus-attack-blue.webp"), false);
+  assert.equal(isValidCoreIconPath("https://5e.kiwee.top/img/monster.webp"), false);
+  assert.equal(isValidCoreIconPath("modules/plutonium-cn/media/icon/crossed-swords.svg"), false);
+
+  // Lightweight runtime guard rejects external URLs, plutonium paths, traversal, and non-image paths
+  assert.equal(isValidFoundryIconPath("icons/weapons/bows/shortbow-recurve-leather.webp"), true);
+  assert.equal(isValidFoundryIconPath("assets/custom/token.webp?v=1"), true);
   assert.equal(isValidFoundryIconPath("https://5e.kiwee.top/img/monster.webp"), false);
+  assert.equal(isValidFoundryIconPath("//cdn.example.com/icon.webp"), false);
   assert.equal(isValidFoundryIconPath("modules/plutonium-cn/media/icon/crossed-swords.svg"), false);
+  assert.equal(isValidFoundryIconPath("../secrets/icon.webp"), false);
+  assert.equal(isValidFoundryIconPath("icons/not-an-image.txt"), false);
 
   const warnings = [];
   const safe = sanitizeIconPath(
-    "icons/creatures/invertebrates/octopus-attack-blue.webp",
+    "https://5e.kiwee.top/img/monster.webp",
     "systems/dnd5e/icons/svg/items/feature.svg",
     warnings,
     "test.img",

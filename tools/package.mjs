@@ -20,7 +20,7 @@ export async function packageModules(destination = join(root, "dist")) {
     const stage = await mkdtemp(join(tmpdir(), `${id}-`));
     try {
       await cp(directory, join(stage, id), { recursive: true });
-      execFileSync("zip", ["-qr", "module.zip", id, "-x", "*/.DS_Store"], { cwd: stage });
+      execFileSync("zip", ["-qr", "module.zip", id, "-x", "*/.DS_Store", "*/live-verify-fixture.json"], { cwd: stage });
       await cp(join(stage, "module.zip"), archive);
     } finally {
       await rm(stage, { recursive: true, force: true });

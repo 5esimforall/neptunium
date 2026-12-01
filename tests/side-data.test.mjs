@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { collectItemActivityRiders } from "../module/scripts/domain/side-data/activities.mjs";
 import {
-  collectItemActivityRiders,
   extractInlineSideData,
   mergeSideData,
   mergeSideDataDefinitions,
