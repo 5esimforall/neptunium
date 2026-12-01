@@ -25,6 +25,7 @@ import { createSpellImporter } from "./runtime/importer.mjs";
 import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 import { createSnapshotManager } from "./runtime/snapshot-manager.mjs";
+import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
@@ -237,6 +238,13 @@ const babelePackManager = createBabelePackManager({
   localize: (key, data) => localizeKey(key, data),
 });
 
+const worldRefreshService = createWorldRefreshService({
+  snapshotClient,
+  importer,
+  getSettings: getRuntimeSettings,
+  localize: (key, data) => localizeKey(key, data),
+});
+
 /**
  * Build the public read-only status snapshot of the module.
  * @returns {NeptuniumStatus}
@@ -366,6 +374,7 @@ export async function openBrowser(options = {}) {
       importer,
       snapshotManager,
       babelePackManager,
+      worldRefreshService,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
       getSettings: getRuntimeSettings,
@@ -574,6 +583,25 @@ export function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
   return importer.matchWorldDocumentToSnapshot(worldDoc, options);
 }
 
+/**
+ * Scan World documents (and optionally Actor-owned embedded items & unclaimed legacy documents)
+ * against the active snapshot in strict read-only dry-run mode.
+ * @param {import('../../types/foundry-dnd5e.d.ts').WorldRefreshScanOptions} [options]
+ * @returns {Promise<import('../../types/foundry-dnd5e.d.ts').WorldRefreshScanResult>}
+ */
+export function scanWorldUpdates(options = {}) {
+  return worldRefreshService.scanWorldUpdates(options);
+}
+
+/**
+ * Apply selective controlled refreshes (`text` / `mechanics` / `full`) to selected World documents (GM only).
+ * @param {import('../../types/foundry-dnd5e.d.ts').WorldRefreshApplyOptions} options
+ * @returns {Promise<import('../../types/foundry-dnd5e.d.ts').WorldRefreshApplySummary>}
+ */
+export function applyWorldUpdates(options) {
+  return worldRefreshService.applyWorldUpdates(options);
+}
+
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
@@ -610,6 +638,8 @@ export const api = {
   previewEntity,
   importEntity,
   matchWorldDocumentToSnapshot,
+  scanWorldUpdates,
+  applyWorldUpdates,
 };
 
 const BaseApplicationV2 = /** @type {typeof foundry.applications.api.ApplicationV2} */ (

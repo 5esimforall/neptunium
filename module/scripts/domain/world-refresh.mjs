@@ -1,0 +1,1748 @@
+// @ts-check
+
+import {
+  DEFAULT_ACTION_IMG,
+  DEFAULT_BACKGROUND_IMG,
+  DEFAULT_CLASS_IMG,
+  DEFAULT_CONDITION_IMG,
+  DEFAULT_CONSUMABLE_IMG,
+  DEFAULT_CONTAINER_IMG,
+  DEFAULT_EQUIPMENT_IMG,
+  DEFAULT_FEAT_IMG,
+  DEFAULT_JOURNAL_IMG,
+  DEFAULT_LOOT_IMG,
+  DEFAULT_MONSTER_IMG,
+  DEFAULT_RACE_IMG,
+  DEFAULT_RANGED_IMG,
+  DEFAULT_SPELL_IMG,
+  DEFAULT_SUBCLASS_IMG,
+  DEFAULT_TABLE_IMG,
+  DEFAULT_TOOL_IMG,
+  DEFAULT_WEAPON_IMG,
+} from "./conversion-utils.mjs";
+import { normalizeKeyPart } from "./identity.mjs";
+import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
+
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumFlags} NeptuniumFlags */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshComparison} WorldRefreshComparison */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDiffStatus} WorldRefreshDiffStatus */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDocumentName} WorldRefreshDocumentName */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshEmbeddedOps} WorldRefreshEmbeddedOps */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshExternalTakeoverInfo} WorldRefreshExternalTakeoverInfo */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshFieldChange} WorldRefreshFieldChange */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMode} WorldRefreshMode */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshPlan} WorldRefreshPlan */
+
+export const EXTERNAL_AUTOMATION_MODULES = Object.freeze([
+  "chris-premades",
+  "gambits-premades",
+  "midi-item-showcase-community",
+]);
+
+const DEFAULT_FALLBACK_IMGS = new Set([
+  DEFAULT_ACTION_IMG,
+  DEFAULT_BACKGROUND_IMG,
+  DEFAULT_CLASS_IMG,
+  DEFAULT_CONDITION_IMG,
+  DEFAULT_CONSUMABLE_IMG,
+  DEFAULT_CONTAINER_IMG,
+  DEFAULT_EQUIPMENT_IMG,
+  DEFAULT_FEAT_IMG,
+  DEFAULT_JOURNAL_IMG,
+  DEFAULT_LOOT_IMG,
+  DEFAULT_MONSTER_IMG,
+  DEFAULT_RACE_IMG,
+  DEFAULT_RANGED_IMG,
+  DEFAULT_SPELL_IMG,
+  DEFAULT_SUBCLASS_IMG,
+  DEFAULT_TABLE_IMG,
+  DEFAULT_TOOL_IMG,
+  DEFAULT_WEAPON_IMG,
+]);
+
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+const SET_LIKE_KEYS = new Set([
+  "properties",
+  "types",
+  "statuses",
+  "bypasses",
+  "ability",
+  "grants",
+]);
+
+const ITEM_TEXT_SYSTEM_KEYS = new Set(["description"]);
+const ITEM_PRESERVED_STATE_KEYS = new Set([
+  "equipped",
+  "attuned",
+  "quantity",
+  "prepared",
+  "identified",
+  "unidentified",
+  "container",
+  "favorites",
+  "levels",
+]);
+const ITEM_SPECIAL_MECHANICS_KEYS = new Set([
+  "activities",
+  "advancement",
+  "uses",
+  "hd",
+]);
+
+/**
+ * Create an empty embedded document operations bucket.
+ * @returns {WorldRefreshEmbeddedOps}
+ */
+function createEmptyEmbeddedOps() {
+  return { create: [], update: [], deleteIds: [] };
+}
+
+/**
+ * Return `true` if `ops` contains any create, update, or delete operations.
+ * @param {WorldRefreshEmbeddedOps} ops
+ * @returns {boolean}
+ */
+export function hasEmbeddedOps(ops) {
+  return ops.create.length > 0 || ops.update.length > 0 || ops.deleteIds.length > 0;
+}
+
+/**
+ * Check whether `value` is a non-null plain object (not an array).
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+/**
+ * Unwrap a Foundry Document / DataModel into a plain object without relying on Foundry globals.
+ * @param {unknown} doc
+ * @returns {Record<string, unknown>}
+ */
+export function unwrapDocumentObject(doc) {
+  if (!doc || typeof doc !== "object") return {};
+  const maybeDoc = /** @type {{ toObject?: (source?: boolean) => unknown }} */ (doc);
+  if (typeof maybeDoc.toObject === "function") {
+    const plain = maybeDoc.toObject(true);
+    if (isPlainObject(plain)) return plain;
+  }
+  return isPlainObject(doc) ? doc : {};
+}
+
+/**
+ * Normalize string/HTML values for noise-free diff comparison.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function normalizeTextValue(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/\r\n/g, "\n").trim();
+}
+
+/**
+ * Normalize image path for placeholder/customization comparison.
+ * @param {unknown} img
+ * @returns {string}
+ */
+function normalizeImgPath(img) {
+  if (typeof img !== "string") return "";
+  return img.trim().replace(/^\/+/, "");
+}
+
+/**
+ * Return `true` when `img` is empty, a Foundry/dnd5e generic placeholder SVG, or one of Neptunium's default fallback icons.
+ * @param {unknown} img
+ * @returns {boolean}
+ */
+export function isGenericPlaceholderImage(img) {
+  const clean = normalizeImgPath(img);
+  if (!clean) return true;
+  if (isNonSpecificReuseIcon(clean)) return true;
+  return DEFAULT_FALLBACK_IMGS.has(clean);
+}
+
+/**
+ * Return `true` when `existingImg` is a non-placeholder image that differs from `targetImg`
+ * (i.e., user-customized portrait/icon that must be preserved).
+ * @param {unknown} existingImg
+ * @param {unknown} targetImg
+ * @returns {boolean}
+ */
+export function isUserCustomizedImage(existingImg, targetImg) {
+  const existingClean = normalizeImgPath(existingImg);
+  const targetClean = normalizeImgPath(targetImg);
+  if (!existingClean || existingClean === targetClean) return false;
+  return !isGenericPlaceholderImage(existingClean);
+}
+
+/**
+ * Detect whether a World Document has been taken over by external automation modules
+ * (`chris-premades`, `gambits-premades`, `midi-item-showcase-community`).
+ * @param {unknown} doc
+ * @returns {WorldRefreshExternalTakeoverInfo}
+ */
+export function detectExternalAutomationTakeover(doc) {
+  const plain = unwrapDocumentObject(doc);
+  const flags = isPlainObject(plain.flags) ? plain.flags : {};
+  /** @type {string[]} */
+  const modules = [];
+
+  for (const modId of EXTERNAL_AUTOMATION_MODULES) {
+    const payload = flags[modId];
+    if (isPlainObject(payload) && Object.keys(payload).length > 0) {
+      modules.push(modId);
+    } else if (typeof payload === "string" && payload.trim()) {
+      modules.push(modId);
+    } else if (payload === true) {
+      modules.push(modId);
+    }
+  }
+
+  const detected = modules.length > 0;
+  const existingName = typeof plain.name === "string" ? plain.name.trim() : "";
+  const protectEnglishName = detected && existingName.length > 0 && !CJK_RE.test(existingName);
+
+  return {
+    detected,
+    modules,
+    protectEnglishName,
+    protectMechanics: detected,
+  };
+}
+
+/**
+ * Convert an unknown collection/map/array/object of activities into a plain `{ [id]: activity }` map.
+ * @param {unknown} raw
+ * @returns {Record<string, Record<string, unknown>>}
+ */
+function normalizeActivitiesMap(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const maybeColl = /** @type {{ toObject?: () => unknown }} */ (raw);
+  const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : raw;
+  /** @type {Record<string, Record<string, unknown>>} */
+  const out = {};
+
+  if (Array.isArray(unwrapped)) {
+    for (const entry of unwrapped) {
+      const plain = unwrapDocumentObject(entry);
+      const id = typeof plain._id === "string" ? plain._id.trim() : "";
+      if (id) out[id] = plain;
+    }
+    return out;
+  }
+
+  if (unwrapped instanceof Map) {
+    for (const [key, value] of unwrapped.entries()) {
+      const plain = unwrapDocumentObject(value);
+      const id = typeof key === "string" && key.trim()
+        ? key.trim()
+        : (typeof plain._id === "string" ? plain._id.trim() : "");
+      if (id) out[id] = plain;
+    }
+    return out;
+  }
+
+  if (isPlainObject(unwrapped)) {
+    for (const [key, value] of Object.entries(unwrapped)) {
+      const plain = unwrapDocumentObject(value);
+      const id = key.trim() || (typeof plain._id === "string" ? plain._id.trim() : "");
+      if (id) out[id] = plain;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Convert an unknown `advancement` collection/array/map/object into an array of plain advancement objects.
+ * @param {unknown} raw
+ * @returns {{ list: Record<string, unknown>[], isMapping: boolean }}
+ */
+function normalizeAdvancements(raw) {
+  if (!raw || typeof raw !== "object") return { list: [], isMapping: false };
+  const maybeColl = /** @type {{ toObject?: () => unknown }} */ (raw);
+  const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : raw;
+
+  if (Array.isArray(unwrapped)) {
+    return {
+      list: unwrapped.map(item => unwrapDocumentObject(item)).filter(item => typeof item.type === "string"),
+      isMapping: false,
+    };
+  }
+  if (unwrapped instanceof Map) {
+    return {
+      list: [...unwrapped.values()].map(item => unwrapDocumentObject(item)).filter(item => typeof item.type === "string"),
+      isMapping: true,
+    };
+  }
+  if (isPlainObject(unwrapped)) {
+    return {
+      list: Object.values(unwrapped).map(item => unwrapDocumentObject(item)).filter(item => typeof item.type === "string"),
+      isMapping: true,
+    };
+  }
+  return { list: [], isMapping: false };
+}
+
+/**
+ * Convert an embedded Foundry collection (`effects`, `items`, `results`, `pages`) into plain object rows.
+ * @param {unknown} raw
+ * @returns {Record<string, unknown>[]}
+ */
+function normalizeEmbeddedArray(raw) {
+  if (!raw || typeof raw !== "object") return [];
+  const maybeColl = /** @type {{ toObject?: () => unknown, contents?: unknown[], [Symbol.iterator]?: () => Iterator<unknown> }} */ (raw);
+  const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : raw;
+  /** @type {unknown[]} */
+  let list = [];
+  if (Array.isArray(unwrapped)) {
+    list = unwrapped;
+  } else if (Array.isArray(maybeColl.contents)) {
+    list = maybeColl.contents;
+  } else if (unwrapped instanceof Map) {
+    list = [...unwrapped.values()];
+  } else if (typeof maybeColl[Symbol.iterator] === "function") {
+    list = [.../** @type {Iterable<unknown>} */ (raw)];
+  }
+  return list.map(entry => unwrapDocumentObject(entry)).filter(entry => Object.keys(entry).length > 0);
+}
+
+/**
+ * Normalize a Foundry `Set` or `Array` into a plain array.
+ * @param {unknown} value
+ * @returns {unknown[] | null}
+ */
+function toArrayIfIterableSet(value) {
+  if (Array.isArray(value)) return value;
+  if (value instanceof Set) return [...value];
+  return null;
+}
+
+/**
+ * Normalize primitive scalars so benign DataModel coercions (`""` vs `null` vs `undefined` for optional text,
+ * `0` vs `null` only when explicit) don't trigger false diffs while real changes always do.
+ * @param {unknown} existingVal
+ * @param {unknown} targetVal
+ * @param {string} [keyHint]
+ * @returns {boolean}
+ */
+function matchesTargetSubset(existingVal, targetVal, keyHint = "") {
+  if (targetVal === undefined) return true;
+  if (existingVal === targetVal) return true;
+
+  if (typeof targetVal === "string") {
+    if (existingVal === null || existingVal === undefined) {
+      return normalizeTextValue(targetVal) === "";
+    }
+    if (typeof existingVal === "number") {
+      return String(existingVal) === targetVal.trim();
+    }
+    return typeof existingVal === "string" && normalizeTextValue(existingVal) === normalizeTextValue(targetVal);
+  }
+
+  if (typeof targetVal === "number") {
+    if (typeof existingVal === "number") return Object.is(existingVal, targetVal);
+    if (typeof existingVal === "string" && existingVal.trim() !== "") {
+      return Number(existingVal) === targetVal;
+    }
+    return false;
+  }
+
+  if (typeof targetVal === "boolean") {
+    return Boolean(existingVal) === targetVal && (typeof existingVal === "boolean" || (!targetVal && existingVal == null));
+  }
+
+  if (targetVal === null) {
+    return existingVal === null || existingVal === undefined || existingVal === "";
+  }
+
+  const targetArr = toArrayIfIterableSet(targetVal);
+  if (targetArr) {
+    const existingArr = toArrayIfIterableSet(existingVal);
+    if (!existingArr) return targetArr.length === 0 && existingVal == null;
+    if (existingArr.length !== targetArr.length) return false;
+    const isPrimitiveSet = SET_LIKE_KEYS.has(keyHint)
+      && targetArr.every(v => typeof v === "string" || typeof v === "number")
+      && existingArr.every(v => typeof v === "string" || typeof v === "number");
+    if (isPrimitiveSet) {
+      const a = existingArr.map(String).sort();
+      const b = targetArr.map(String).sort();
+      return a.every((v, i) => v === b[i]);
+    }
+    for (let i = 0; i < targetArr.length; i += 1) {
+      if (!matchesTargetSubset(existingArr[i], targetArr[i], keyHint)) return false;
+    }
+    return true;
+  }
+
+  if (isPlainObject(targetVal)) {
+    if (!isPlainObject(existingVal)) {
+      return Object.keys(targetVal).length === 0 && existingVal == null;
+    }
+    for (const [k, tv] of Object.entries(targetVal)) {
+      if (tv === undefined) continue;
+      if (!matchesTargetSubset(existingVal[k], tv, k)) return false;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Push a unique token onto an array.
+ * @param {string[]} list
+ * @param {string} value
+ */
+function pushUnique(list, value) {
+  if (value && !list.includes(value)) list.push(value);
+}
+
+/**
+ * Merge `uses` mechanics while preserving existing `uses.spent` (clamped when new `max` is a finite integer).
+ * @param {unknown} existingUsesRaw
+ * @param {unknown} targetUsesRaw
+ * @param {string[]} preservedCustomizations
+ * @returns {{ changed: boolean, nextUses: Record<string, unknown> | null }}
+ */
+function planUsesUpdate(existingUsesRaw, targetUsesRaw, preservedCustomizations) {
+  if (!isPlainObject(targetUsesRaw)) return { changed: false, nextUses: null };
+  const existingUses = isPlainObject(existingUsesRaw) ? existingUsesRaw : {};
+  const existingSpent = typeof existingUses.spent === "number" && Number.isFinite(existingUses.spent)
+    ? Math.max(0, Math.trunc(existingUses.spent))
+    : 0;
+
+  const targetWithoutSpent = structuredClone(targetUsesRaw);
+  delete targetWithoutSpent.spent;
+  const changed = !matchesTargetSubset(existingUses, targetWithoutSpent, "uses");
+
+  let preservedSpent = existingSpent;
+  const rawMax = targetUsesRaw.max;
+  if (typeof rawMax === "string" && /^\d+$/.test(rawMax.trim())) {
+    preservedSpent = Math.min(existingSpent, Number(rawMax.trim()));
+  } else if (typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 0) {
+    preservedSpent = Math.min(existingSpent, Math.trunc(rawMax));
+  }
+
+  if (existingSpent > 0) {
+    pushUnique(preservedCustomizations, "runtime-uses");
+  }
+
+  if (!changed) return { changed: false, nextUses: null };
+  return {
+    changed: true,
+    nextUses: {
+      ...structuredClone(targetUsesRaw),
+      spent: preservedSpent,
+    },
+  };
+}
+
+/**
+ * Build a stable fallback key for matching advancements across versions when `_id` differs.
+ * @param {Record<string, unknown>} adv
+ * @returns {string}
+ */
+function buildAdvancementMatchKey(adv) {
+  const type = typeof adv.type === "string" ? adv.type : "";
+  const level = typeof adv.level === "number" ? String(adv.level) : "0";
+  const cfg = isPlainObject(adv.configuration) ? adv.configuration : {};
+  const identifier = typeof cfg.identifier === "string" ? cfg.identifier.trim().toLowerCase() : "";
+  const title = typeof adv.title === "string" ? normalizeKeyPart(adv.title) : "";
+  return `${type}|${level}|${identifier || title}`;
+}
+
+/**
+ * Strip applied runtime `value` from an advancement object for structural diff comparison.
+ * @param {Record<string, unknown>} adv
+ * @returns {Record<string, unknown>}
+ */
+function stripAdvancementRuntimeValue(adv) {
+  const copy = structuredClone(adv);
+  delete copy.value;
+  return copy;
+}
+
+/**
+ * Compare and merge `system.advancement`, strictly carrying over applied `existingAdv.value` on Actor-owned items.
+ * @param {unknown} existingRaw
+ * @param {unknown} targetRaw
+ * @param {string[]} preservedCustomizations
+ * @returns {{ changed: boolean, nextValue: unknown }}
+ */
+function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) {
+  const existingNorm = normalizeAdvancements(existingRaw);
+  const targetNorm = normalizeAdvancements(targetRaw);
+
+  if (targetNorm.list.length === 0 && existingNorm.list.length === 0) {
+    return { changed: false, nextValue: null };
+  }
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingById = new Map();
+  /** @type {Map<string, Record<string, unknown>[]>} */
+  const existingByFallback = new Map();
+  for (const adv of existingNorm.list) {
+    if (typeof adv._id === "string" && adv._id) {
+      existingById.set(adv._id, adv);
+    }
+    const fk = buildAdvancementMatchKey(adv);
+    const bucket = existingByFallback.get(fk);
+    if (bucket) bucket.push(adv);
+    else existingByFallback.set(fk, [adv]);
+  }
+
+  /** @type {Set<string>} */
+  const consumedExistingIds = new Set();
+  /** @type {Record<string, unknown>[]} */
+  const mergedList = [];
+  let changed = existingNorm.list.length !== targetNorm.list.length;
+
+  for (const targetAdv of targetNorm.list) {
+    const tId = typeof targetAdv._id === "string" ? targetAdv._id : "";
+    let matchedExisting = tId ? existingById.get(tId) ?? null : null;
+    if (!matchedExisting) {
+      const fk = buildAdvancementMatchKey(targetAdv);
+      const bucket = existingByFallback.get(fk) ?? [];
+      matchedExisting = bucket.find(candidate => {
+        const cid = typeof candidate._id === "string" ? candidate._id : "";
+        return !cid || !consumedExistingIds.has(cid);
+      }) ?? null;
+    }
+
+    const clonedTarget = structuredClone(targetAdv);
+    if (matchedExisting) {
+      const existingId = typeof matchedExisting._id === "string" ? matchedExisting._id : "";
+      if (existingId) consumedExistingIds.add(existingId);
+
+      const hasAppliedValue = isPlainObject(matchedExisting.value) && Object.keys(matchedExisting.value).length > 0;
+      if (hasAppliedValue) {
+        if (existingId) clonedTarget._id = existingId;
+        clonedTarget.value = structuredClone(matchedExisting.value);
+        pushUnique(preservedCustomizations, "applied-advancement");
+      }
+
+      const targetCmp = stripAdvancementRuntimeValue(targetAdv);
+      const existingCmp = stripAdvancementRuntimeValue(matchedExisting);
+      if (hasAppliedValue && existingId) {
+        targetCmp._id = existingId;
+      }
+      if (!matchesTargetSubset(existingCmp, targetCmp, "advancement")) {
+        changed = true;
+      }
+    } else {
+      changed = true;
+    }
+
+    mergedList.push(clonedTarget);
+  }
+
+  // Keep any existing advancement that has applied runtime value even if removed upstream?
+  // No — only mark changed if structural list differs; applied choices on surviving advancements stay intact.
+  if (!changed) {
+    return { changed: false, nextValue: null };
+  }
+
+  if (existingNorm.isMapping) {
+    /** @type {Record<string, unknown>} */
+    const patchMap = {};
+    /** @type {Set<string>} */
+    const keptIds = new Set();
+    for (const adv of mergedList) {
+      const id = typeof adv._id === "string" ? adv._id : "";
+      if (!id) continue;
+      patchMap[id] = adv;
+      keptIds.add(id);
+    }
+    for (const oldAdv of existingNorm.list) {
+      const oldId = typeof oldAdv._id === "string" ? oldAdv._id : "";
+      if (oldId && !keptIds.has(oldId)) {
+        patchMap[`-=${oldId}`] = null;
+      }
+    }
+    return { changed: true, nextValue: patchMap };
+  }
+
+  return { changed: true, nextValue: mergedList };
+}
+
+/**
+ * Compare and plan `system.activities` updates (including explicit `"-=<oldId>": null` deletions for removed activities
+ * and preserving per-activity `uses.spent`).
+ * @param {unknown} existingRaw
+ * @param {unknown} targetRaw
+ * @param {string[]} preservedCustomizations
+ * @returns {{ changed: boolean, patch: Record<string, unknown> | null }}
+ */
+function planActivitiesUpdate(existingRaw, targetRaw, preservedCustomizations) {
+  const existingMap = normalizeActivitiesMap(existingRaw);
+  const targetMap = normalizeActivitiesMap(targetRaw);
+
+  const existingIds = Object.keys(existingMap);
+  const targetIds = Object.keys(targetMap);
+
+  if (existingIds.length === 0 && targetIds.length === 0) {
+    return { changed: false, patch: null };
+  }
+
+  let changed = false;
+  /** @type {Record<string, unknown>} */
+  const patch = {};
+
+  for (const oldId of existingIds) {
+    if (!Object.hasOwn(targetMap, oldId)) {
+      patch[`-=${oldId}`] = null;
+      changed = true;
+    }
+  }
+
+  for (const id of targetIds) {
+    const targetAct = structuredClone(targetMap[id]);
+    const existingAct = existingMap[id];
+
+    if (!existingAct) {
+      patch[id] = targetAct;
+      changed = true;
+      continue;
+    }
+
+    const usesCheck = planUsesUpdate(existingAct.uses, targetAct.uses, preservedCustomizations);
+    if (usesCheck.nextUses) {
+      targetAct.uses = usesCheck.nextUses;
+    } else if (isPlainObject(existingAct.uses) && isPlainObject(targetAct.uses)) {
+      const existingSpent = typeof existingAct.uses.spent === "number" ? existingAct.uses.spent : 0;
+      targetAct.uses = { ...targetAct.uses, spent: existingSpent };
+    }
+
+    const cmpTarget = structuredClone(targetAct);
+    if (isPlainObject(cmpTarget.uses)) {
+      delete cmpTarget.uses.spent;
+    }
+
+    if (!matchesTargetSubset(existingAct, cmpTarget, "activities")) {
+      patch[id] = targetAct;
+      changed = true;
+    }
+  }
+
+  return { changed, patch: changed ? patch : null };
+}
+
+/**
+ * Compare a target ActiveEffect against an existing ActiveEffect (ignoring runtime `origin` and `_stats`).
+ * @param {Record<string, unknown>} existingEff
+ * @param {Record<string, unknown>} targetEff
+ * @returns {boolean}
+ */
+function matchesEffectTarget(existingEff, targetEff) {
+  const cmpTarget = structuredClone(targetEff);
+  delete cmpTarget.origin;
+  delete cmpTarget._id;
+  delete cmpTarget._stats;
+  return matchesTargetSubset(existingEff, cmpTarget, "effects");
+}
+
+/**
+ * Plan embedded `ActiveEffect` operations (`create`, `update`, `deleteIds`) cleanly without clobbering unrelated fields.
+ * @param {unknown} existingRaw
+ * @param {unknown} targetRaw
+ * @returns {{ changed: boolean, ops: WorldRefreshEmbeddedOps }}
+ */
+function planEffectsUpdate(existingRaw, targetRaw) {
+  const existingList = normalizeEmbeddedArray(existingRaw);
+  const targetList = normalizeEmbeddedArray(targetRaw);
+  const ops = createEmptyEmbeddedOps();
+
+  if (existingList.length === 0 && targetList.length === 0) {
+    return { changed: false, ops };
+  }
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingById = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingByName = new Map();
+  for (const eff of existingList) {
+    if (typeof eff._id === "string" && eff._id) existingById.set(eff._id, eff);
+    if (typeof eff.name === "string" && eff.name.trim()) {
+      const key = normalizeKeyPart(eff.name);
+      if (key && !existingByName.has(key)) existingByName.set(key, eff);
+    }
+  }
+
+  /** @type {Set<string>} */
+  const matchedExistingIds = new Set();
+
+  for (const targetEff of targetList) {
+    const tId = typeof targetEff._id === "string" ? targetEff._id : "";
+    const tName = typeof targetEff.name === "string" ? normalizeKeyPart(targetEff.name) : "";
+    const existing = (tId ? existingById.get(tId) : null)
+      ?? (tName ? existingByName.get(tName) : null)
+      ?? null;
+
+    if (!existing) {
+      const created = structuredClone(targetEff);
+      created.origin = null;
+      ops.create.push(created);
+      continue;
+    }
+
+    const eId = typeof existing._id === "string" ? existing._id : "";
+    if (eId) matchedExistingIds.add(eId);
+
+    if (!matchesEffectTarget(existing, targetEff)) {
+      const updated = structuredClone(targetEff);
+      updated._id = eId || tId;
+      delete updated.origin;
+      ops.update.push(updated);
+    }
+  }
+
+  for (const eff of existingList) {
+    const eId = typeof eff._id === "string" ? eff._id : "";
+    if (eId && !matchedExistingIds.has(eId)) {
+      ops.deleteIds.push(eId);
+    }
+  }
+
+  return { changed: hasEmbeddedOps(ops), ops };
+}
+
+/**
+ * Merge `flags.neptunium` for a selective refresh mode without erasing identity or sibling flags.
+ * @param {unknown} existingFlagsRaw
+ * @param {unknown} targetFlagsRaw
+ * @param {WorldRefreshMode} mode
+ * @param {WorldRefreshExternalTakeoverInfo} externalTakeover
+ * @returns {Record<string, unknown> | null}
+ */
+function buildNextNeptuniumFlags(existingFlagsRaw, targetFlagsRaw, mode, externalTakeover) {
+  if (!isPlainObject(targetFlagsRaw)) return null;
+  const next = structuredClone(targetFlagsRaw);
+  const existing = isPlainObject(existingFlagsRaw) ? existingFlagsRaw : null;
+
+  if (existing && existing.schemaVersion === 1) {
+    if (mode === "mechanics" && typeof existing.textLanguage === "string" && existing.textLanguage) {
+      next.textLanguage = existing.textLanguage;
+    }
+    if ((mode === "text" || externalTakeover.protectMechanics) && typeof existing.automationSource === "string" && existing.automationSource) {
+      next.automationSource = existing.automationSource;
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Initialize shared evaluation state for any document evaluator (`Item` / `Actor` / `RollTable` / `JournalEntry`).
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ */
+function createEvalState(existing, target, mode) {
+  const existingFlags = isPlainObject(existing.flags) ? existing.flags : {};
+  const targetFlags = isPlainObject(target.flags) ? target.flags : {};
+  const existingNpFlags = isPlainObject(existingFlags.neptunium) ? existingFlags.neptunium : null;
+  const targetNpFlags = isPlainObject(targetFlags.neptunium) ? targetFlags.neptunium : null;
+  const externalTakeover = detectExternalAutomationTakeover(existing);
+  /** @type {string[]} */
+  const preservedCustomizations = [];
+  for (const modId of externalTakeover.modules) {
+    pushUnique(preservedCustomizations, `external-automation:${modId}`);
+  }
+  return {
+    existingFlags,
+    targetFlags,
+    existingNpFlags,
+    targetNpFlags,
+    externalTakeover,
+    /** @type {WorldRefreshFieldChange[]} */
+    changes: [],
+    preservedCustomizations,
+    /** @type {string[]} */
+    skippedReasons: [],
+    /** @type {Record<string, unknown>} */
+    documentUpdate: {},
+    /** @type {string[]} */
+    appliedPaths: [],
+    applyText: mode === "text" || mode === "full",
+    applyMechanics: mode === "mechanics" || mode === "full",
+    applyVisual: mode === "full",
+  };
+}
+
+/**
+ * Evaluate portrait/icon field with strict preservation of non-placeholder user customizations.
+ * @param {ReturnType<typeof createEvalState>} state
+ * @param {unknown} existingImgRaw
+ * @param {unknown} targetImgRaw
+ * @param {string} path
+ * @param {string} label
+ * @param {string} preserveTag
+ */
+function evaluateVisualImageField(state, existingImgRaw, targetImgRaw, path, label, preserveTag) {
+  const existingImg = normalizeImgPath(existingImgRaw);
+  const targetImg = normalizeImgPath(targetImgRaw);
+  if (!targetImg || existingImg === targetImg) return;
+  if (isUserCustomizedImage(existingImg, targetImg)) {
+    pushUnique(state.preservedCustomizations, preserveTag);
+  } else if (!isGenericPlaceholderImage(targetImg)) {
+    state.changes.push({ path, category: "visual", label });
+    if (state.applyVisual) {
+      state.documentUpdate[path] = targetImgRaw;
+      state.appliedPaths.push(path);
+    }
+  }
+}
+
+/**
+ * Finalize `flags.neptunium` update and snapshot/hash mismatch flags cleanly for any document evaluator.
+ * @param {ReturnType<typeof createEvalState>} state
+ * @param {WorldRefreshMode} mode
+ * @param {boolean} hasContentUpdates
+ * @param {boolean} [isEmbedded]
+ */
+function finalizeNeptuniumFlags(state, mode, hasContentUpdates, isEmbedded = false) {
+  const { existingNpFlags, targetNpFlags, externalTakeover } = state;
+  const existingSnapshotId = typeof existingNpFlags?.snapshotId === "string" ? existingNpFlags.snapshotId : null;
+  const targetSnapshotId = typeof targetNpFlags?.snapshotId === "string" ? targetNpFlags.snapshotId : null;
+  const snapshotMismatch = Boolean(existingSnapshotId && targetSnapshotId && existingSnapshotId !== targetSnapshotId);
+  const conversionHashMismatch = Boolean(
+    existingNpFlags?.conversionHash
+    && targetNpFlags?.conversionHash
+    && existingNpFlags.conversionHash !== targetNpFlags.conversionHash,
+  );
+
+  const shouldWriteFlags = isEmbedded
+    ? Boolean(hasContentUpdates && targetNpFlags)
+    : Boolean(targetNpFlags && (hasContentUpdates || (!existingNpFlags && state.changes.length > 0)));
+  if (shouldWriteFlags) {
+    const nextFlags = buildNextNeptuniumFlags(existingNpFlags, targetNpFlags, mode, externalTakeover);
+    if (nextFlags) state.documentUpdate["flags.neptunium"] = nextFlags;
+  }
+
+  return { snapshotMismatch, conversionHashMismatch };
+}
+
+/**
+ * Plan and compare an `Item` (either top-level World Item or Actor-owned embedded Item).
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ * @param {{ isEmbedded?: boolean }} [options]
+ */
+function evaluateItemRefresh(existing, target, mode, options = {}) {
+  const existingSystem = isPlainObject(existing.system) ? existing.system : {};
+  const targetSystem = isPlainObject(target.system) ? target.system : {};
+  const state = createEvalState(existing, target, mode);
+  const {
+    existingFlags,
+    targetFlags,
+    externalTakeover,
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    documentUpdate,
+    appliedPaths,
+    applyText,
+    applyMechanics,
+  } = state;
+  let effectsOps = createEmptyEmbeddedOps();
+
+  // 1. Text dimension: name & system.description.value
+  const existingName = normalizeTextValue(existing.name);
+  const targetName = normalizeTextValue(target.name);
+  if (targetName && existingName !== targetName) {
+    if (externalTakeover.protectEnglishName) {
+      pushUnique(preservedCustomizations, "cpr-english-name");
+      pushUnique(skippedReasons, "cpr-english-name-protected");
+    } else {
+      changes.push({ path: "name", category: "text", label: "name" });
+      if (applyText) {
+        documentUpdate.name = target.name;
+        appliedPaths.push("name");
+      }
+    }
+  }
+
+  const existingDescObj = isPlainObject(existingSystem.description) ? existingSystem.description : {};
+  const targetDescObj = isPlainObject(targetSystem.description) ? targetSystem.description : {};
+  const existingDesc = normalizeTextValue(existingDescObj.value);
+  const targetDesc = normalizeTextValue(targetDescObj.value);
+  if (existingDesc !== targetDesc) {
+    changes.push({ path: "system.description.value", category: "text", label: "description" });
+    if (applyText) {
+      documentUpdate["system.description.value"] = typeof targetDescObj.value === "string" ? targetDescObj.value : "";
+      appliedPaths.push("system.description.value");
+    }
+  }
+
+  // Preserve GM / unidentified / custom chat notes
+  if (normalizeTextValue(existingDescObj.chat) && normalizeTextValue(existingDescObj.chat) !== normalizeTextValue(targetDescObj.chat)) {
+    pushUnique(preservedCustomizations, "custom-notes");
+  }
+  const existingUnid = isPlainObject(existingSystem.unidentified) ? existingSystem.unidentified : null;
+  if (existingUnid && normalizeTextValue(existingUnid.description)) {
+    pushUnique(preservedCustomizations, "unidentified-notes");
+  }
+
+  // Record preserved runtime state on items (equipped / attuned / quantity / class levels)
+  if (existingSystem.equipped === true) pushUnique(preservedCustomizations, "runtime-equipped");
+  if (existingSystem.attuned === true) pushUnique(preservedCustomizations, "runtime-attuned");
+  if (typeof existingSystem.quantity === "number" && existingSystem.quantity !== (typeof targetSystem.quantity === "number" ? targetSystem.quantity : 1)) {
+    pushUnique(preservedCustomizations, "runtime-quantity");
+  }
+  if (existing.type === "class" && typeof existingSystem.levels === "number" && existingSystem.levels > 1) {
+    pushUnique(preservedCustomizations, "class-levels");
+  }
+
+  // 2. Visual dimension: img (only upgrade placeholders/defaults in "full" mode; preserve custom portraits)
+  evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
+
+  // 3. Mechanics dimension: core system fields, uses, hd, activities, advancement, effects, riders
+  for (const [sysKey, targetVal] of Object.entries(targetSystem)) {
+    if (ITEM_TEXT_SYSTEM_KEYS.has(sysKey) || ITEM_PRESERVED_STATE_KEYS.has(sysKey) || ITEM_SPECIAL_MECHANICS_KEYS.has(sysKey)) {
+      continue;
+    }
+    if (targetVal === undefined) continue;
+    const existingVal = existingSystem[sysKey];
+    if (!matchesTargetSubset(existingVal, targetVal, sysKey)) {
+      changes.push({ path: `system.${sysKey}`, category: "mechanics", label: sysKey });
+      if (applyMechanics) {
+        documentUpdate[`system.${sysKey}`] = structuredClone(targetVal);
+        appliedPaths.push(`system.${sysKey}`);
+      }
+    }
+  }
+
+  // Class hit dice (`system.hd`): update denomination while preserving `spent`
+  if (isPlainObject(targetSystem.hd)) {
+    const existingHd = isPlainObject(existingSystem.hd) ? existingSystem.hd : {};
+    const targetHdCmp = structuredClone(targetSystem.hd);
+    delete targetHdCmp.spent;
+    if (typeof existingHd.spent === "number" && existingHd.spent > 0) {
+      pushUnique(preservedCustomizations, "class-hd-spent");
+    }
+    if (!matchesTargetSubset(existingHd, targetHdCmp, "hd")) {
+      changes.push({ path: "system.hd", category: "mechanics", label: "hd" });
+      if (applyMechanics) {
+        const nextHd = structuredClone(targetSystem.hd);
+        if (typeof existingHd.spent === "number" && Number.isFinite(existingHd.spent)) {
+          nextHd.spent = existingHd.spent;
+        }
+        documentUpdate["system.hd"] = nextHd;
+        appliedPaths.push("system.hd");
+      }
+    }
+  }
+
+  // Uses (`system.uses`): preserve & clamp `spent`
+  if (isPlainObject(targetSystem.uses)) {
+    const usesPlan = planUsesUpdate(existingSystem.uses, targetSystem.uses, preservedCustomizations);
+    if (usesPlan.changed && usesPlan.nextUses) {
+      changes.push({ path: "system.uses", category: "mechanics", label: "uses" });
+      if (applyMechanics) {
+        documentUpdate["system.uses"] = usesPlan.nextUses;
+        appliedPaths.push("system.uses");
+      }
+    }
+  }
+
+  // Advancement (`system.advancement`): preserve applied `value`
+  if (targetSystem.advancement !== undefined) {
+    const advPlan = planAdvancementUpdate(existingSystem.advancement, targetSystem.advancement, preservedCustomizations);
+    if (advPlan.changed) {
+      changes.push({ path: "system.advancement", category: "mechanics", label: "advancement" });
+      if (applyMechanics) {
+        documentUpdate["system.advancement"] = advPlan.nextValue;
+        appliedPaths.push("system.advancement");
+      }
+    }
+  }
+
+  // Activities (`system.activities`): protected when external automation took over
+  if (targetSystem.activities !== undefined || existingSystem.activities !== undefined) {
+    const actPlan = planActivitiesUpdate(existingSystem.activities, targetSystem.activities, preservedCustomizations);
+    if (actPlan.changed && actPlan.patch) {
+      if (externalTakeover.protectMechanics) {
+        for (const modId of externalTakeover.modules) {
+          pushUnique(skippedReasons, `external-automation-protected:${modId}`);
+        }
+      } else {
+        changes.push({ path: "system.activities", category: "mechanics", label: "activities" });
+        if (applyMechanics) {
+          documentUpdate["system.activities"] = actPlan.patch;
+          appliedPaths.push("system.activities");
+        }
+      }
+    }
+  }
+
+  // Effects (`effects`): protected when external automation took over
+  const effPlan = planEffectsUpdate(existing.effects, target.effects);
+  if (effPlan.changed) {
+    if (externalTakeover.protectMechanics) {
+      for (const modId of externalTakeover.modules) {
+        pushUnique(skippedReasons, `external-automation-protected:${modId}`);
+      }
+    } else {
+      changes.push({ path: "effects", category: "mechanics", label: "effects" });
+      if (applyMechanics) {
+        effectsOps = effPlan.ops;
+        appliedPaths.push("effects");
+      }
+    }
+  }
+
+  // dnd5e riders flag (`flags.dnd5e.riders`): only touch when not under external automation takeover
+  const targetDnd5eFlags = isPlainObject(targetFlags.dnd5e) ? targetFlags.dnd5e : null;
+  if (targetDnd5eFlags && targetDnd5eFlags.riders !== undefined && !externalTakeover.protectMechanics) {
+    const existingDnd5eFlags = isPlainObject(existingFlags.dnd5e) ? existingFlags.dnd5e : {};
+    if (!matchesTargetSubset(existingDnd5eFlags.riders, targetDnd5eFlags.riders, "riders")) {
+      changes.push({ path: "flags.dnd5e.riders", category: "mechanics", label: "riders" });
+      if (applyMechanics) {
+        documentUpdate["flags.dnd5e.riders"] = structuredClone(targetDnd5eFlags.riders);
+        appliedPaths.push("flags.dnd5e.riders");
+      }
+    }
+  }
+
+  // Update `flags.neptunium` when applying changes (or claiming/updating top-level Neptunium metadata)
+  const hasContentUpdates = Object.keys(documentUpdate).length > 0 || hasEmbeddedOps(effectsOps);
+  const { snapshotMismatch, conversionHashMismatch } = finalizeNeptuniumFlags(state, mode, hasContentUpdates, Boolean(options.isEmbedded));
+
+  return {
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    externalTakeover,
+    snapshotMismatch,
+    conversionHashMismatch,
+    documentUpdate,
+    effectsOps,
+    appliedPaths,
+  };
+}
+
+/**
+ * Plan and compare an `Actor` (NPC + embedded items + effects + portrait/token + GM biography + runtime HP).
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ * @param {{ overwriteBiography?: boolean }} [options]
+ */
+function evaluateActorRefresh(existing, target, mode, options = {}) {
+  const existingSystem = isPlainObject(existing.system) ? existing.system : {};
+  const targetSystem = isPlainObject(target.system) ? target.system : {};
+  const state = createEvalState(existing, target, mode);
+  const {
+    externalTakeover,
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    documentUpdate,
+    appliedPaths,
+    applyText,
+    applyMechanics,
+  } = state;
+  let effectsOps = createEmptyEmbeddedOps();
+  const embeddedItemOps = createEmptyEmbeddedOps();
+
+  // 1. Name & prototypeToken.name sync (only sync token name when it matched existing actor name)
+  const existingName = normalizeTextValue(existing.name);
+  const targetName = normalizeTextValue(target.name);
+  const existingToken = isPlainObject(existing.prototypeToken) ? existing.prototypeToken : {};
+  const targetToken = isPlainObject(target.prototypeToken) ? target.prototypeToken : {};
+  const existingTokenName = normalizeTextValue(existingToken.name);
+
+  if (existingTokenName && existingName && existingTokenName !== existingName) {
+    pushUnique(preservedCustomizations, "custom-token");
+  }
+
+  if (targetName && existingName !== targetName) {
+    if (externalTakeover.protectEnglishName) {
+      pushUnique(preservedCustomizations, "cpr-english-name");
+      pushUnique(skippedReasons, "cpr-english-name-protected");
+    } else {
+      changes.push({ path: "name", category: "text", label: "name" });
+      if (applyText) {
+        documentUpdate.name = target.name;
+        appliedPaths.push("name");
+        if (!existingTokenName || existingTokenName === existingName) {
+          documentUpdate["prototypeToken.name"] = target.name;
+          appliedPaths.push("prototypeToken.name");
+        }
+      }
+    }
+  }
+
+  // 2. Portrait & Token texture preservation
+  evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
+  evaluateVisualImageField(
+    state,
+    isPlainObject(existingToken.texture) ? existingToken.texture.src : "",
+    isPlainObject(targetToken.texture) ? targetToken.texture.src : "",
+    "prototypeToken.texture.src",
+    "token",
+    "custom-token",
+  );
+
+  // 3. Details: alignment & GM-safe biography
+  const existingDetails = isPlainObject(existingSystem.details) ? existingSystem.details : {};
+  const targetDetails = isPlainObject(targetSystem.details) ? targetSystem.details : {};
+
+  if (normalizeTextValue(existingDetails.alignment) !== normalizeTextValue(targetDetails.alignment)) {
+    changes.push({ path: "system.details.alignment", category: "text", label: "alignment" });
+    if (applyText) {
+      documentUpdate["system.details.alignment"] = typeof targetDetails.alignment === "string" ? targetDetails.alignment : "";
+      appliedPaths.push("system.details.alignment");
+    }
+  }
+
+  const existingBio = isPlainObject(existingDetails.biography) ? existingDetails.biography : {};
+  const targetBio = isPlainObject(targetDetails.biography) ? targetDetails.biography : {};
+  const existingBioVal = normalizeTextValue(existingBio.value);
+  const targetBioVal = normalizeTextValue(targetBio.value);
+  if (normalizeTextValue(existingBio.public)) {
+    pushUnique(preservedCustomizations, "custom-biography");
+  }
+  if (existingBioVal !== targetBioVal) {
+    if (existingBioVal && !options.overwriteBiography) {
+      pushUnique(preservedCustomizations, "custom-biography");
+    } else if (targetBioVal) {
+      changes.push({ path: "system.details.biography.value", category: "text", label: "biography" });
+      if (applyText) {
+        documentUpdate["system.details.biography.value"] = typeof targetBio.value === "string" ? targetBio.value : "";
+        appliedPaths.push("system.details.biography.value");
+      }
+    }
+  }
+
+  // Mechanical details (`type`, `cr`, `spellLevel`)
+  for (const detailKey of ["type", "cr", "spellLevel"]) {
+    if (targetDetails[detailKey] === undefined) continue;
+    if (!matchesTargetSubset(existingDetails[detailKey], targetDetails[detailKey], detailKey)) {
+      changes.push({ path: `system.details.${detailKey}`, category: "mechanics", label: detailKey });
+      if (applyMechanics) {
+        documentUpdate[`system.details.${detailKey}`] = structuredClone(targetDetails[detailKey]);
+        appliedPaths.push(`system.details.${detailKey}`);
+      }
+    }
+  }
+
+  // 4. Core mechanical Actor system blocks (`identifier`, `source`, `abilities`, `skills`, `traits`)
+  for (const sysKey of ["identifier", "source", "abilities", "skills", "traits"]) {
+    const targetVal = targetSystem[sysKey];
+    if (targetVal === undefined) continue;
+    if (!matchesTargetSubset(existingSystem[sysKey], targetVal, sysKey)) {
+      changes.push({ path: `system.${sysKey}`, category: "mechanics", label: sysKey });
+      if (applyMechanics) {
+        documentUpdate[`system.${sysKey}`] = structuredClone(targetVal);
+        appliedPaths.push(`system.${sysKey}`);
+      }
+    }
+  }
+
+  // 5. Attributes (`ac`, `init`, `movement`, `senses`, `spellcasting`, `spell`, `concentration`, and HP with wounded-HP protection)
+  const existingAttrs = isPlainObject(existingSystem.attributes) ? existingSystem.attributes : {};
+  const targetAttrs = isPlainObject(targetSystem.attributes) ? targetSystem.attributes : {};
+
+  for (const attrKey of ["ac", "init", "movement", "senses", "spellcasting", "spell", "concentration"]) {
+    if (targetAttrs[attrKey] === undefined) continue;
+    if (!matchesTargetSubset(existingAttrs[attrKey], targetAttrs[attrKey], attrKey)) {
+      changes.push({ path: `system.attributes.${attrKey}`, category: "mechanics", label: attrKey });
+      if (applyMechanics) {
+        documentUpdate[`system.attributes.${attrKey}`] = structuredClone(targetAttrs[attrKey]);
+        appliedPaths.push(`system.attributes.${attrKey}`);
+      }
+    }
+  }
+
+  if (isPlainObject(targetAttrs.hp)) {
+    const existingHp = isPlainObject(existingAttrs.hp) ? existingAttrs.hp : {};
+    const existingMax = typeof existingHp.max === "number" && Number.isFinite(existingHp.max) ? existingHp.max : null;
+    const existingVal = typeof existingHp.value === "number" && Number.isFinite(existingHp.value) ? existingHp.value : null;
+    const targetMax = typeof targetAttrs.hp.max === "number" && Number.isFinite(targetAttrs.hp.max) ? targetAttrs.hp.max : 10;
+    const targetFormula = typeof targetAttrs.hp.formula === "string" ? targetAttrs.hp.formula : "";
+
+    const isWounded = existingMax !== null && existingVal !== null && existingVal !== existingMax;
+    if (isWounded || (typeof existingHp.temp === "number" && existingHp.temp > 0) || (typeof existingHp.tempmax === "number" && existingHp.tempmax !== 0)) {
+      pushUnique(preservedCustomizations, "runtime-hp");
+    }
+
+    const hpChanged = existingMax !== targetMax || normalizeTextValue(existingHp.formula) !== normalizeTextValue(targetFormula);
+    if (hpChanged) {
+      changes.push({ path: "system.attributes.hp", category: "mechanics", label: "hp" });
+      if (applyMechanics) {
+        documentUpdate["system.attributes.hp.max"] = targetMax;
+        documentUpdate["system.attributes.hp.formula"] = targetFormula;
+        if (!isWounded) {
+          documentUpdate["system.attributes.hp.value"] = targetMax;
+        } else if (existingVal !== null && existingVal > targetMax) {
+          documentUpdate["system.attributes.hp.value"] = targetMax;
+        }
+        appliedPaths.push("system.attributes.hp");
+      }
+    }
+  }
+
+  // 6. Resources (`legact`, `legres`, `lair`) preserving spent/remaining counts
+  if (isPlainObject(targetSystem.resources)) {
+    const existingRes = isPlainObject(existingSystem.resources) ? existingSystem.resources : {};
+    for (const resKey of ["legact", "legres"]) {
+      const targetSlot = isPlainObject(targetSystem.resources[resKey]) ? targetSystem.resources[resKey] : null;
+      if (!targetSlot) continue;
+      const existingSlot = isPlainObject(existingRes[resKey]) ? existingRes[resKey] : {};
+      const targetMax = typeof targetSlot.max === "number" ? targetSlot.max : 0;
+      const existingMax = typeof existingSlot.max === "number" ? existingSlot.max : 0;
+      if (existingMax !== targetMax) {
+        changes.push({ path: `system.resources.${resKey}`, category: "mechanics", label: resKey });
+        if (applyMechanics) {
+          documentUpdate[`system.resources.${resKey}.max`] = targetMax;
+          const existingVal = typeof existingSlot.value === "number" ? existingSlot.value : existingMax;
+          documentUpdate[`system.resources.${resKey}.value`] = existingVal === existingMax
+            ? targetMax
+            : Math.min(existingVal, targetMax);
+          appliedPaths.push(`system.resources.${resKey}`);
+        }
+      }
+    }
+    if (isPlainObject(targetSystem.resources.lair)) {
+      const existingLair = isPlainObject(existingRes.lair) ? existingRes.lair : {};
+      const targetLairCmp = {
+        value: targetSystem.resources.lair.value,
+        initiative: targetSystem.resources.lair.initiative,
+      };
+      if (!matchesTargetSubset(existingLair, targetLairCmp, "lair")) {
+        changes.push({ path: "system.resources.lair", category: "mechanics", label: "lair" });
+        if (applyMechanics) {
+          documentUpdate["system.resources.lair.value"] = targetSystem.resources.lair.value;
+          documentUpdate["system.resources.lair.initiative"] = targetSystem.resources.lair.initiative;
+          appliedPaths.push("system.resources.lair");
+        }
+      }
+    }
+  }
+
+  // 7. Spell slots (`system.spells`) preserving spent slot counts
+  if (isPlainObject(targetSystem.spells)) {
+    const existingSpells = isPlainObject(existingSystem.spells) ? existingSystem.spells : {};
+    for (const [slotKey, targetSlot] of Object.entries(targetSystem.spells)) {
+      if (!isPlainObject(targetSlot)) continue;
+      const existingSlot = isPlainObject(existingSpells[slotKey]) ? existingSpells[slotKey] : {};
+      const targetMax = typeof targetSlot.max === "number" ? targetSlot.max : (typeof targetSlot.override === "number" ? targetSlot.override : null);
+      const existingMax = typeof existingSlot.max === "number" ? existingSlot.max : (typeof existingSlot.override === "number" ? existingSlot.override : null);
+      const targetLevel = typeof targetSlot.level === "number" ? targetSlot.level : undefined;
+      const existingLevel = typeof existingSlot.level === "number" ? existingSlot.level : undefined;
+      if (existingMax !== targetMax || (targetLevel !== undefined && existingLevel !== targetLevel)) {
+        changes.push({ path: `system.spells.${slotKey}`, category: "mechanics", label: slotKey });
+        if (applyMechanics) {
+          if (targetMax !== null) {
+            documentUpdate[`system.spells.${slotKey}.override`] = targetSlot.override ?? targetMax;
+            const existingVal = typeof existingSlot.value === "number" ? existingSlot.value : existingMax;
+            documentUpdate[`system.spells.${slotKey}.value`] = (existingVal === null || existingVal === existingMax)
+              ? targetMax
+              : Math.min(existingVal, targetMax);
+          }
+          if (targetLevel !== undefined) {
+            documentUpdate[`system.spells.${slotKey}.level`] = targetLevel;
+          }
+          appliedPaths.push(`system.spells.${slotKey}`);
+        }
+      }
+    }
+  }
+
+  // 8. Actor Effects
+  const effPlan = planEffectsUpdate(existing.effects, target.effects);
+  if (effPlan.changed) {
+    if (externalTakeover.protectMechanics) {
+      for (const modId of externalTakeover.modules) {
+        pushUnique(skippedReasons, `external-automation-protected:${modId}`);
+      }
+    } else {
+      changes.push({ path: "effects", category: "mechanics", label: "effects" });
+      if (applyMechanics) {
+        effectsOps = effPlan.ops;
+        appliedPaths.push("effects");
+      }
+    }
+  }
+
+  // 9. Embedded NPC Items (actions / traits / spells) — preserve GM-added custom items!
+  const existingItems = normalizeEmbeddedArray(existing.items);
+  const targetItems = normalizeEmbeddedArray(target.items);
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingItemById = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingItemByIdent = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingItemByName = new Map();
+
+  for (const item of existingItems) {
+    const id = typeof item._id === "string" ? item._id : "";
+    if (id) existingItemById.set(id, item);
+    const type = typeof item.type === "string" ? item.type : "";
+    const sys = isPlainObject(item.system) ? item.system : {};
+    const ident = typeof sys.identifier === "string" ? sys.identifier.trim().toLowerCase() : "";
+    if (type && ident && !existingItemByIdent.has(`${type}|${ident}`)) {
+      existingItemByIdent.set(`${type}|${ident}`, item);
+    }
+    const nm = normalizeKeyPart(item.name);
+    if (type && nm && !existingItemByName.has(`${type}|${nm}`)) {
+      existingItemByName.set(`${type}|${nm}`, item);
+    }
+  }
+
+  /** @type {Set<string>} */
+  const matchedItemIds = new Set();
+
+  for (const targetItem of targetItems) {
+    const tId = typeof targetItem._id === "string" ? targetItem._id : "";
+    const tType = typeof targetItem.type === "string" ? targetItem.type : "";
+    const tSys = isPlainObject(targetItem.system) ? targetItem.system : {};
+    const tIdent = typeof tSys.identifier === "string" ? tSys.identifier.trim().toLowerCase() : "";
+    const tName = normalizeKeyPart(targetItem.name);
+
+    const existingItem = (tId ? existingItemById.get(tId) : null)
+      ?? (tType && tIdent ? existingItemByIdent.get(`${tType}|${tIdent}`) : null)
+      ?? (tType && tName ? existingItemByName.get(`${tType}|${tName}`) : null)
+      ?? null;
+
+    if (!existingItem) {
+      const label = typeof targetItem.name === "string" ? targetItem.name : (tId || "item");
+      changes.push({ path: `items.+${tId || label}`, category: "mechanics", label });
+      if (applyMechanics) {
+        embeddedItemOps.create.push(structuredClone(targetItem));
+        appliedPaths.push(`items.+${tId || label}`);
+      }
+      continue;
+    }
+
+    const eId = typeof existingItem._id === "string" ? existingItem._id : "";
+    if (eId) matchedItemIds.add(eId);
+
+    const subEval = evaluateItemRefresh(existingItem, targetItem, mode, { isEmbedded: true });
+    for (const c of subEval.changes) {
+      changes.push({
+        path: `items.${eId || tId}.${c.path}`,
+        category: c.category,
+        label: `${String(existingItem.name ?? targetItem.name ?? "")}: ${c.label}`,
+      });
+    }
+    for (const p of subEval.preservedCustomizations) {
+      pushUnique(preservedCustomizations, p);
+    }
+    for (const s of subEval.skippedReasons) {
+      pushUnique(skippedReasons, s);
+    }
+    if (Object.keys(subEval.documentUpdate).length > 0 && eId) {
+      embeddedItemOps.update.push({
+        _id: eId,
+        ...subEval.documentUpdate,
+      });
+      appliedPaths.push(`items.${eId}`);
+    }
+  }
+
+  for (const existingItem of existingItems) {
+    const eId = typeof existingItem._id === "string" ? existingItem._id : "";
+    if (eId && !matchedItemIds.has(eId)) {
+      pushUnique(preservedCustomizations, "custom-embedded-items");
+    }
+  }
+
+  const hasContentUpdates = Object.keys(documentUpdate).length > 0
+    || hasEmbeddedOps(effectsOps)
+    || hasEmbeddedOps(embeddedItemOps);
+  const { snapshotMismatch, conversionHashMismatch } = finalizeNeptuniumFlags(state, mode, hasContentUpdates);
+
+  return {
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    externalTakeover,
+    snapshotMismatch,
+    conversionHashMismatch,
+    documentUpdate,
+    effectsOps,
+    embeddedItemOps,
+    appliedPaths,
+  };
+}
+
+/**
+ * Plan and compare a `RollTable` (top-level metadata + embedded `TableResult` rows).
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ */
+function evaluateRollTableRefresh(existing, target, mode) {
+  const state = createEvalState(existing, target, mode);
+  const {
+    externalTakeover,
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    documentUpdate,
+    appliedPaths,
+    applyText,
+    applyMechanics,
+  } = state;
+  const tableResultOps = createEmptyEmbeddedOps();
+
+  if (normalizeTextValue(existing.name) !== normalizeTextValue(target.name)) {
+    changes.push({ path: "name", category: "text", label: "name" });
+    if (applyText) {
+      documentUpdate.name = target.name;
+      appliedPaths.push("name");
+    }
+  }
+
+  if (normalizeTextValue(existing.description) !== normalizeTextValue(target.description)) {
+    changes.push({ path: "description", category: "text", label: "description" });
+    if (applyText) {
+      documentUpdate.description = typeof target.description === "string" ? target.description : "";
+      appliedPaths.push("description");
+    }
+  }
+
+  evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
+
+  for (const mechKey of ["formula", "replacement", "displayRoll"]) {
+    if (target[mechKey] === undefined) continue;
+    if (!matchesTargetSubset(existing[mechKey], target[mechKey], mechKey)) {
+      changes.push({ path: mechKey, category: "mechanics", label: mechKey });
+      if (applyMechanics) {
+        documentUpdate[mechKey] = target[mechKey];
+        appliedPaths.push(mechKey);
+      }
+    }
+  }
+
+  const existingResults = normalizeEmbeddedArray(existing.results);
+  const targetResults = normalizeEmbeddedArray(target.results);
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingById = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingByRange = new Map();
+  for (const row of existingResults) {
+    const id = typeof row._id === "string" ? row._id : "";
+    if (id) existingById.set(id, row);
+    if (Array.isArray(row.range) && row.range.length === 2) {
+      const rk = `${row.range[0]}-${row.range[1]}`;
+      if (!existingByRange.has(rk)) existingByRange.set(rk, row);
+    }
+  }
+
+  /** @type {Set<string>} */
+  const matchedIds = new Set();
+
+  for (let i = 0; i < targetResults.length; i += 1) {
+    const tRow = targetResults[i];
+    const tId = typeof tRow._id === "string" ? tRow._id : "";
+    const tRangeKey = Array.isArray(tRow.range) && tRow.range.length === 2 ? `${tRow.range[0]}-${tRow.range[1]}` : "";
+    const eRow = (tId ? existingById.get(tId) : null)
+      ?? (tRangeKey ? existingByRange.get(tRangeKey) : null)
+      ?? (i < existingResults.length && !matchedIds.has(String(existingResults[i]._id ?? "")) ? existingResults[i] : null)
+      ?? null;
+
+    if (!eRow) {
+      changes.push({ path: `results.+${i}`, category: "mechanics", label: `result #${i + 1}` });
+      if (applyMechanics) {
+        tableResultOps.create.push(structuredClone(tRow));
+        appliedPaths.push(`results.+${i}`);
+      }
+      continue;
+    }
+
+    const eId = typeof eRow._id === "string" ? eRow._id : "";
+    if (eId) matchedIds.add(eId);
+
+    /** @type {Record<string, unknown>} */
+    const rowPatch = {};
+    if (normalizeTextValue(eRow.name) !== normalizeTextValue(tRow.name)) {
+      changes.push({ path: `results.${eId || i}.name`, category: "text", label: `result #${i + 1} name` });
+      if (applyText) rowPatch.name = tRow.name;
+    }
+    if (normalizeTextValue(eRow.description) !== normalizeTextValue(tRow.description)) {
+      changes.push({ path: `results.${eId || i}.description`, category: "text", label: `result #${i + 1} text` });
+      if (applyText) rowPatch.description = tRow.description;
+    }
+    if (!matchesTargetSubset(eRow.range, tRow.range, "range")) {
+      changes.push({ path: `results.${eId || i}.range`, category: "mechanics", label: `result #${i + 1} range` });
+      if (applyMechanics) rowPatch.range = structuredClone(tRow.range);
+    }
+    if (!matchesTargetSubset(eRow.weight, tRow.weight, "weight")) {
+      changes.push({ path: `results.${eId || i}.weight`, category: "mechanics", label: `result #${i + 1} weight` });
+      if (applyMechanics) rowPatch.weight = tRow.weight;
+    }
+
+    if (eRow.drawn === true) pushUnique(preservedCustomizations, "table-drawn-state");
+
+    if (Object.keys(rowPatch).length > 0 && eId) {
+      tableResultOps.update.push({ _id: eId, ...rowPatch });
+      appliedPaths.push(`results.${eId}`);
+    }
+  }
+
+  for (const eRow of existingResults) {
+    const eId = typeof eRow._id === "string" ? eRow._id : "";
+    if (eId && !matchedIds.has(eId)) {
+      changes.push({ path: `results.-${eId}`, category: "mechanics", label: "removed result" });
+      if (mode === "full") {
+        tableResultOps.deleteIds.push(eId);
+        appliedPaths.push(`results.-${eId}`);
+      }
+    }
+  }
+
+  const hasContentUpdates = Object.keys(documentUpdate).length > 0 || hasEmbeddedOps(tableResultOps);
+  const { snapshotMismatch, conversionHashMismatch } = finalizeNeptuniumFlags(state, mode, hasContentUpdates);
+
+  return {
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    externalTakeover,
+    snapshotMismatch,
+    conversionHashMismatch,
+    documentUpdate,
+    tableResultOps,
+    appliedPaths,
+  };
+}
+
+/**
+ * Plan and compare a `JournalEntry` (top-level name + embedded `JournalEntryPage` text pages, preserving extra GM pages).
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ */
+function evaluateJournalRefresh(existing, target, mode) {
+  const state = createEvalState(existing, target, mode);
+  const {
+    externalTakeover,
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    documentUpdate,
+    appliedPaths,
+    applyText,
+  } = state;
+  const journalPageOps = createEmptyEmbeddedOps();
+
+  if (normalizeTextValue(existing.name) !== normalizeTextValue(target.name)) {
+    changes.push({ path: "name", category: "text", label: "name" });
+    if (applyText) {
+      documentUpdate.name = target.name;
+      appliedPaths.push("name");
+    }
+  }
+
+  const existingPages = normalizeEmbeddedArray(existing.pages);
+  const targetPages = normalizeEmbeddedArray(target.pages);
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingById = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const existingByName = new Map();
+  for (const page of existingPages) {
+    const id = typeof page._id === "string" ? page._id : "";
+    if (id) existingById.set(id, page);
+    const nm = normalizeKeyPart(page.name);
+    if (nm && !existingByName.has(nm)) existingByName.set(nm, page);
+  }
+
+  /** @type {Set<string>} */
+  const matchedIds = new Set();
+
+  for (let i = 0; i < targetPages.length; i += 1) {
+    const tPage = targetPages[i];
+    const tId = typeof tPage._id === "string" ? tPage._id : "";
+    const tName = normalizeKeyPart(tPage.name);
+    const ePage = (tId ? existingById.get(tId) : null)
+      ?? (tName ? existingByName.get(tName) : null)
+      ?? (targetPages.length === 1 && existingPages.length >= 1 && i === 0 ? existingPages[0] : null)
+      ?? null;
+
+    if (!ePage) {
+      changes.push({ path: `pages.+${i}`, category: "text", label: `page #${i + 1}` });
+      if (applyText) {
+        journalPageOps.create.push(structuredClone(tPage));
+        appliedPaths.push(`pages.+${i}`);
+      }
+      continue;
+    }
+
+    const eId = typeof ePage._id === "string" ? ePage._id : "";
+    if (eId) matchedIds.add(eId);
+
+    const eTextObj = isPlainObject(ePage.text) ? ePage.text : {};
+    const tTextObj = isPlainObject(tPage.text) ? tPage.text : {};
+    /** @type {Record<string, unknown>} */
+    const pagePatch = {};
+    if (normalizeTextValue(ePage.name) !== normalizeTextValue(tPage.name)) {
+      changes.push({ path: `pages.${eId || i}.name`, category: "text", label: `page #${i + 1} title` });
+      if (applyText) pagePatch.name = tPage.name;
+    }
+    if (normalizeTextValue(eTextObj.content) !== normalizeTextValue(tTextObj.content)) {
+      changes.push({ path: `pages.${eId || i}.text.content`, category: "text", label: `page #${i + 1} content` });
+      if (applyText) pagePatch["text.content"] = typeof tTextObj.content === "string" ? tTextObj.content : "";
+    }
+
+    if (Object.keys(pagePatch).length > 0 && eId) {
+      journalPageOps.update.push({ _id: eId, ...pagePatch });
+      appliedPaths.push(`pages.${eId}`);
+    }
+  }
+
+  // Never delete extra GM-added pages on a JournalEntry
+  for (const ePage of existingPages) {
+    const eId = typeof ePage._id === "string" ? ePage._id : "";
+    if (eId && !matchedIds.has(eId)) {
+      pushUnique(preservedCustomizations, "custom-journal-pages");
+    }
+  }
+
+  const hasContentUpdates = Object.keys(documentUpdate).length > 0 || hasEmbeddedOps(journalPageOps);
+  const { snapshotMismatch, conversionHashMismatch } = finalizeNeptuniumFlags(state, mode, hasContentUpdates);
+
+  return {
+    changes,
+    preservedCustomizations,
+    skippedReasons,
+    externalTakeover,
+    snapshotMismatch,
+    conversionHashMismatch,
+    documentUpdate,
+    journalPageOps,
+    appliedPaths,
+  };
+}
+
+/**
+ * Derive the canonical `WorldRefreshDiffStatus` from collected field changes.
+ * @param {readonly WorldRefreshFieldChange[]} changes
+ * @returns {{ status: WorldRefreshDiffStatus, textChanged: boolean, mechanicsChanged: boolean, visualChanged: boolean }}
+ */
+function summarizeChangeStatus(changes) {
+  let textChanged = false;
+  let mechanicsChanged = false;
+  let visualChanged = false;
+
+  for (const change of changes) {
+    if (change.category === "text") textChanged = true;
+    else if (change.category === "mechanics") mechanicsChanged = true;
+    else if (change.category === "visual") visualChanged = true;
+  }
+
+  /** @type {WorldRefreshDiffStatus} */
+  let status = "up-to-date";
+  if (textChanged && mechanicsChanged) status = "both-changed";
+  else if (textChanged) status = "text-changed";
+  else if (mechanicsChanged) status = "mechanics-changed";
+
+  return { status, textChanged, mechanicsChanged, visualChanged };
+}
+
+/**
+ * Dispatch evaluation to the matching document-type handler and normalize common output fields.
+ * @param {WorldRefreshDocumentName} documentName
+ * @param {Record<string, unknown>} existing
+ * @param {Record<string, unknown>} target
+ * @param {WorldRefreshMode} mode
+ * @param {{ overwriteBiography?: boolean }} [options]
+ */
+function evaluateDocumentByName(documentName, existing, target, mode, options = {}) {
+  const empty = createEmptyEmbeddedOps();
+  if (documentName === "Actor") {
+    const res = evaluateActorRefresh(existing, target, mode, options);
+    return { ...res, tableResultOps: empty, journalPageOps: empty };
+  }
+  if (documentName === "RollTable") {
+    const res = evaluateRollTableRefresh(existing, target, mode);
+    return { ...res, effectsOps: empty, embeddedItemOps: empty, journalPageOps: empty };
+  }
+  if (documentName === "JournalEntry") {
+    const res = evaluateJournalRefresh(existing, target, mode);
+    return { ...res, effectsOps: empty, embeddedItemOps: empty, tableResultOps: empty };
+  }
+  const res = evaluateItemRefresh(existing, target, mode);
+  return { ...res, embeddedItemOps: empty, tableResultOps: empty, journalPageOps: empty };
+}
+
+/**
+ * Compare an existing World Document against a freshly converted target document from the active snapshot.
+ * Pure, side-effect-free, and safe to run during dry-run scanning.
+ * @param {WorldRefreshDocumentName} documentName
+ * @param {unknown} existingDoc
+ * @param {unknown} targetDoc
+ * @param {{ overwriteBiography?: boolean }} [options]
+ * @returns {WorldRefreshComparison}
+ */
+export function compareWorldDocumentWithTarget(documentName, existingDoc, targetDoc, options = {}) {
+  const res = evaluateDocumentByName(documentName, unwrapDocumentObject(existingDoc), unwrapDocumentObject(targetDoc), "full", options);
+  return {
+    ...summarizeChangeStatus(res.changes),
+    snapshotMismatch: res.snapshotMismatch,
+    conversionHashMismatch: res.conversionHashMismatch,
+    changes: res.changes,
+    preservedCustomizations: res.preservedCustomizations,
+    skippedReasons: res.skippedReasons,
+    externalTakeover: res.externalTakeover,
+  };
+}
+
+/**
+ * Build a minimal, controlled Foundry V13 update plan for `existingDoc` against `targetDoc` in the chosen refresh mode
+ * (`"text"`, `"mechanics"`, or `"full"`), strictly preserving portraits, tokens, GM notes, sibling flags,
+ * runtime character state, applied advancements, and external automation takeovers.
+ * @param {WorldRefreshDocumentName} documentName
+ * @param {unknown} existingDoc
+ * @param {unknown} targetDoc
+ * @param {WorldRefreshMode} mode
+ * @param {{ overwriteBiography?: boolean }} [options]
+ * @returns {WorldRefreshPlan}
+ */
+export function buildWorldDocumentRefreshPlan(documentName, existingDoc, targetDoc, mode, options = {}) {
+  const res = evaluateDocumentByName(documentName, unwrapDocumentObject(existingDoc), unwrapDocumentObject(targetDoc), mode, options);
+  const normalizedDocName = documentName === "Actor" || documentName === "RollTable" || documentName === "JournalEntry"
+    ? documentName
+    : "Item";
+
+  // Never emit identity/placement keys in any top-level update payload
+  delete res.documentUpdate._id;
+  delete res.documentUpdate.folder;
+  delete res.documentUpdate.sort;
+  delete res.documentUpdate.ownership;
+
+  const hasChanges = Object.keys(res.documentUpdate).length > 0
+    || hasEmbeddedOps(res.effectsOps)
+    || hasEmbeddedOps(res.embeddedItemOps)
+    || hasEmbeddedOps(res.tableResultOps)
+    || hasEmbeddedOps(res.journalPageOps);
+
+  const skippedReasons = [...res.skippedReasons];
+  if (!hasChanges && skippedReasons.length === 0) {
+    skippedReasons.push(`no-changes-for-mode:${mode}`);
+  }
+
+  return {
+    mode,
+    documentName: normalizedDocName,
+    hasChanges,
+    documentUpdate: res.documentUpdate,
+    effectsOps: res.effectsOps,
+    embeddedItemOps: res.embeddedItemOps,
+    tableResultOps: res.tableResultOps,
+    journalPageOps: res.journalPageOps,
+    appliedPaths: res.appliedPaths,
+    preservedCustomizations: res.preservedCustomizations,
+    skippedReasons,
+    externalTakeover: res.externalTakeover,
+  };
+}

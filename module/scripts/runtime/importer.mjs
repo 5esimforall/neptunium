@@ -2541,20 +2541,14 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Materialize converted NPC Actor data into World Actors or unlocked Actor Compendium,
-   * lazily fetching and embedding referenced spells from the active snapshot.
+   * Lazily fetch and embed referenced spells onto a cloned NPC Actor document without creating a World Actor yet.
+   * Shared by `importMonsterData` and the M7 World Refresh service so NPC spell lists stay consistent.
    * @param {Dnd5eNpcDocumentData} documentData
-   * @param {string} [targetId]
    * @param {readonly MonsterSpellReference[]} [spellReferences]
    * @param {Partial<MonsterConversionOptions>} [options]
-   * @returns {Promise<unknown>}
+   * @returns {Promise<Dnd5eNpcDocumentData>}
    */
-  async function importMonsterData(
-    documentData,
-    targetId = "world",
-    spellReferences = [],
-    options = {},
-  ) {
+  async function resolveMonsterSpellItems(documentData, spellReferences = [], options = {}) {
     const finalDoc = structuredClone(documentData);
 
     if (Array.isArray(spellReferences) && spellReferences.length > 0) {
@@ -2612,6 +2606,26 @@ export function createSpellImporter(deps) {
       }
     }
 
+    return finalDoc;
+  }
+
+  /**
+   * Materialize converted NPC Actor data into World Actors or unlocked Actor Compendium,
+   * lazily fetching and embedding referenced spells from the active snapshot.
+   * @param {Dnd5eNpcDocumentData} documentData
+   * @param {string} [targetId]
+   * @param {readonly MonsterSpellReference[]} [spellReferences]
+   * @param {Partial<MonsterConversionOptions>} [options]
+   * @returns {Promise<unknown>}
+   */
+  async function importMonsterData(
+    documentData,
+    targetId = "world",
+    spellReferences = [],
+    options = {},
+  ) {
+    const finalDoc = await resolveMonsterSpellItems(documentData, spellReferences, options);
+
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (finalDoc));
     stripVirtualCompendiumSource(payload);
 
@@ -2650,6 +2664,7 @@ export function createSpellImporter(deps) {
     loadMonsterRecordForKey,
     prepareMonsterDocument,
     listMonsterImportTargets,
+    resolveMonsterSpellItems,
     importMonsterData,
     loadEntityRecordForKey,
     prepareEntityDocument,

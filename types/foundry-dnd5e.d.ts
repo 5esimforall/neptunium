@@ -802,6 +802,11 @@ export interface SpellImporter {
     spellReferences?: readonly MonsterSpellReference[],
     options?: Partial<MonsterConversionOptions>,
   ): Promise<unknown>;
+  resolveMonsterSpellItems?(
+    documentData: Dnd5eNpcDocumentData,
+    spellReferences?: readonly MonsterSpellReference[],
+    options?: Partial<MonsterConversionOptions>,
+  ): Promise<Dnd5eNpcDocumentData>;
   findOfficialSrdEntityDocument?(
     entityType: EntityType,
     rulesEdition: RulesEdition,
@@ -1119,6 +1124,157 @@ export interface LiveVerificationSummary {
   advancement: LiveAdvancementBundleResult[] | null;
 }
 
+export type WorldRefreshMode = "text" | "mechanics" | "full";
+
+export type WorldRefreshDocumentName = "Item" | "Actor" | "RollTable" | "JournalEntry";
+
+export type WorldRefreshDiffStatus =
+  | "up-to-date"
+  | "text-changed"
+  | "mechanics-changed"
+  | "both-changed"
+  | "missing-in-snapshot"
+  | "ambiguous";
+
+export interface WorldRefreshExternalTakeoverInfo {
+  detected: boolean;
+  modules: string[];
+  protectEnglishName: boolean;
+  protectMechanics: boolean;
+}
+
+export interface WorldRefreshFieldChange {
+  path: string;
+  category: "text" | "mechanics" | "visual";
+  label: string;
+  summary?: string;
+}
+
+export interface WorldRefreshEmbeddedOps {
+  create: Record<string, unknown>[];
+  update: Record<string, unknown>[];
+  deleteIds: string[];
+}
+
+export interface WorldRefreshComparison {
+  status: WorldRefreshDiffStatus;
+  textChanged: boolean;
+  mechanicsChanged: boolean;
+  visualChanged: boolean;
+  snapshotMismatch: boolean;
+  conversionHashMismatch: boolean;
+  changes: WorldRefreshFieldChange[];
+  preservedCustomizations: string[];
+  skippedReasons: string[];
+  externalTakeover: WorldRefreshExternalTakeoverInfo;
+}
+
+export interface WorldRefreshPlan {
+  mode: WorldRefreshMode;
+  documentName: WorldRefreshDocumentName;
+  hasChanges: boolean;
+  documentUpdate: Record<string, unknown>;
+  effectsOps: WorldRefreshEmbeddedOps;
+  embeddedItemOps: WorldRefreshEmbeddedOps;
+  tableResultOps: WorldRefreshEmbeddedOps;
+  journalPageOps: WorldRefreshEmbeddedOps;
+  appliedPaths: string[];
+  preservedCustomizations: string[];
+  skippedReasons: string[];
+  externalTakeover: WorldRefreshExternalTakeoverInfo;
+}
+
+export interface WorldRefreshScanOptions {
+  snapshotId?: string | null;
+  documentTypes?: readonly WorldRefreshDocumentName[];
+  includeActorItems?: boolean;
+  includeUnclaimed?: boolean;
+  nameMode?: SpellDisplayNameMode;
+  descriptionLanguage?: SpellDescriptionLanguage;
+  onlyChanged?: boolean;
+}
+
+export interface WorldRefreshScanEntry {
+  uuid: string;
+  id: string;
+  documentName: WorldRefreshDocumentName;
+  documentType: string | null;
+  name: string;
+  parentActorUuid: string | null;
+  parentActorName: string | null;
+  prop: EntityType | null;
+  key: string | null;
+  source: string | null;
+  rulesEdition: RulesEdition;
+  existingSnapshotId: string | null;
+  targetSnapshotId: string;
+  claimed: boolean;
+  matchTier: CorrespondenceTier | null;
+  status: WorldRefreshDiffStatus;
+  textChanged: boolean;
+  mechanicsChanged: boolean;
+  visualChanged: boolean;
+  snapshotMismatch: boolean;
+  conversionHashMismatch: boolean;
+  changes: WorldRefreshFieldChange[];
+  preservedCustomizations: string[];
+  skippedReasons: string[];
+  externalTakeover: WorldRefreshExternalTakeoverInfo;
+  ambiguousCandidates: Array<{
+    key: string;
+    prop: EntityType;
+    source: string | null;
+    rulesEdition: RulesEdition;
+    englishName: string | null;
+    chineseName: string | null;
+  }>;
+  error: string | null;
+}
+
+export interface WorldRefreshScanResult {
+  snapshotId: string;
+  scannedCount: number;
+  entries: WorldRefreshScanEntry[];
+  counts: Record<WorldRefreshDiffStatus, number>;
+}
+
+export interface WorldRefreshApplyOptions {
+  uuids: readonly string[];
+  mode: WorldRefreshMode;
+  snapshotId?: string | null;
+  includeActorItems?: boolean;
+  includeUnclaimed?: boolean;
+  nameMode?: SpellDisplayNameMode;
+  descriptionLanguage?: SpellDescriptionLanguage;
+  overwriteBiography?: boolean;
+}
+
+export interface WorldRefreshApplyItemResult {
+  uuid: string;
+  name: string;
+  documentName: WorldRefreshDocumentName;
+  key: string | null;
+  outcome: "updated" | "skipped" | "failed";
+  appliedPaths: string[];
+  preservedCustomizations: string[];
+  skippedReasons: string[];
+  error: string | null;
+}
+
+export interface WorldRefreshApplySummary {
+  snapshotId: string;
+  mode: WorldRefreshMode;
+  total: number;
+  updated: WorldRefreshApplyItemResult[];
+  skipped: WorldRefreshApplyItemResult[];
+  failed: WorldRefreshApplyItemResult[];
+}
+
+export interface WorldRefreshService {
+  scanWorldUpdates(options?: WorldRefreshScanOptions): Promise<WorldRefreshScanResult>;
+  applyWorldUpdates(options: WorldRefreshApplyOptions): Promise<WorldRefreshApplySummary>;
+}
+
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
@@ -1157,6 +1313,8 @@ export interface NeptuniumModuleApi {
     worldDoc: unknown,
     options?: WorldDocumentSnapshotMatchOptions,
   ): Promise<WorldDocumentSnapshotMatchResult>;
+  scanWorldUpdates?(options?: WorldRefreshScanOptions): Promise<WorldRefreshScanResult>;
+  applyWorldUpdates?(options: WorldRefreshApplyOptions): Promise<WorldRefreshApplySummary>;
 }
 
 declare global {

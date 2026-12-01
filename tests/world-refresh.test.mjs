@@ -1,0 +1,1442 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildWorldDocumentRefreshPlan,
+  compareWorldDocumentWithTarget,
+  detectExternalAutomationTakeover,
+  isGenericPlaceholderImage,
+  isUserCustomizedImage,
+} from "../module/scripts/domain/world-refresh.mjs";
+import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
+import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
+import { createWorldRefreshService } from "../module/scripts/runtime/world-refresh-service.mjs";
+
+function makeSpellDoc(overrides = {}) {
+  const base = {
+    _id: "spellDoc00000001",
+    name: "火球术",
+    type: "spell",
+    img: "icons/magic/fire/projectile-fireball-orange-yellow.webp",
+    folder: "folderSpell00001",
+    sort: 100000,
+    ownership: { default: 0, gmUserId: 3 },
+    system: {
+      identifier: "fireball",
+      description: { value: "<p>一道明亮的闪光从你指尖射出。</p>", chat: "" },
+      source: { book: "PHB", page: "241", custom: "", license: "", rules: "2014", revision: 1 },
+      level: 3,
+      school: "evo",
+      activation: { type: "action", value: 1, condition: "" },
+      duration: { value: "", units: "inst", special: "" },
+      range: { value: "150", units: "ft", special: "" },
+      target: {
+        template: { count: "", contiguous: false, type: "sphere", size: "20", width: "", height: "", units: "ft" },
+        affects: { count: "", type: "", choice: false, special: "" },
+      },
+      properties: ["vocal", "somatic", "material"],
+      materials: { value: "蝙蝠粪和硫磺", consumed: false, cost: 0, supply: 0 },
+      method: "spell",
+      prepared: 1,
+      ability: "",
+      uses: { spent: 0, max: "", recovery: [] },
+      advancement: [],
+      activities: {
+        actSave000000001: {
+          _id: "actSave000000001",
+          type: "save",
+          sort: 0,
+          name: "火球术",
+          img: "",
+          activation: { type: "action", value: 1, condition: "", override: false },
+          save: { ability: ["dex"], dc: { calculation: "spellcasting", formula: "" } },
+          damage: {
+            onSave: "half",
+            parts: [{ number: 8, denomination: 6, bonus: "", types: ["fire"], custom: { enabled: false, formula: "" }, scaling: { mode: "whole", number: 1, formula: "" } }],
+          },
+          uses: { spent: 0, max: "", recovery: [] },
+        },
+      },
+    },
+    effects: [],
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-03",
+        key: "spell|official|phb|fireball",
+        prop: "spell",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "matched",
+        englishName: "Fireball",
+        chineseName: "火球术",
+        conversionHash: "hash-v1",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  };
+  return { ...base, ...overrides };
+}
+
+/**
+ * Helper to apply Foundry dot-path updates onto a plain stub document in-place (supports `-=key` deletions).
+ * @param {Record<string, unknown>} obj
+ * @param {Record<string, unknown>} patch
+ */
+function applyFoundryPatch(obj, patch) {
+  for (const [rawPath, value] of Object.entries(patch)) {
+    const parts = rawPath.split(".");
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const part = parts[i];
+      if (!cur[part] || typeof cur[part] !== "object" || Array.isArray(cur[part])) {
+        cur[part] = {};
+      }
+      cur = /** @type {Record<string, unknown>} */ (cur[part]);
+    }
+    const last = parts[parts.length - 1];
+    if (last.startsWith("-=")) {
+      delete cur[last.slice(2)];
+    } else if (value && typeof value === "object" && !Array.isArray(value) && cur[last] && typeof cur[last] === "object" && !Array.isArray(cur[last]) && last !== "neptunium") {
+      applyFoundryPatch(/** @type {Record<string, unknown>} */ (cur[last]), /** @type {Record<string, unknown>} */ (value));
+    } else {
+      cur[last] = structuredClone(value);
+    }
+  }
+}
+
+/**
+ * Create a live-like Foundry Document stub supporting `toObject`, `update`, and embedded document mutations.
+ */
+function createLiveDocStub(documentName, initialData, options = {}) {
+  const data = structuredClone(initialData);
+  const id = data._id ?? `${documentName.toLowerCase()}00001`;
+  data._id = id;
+  const uuid = options.uuid ?? (options.parentActorUuid ? `${options.parentActorUuid}.${documentName}.${id}` : `${documentName}.${id}`);
+
+  const doc = {
+    id,
+    _id: id,
+    uuid,
+    documentName,
+    get name() {
+      return data.name;
+    },
+    get type() {
+      return data.type;
+    },
+    get flags() {
+      return data.flags;
+    },
+    get items() {
+      return Array.isArray(options.liveItems) ? options.liveItems : (data.items ?? []);
+    },
+    toObject() {
+      return structuredClone(data);
+    },
+    async update(patch) {
+      if (typeof options.onUpdate === "function") {
+        await options.onUpdate(patch, data);
+      }
+      applyFoundryPatch(data, patch);
+      return doc;
+    },
+    async createEmbeddedDocuments(embeddedName, createdList) {
+      const field = embeddedName === "ActiveEffect"
+        ? "effects"
+        : embeddedName === "Item"
+          ? "items"
+          : embeddedName === "TableResult"
+            ? "results"
+            : "pages";
+      if (!Array.isArray(data[field])) data[field] = [];
+      for (const entry of createdList) {
+        data[field].push(structuredClone(entry));
+      }
+      return createdList;
+    },
+    async updateEmbeddedDocuments(embeddedName, updates) {
+      const field = embeddedName === "ActiveEffect"
+        ? "effects"
+        : embeddedName === "Item"
+          ? "items"
+          : embeddedName === "TableResult"
+            ? "results"
+            : "pages";
+      const list = Array.isArray(data[field]) ? data[field] : [];
+      for (const upd of updates) {
+        const idx = list.findIndex(r => r._id === upd._id);
+        if (idx >= 0) {
+          const patch = { ...upd };
+          delete patch._id;
+          applyFoundryPatch(list[idx], patch);
+        }
+      }
+      return updates;
+    },
+    async deleteEmbeddedDocuments(embeddedName, ids) {
+      const field = embeddedName === "ActiveEffect"
+        ? "effects"
+        : embeddedName === "Item"
+          ? "items"
+          : embeddedName === "TableResult"
+            ? "results"
+            : "pages";
+      const delSet = new Set(ids);
+      if (Array.isArray(data[field])) {
+        data[field] = data[field].filter(r => !delSet.has(r._id));
+      }
+      return ids;
+    },
+    _data: data,
+  };
+  return doc;
+}
+
+test("domain diff avoids false positives with Foundry DataModel defaults and separates text vs mechanics vs both", () => {
+  const target = makeSpellDoc();
+  target.flags.neptunium.snapshotId = "2026-04";
+
+  // Simulate Foundry V13 DataModel adding extra default keys on the stored World Item
+  const existing = makeSpellDoc();
+  existing.system.identified = true;
+  existing.system.range.reach = null;
+  existing.system.uses.prompt = true;
+  existing.system.activities.actSave000000001.description = { chatFlavor: "" };
+
+  const identical = compareWorldDocumentWithTarget("Item", existing, target);
+  assert.equal(identical.status, "up-to-date");
+  assert.equal(identical.textChanged, false);
+  assert.equal(identical.mechanicsChanged, false);
+  assert.equal(identical.snapshotMismatch, true);
+
+  // Text-only change
+  const targetTextChanged = structuredClone(target);
+  targetTextChanged.name = "火球术（修订）";
+  targetTextChanged.system.description.value = "<p>修订后的中文法术描述。</p>";
+  const cmpText = compareWorldDocumentWithTarget("Item", existing, targetTextChanged);
+  assert.equal(cmpText.status, "text-changed");
+  assert.equal(cmpText.textChanged, true);
+  assert.equal(cmpText.mechanicsChanged, false);
+
+  const planTextOnly = buildWorldDocumentRefreshPlan("Item", existing, targetTextChanged, "text");
+  assert.equal(planTextOnly.hasChanges, true);
+  assert.equal(planTextOnly.documentUpdate.name, "火球术（修订）");
+  assert.equal(planTextOnly.documentUpdate["system.description.value"], "<p>修订后的中文法术描述。</p>");
+  assert.equal(planTextOnly.documentUpdate["system.activities"], undefined);
+  assert.equal(planTextOnly.documentUpdate._id, undefined);
+  assert.equal(planTextOnly.documentUpdate.folder, undefined);
+
+  const planMechSkip = buildWorldDocumentRefreshPlan("Item", existing, targetTextChanged, "mechanics");
+  assert.equal(planMechSkip.hasChanges, false);
+  assert.ok(planMechSkip.skippedReasons.includes("no-changes-for-mode:mechanics"));
+
+  // Mechanics-only change (damage dice upgraded + old activity replaced with new ID + effect added)
+  const targetMechChanged = structuredClone(target);
+  delete targetMechChanged.system.activities.actSave000000001;
+  targetMechChanged.system.activities.actSave000000002 = {
+    ...target.system.activities.actSave000000001,
+    _id: "actSave000000002",
+    damage: {
+      onSave: "half",
+      parts: [{ number: 10, denomination: 6, bonus: "", types: ["fire"], custom: { enabled: false, formula: "" }, scaling: { mode: "whole", number: 1, formula: "" } }],
+    },
+  };
+  targetMechChanged.effects = [
+    { _id: "effBurn000000001", name: "Burning", disabled: false, transfer: false, changes: [], statuses: ["burning"] },
+  ];
+  const cmpMech = compareWorldDocumentWithTarget("Item", existing, targetMechChanged);
+  assert.equal(cmpMech.status, "mechanics-changed");
+
+  const planMech = buildWorldDocumentRefreshPlan("Item", existing, targetMechChanged, "mechanics");
+  assert.equal(planMech.hasChanges, true);
+  assert.equal(planMech.documentUpdate.name, undefined);
+  assert.equal(planMech.documentUpdate["system.description.value"], undefined);
+  assert.equal(planMech.documentUpdate["system.activities"]["-=actSave000000001"], null);
+  assert.ok(planMech.documentUpdate["system.activities"].actSave000000002);
+  assert.equal(planMech.effectsOps.create.length, 1);
+
+  // Both changed
+  const targetBoth = structuredClone(targetMechChanged);
+  targetBoth.system.description.value = "<p>新版描述 + 10d6 伤害。</p>";
+  const cmpBoth = compareWorldDocumentWithTarget("Item", existing, targetBoth);
+  assert.equal(cmpBoth.status, "both-changed");
+
+  const planFull = buildWorldDocumentRefreshPlan("Item", existing, targetBoth, "full");
+  assert.equal(planFull.hasChanges, true);
+  assert.equal(planFull.documentUpdate["system.description.value"], "<p>新版描述 + 10d6 伤害。</p>");
+  assert.ok(planFull.documentUpdate["system.activities"].actSave000000002);
+  assert.equal(planFull.effectsOps.create.length, 1);
+  // Dot-path flags update guarantees sibling flags are never overwritten
+  assert.equal(planFull.documentUpdate.flags, undefined);
+  assert.equal(planFull.documentUpdate["flags.neptunium"].snapshotId, "2026-04");
+});
+
+test("domain refresh preserves custom portraits, notes, runtime uses/equipped/quantity, and applied class advancements", () => {
+  assert.equal(isGenericPlaceholderImage("icons/svg/mystery-man.svg"), true);
+  assert.equal(isGenericPlaceholderImage("systems/dnd5e/icons/svg/items/spell.svg"), true);
+  assert.equal(isGenericPlaceholderImage("worlds/my-world/art/custom-sword.webp"), false);
+  assert.equal(isUserCustomizedImage("worlds/my-world/art/custom-sword.webp", "icons/weapons/swords/sword-broad.webp"), true);
+
+  // 1. Custom portrait & runtime item state preserved even in full mode
+  const existingItem = makeSpellDoc({
+    type: "equipment",
+    img: "worlds/my-world/art/custom-ring.webp",
+  });
+  existingItem.system.equipped = true;
+  existingItem.system.attuned = true;
+  existingItem.system.quantity = 3;
+  existingItem.system.description.chat = "<p>GM secret flavor</p>";
+  existingItem.system.unidentified = { description: "<p>A plain silver band</p>" };
+  existingItem.system.uses = { spent: 5, max: "6", recovery: [{ period: "lr", type: "recoverAll" }] };
+  existingItem.flags["midi-qol"] = { onUseMacroName: "CustomMacro" };
+
+  const targetItem = structuredClone(existingItem);
+  targetItem.name = "防护戒指（新版）";
+  targetItem.img = "icons/equipment/finger/ring-band-silver.webp";
+  targetItem.system.equipped = false;
+  targetItem.system.attuned = false;
+  targetItem.system.quantity = 1;
+  targetItem.system.description.chat = "";
+  targetItem.system.uses = { spent: 0, max: "3", recovery: [{ period: "dawn", type: "recoverAll" }] };
+
+  const fullPlan = buildWorldDocumentRefreshPlan("Item", existingItem, targetItem, "full");
+  assert.equal(fullPlan.documentUpdate.img, undefined, "custom portrait must not be overwritten");
+  assert.equal(fullPlan.documentUpdate["system.equipped"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.attuned"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.quantity"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.description.chat"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.unidentified"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.uses"].max, "3");
+  assert.equal(fullPlan.documentUpdate["system.uses"].spent, 3, "spent uses clamped to new numeric max");
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-portrait"));
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-notes"));
+  assert.ok(fullPlan.preservedCustomizations.includes("unidentified-notes"));
+  assert.ok(fullPlan.preservedCustomizations.includes("runtime-equipped"));
+  assert.ok(fullPlan.preservedCustomizations.includes("runtime-attuned"));
+  assert.ok(fullPlan.preservedCustomizations.includes("runtime-uses"));
+
+  // Placeholder icon IS upgraded in full mode
+  const placeholderItem = makeSpellDoc({ img: "systems/dnd5e/icons/svg/items/spell.svg" });
+  const iconUpgradeTarget = makeSpellDoc({ img: "icons/magic/fire/flame-burning-orange.webp" });
+  const upgradePlan = buildWorldDocumentRefreshPlan("Item", placeholderItem, iconUpgradeTarget, "full");
+  assert.equal(upgradePlan.hasChanges, true);
+  assert.equal(upgradePlan.documentUpdate.img, "icons/magic/fire/flame-burning-orange.webp");
+
+  // 2. Actor-owned class with MappingField advancement & applied choices + levels + hd.spent
+  const existingClass = {
+    _id: "clsFighter000001",
+    name: "战士",
+    type: "class",
+    img: "systems/dnd5e/icons/svg/items/class.svg",
+    system: {
+      identifier: "fighter",
+      description: { value: "<p>旧职业描述</p>", chat: "" },
+      levels: 5,
+      hd: { denomination: "d10", spent: 2 },
+      advancement: {
+        advHp00000000001: {
+          _id: "advHp00000000001",
+          type: "HitPoints",
+          level: 0,
+          configuration: {},
+          value: { "1": "max", "2": 7, "3": 8, "4": 6, "5": 9 },
+        },
+        advGrantLvl10001: {
+          _id: "advGrantLvl10001",
+          type: "ItemGrant",
+          level: 1,
+          title: "Class Features",
+          configuration: { items: [{ uuid: "Compendium.dnd5e.classfeatures.Item.oldFeat1" }] },
+          value: { added: { ownedFeat0001: "Compendium.dnd5e.classfeatures.Item.oldFeat1" } },
+        },
+      },
+    },
+    effects: [],
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-03",
+        key: "class|official|phb|fighter",
+        prop: "class",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "matched",
+        englishName: "Fighter",
+        chineseName: "战士",
+        conversionHash: "cls-v1",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  };
+
+  const targetClass = structuredClone(existingClass);
+  targetClass.system.levels = 1;
+  targetClass.system.hd = { denomination: "d10", spent: 0 };
+  targetClass.system.advancement = [
+    {
+      _id: "advHp00000000001",
+      type: "HitPoints",
+      level: 0,
+      configuration: {},
+    },
+    {
+      _id: "advGrantLvl1NEW1",
+      type: "ItemGrant",
+      level: 1,
+      title: "Class Features",
+      configuration: { items: [{ uuid: "Compendium.dnd5e.classfeatures.Item.newFeat1" }] },
+    },
+  ];
+  targetClass.flags.neptunium.snapshotId = "2026-04";
+
+  const classPlan = buildWorldDocumentRefreshPlan("Item", existingClass, targetClass, "full");
+  assert.equal(classPlan.hasChanges, true);
+  assert.equal(classPlan.documentUpdate["system.levels"], undefined, "class levels must never be reset");
+  assert.equal(classPlan.documentUpdate["system.hd"], undefined, "unchanged denomination with spent hd preserved");
+  const advPatch = classPlan.documentUpdate["system.advancement"];
+  assert.ok(advPatch && !Array.isArray(advPatch), "MappingField advancement format preserved");
+  assert.deepEqual(advPatch.advHp00000000001.value, { "1": "max", "2": 7, "3": 8, "4": 6, "5": 9 });
+  assert.deepEqual(advPatch.advGrantLvl10001.value, { added: { ownedFeat0001: "Compendium.dnd5e.classfeatures.Item.oldFeat1" } });
+  assert.deepEqual(advPatch.advGrantLvl10001.configuration.items, [{ uuid: "Compendium.dnd5e.classfeatures.Item.newFeat1" }]);
+  assert.ok(classPlan.preservedCustomizations.includes("class-levels"));
+  assert.ok(classPlan.preservedCustomizations.includes("class-hd-spent"));
+  assert.ok(classPlan.preservedCustomizations.includes("applied-advancement"));
+});
+
+test("domain refresh protects CPR / GPS / MISC external automation takeover activities, effects, flags, and English names", () => {
+  const cprSpell = makeSpellDoc({
+    name: "Fireball",
+    flags: {
+      ...makeSpellDoc().flags,
+      "chris-premades": { info: { identifier: "fireball", version: "1.2.0" } },
+    },
+  });
+  cprSpell.system.activities = {
+    cprCustomAct0001: {
+      _id: "cprCustomAct0001",
+      type: "utility",
+      name: "CPR Fireball Macro",
+      activation: { type: "action", value: 1, condition: "", override: false },
+      uses: { spent: 0, max: "", recovery: [] },
+    },
+  };
+  cprSpell.effects = [
+    { _id: "cprEff0000000001", name: "CPR Fireball Effect", disabled: false, transfer: false, changes: [], statuses: [] },
+  ];
+
+  const takeover = detectExternalAutomationTakeover(cprSpell);
+  assert.equal(takeover.detected, true);
+  assert.deepEqual(takeover.modules, ["chris-premades"]);
+  assert.equal(takeover.protectEnglishName, true);
+  assert.equal(takeover.protectMechanics, true);
+
+  const targetSpell = makeSpellDoc({
+    name: "火球术",
+  });
+  targetSpell.system.description.value = "<p>更新后的中文火球术说明。</p>";
+  targetSpell.flags.neptunium.snapshotId = "2026-04";
+
+  // Text refresh updates Chinese description, preserves English name & CPR activities/effects/flags
+  const textPlan = buildWorldDocumentRefreshPlan("Item", cprSpell, targetSpell, "text");
+  assert.equal(textPlan.hasChanges, true);
+  assert.equal(textPlan.documentUpdate.name, undefined, "CPR English name must stay protected");
+  assert.equal(textPlan.documentUpdate["system.description.value"], "<p>更新后的中文火球术说明。</p>");
+  assert.equal(textPlan.documentUpdate["system.activities"], undefined);
+  assert.equal(textPlan.effectsOps.deleteIds.length, 0);
+  assert.ok(textPlan.preservedCustomizations.includes("external-automation:chris-premades"));
+  assert.ok(textPlan.preservedCustomizations.includes("cpr-english-name"));
+
+  // Mechanics refresh skips overwriting CPR activities & effects cleanly
+  const mechPlan = buildWorldDocumentRefreshPlan("Item", cprSpell, targetSpell, "mechanics");
+  assert.equal(mechPlan.hasChanges, false);
+  assert.equal(mechPlan.documentUpdate["system.activities"], undefined);
+  assert.equal(mechPlan.effectsOps.deleteIds.length, 0);
+  assert.ok(mechPlan.skippedReasons.includes("external-automation-protected:chris-premades"));
+
+  // Full refresh updates description ONLY, leaving CPR activities, effects, flags, and English name intact
+  const fullPlan = buildWorldDocumentRefreshPlan("Item", cprSpell, targetSpell, "full");
+  assert.equal(fullPlan.documentUpdate.name, undefined);
+  assert.equal(fullPlan.documentUpdate["system.description.value"], "<p>更新后的中文火球术说明。</p>");
+  assert.equal(fullPlan.documentUpdate["system.activities"], undefined);
+  assert.equal(fullPlan.effectsOps.deleteIds.length, 0);
+  assert.equal(fullPlan.documentUpdate.flags, undefined);
+
+  // If the item ALREADY has a Chinese name alongside GPS flag, text mode refreshes the Chinese name while still protecting mechanics
+  const gpsChineseItem = makeSpellDoc({
+    name: "旧火球术",
+    flags: {
+      ...makeSpellDoc().flags,
+      "gambits-premades": { medkit: true },
+    },
+  });
+  const gpsTextPlan = buildWorldDocumentRefreshPlan("Item", gpsChineseItem, targetSpell, "text");
+  assert.equal(gpsTextPlan.documentUpdate.name, "火球术");
+  assert.ok(gpsTextPlan.preservedCustomizations.includes("external-automation:gambits-premades"));
+});
+
+test("domain refresh handles NPC Actor portraits, custom tokens, GM biography notes, wounded HP, and custom embedded items", () => {
+  const existingNpc = {
+    _id: "npcGoblin0000001",
+    name: "地精（旧）",
+    type: "npc",
+    img: "worlds/phandelver/art/yeemik-boss.webp",
+    prototypeToken: {
+      name: "叶米克首领",
+      width: 1,
+      height: 1,
+      texture: { src: "worlds/phandelver/tokens/yeemik-token.webp" },
+      disposition: -1,
+      actorLink: true,
+    },
+    system: {
+      identifier: "goblin",
+      source: { book: "MM", page: "166", rules: "2014", revision: 1 },
+      abilities: { str: { value: 8, proficient: 0, bonuses: { save: "" } } },
+      skills: { ste: { value: 1, ability: "dex", bonuses: { check: "" } } },
+      attributes: {
+        ac: { flat: 15, calc: "natural" },
+        hp: { value: 4, max: 7, temp: 3, formula: "2d6" },
+        init: { ability: "", bonus: "" },
+        movement: { walk: 30, units: "ft" },
+        senses: { darkvision: 60, units: "ft" },
+        spellcasting: "",
+        spell: { level: 0 },
+      },
+      details: {
+        type: { value: "humanoid", subtype: "goblinoid", custom: "" },
+        alignment: "中立邪恶",
+        cr: 0.25,
+        spellLevel: 0,
+        biography: { value: "<p>GM 备注：藏在岩洞高台处挟持西尔达。</p>", public: "<p>公开线索</p>" },
+      },
+      traits: { size: "sm", di: { value: [], custom: "", bypasses: [] }, dr: { value: [], custom: "", bypasses: [] }, dv: { value: [], custom: "", bypasses: [] }, ci: { value: [], custom: "" }, languages: { value: ["common", "goblin"], custom: "" } },
+      resources: { legact: { value: 0, max: 0 }, legres: { value: 0, max: 0 }, lair: { value: false, initiative: null } },
+      spells: {},
+    },
+    items: [
+      {
+        _id: "gobScimitar00001",
+        name: "弯刀（旧）",
+        type: "weapon",
+        img: "icons/weapons/swords/scimitar.webp",
+        system: {
+          identifier: "scimitar",
+          description: { value: "<p>旧攻击描述</p>", chat: "" },
+          damage: { base: { number: 1, denomination: 6, bonus: "+2", types: ["slashing"] } },
+          activities: {},
+        },
+        effects: [],
+      },
+      {
+        _id: "gmSecretKey00001",
+        name: "洞穴铁钥匙（GM 自定义）",
+        type: "loot",
+        img: "icons/sundries/misc/key-iron.webp",
+        system: { description: { value: "<p>打开囚笼</p>", chat: "" } },
+        effects: [],
+      },
+    ],
+    effects: [],
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-03",
+        key: "monster|official|mm|goblin",
+        prop: "monster",
+        source: "MM",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "matched",
+        englishName: "Goblin",
+        chineseName: "地精",
+        conversionHash: "npc-v1",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  };
+
+  const targetNpc = structuredClone(existingNpc);
+  targetNpc.name = "地精";
+  targetNpc.img = "icons/svg/mystery-man.svg";
+  targetNpc.prototypeToken = { name: "地精", width: 1, height: 1, texture: { src: "icons/svg/mystery-man.svg" }, disposition: -1, actorLink: false };
+  targetNpc.system.attributes.ac = { flat: 16, calc: "natural" };
+  targetNpc.system.attributes.hp = { value: 10, max: 10, temp: 0, formula: "3d6" };
+  targetNpc.system.details.biography = { value: "<p>官方图鉴背景</p>", public: "" };
+  targetNpc.items = [
+    {
+      ...targetNpc.items[0],
+      name: "弯刀",
+      system: {
+        ...targetNpc.items[0].system,
+        description: { value: "<p>新攻击描述</p>", chat: "" },
+        damage: { base: { number: 1, denomination: 6, bonus: "+3", types: ["slashing"] } },
+      },
+    },
+    {
+      _id: "gobShortbow00001",
+      name: "短弓",
+      type: "weapon",
+      img: "icons/weapons/bows/shortbow.webp",
+      system: { identifier: "shortbow", description: { value: "<p>远程攻击</p>", chat: "" }, activities: {} },
+      effects: [],
+    },
+  ];
+  targetNpc.flags.neptunium.snapshotId = "2026-04";
+
+  // Text-only refresh updates name & scimitar text, preserves portrait, custom token name, GM bio, AC, HP, and custom key
+  const textPlan = buildWorldDocumentRefreshPlan("Actor", existingNpc, targetNpc, "text");
+  assert.equal(textPlan.documentUpdate.name, "地精");
+  assert.equal(textPlan.documentUpdate["prototypeToken.name"], undefined, "custom token name must be preserved");
+  assert.equal(textPlan.documentUpdate.img, undefined);
+  assert.equal(textPlan.documentUpdate["system.details.biography.value"], undefined, "GM biography preserved");
+  assert.equal(textPlan.documentUpdate["system.attributes.ac"], undefined);
+  assert.equal(textPlan.embeddedItemOps.create.length, 0);
+  assert.equal(textPlan.embeddedItemOps.update.length, 1);
+  assert.equal(textPlan.embeddedItemOps.update[0].name, "弯刀");
+  assert.equal(textPlan.embeddedItemOps.update[0]["system.damage"], undefined);
+
+  // Full refresh updates AC, HP max (while preserving wounded hp.value=4 & hp.temp=3), adds Shortbow,
+  // and STILL preserves custom portrait, custom token texture/name, GM biography, and GM custom item!
+  const fullPlan = buildWorldDocumentRefreshPlan("Actor", existingNpc, targetNpc, "full");
+  assert.equal(fullPlan.documentUpdate.img, undefined);
+  assert.equal(fullPlan.documentUpdate["prototypeToken.texture.src"], undefined);
+  assert.equal(fullPlan.documentUpdate["prototypeToken.name"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.details.biography.value"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.attributes.ac"].flat, 16);
+  assert.equal(fullPlan.documentUpdate["system.attributes.hp.max"], 10);
+  assert.equal(fullPlan.documentUpdate["system.attributes.hp.value"], undefined, "wounded current HP (4 < 10) must not be reset to 10");
+  assert.equal(fullPlan.documentUpdate["system.attributes.hp.temp"], undefined);
+  assert.equal(fullPlan.embeddedItemOps.create.length, 1);
+  assert.equal(fullPlan.embeddedItemOps.create[0]._id, "gobShortbow00001");
+  assert.equal(fullPlan.embeddedItemOps.deleteIds.length, 0, "GM-added custom embedded item must never be deleted");
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-portrait"));
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-token"));
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-biography"));
+  assert.ok(fullPlan.preservedCustomizations.includes("runtime-hp"));
+  assert.ok(fullPlan.preservedCustomizations.includes("custom-embedded-items"));
+});
+
+test("domain refresh handles RollTable and JournalEntry selectively while preserving drawn state and custom GM pages", () => {
+  const existingTable = {
+    _id: "tblWild000000001",
+    name: "狂野魔法（旧）",
+    img: "worlds/my-world/art/wild-magic.webp",
+    description: "<p>旧说明</p>",
+    formula: "1d4",
+    replacement: true,
+    displayRoll: true,
+    results: [
+      { _id: "res001", type: "text", name: "旧结果1", description: "<p>旧内容1</p>", range: [1, 2], weight: 1, drawn: true },
+      { _id: "res002", type: "text", name: "旧结果2", description: "<p>旧内容2</p>", range: [3, 4], weight: 1, drawn: false },
+    ],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "2026-03", key: "table|official|phb|wild-magic", prop: "table", source: "PHB", rulesEdition: "2014", library: "official", pairingStatus: "matched", englishName: "Wild Magic", chineseName: "狂野魔法", conversionHash: "t1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const targetTable = structuredClone(existingTable);
+  targetTable.name = "狂野魔法";
+  targetTable.img = "icons/svg/d20-grey.svg";
+  targetTable.formula = "1d6";
+  targetTable.results[0].name = "新结果1";
+  targetTable.results[0].range = [1, 3];
+  targetTable.results[1].range = [4, 6];
+  targetTable.flags.neptunium.snapshotId = "2026-04";
+
+  const tblText = buildWorldDocumentRefreshPlan("RollTable", existingTable, targetTable, "text");
+  assert.equal(tblText.documentUpdate.name, "狂野魔法");
+  assert.equal(tblText.documentUpdate.formula, undefined);
+  assert.equal(tblText.tableResultOps.update.length, 1);
+  assert.equal(tblText.tableResultOps.update[0].name, "新结果1");
+  assert.equal(tblText.tableResultOps.update[0].range, undefined);
+
+  const tblMech = buildWorldDocumentRefreshPlan("RollTable", existingTable, targetTable, "mechanics");
+  assert.equal(tblMech.documentUpdate.name, undefined);
+  assert.equal(tblMech.documentUpdate.formula, "1d6");
+  assert.equal(tblMech.tableResultOps.update.length, 2);
+  assert.deepEqual(tblMech.tableResultOps.update[0].range, [1, 3]);
+  assert.equal(tblMech.tableResultOps.update[0].name, undefined);
+  assert.equal(tblMech.tableResultOps.update[0].drawn, undefined);
+  assert.ok(tblMech.preservedCustomizations.includes("table-drawn-state"));
+  assert.ok(tblMech.preservedCustomizations.includes("custom-portrait"));
+
+  const existingJournal = {
+    _id: "jrnProne00000001",
+    name: "倒地（旧）",
+    pages: [
+      { _id: "pgMain0000000001", name: "倒地（旧）", type: "text", text: { format: 1, content: "<p>旧规则文本</p>" }, sort: 100000 },
+      { _id: "pgGmNotes0000001", name: "跑团房规笔记", type: "text", text: { format: 1, content: "<p>房规补充</p>" }, sort: 200000 },
+    ],
+    flags: { neptunium: { schemaVersion: 1, snapshotId: "2026-03", key: "condition|official|phb|prone", prop: "condition", source: "PHB", rulesEdition: "2014", library: "official", pairingStatus: "matched", englishName: "Prone", chineseName: "倒地", conversionHash: "j1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
+  };
+  const targetJournal = structuredClone(existingJournal);
+  targetJournal.name = "倒地";
+  targetJournal.pages = [
+    { _id: "pgMain0000000001", name: "倒地", type: "text", text: { format: 1, content: "<p>修订后的倒地规则</p>" }, sort: 100000 },
+  ];
+  targetJournal.flags.neptunium.snapshotId = "2026-04";
+
+  const jrnText = buildWorldDocumentRefreshPlan("JournalEntry", existingJournal, targetJournal, "text");
+  assert.equal(jrnText.documentUpdate.name, "倒地");
+  assert.equal(jrnText.journalPageOps.update.length, 1);
+  assert.equal(jrnText.journalPageOps.update[0]["text.content"], "<p>修订后的倒地规则</p>");
+  assert.equal(jrnText.journalPageOps.deleteIds.length, 0, "GM extra journal pages must never be deleted");
+  assert.ok(jrnText.preservedCustomizations.includes("custom-journal-pages"));
+
+  const jrnMech = buildWorldDocumentRefreshPlan("JournalEntry", existingJournal, targetJournal, "mechanics");
+  assert.equal(jrnMech.hasChanges, false);
+});
+
+test("world refresh service scans claimed, actor-owned, missing, and unclaimed/ambiguous docs and isolates batch errors idempotently", async () => {
+  const spellIndex = [
+    {
+      key: "spell|official|phb|fireball",
+      bucket: "phb",
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "matched",
+      englishName: "Fireball",
+      chineseName: "火球术",
+      level: 3,
+      school: "V",
+      ritual: false,
+      concentration: false,
+    },
+    {
+      key: "spell|official|phb|shield",
+      bucket: "phb",
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "matched",
+      englishName: "Shield",
+      chineseName: "护盾术",
+      level: 1,
+      school: "A",
+      ritual: false,
+      concentration: false,
+    },
+    {
+      key: "spell|official|xphb|shield",
+      bucket: "xphb",
+      prop: "spell",
+      source: "XPHB",
+      rulesEdition: "2024",
+      library: "official",
+      pairingStatus: "matched",
+      englishName: "Shield",
+      chineseName: "护盾术",
+      level: 1,
+      school: "A",
+      ritual: false,
+      concentration: false,
+    },
+  ];
+
+  const spellRecords = new Map([
+    [
+      "spell|official|phb|fireball",
+      {
+        identity: {
+          key: "spell|official|phb|fireball",
+          prop: "spell",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "matched",
+          englishName: "Fireball",
+          chineseName: "火球术",
+        },
+        english: {
+          name: "Fireball",
+          source: "PHB",
+          level: 3,
+          school: "V",
+          time: [{ number: 1, unit: "action" }],
+          range: { type: "point", distance: { type: "feet", amount: 150 } },
+          components: { v: true, s: true, m: "bat guano and sulfur" },
+          duration: [{ type: "instant" }],
+          entries: ["A bright streak flashes from your pointing finger and explodes for {@damage 8d6} fire damage."],
+          savingThrow: ["dexterity"],
+          damageInflict: ["fire"],
+        },
+        chinese: {
+          name: "火球术",
+          source: "PHB",
+          level: 3,
+          school: "V",
+          entries: ["修订版中文火球术正文，造成 {@damage 8d6} 火焰伤害。"],
+        },
+      },
+    ],
+    [
+      "spell|official|phb|shield",
+      {
+        identity: {
+          key: "spell|official|phb|shield",
+          prop: "spell",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "matched",
+          englishName: "Shield",
+          chineseName: "护盾术",
+        },
+        english: {
+          name: "Shield",
+          source: "PHB",
+          level: 1,
+          school: "A",
+          time: [{ number: 1, unit: "reaction", condition: "which you take when you are hit by an attack" }],
+          range: { type: "point", distance: { type: "self" } },
+          components: { v: true, s: true },
+          duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+          entries: ["An invisible barrier of magical force appears and protects you."],
+        },
+        chinese: {
+          name: "护盾术",
+          source: "PHB",
+          level: 1,
+          school: "A",
+          entries: ["一道无形的魔法力场屏障保护你。"],
+        },
+      },
+    ],
+  ]);
+
+  const snapshotClient = {
+    clearCache() {},
+    async fetchRegistry() {
+      return { ok: true, error: null, registry: { activeSnapshotId: "2026-04", snapshots: [] } };
+    },
+    async fetchManifest() {
+      return { id: "2026-04", counts: { total: 3 } };
+    },
+    async fetchSourceCatalog() {
+      return [
+        { source: "PHB", rulesEdition: "2014", englishFullName: "Player's Handbook", chineseFullName: "玩家手册" },
+        { source: "XPHB", rulesEdition: "2024", englishFullName: "Player's Handbook (2024)", chineseFullName: "玩家手册（2024）" },
+      ];
+    },
+    async fetchSpellIndex() {
+      return spellIndex;
+    },
+    async fetchSpellRecord(_store, _snap, key) {
+      return spellRecords.get(key) ?? null;
+    },
+    async fetchMonsterIndex() {
+      return [];
+    },
+    async fetchMonsterRecord() {
+      return null;
+    },
+    async fetchEntityIndex() {
+      return [];
+    },
+    async fetchEntityRecord() {
+      return null;
+    },
+  };
+
+  const settings = {
+    activeSnapshotId: "2026-04",
+    snapshotStorePath: "neptunium/snapshots",
+    defaultNameMode: /** @type {const} */ ("zh"),
+    defaultDescriptionLanguage: /** @type {const} */ ("zh"),
+    reuseOfficialSrd: false,
+    reuseInstalledPackIcons: false,
+    allowPlayerBrowse: true,
+  };
+
+  const importer = createSpellImporter({
+    snapshotClient,
+    getSettings: () => settings,
+    getPacks: () => [],
+  });
+
+  // Prepare live World documents
+  const claimedFireball = createLiveDocStub("Item", makeSpellDoc({
+    _id: "itemFireball0001",
+    name: "旧火球术",
+  }));
+
+  let failSecondDoc = true;
+  const claimedShield = createLiveDocStub(
+    "Item",
+    {
+      _id: "itemShield000001",
+      name: "旧护盾术",
+      type: "spell",
+      img: "systems/dnd5e/icons/svg/items/spell.svg",
+      system: { description: { value: "<p>旧护盾说明</p>", chat: "" }, level: 1, school: "abj", activities: {} },
+      effects: [],
+      flags: {
+        neptunium: {
+          schemaVersion: 1,
+          snapshotId: "2026-03",
+          key: "spell|official|phb|shield",
+          prop: "spell",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "matched",
+          englishName: "Shield",
+          chineseName: "护盾术",
+          conversionHash: "old-shield",
+          textLanguage: "zh",
+          automationSource: "english-structured",
+          degraded: false,
+          degradationReasons: [],
+        },
+      },
+    },
+    {
+      onUpdate() {
+        if (failSecondDoc) throw new Error("Simulated transient write failure");
+      },
+    },
+  );
+
+  const missingDoc = createLiveDocStub("Item", {
+    _id: "itemMissing00001",
+    name: "已移除法术",
+    type: "spell",
+    system: { description: { value: "", chat: "" }, level: 2, school: "evo", activities: {} },
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-01",
+        key: "spell|official|phb|deleted-spell",
+        prop: "spell",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "matched",
+        englishName: "Deleted Spell",
+        chineseName: "已移除法术",
+        conversionHash: "old",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  });
+
+  // Unclaimed legacy spell with clear 2014 PHB identity -> strict match
+  const unclaimedFireball = createLiveDocStub("Item", {
+    _id: "legacyFireball01",
+    name: "Fireball",
+    type: "spell",
+    img: "icons/magic/fire/fireball-red.webp",
+    system: {
+      level: 3,
+      school: "evo",
+      source: { book: "PHB", rules: "2014" },
+      description: { value: "<p>Legacy English Fireball</p>", chat: "" },
+      activities: {},
+    },
+    effects: [],
+    flags: {},
+  });
+
+  // Unclaimed legacy spell with NO source/edition matching both 2014 PHB and 2024 XPHB Shield -> ambiguous!
+  const ambiguousShield = createLiveDocStub("Item", {
+    _id: "legacyAmbig00001",
+    name: "Shield",
+    type: "spell",
+    system: { level: 1, school: "abj", source: { book: "", rules: "" }, description: { value: "", chat: "" } },
+    flags: {},
+  });
+
+  // Actor-owned embedded spell
+  const ownedSpell = createLiveDocStub(
+    "Item",
+    makeSpellDoc({ _id: "pcFireball000001", name: "角色卡旧火球" }),
+    { parentActorUuid: "Actor.pcWizard00000001" },
+  );
+  const pcActor = createLiveDocStub(
+    "Actor",
+    { _id: "pcWizard00000001", name: "甘道夫", type: "character", system: {}, flags: {} },
+    { liveItems: [ownedSpell] },
+  );
+
+  let isGM = true;
+  const service = createWorldRefreshService({
+    snapshotClient,
+    importer,
+    getSettings: () => settings,
+    getUser: () => ({ isGM }),
+    getWorldCollections: () => ({
+      items: [claimedFireball, claimedShield, missingDoc, unclaimedFireball, ambiguousShield],
+      actors: [pcActor],
+      tables: [],
+      journal: [],
+    }),
+  });
+
+  // 1. Default scan (claimed world docs only)
+  const basicScan = await service.scanWorldUpdates();
+  assert.equal(basicScan.snapshotId, "2026-04");
+  assert.equal(basicScan.scannedCount, 3);
+  assert.equal(basicScan.counts["missing-in-snapshot"], 1);
+  assert.equal(basicScan.entries.find(e => e.uuid === "Item.itemMissing00001")?.status, "missing-in-snapshot");
+
+  // 2. Extended scan with actor items + unclaimed legacy matching
+  const fullScan = await service.scanWorldUpdates({ includeActorItems: true, includeUnclaimed: true });
+  assert.equal(fullScan.scannedCount, 6);
+  const legacyHit = fullScan.entries.find(e => e.uuid === "Item.legacyFireball01");
+  assert.ok(legacyHit);
+  assert.equal(legacyHit.claimed, false);
+  assert.equal(legacyHit.key, "spell|official|phb|fireball");
+  assert.ok(legacyHit.status === "text-changed" || legacyHit.status === "both-changed");
+
+  const ambigHit = fullScan.entries.find(e => e.uuid === "Item.legacyAmbig00001");
+  assert.ok(ambigHit);
+  assert.equal(ambigHit.status, "ambiguous");
+  assert.equal(ambigHit.ambiguousCandidates.length, 2);
+
+  const ownedHit = fullScan.entries.find(e => e.uuid === "Actor.pcWizard00000001.Item.pcFireball000001");
+  assert.ok(ownedHit);
+  assert.equal(ownedHit.parentActorName, "甘道夫");
+
+  // 3. Non-GM cannot apply world updates
+  isGM = false;
+  await assert.rejects(
+    () => service.applyWorldUpdates({ uuids: ["Item.itemFireball0001"], mode: "text" }),
+    /GmOnly/,
+  );
+  isGM = true;
+
+  // 4. Batch apply with per-document error isolation (doc #2 fails, docs #1 & #3 & unclaimed still succeed!)
+  const firstRun = await service.applyWorldUpdates({
+    uuids: [
+      "Item.itemFireball0001",
+      "Item.itemShield000001",
+      "Actor.pcWizard00000001.Item.pcFireball000001",
+      "Item.legacyFireball01",
+      "Item.itemMissing00001",
+      "Item.legacyAmbig00001",
+    ],
+    mode: "text",
+    includeUnclaimed: true,
+  });
+
+  assert.equal(firstRun.updated.length, 3);
+  assert.equal(firstRun.failed.length, 1);
+  assert.equal(firstRun.failed[0].uuid, "Item.itemShield000001");
+  assert.match(firstRun.failed[0].error ?? "", /Simulated transient write failure/);
+  assert.equal(firstRun.skipped.length, 2);
+
+  assert.equal(claimedFireball.name, "火球术");
+  assert.equal(ownedSpell.name, "火球术");
+  // Unclaimed Fireball was claimed with flags.neptunium and text-refreshed while preserving its custom icon!
+  assert.equal(unclaimedFireball.name, "火球术");
+  assert.equal(unclaimedFireball._data.img, "icons/magic/fire/fireball-red.webp");
+  assert.equal(unclaimedFireball.flags.neptunium.key, "spell|official|phb|fireball");
+
+  // 5. Idempotent re-run after transient error resolves: only doc #2 updates; already-updated docs skip cleanly!
+  failSecondDoc = false;
+  const secondRun = await service.applyWorldUpdates({
+    uuids: [
+      "Item.itemFireball0001",
+      "Item.itemShield000001",
+      "Actor.pcWizard00000001.Item.pcFireball000001",
+    ],
+    mode: "text",
+  });
+
+  assert.equal(secondRun.updated.length, 1);
+  assert.equal(secondRun.updated[0].uuid, "Item.itemShield000001");
+  assert.equal(claimedShield.name, "护盾术");
+  assert.equal(secondRun.skipped.length, 2);
+  assert.equal(secondRun.failed.length, 0);
+});
+
+class StubDomElement {
+  constructor(tagName) {
+    this.tagName = tagName.toUpperCase();
+    this.children = [];
+    this.attributes = new Map();
+    this.dataset = {};
+    this.className = "";
+    this.type = "";
+    this.value = "";
+    this.placeholder = "";
+    this.title = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = false;
+    this.open = false;
+    this._textContent = "";
+  }
+  get textContent() {
+    if (this._textContent) return this._textContent;
+    return this.children.map(c => (typeof c === "string" ? c : c.textContent)).join("");
+  }
+  set textContent(val) {
+    this._textContent = val === null || val === undefined ? "" : String(val);
+    this.children = [];
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node !== null && node !== undefined) this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this._textContent = "";
+    this.append(...nodes);
+  }
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+}
+
+function findAll(root, pred) {
+  const out = [];
+  const walk = node => {
+    if (!(node instanceof StubDomElement)) return;
+    if (pred(node)) out.push(node);
+    for (const c of node.children) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+function hasClass(node, cls) {
+  return node.className.split(/\s+/).includes(cls);
+}
+
+test("world refresh service passes materializeDependencies=false during scan/text and true during mechanics/full", async () => {
+  /** @type {Array<{ phase: string, materializeDependencies: boolean }>} */
+  const calls = [];
+  const baseClassDoc = {
+    _id: "cls0000000000001",
+    name: "战士（旧）",
+    type: "class",
+    img: "systems/dnd5e/icons/svg/items/class.svg",
+    system: {
+      identifier: "fighter",
+      description: { value: "<p>旧说明</p>", chat: "" },
+      levels: 3,
+      hd: { denomination: "d10", spent: 1 },
+      advancement: [],
+    },
+    effects: [],
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-03",
+        key: "class|official|phb|fighter",
+        prop: "class",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "matched",
+        englishName: "Fighter",
+        chineseName: "战士",
+        conversionHash: "old",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  };
+  const liveClass = createLiveDocStub("Item", baseClassDoc);
+
+  let currentPhase = "scan";
+  const mockImporter = {
+    async resolveActiveContext() {
+      return { snapshotId: "2026-04", storePath: "neptunium/snapshots" };
+    },
+    async loadEntityRecordForKey() {
+      return { record: { identity: { key: "class|official|phb|fighter" } }, snapshotId: "2026-04" };
+    },
+    async prepareEntityDocument(_prop, _record, opts = {}) {
+      calls.push({ phase: currentPhase, materializeDependencies: Boolean(opts.materializeDependencies) });
+      const doc = structuredClone(baseClassDoc);
+      doc.name = "战士";
+      doc.system.description.value = "<p>新说明</p>";
+      doc.system.advancement = [
+        { _id: "advGrantNew00001", type: "ItemGrant", level: 1, title: "Features", configuration: { items: [{ uuid: "Item.realFeat00000001" }] } },
+      ];
+      doc.flags.neptunium.snapshotId = "2026-04";
+      return { prop: "class", documentName: "Item", document: doc, warnings: [], degraded: false, srdReused: false, srdSourceUuid: null };
+    },
+  };
+
+  const mockClient = {
+    async fetchEntityIndex() {
+      return [{ key: "class|official|phb|fighter", source: "PHB", rulesEdition: "2014" }];
+    },
+  };
+
+  const service = createWorldRefreshService({
+    snapshotClient: /** @type {any} */ (mockClient),
+    importer: /** @type {any} */ (mockImporter),
+    getSettings: () => ({
+      activeSnapshotId: "2026-04",
+      snapshotStorePath: "neptunium/snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+    }),
+    getUser: () => ({ isGM: true }),
+    getWorldCollections: () => ({ items: [liveClass], actors: [], tables: [], journal: [] }),
+  });
+
+  currentPhase = "scan";
+  await service.scanWorldUpdates();
+  currentPhase = "text";
+  await service.applyWorldUpdates({ uuids: ["Item.cls0000000000001"], mode: "text" });
+  currentPhase = "mechanics";
+  await service.applyWorldUpdates({ uuids: ["Item.cls0000000000001"], mode: "mechanics" });
+
+  assert.deepEqual(calls, [
+    { phase: "scan", materializeDependencies: false },
+    { phase: "text", materializeDependencies: false },
+    { phase: "mechanics", materializeDependencies: true },
+  ]);
+  assert.equal(liveClass._data.system.levels, 3, "class levels preserved after mechanics refresh");
+});
+
+test("GM world refresh panel mounts in snapshots tab, scans, filters modes, applies selected refresh, and hides for non-GM", async () => {
+  const prevDoc = globalThis.document;
+  const prevHooks = globalThis.Hooks;
+  globalThis.document = /** @type {Document} */ (/** @type {unknown} */ ({
+    createElement: tag => new StubDomElement(tag),
+  }));
+  globalThis.Hooks = /** @type {any} */ ({
+    on: () => 1,
+    off: () => {},
+  });
+
+  try {
+    /** @type {Array<{ uuids: string[], mode: string }>} */
+    const applyCalls = [];
+    let scanCalls = 0;
+
+    const worldRefreshService = {
+      async scanWorldUpdates() {
+        scanCalls += 1;
+        return {
+          snapshotId: "2026-04",
+          scannedCount: 2,
+          counts: {
+            "up-to-date": 0,
+            "text-changed": 1,
+            "mechanics-changed": 1,
+            "both-changed": 0,
+            "missing-in-snapshot": 0,
+            ambiguous: 0,
+          },
+          entries: [
+            {
+              uuid: "Item.textDoc1",
+              id: "textDoc1",
+              documentName: "Item",
+              documentType: "spell",
+              name: "火球术",
+              parentActorUuid: null,
+              parentActorName: null,
+              prop: "spell",
+              key: "spell|official|phb|fireball",
+              source: "PHB",
+              rulesEdition: "2014",
+              existingSnapshotId: "2026-03",
+              targetSnapshotId: "2026-04",
+              claimed: true,
+              matchTier: "explicit",
+              status: "text-changed",
+              textChanged: true,
+              mechanicsChanged: false,
+              visualChanged: false,
+              snapshotMismatch: true,
+              conversionHashMismatch: true,
+              changes: [{ path: "system.description.value", category: "text", label: "description" }],
+              preservedCustomizations: ["custom-portrait"],
+              skippedReasons: [],
+              externalTakeover: { detected: false, modules: [], protectEnglishName: false, protectMechanics: false },
+              ambiguousCandidates: [],
+              error: null,
+            },
+            {
+              uuid: "Actor.mechDoc1",
+              id: "mechDoc1",
+              documentName: "Actor",
+              documentType: "npc",
+              name: "地精",
+              parentActorUuid: null,
+              parentActorName: null,
+              prop: "monster",
+              key: "monster|official|mm|goblin",
+              source: "MM",
+              rulesEdition: "2014",
+              existingSnapshotId: "2026-03",
+              targetSnapshotId: "2026-04",
+              claimed: true,
+              matchTier: "explicit",
+              status: "mechanics-changed",
+              textChanged: false,
+              mechanicsChanged: true,
+              visualChanged: false,
+              snapshotMismatch: true,
+              conversionHashMismatch: true,
+              changes: [{ path: "system.attributes.ac", category: "mechanics", label: "ac" }],
+              preservedCustomizations: ["custom-biography"],
+              skippedReasons: [],
+              externalTakeover: { detected: false, modules: [], protectEnglishName: false, protectMechanics: false },
+              ambiguousCandidates: [],
+              error: null,
+            },
+          ],
+        };
+      },
+      async applyWorldUpdates(opts) {
+        applyCalls.push({ uuids: [...opts.uuids], mode: opts.mode });
+        return {
+          snapshotId: "2026-04",
+          mode: opts.mode,
+          total: opts.uuids.length,
+          updated: opts.uuids.map(uuid => ({
+            uuid,
+            name: uuid,
+            documentName: "Item",
+            key: "k",
+            outcome: "updated",
+            appliedPaths: ["system.description.value"],
+            preservedCustomizations: [],
+            skippedReasons: [],
+            error: null,
+          })),
+          skipped: [],
+          failed: [],
+        };
+      },
+    };
+
+    const snapshotClient = {
+      clearCache() {},
+      async fetchRegistry() {
+        return {
+          ok: true,
+          error: null,
+          registry: {
+            activeSnapshotId: "2026-04",
+            snapshots: [{ id: "2026-04", createdAt: "2026-04-01T00:00:00Z", contentHash: "abcdef1234567890", counts: { total: 2, spell: 1, monster: 1 } }],
+          },
+        };
+      },
+      async fetchManifest() {
+        return { id: "2026-04", counts: { total: 2 } };
+      },
+      async fetchSourceCatalog() {
+        return [];
+      },
+      async fetchSpellIndex() {
+        return [];
+      },
+      async fetchSpellRecord() {
+        return null;
+      },
+      async fetchMonsterIndex() {
+        return [];
+      },
+      async fetchMonsterRecord() {
+        return null;
+      },
+    };
+
+    const importer = createSpellImporter({
+      snapshotClient,
+      getSettings: () => ({
+        activeSnapshotId: "2026-04",
+        snapshotStorePath: "neptunium/snapshots",
+        defaultNameMode: "zh",
+        defaultDescriptionLanguage: "zh",
+        reuseOfficialSrd: false,
+        reuseInstalledPackIcons: false,
+        allowPlayerBrowse: true,
+      }),
+      getPacks: () => [],
+    });
+
+    let isGM = true;
+    const BrowserCls = createNeptuniumBrowserClass({
+      snapshotClient,
+      importer,
+      worldRefreshService,
+      getSettings: () => ({
+        activeSnapshotId: "2026-04",
+        snapshotStorePath: "neptunium/snapshots",
+        defaultNameMode: "zh",
+        defaultDescriptionLanguage: "zh",
+        reuseOfficialSrd: false,
+        allowPlayerBrowse: true,
+      }),
+      activateSnapshot: async () => {},
+      getUser: () => ({ isGM }),
+      notify: () => {},
+    });
+
+    const app = new BrowserCls({ initialTab: "snapshots" });
+    const root = await app._renderHTML();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const refreshCard = findAll(root, n => hasClass(n, "np-refresh-card"))[0];
+    assert.ok(refreshCard);
+    assert.equal(refreshCard.hidden, false);
+
+    // Click Scan
+    const scanBtn = findAll(root, n => hasClass(n, "np-refresh-scan-btn"))[0];
+    assert.ok(scanBtn);
+    assert.equal(scanBtn.disabled, false);
+    scanBtn.onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(scanCalls, 1);
+
+    // Default mode is "text" -> only Item.textDoc1 is auto-selected; apply updates Item.textDoc1 in text mode
+    const applyBtn = findAll(root, n => hasClass(n, "np-refresh-apply-btn"))[0];
+    assert.equal(applyBtn.disabled, false);
+    applyBtn.onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(applyCalls.length, 1);
+    assert.deepEqual(applyCalls[0], { uuids: ["Item.textDoc1"], mode: "text" });
+
+    // Switch mode to "full" -> selects both text & mechanics changed entries
+    const modeSelect = findAll(root, n => hasClass(n, "np-refresh-mode-select"))[0];
+    modeSelect.value = "full";
+    modeSelect.onchange();
+    applyBtn.onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(applyCalls.length, 2);
+    assert.deepEqual(applyCalls[1], { uuids: ["Item.textDoc1", "Actor.mechDoc1"], mode: "full" });
+
+    // Non-GM user sees the refresh card hidden
+    isGM = false;
+    const playerApp = new BrowserCls({ initialTab: "snapshots" });
+    const playerRoot = await playerApp._renderHTML();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const playerCard = findAll(playerRoot, n => hasClass(n, "np-refresh-card"))[0];
+    assert.equal(playerCard.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Hooks = prevHooks;
+  }
+});

@@ -624,3 +624,73 @@
   font-size: 0.83rem;
   line-height: 1.45;
 }
+
+.neptunium-app .np-refresh-card {
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  padding: 0.55rem 0.75rem;
+}
+
+.neptunium-app .np-refresh-summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.neptunium-app .np-refresh-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+}
+
+.neptunium-app .np-refresh-toolbar,
+.neptunium-app .np-refresh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.neptunium-app .np-refresh-table-wrap {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.neptunium-app .np-refresh-doc-name {
+  font-weight: 600;
+}
+
+.neptunium-app .np-refresh-doc-meta {
+  font-size: 0.75rem;
+}
+
+.neptunium-app .np-refresh-status-text-changed {
+  color: #61afef;
+}
+
+.neptunium-app .np-refresh-status-mechanics-changed {
+  color: #e5c07b;
+}
+
+.neptunium-app .np-refresh-status-both-changed {
+  color: #c678dd;
+  font-weight: 600;
+}
+
+.neptunium-app .np-refresh-status-missing-in-snapshot,
+.neptunium-app .np-refresh-status-ambiguous {
+  color: #e06c75;
+}
+
+.neptunium-app .np-refresh-report {
+  padding: 0.35rem 0.55rem;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.1);
+  font-size: 0.82rem;
+}
+
+.neptunium-app .np-refresh-failed-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.2rem;
+  color: #e06c75;
+}

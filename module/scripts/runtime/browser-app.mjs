@@ -22,6 +22,7 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshService} WorldRefreshService */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -79,6 +80,7 @@ function getApplicationV2Base() {
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
  *   babelePackManager?: BabelePackManager | null,
+ *   worldRefreshService?: WorldRefreshService | null,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
@@ -103,6 +105,7 @@ export function createNeptuniumBrowserClass(deps) {
     importer,
     snapshotManager = null,
     babelePackManager = null,
+    worldRefreshService = null,
     findExistingWorldDocument = null,
     getSettings,
     activateSnapshot,
@@ -399,6 +402,7 @@ export function createNeptuniumBrowserClass(deps) {
         getSettings,
         activateSnapshot,
         snapshotManager,
+        worldRefreshService,
         getBusy: () => busy,
         setBusy: value => {
           busy = value;
