@@ -23,6 +23,7 @@ import {
   deterministicFoundryId,
   formatDisplayName,
   parseDiceFormula,
+  resolveToolInfo,
 } from "./conversion-utils.mjs";
 import { fnv1a32 } from "./identity.mjs";
 import { formatPrerequisiteText } from "./prerequisite-renderer.mjs";
@@ -97,6 +98,9 @@ function makeEmptyDamagePart() {
   };
 }
 
+const VALID_POISON_SUBTYPES = Object.freeze(new Set(["contact", "ingested", "inhaled", "injury"]));
+const FOUNDRY_ITEM_UUID_RE = /^(?:Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.Item)?\.[A-Za-z0-9]{16}|Item\.[A-Za-z0-9]{16})$/;
+
 /**
  * Flatten `magicvariant` `inherits` fields onto a working raw item object.
  * @param {Record<string, unknown>} raw
@@ -105,15 +109,87 @@ function makeEmptyDamagePart() {
 function flattenItemRaw(raw) {
   if (raw.inherits && typeof raw.inherits === "object" && !Array.isArray(raw.inherits)) {
     const inh = /** @type {Record<string, unknown>} */ (raw.inherits);
+    const rawEntries = Array.isArray(raw.entries) ? raw.entries : [];
+    const inhEntries = Array.isArray(inh.entries) ? inh.entries : [];
+    const combinedEntries = rawEntries.length > 0 && inhEntries.length > 0
+      ? [...rawEntries, ...inhEntries.filter(e => !rawEntries.some(r => JSON.stringify(r) === JSON.stringify(e)))]
+      : (rawEntries.length > 0 ? rawEntries : inhEntries);
     return {
       ...structuredClone(inh),
       ...structuredClone(raw),
       name: raw.name ?? inh.name,
       source: raw.source ?? inh.source,
-      entries: Array.isArray(raw.entries) && raw.entries.length > 0 ? raw.entries : (inh.entries ?? []),
+      entries: combinedEntries,
     };
   }
   return structuredClone(raw);
+}
+
+/**
+ * Extract spell references declared in 5etools `attachedSpells` (array or structured charges/daily/will object).
+ * @param {Record<string, unknown> | null | undefined} raw
+ * @returns {Array<{ name: string, source: string | null, chargeCost: number | null, mode: string }>}
+ */
+export function extractItemAttachedSpellRefs(raw) {
+  const attached = raw?.attachedSpells;
+  if (!attached) return [];
+  /** @type {Array<{ name: string, source: string | null, chargeCost: number | null, mode: string }>} */
+  const refs = [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+
+  /** @param {unknown} item @param {number | null} chargeCost @param {string} mode */
+  const pushSpell = (item, chargeCost, mode) => {
+    if (typeof item !== "string" || !item.trim()) return;
+    const clean = item.split("#")[0]?.trim() ?? "";
+    const [spName, spSrc] = clean.split("|");
+    const trimmedName = spName?.trim() ?? "";
+    if (!trimmedName) return;
+    const dedupe = `${trimmedName.toLowerCase()}|${chargeCost ?? ""}|${mode}`;
+    if (seen.has(dedupe)) return;
+    seen.add(dedupe);
+    refs.push({
+      name: trimmedName,
+      source: spSrc?.trim() || null,
+      chargeCost,
+      mode,
+    });
+  };
+
+  if (Array.isArray(attached)) {
+    for (const s of attached) pushSpell(s, null, "array");
+    return refs;
+  }
+
+  if (typeof attached === "object") {
+    const obj = /** @type {Record<string, unknown>} */ (attached);
+    if (obj.charges && typeof obj.charges === "object" && !Array.isArray(obj.charges)) {
+      for (const [costKey, list] of Object.entries(obj.charges)) {
+        const parsedCost = Number.parseInt(costKey, 10);
+        const cost = Number.isFinite(parsedCost) && parsedCost > 0 ? parsedCost : 1;
+        if (Array.isArray(list)) {
+          for (const s of list) pushSpell(s, cost, "charges");
+        }
+      }
+    }
+    for (const bucketKey of ["daily", "rest", "limited"]) {
+      const bucket = obj[bucketKey];
+      if (bucket && typeof bucket === "object" && !Array.isArray(bucket)) {
+        for (const list of Object.values(bucket)) {
+          if (Array.isArray(list)) {
+            for (const s of list) pushSpell(s, null, bucketKey);
+          }
+        }
+      }
+    }
+    for (const flatKey of ["will", "ritual", "other"]) {
+      const list = obj[flatKey];
+      if (Array.isArray(list)) {
+        for (const s of list) pushSpell(s, null, flatKey);
+      }
+    }
+  }
+  return refs;
 }
 
 /**
@@ -166,16 +242,17 @@ function inferAmmoSubtype(englishName, chineseName, typeCode) {
  * @param {boolean} isRangedWeapon
  * @returns {string}
  */
-function selectDefaultItemIcon(docType, typeCode, isRangedWeapon) {
+function selectDefaultItemIcon(docType, typeCode, isRangedWeapon, isPoison = false) {
   if (docType === "weapon") {
     return isRangedWeapon ? DEFAULT_RANGED_IMG : DEFAULT_WEAPON_IMG;
   }
+  if (isPoison) return "icons/consumables/potions/bottle-corked-green.webp";
   if (typeCode === "P") return "icons/consumables/potions/bottle-corked-red.webp";
   if (typeCode === "SC") return "icons/sundries/scrolls/scroll-bound-black-brown.webp";
   if (typeCode === "A" || typeCode === "AF") return "icons/weapons/ammunition/arrow-broadhead-green.webp";
   if (typeCode === "RG") return "icons/equipment/finger/ring-ball-gold.webp";
   if (typeCode === "S") return "icons/equipment/shield/buckler-boss-iron-wood-brown.webp";
-  if (typeCode === "WD" || typeCode === "RD") return "icons/weapons/wands/wand-carved-fire.webp";
+  if (typeCode === "WD" || typeCode === "RD" || typeCode === "SCF") return "icons/weapons/wands/wand-carved-fire.webp";
   if (docType === "equipment") return DEFAULT_EQUIPMENT_IMG;
   if (docType === "consumable") return DEFAULT_CONSUMABLE_IMG;
   if (docType === "container") return DEFAULT_CONTAINER_IMG;
@@ -193,6 +270,8 @@ function selectDefaultItemIcon(docType, typeCode, isRangedWeapon) {
  *   typeCode: string,
  *   systemType: { value: string, subtype?: string, baseItem?: string },
  *   isRangedWeapon: boolean,
+ *   isPoison: boolean,
+ *   toolAbility: string,
  * }}
  */
 function classifyItemDocumentType(item, englishName, chineseName) {
@@ -213,6 +292,25 @@ function classifyItemDocumentType(item, englishName, chineseName) {
         subtype: inferAmmoSubtype(englishName, chineseName, typeCode),
       },
       isRangedWeapon: false,
+      isPoison: false,
+      toolAbility: "",
+    };
+  }
+
+  if (item.poison === true) {
+    const rawSubtype = Array.isArray(item.poisonTypes) && typeof item.poisonTypes[0] === "string"
+      ? item.poisonTypes[0].trim().toLowerCase()
+      : "";
+    return {
+      docType: "consumable",
+      typeCode,
+      systemType: {
+        value: "poison",
+        subtype: VALID_POISON_SUBTYPES.has(rawSubtype) ? rawSubtype : "",
+      },
+      isRangedWeapon: false,
+      isPoison: true,
+      toolAbility: "",
     };
   }
 
@@ -229,30 +327,45 @@ function classifyItemDocumentType(item, englishName, chineseName) {
       typeCode: typeCode || (isRanged ? "R" : "M"),
       systemType: { value, baseItem },
       isRangedWeapon: isRanged,
+      isPoison: false,
+      toolAbility: "",
     };
   }
 
-  if (typeCode === "LA") return { docType: "equipment", typeCode, systemType: { value: "light", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "MA") return { docType: "equipment", typeCode, systemType: { value: "medium", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "HA") return { docType: "equipment", typeCode, systemType: { value: "heavy", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "S") return { docType: "equipment", typeCode, systemType: { value: "shield", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "RG") return { docType: "equipment", typeCode, systemType: { value: "ring", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "RD") return { docType: "equipment", typeCode, systemType: { value: "rod", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "WD") return { docType: "consumable", typeCode, systemType: { value: "wand", subtype: "" }, isRangedWeapon: false };
-  if (typeCode === "P") return { docType: "consumable", typeCode, systemType: { value: "potion", subtype: "" }, isRangedWeapon: false };
-  if (typeCode === "SC") return { docType: "consumable", typeCode, systemType: { value: "scroll", subtype: "" }, isRangedWeapon: false };
-  if (typeCode === "FD") return { docType: "consumable", typeCode, systemType: { value: "food", subtype: "" }, isRangedWeapon: false };
-  if (typeCode === "AT") return { docType: "tool", typeCode, systemType: { value: "art", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "INS") return { docType: "tool", typeCode, systemType: { value: "music", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "GS") return { docType: "tool", typeCode, systemType: { value: "game", baseItem: "" }, isRangedWeapon: false };
-  if (typeCode === "T") return { docType: "tool", typeCode, systemType: { value: "", baseItem: "" }, isRangedWeapon: false };
+  if (typeCode === "LA") return { docType: "equipment", typeCode, systemType: { value: "light", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "MA") return { docType: "equipment", typeCode, systemType: { value: "medium", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "HA") return { docType: "equipment", typeCode, systemType: { value: "heavy", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "S") return { docType: "equipment", typeCode, systemType: { value: "shield", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "RG") return { docType: "equipment", typeCode, systemType: { value: "ring", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "RD") return { docType: "equipment", typeCode, systemType: { value: "rod", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "SCF") return { docType: "equipment", typeCode, systemType: { value: "trinket", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "WD") return { docType: "consumable", typeCode, systemType: { value: "wand", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "P") return { docType: "consumable", typeCode, systemType: { value: "potion", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "SC") return { docType: "consumable", typeCode, systemType: { value: "scroll", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "FD") return { docType: "consumable", typeCode, systemType: { value: "food", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "EXP") return { docType: "consumable", typeCode, systemType: { value: "trinket", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
+  if (typeCode === "AT" || typeCode === "INS" || typeCode === "GS" || typeCode === "T") {
+    const toolInfo = resolveToolInfo(englishName ?? (typeof item.name === "string" ? item.name : ""));
+    const defaultCat = typeCode === "AT" ? "art" : (typeCode === "INS" ? "music" : (typeCode === "GS" ? "game" : ""));
+    return {
+      docType: "tool",
+      typeCode,
+      systemType: {
+        value: toolInfo?.category || defaultCat,
+        baseItem: toolInfo?.id ?? "",
+      },
+      isRangedWeapon: false,
+      isPoison: false,
+      toolAbility: toolInfo?.ability ?? "",
+    };
+  }
   if (item.containerCapacity && typeof item.containerCapacity === "object") {
-    return { docType: "container", typeCode, systemType: { value: "" }, isRangedWeapon: false };
+    return { docType: "container", typeCode, systemType: { value: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   }
-  if (typeCode === "W" || item.wondrous || item.reqAttune || normalizeItemRarity(item.rarity)) {
-    return { docType: "equipment", typeCode, systemType: { value: "trinket", baseItem: "" }, isRangedWeapon: false };
+  if (typeCode === "W" || item.wondrous || item.reqAttune || item.staff || normalizeItemRarity(item.rarity)) {
+    return { docType: "equipment", typeCode, systemType: { value: "trinket", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   }
-  return { docType: "loot", typeCode, systemType: { value: "gear", subtype: "" }, isRangedWeapon: false };
+  return { docType: "loot", typeCode, systemType: { value: "gear", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
 }
 
 /**
@@ -327,7 +440,7 @@ export function convertItemRecord(record, options) {
     docType = /** @type {Dnd5eGenericItemDocumentData["type"]} */ (effectiveSideData.type.trim());
   }
 
-  const defaultCategoryImg = selectDefaultItemIcon(docType, classified.typeCode, classified.isRangedWeapon);
+  const defaultCategoryImg = selectDefaultItemIcon(docType, classified.typeCode, classified.isRangedWeapon, classified.isPoison);
   const fallbackImg = options.defaultImg
     ? sanitizeIconPath(options.defaultImg, defaultCategoryImg, warnings, "item.defaultImg")
     : defaultCategoryImg;
@@ -357,6 +470,19 @@ export function convertItemRecord(record, options) {
   /** @type {string[]} */
   const properties = [];
   if (isMagical) properties.push("mgc");
+  if (classified.typeCode === "SCF" || structural.scfType) {
+    properties.push("foc");
+  }
+  if (structural.stealth === true) {
+    properties.push("stealthDisadvantage");
+  }
+  if (
+    docType === "container"
+    && (structural.weightless === true
+      || (/** @type {Record<string, unknown>} */ (structural.containerCapacity))?.weightless === true)
+  ) {
+    properties.push("weightlessContents");
+  }
 
   if (Array.isArray(structural.property)) {
     for (const rawProp of structural.property) {
@@ -393,7 +519,8 @@ export function convertItemRecord(record, options) {
     ? (zhFlat?.prerequisite ?? enFlat?.prerequisite)
     : (enFlat?.prerequisite ?? zhFlat?.prerequisite);
   const requirements = formatPrerequisiteText(localizedAttune ?? localizedPrereq, reqLang);
-  const attunement = Boolean(structural.reqAttune || zhFlat?.reqAttune || enFlat?.reqAttune) ? "required" : "";
+  const rawAttune = structural.reqAttune ?? zhFlat?.reqAttune ?? enFlat?.reqAttune;
+  const attunement = rawAttune === "optional" ? "optional" : (rawAttune ? "required" : "");
 
   // Uses / charges
   const rawCharges = structural.charges;
@@ -448,11 +575,31 @@ export function convertItemRecord(record, options) {
     type: classified.systemType,
   };
 
-  if (docType === "weapon" || docType === "equipment" || docType === "tool") {
+  if (docType === "weapon" || docType === "equipment" || docType === "tool" || docType === "consumable" || docType === "container") {
     system.equipped = false;
     system.attunement = attunement;
     system.attuned = false;
+  }
+  if (docType === "weapon" || docType === "equipment" || docType === "tool") {
     system.proficient = null;
+  }
+  if (docType === "container") {
+    system.quantity = 1;
+    const cap = structural.containerCapacity && typeof structural.containerCapacity === "object"
+      ? /** @type {Record<string, unknown>} */ (structural.containerCapacity)
+      : {};
+    const wtVal = Array.isArray(cap.weight) && typeof cap.weight[0] === "number" ? cap.weight[0] : null;
+    const volVal = Array.isArray(cap.volume) && typeof cap.volume[0] === "number" ? cap.volume[0] : null;
+    system.capacity = {
+      count: null,
+      volume: { value: volVal, units: "cubicFoot" },
+      weight: { value: wtVal, units: "lb" },
+    };
+  }
+  if (docType === "tool") {
+    system.ability = classified.toolAbility;
+    system.bonus = "";
+    system.chatFlavor = "";
   }
 
   if (requirements) {
@@ -546,12 +693,20 @@ export function convertItemRecord(record, options) {
       magicalBonus,
       dex: classified.typeCode === "MA" ? 2 : (classified.typeCode === "HA" ? 0 : null),
     };
+    const strReq = typeof structural.strength === "number"
+      ? structural.strength
+      : (typeof structural.strength === "string" && /^\d+$/.test(structural.strength.trim())
+        ? Number.parseInt(structural.strength.trim(), 10)
+        : null);
+    if (strReq !== null) {
+      system.strength = strReq;
+    }
   } else if (docType === "consumable") {
     system.uses = {
       spent: 0,
       max: usesMax,
       recovery,
-      autoDestroy: classified.systemType.value === "potion" || classified.systemType.value === "scroll",
+      autoDestroy: ["potion", "scroll", "poison", "food"].includes(classified.systemType.value),
     };
   }
 
@@ -598,6 +753,48 @@ export function convertItemRecord(record, options) {
         generatedActivities = mapped.activities;
       }
       generatedEffects = mapped.effects;
+    }
+  }
+
+  // Generate native `cast` activities for magic staves/wands/scrolls carrying `attachedSpells` when `resolveSpellUuid` succeeds (Rule 11 safe)
+  if (typeof options.resolveSpellUuid === "function" && structural.attachedSpells) {
+    const spellRefs = extractItemAttachedSpellRefs(structural);
+    let castSort = 200000;
+    for (const spRef of spellRefs) {
+      const uuid = options.resolveSpellUuid({
+        name: spRef.name,
+        source: spRef.source || (record.identity.rulesEdition === "2024" ? "XPHB" : "PHB"),
+        rulesEdition: record.identity.rulesEdition,
+      });
+      if (!uuid || uuid.startsWith("Compendium.neptunium.") || !FOUNDRY_ITEM_UUID_RE.test(uuid)) continue;
+      const castId = deterministicFoundryId(`${record.identity.key}|cast|${spRef.name.toLowerCase()}|${spRef.chargeCost ?? spRef.mode}`);
+      const castAct = createBaseActivity({
+        id: castId,
+        type: "cast",
+        sort: castSort,
+        name: spRef.name,
+        activation: { type: "", value: null, condition: "", override: false },
+        spellSlot: false,
+      });
+      castSort += 10000;
+      if (usesMax && (spRef.chargeCost !== null || spRef.mode === "array" || spRef.mode === "daily")) {
+        castAct.consumption.targets = [
+          {
+            type: "itemUses",
+            target: "",
+            value: String(spRef.chargeCost ?? 1),
+            scaling: { mode: "", formula: "" },
+          },
+        ];
+      }
+      castAct.spell = {
+        uuid,
+        challenge: { attack: null, save: null, override: false },
+        level: null,
+        properties: [],
+        spellbook: false,
+      };
+      generatedActivities[castId] = castAct;
     }
   }
 

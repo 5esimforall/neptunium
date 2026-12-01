@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
+import { convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
 import {
+  applyGenericSrdReuse,
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
+  applyTableSrdReuse,
   resolvePackEntryOriginalName,
+  selectCandidateEntityPackIds,
   selectCandidateMonsterPackIds,
   selectCandidatePackIds,
 } from "../module/scripts/domain/srd-reuse.mjs";
@@ -195,4 +200,119 @@ test("selectCandidateMonsterPackIds and applyMonsterSrdPortraitReuse enforce edi
   assert.equal(reused.document.system.attributes.hp.max, 7);
   assert.equal(reused.document.items.length, 1);
   assert.notEqual(reused.document.flags.neptunium.conversionHash, npcDoc.flags.neptunium.conversionHash);
+});
+
+test("selectCandidateEntityPackIds, applyGenericSrdReuse, and applyTableSrdReuse isolate 2014 vs 2024 across M5/M6 entities", () => {
+  const allPacks = [
+    "dnd5e.items",
+    "dnd5e.tradegoods",
+    "dnd5e.equipment24",
+    "dnd-players-handbook.equipment",
+    "dnd-dungeon-masters-guide.equipment",
+    "dnd5e.feats",
+    "dnd5e.feats24",
+    "dnd-players-handbook.feats",
+    "dnd5e.races",
+    "dnd5e.backgrounds",
+    "dnd5e.origins24",
+    "dnd-players-handbook.origins",
+    "dnd5e.classes",
+    "dnd5e.subclasses",
+    "dnd5e.classfeatures",
+    "dnd5e.classes24",
+    "dnd5e.classfeatures24",
+    "dnd-players-handbook.classes",
+    "dnd5e.tables",
+    "dnd5e.tables24",
+    "dnd-dungeon-masters-guide.tables",
+  ];
+
+  assert.deepEqual(selectCandidateEntityPackIds("item", "2014", allPacks), ["dnd5e.items", "dnd5e.tradegoods"]);
+  assert.deepEqual(selectCandidateEntityPackIds("item", "2024", allPacks), [
+    "dnd-players-handbook.equipment",
+    "dnd-dungeon-masters-guide.equipment",
+    "dnd5e.equipment24",
+  ]);
+  assert.deepEqual(selectCandidateEntityPackIds("race", "2014", allPacks), ["dnd5e.races"]);
+  assert.deepEqual(selectCandidateEntityPackIds("race", "2024", allPacks), ["dnd-players-handbook.origins", "dnd5e.origins24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("background", "2014", allPacks), ["dnd5e.backgrounds"]);
+  assert.deepEqual(selectCandidateEntityPackIds("background", "2024", allPacks), ["dnd-players-handbook.origins", "dnd5e.origins24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("class", "2014", allPacks), ["dnd5e.classes"]);
+  assert.deepEqual(selectCandidateEntityPackIds("class", "2024", allPacks), ["dnd-players-handbook.classes", "dnd5e.classes24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("subclass", "2014", allPacks), ["dnd5e.subclasses"]);
+  assert.deepEqual(selectCandidateEntityPackIds("subclass", "2024", allPacks), ["dnd-players-handbook.classes", "dnd5e.classes24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("table", "2014", allPacks), ["dnd5e.tables"]);
+  assert.deepEqual(selectCandidateEntityPackIds("table", "2024", allPacks), ["dnd-dungeon-masters-guide.tables", "dnd5e.tables24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("item", "unknown", allPacks), []);
+
+  const itemDoc = convertItemRecord(
+    {
+      identity: {
+        key: "item|xphb|longsword",
+        prop: "item",
+        source: "XPHB",
+        rulesEdition: "2024",
+        englishName: "Longsword",
+        chineseName: "长剑",
+        library: "official",
+      },
+      pairingStatus: "bilingual",
+      english: { name: "Longsword", source: "XPHB", type: "M|XPHB", weaponCategory: "martial", dmg1: "1d8", dmgType: "S" },
+      chinese: { name: "长剑", ENG_name: "Longsword", source: "XPHB", entries: ["一把标准长剑。"] },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-m5" },
+  ).document;
+
+  const reusedItem = applyGenericSrdReuse(itemDoc, {
+    uuid: "Compendium.dnd5e.equipment24.Item.phbwepLongsword0",
+    name: "Longsword",
+    img: "icons/weapons/swords/sword-broad-steel.webp",
+    system: {
+      activities: {
+        srdAtk0000000001: { _id: "srdAtk0000000001", type: "attack", name: "SRD Slash" },
+      },
+    },
+    effects: [{ _id: "srdEff0000000001", name: "SRD Aura", origin: "Compendium.dnd5e.equipment24.Item.phbwepLongsword0" }],
+  });
+
+  assert.equal(reusedItem.reusedIcon, true);
+  assert.equal(reusedItem.reusedActivities, true);
+  assert.equal(reusedItem.reusedEffects, true);
+  assert.equal(reusedItem.document.name, "长剑");
+  assert.match(reusedItem.document.system.description.value, /一把标准长剑/);
+  assert.equal(reusedItem.document.img, "icons/weapons/swords/sword-broad-steel.webp");
+  assert.equal(reusedItem.document.effects[0].origin, null);
+  assert.equal(reusedItem.document.flags.neptunium.automationSource, "srd-reuse");
+  assert.equal(reusedItem.document.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.equipment24.Item.phbwepLongsword0");
+
+  const tableDoc = convertTableRecord(
+    {
+      identity: {
+        key: "table|xdmg|trinkets",
+        prop: "table",
+        source: "XDMG",
+        rulesEdition: "2024",
+        englishName: "Trinkets",
+        chineseName: "饰品表",
+        library: "official",
+      },
+      pairingStatus: "bilingual",
+      english: { name: "Trinkets", source: "XDMG", colLabels: ["1d4", "Trinket"], rows: [["1-2", "Coin"], ["3-4", "Ring"]] },
+      chinese: { name: "饰品表", ENG_name: "Trinkets", source: "XDMG", colLabels: ["1d4", "饰品"], rows: [["1-2", "硬币"], ["3-4", "戒指"]] },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-m5" },
+  ).document;
+
+  const reusedTable = applyTableSrdReuse(tableDoc, {
+    uuid: "Compendium.dnd5e.tables24.RollTable.phbtblTrinkets00",
+    name: "Trinkets",
+    img: "icons/sundries/misc/key-ornate-gold.webp",
+  });
+  assert.equal(reusedTable.reusedIcon, true);
+  assert.equal(reusedTable.document.name, "饰品表");
+  assert.equal(reusedTable.document.img, "icons/sundries/misc/key-ornate-gold.webp");
+  assert.equal(reusedTable.document.results[0].name, "硬币");
+  assert.equal(reusedTable.document.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.tables24.RollTable.phbtblTrinkets00");
 });

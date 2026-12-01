@@ -3,20 +3,24 @@
 import {
   NEPTUNIUM_MONSTER_PACK_ID,
   NEPTUNIUM_SPELL_PACK_ID,
+  VIRTUAL_PACK_BY_PROP,
   buildNeptuniumDragData,
   buildNeptuniumTruesightPublications,
   buildVirtualEntryId,
   parseGlobalSearchScope,
   parseNeptuniumDropPayload,
+  reconstructGenericEntityIndexShape,
   reconstructMonsterIndexShape,
   reconstructSpellIndexShape,
 } from "../domain/ecosystem.mjs";
+import { BROWSABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
 import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/source-catalog.mjs";
 import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
 import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
 import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
 import { collectionValues } from "./runtime-utils.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
@@ -24,6 +28,7 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualGenericIndexDocument} VirtualGenericIndexDocument */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualMonsterIndexDocument} VirtualMonsterIndexDocument */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualSpellIndexDocument} VirtualSpellIndexDocument */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').DropTargetClassLike} DropTargetClassLike */
@@ -32,6 +37,7 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/shared/bifrost.d.ts').TruesightPublicationInputLike} TruesightPublicationInputLike */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').VirtualPackSpec} VirtualPackSpec */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').VirtualSearchItemSpec} VirtualSearchItemSpec */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -148,12 +154,14 @@ function buildKnownPublicationChecker(truesightApi) {
  *   },
  *   canBrowse: () => boolean,
  *   canCreateWorldActor: () => boolean,
- *   openBrowser: (options?: { tab?: "spells" | "monsters" | "snapshots", key?: string | null }) => Promise<unknown>,
+ *   canCreateWorldTable?: () => boolean,
+ *   canCreateWorldJournal?: () => boolean,
+ *   openBrowser: (options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "babele" | EntityType, key?: string | null }) => Promise<unknown>,
  *   localize?: (key: string, data?: Record<string, unknown>) => string,
  *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
  *   getQuickInsert?: () => QuickInsertApiLike | undefined,
  *   getTruesightApi?: () => TruesightModuleApiLike | undefined,
- *   getWorldCollection?: (docType: "Item" | "Actor") => unknown,
+ *   getWorldCollection?: (docType: "Item" | "Actor" | "RollTable" | "JournalEntry") => unknown,
  *   getDocumentDropTargets?: (docType: string) => DropTargetClassLike[],
  *   getLang?: () => string,
  * }} deps
@@ -165,6 +173,16 @@ export function createNeptuniumEcosystemBridge(deps) {
     getSettings,
     canBrowse,
     canCreateWorldActor,
+    canCreateWorldTable = () => {
+      const user = typeof game !== "undefined" ? game?.user : undefined;
+      if (user?.isGM) return true;
+      return Boolean(typeof RollTable !== "undefined" && user && RollTable.canUserCreate?.(user));
+    },
+    canCreateWorldJournal = () => {
+      const user = typeof game !== "undefined" ? game?.user : undefined;
+      if (user?.isGM) return true;
+      return Boolean(typeof JournalEntry !== "undefined" && user && JournalEntry.canUserCreate?.(user));
+    },
     openBrowser,
     localize = (key, data) => {
       const i18n = typeof game !== "undefined" ? game?.i18n : undefined;
@@ -184,7 +202,10 @@ export function createNeptuniumEcosystemBridge(deps) {
     },
     getWorldCollection = docType => {
       if (typeof game === "undefined") return undefined;
-      return docType === "Actor" ? game.actors : game.items;
+      if (docType === "Actor") return game.actors;
+      if (docType === "RollTable") return game.tables;
+      if (docType === "JournalEntry") return game.journal;
+      return game.items;
     },
     getDocumentDropTargets = collectDocumentDropTargets,
     getLang = () => (typeof game !== "undefined" ? game.i18n?.lang : undefined) ?? "en",
@@ -207,16 +228,20 @@ export function createNeptuniumEcosystemBridge(deps) {
   let preparedDatasetKey = "";
   /** @type {string | null} */
   let preparedSnapshotId = null;
-  /** @type {Map<string, { prop: "spell" | "monster", key: string }>} */
+  /** @type {Map<string, { prop: EntityType, key: string }>} */
   let preparedUuidMap = new Map();
   /** @type {Map<string, SpellIndexEntry>} */
   let preparedSpellById = new Map();
   /** @type {Map<string, MonsterIndexEntry>} */
   let preparedMonsterById = new Map();
+  /** @type {Map<string, GenericEntityIndexEntry>} */
+  let preparedGenericById = new Map();
   /** @type {Map<string, VirtualSpellIndexDocument>} */
   let preparedSpellIndexMap = new Map();
   /** @type {Map<string, VirtualMonsterIndexDocument>} */
   let preparedMonsterIndexMap = new Map();
+  /** @type {Map<string, { packName: string, docType: "Item" | "RollTable" | "JournalEntry", labelKey: string, indexMap: Map<string, VirtualGenericIndexDocument> }>} */
+  let preparedGenericPacks = new Map();
   /** @type {VirtualSearchItemSpec[]} */
   let preparedQuickSpecs = [];
   /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
@@ -240,14 +265,14 @@ export function createNeptuniumEcosystemBridge(deps) {
 
   /**
    * Locate an already-imported visible World Document carrying matching `flags.neptunium`.
-   * @param {"spell" | "monster"} prop
+   * @param {EntityType} prop
    * @param {string} key
    * @param {string | null} [preferredSnapshotId]
    * @returns {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null}
    */
   function findExistingWorldDocument(prop, key, preferredSnapshotId = null) {
     if (!key) return null;
-    const docType = prop === "monster" ? "Actor" : "Item";
+    const docType = getEntityDocumentName(prop);
     const docs = collectionValues(getWorldCollection(docType));
     /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */
     let fallback = null;
@@ -274,10 +299,10 @@ export function createNeptuniumEcosystemBridge(deps) {
   }
 
   /**
-   * Build a `VirtualSearchItemSpec` for a spell or monster index entry.
-   * @param {"spell" | "monster"} prop
-   * @param {SpellIndexEntry | MonsterIndexEntry} entry
-   * @param {VirtualSpellIndexDocument | VirtualMonsterIndexDocument} shaped
+   * Build a `VirtualSearchItemSpec` for any supported snapshot index entry (spell, monster, or M5/M6 generic entity).
+   * @param {EntityType} prop
+   * @param {SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry} entry
+   * @param {VirtualSpellIndexDocument | VirtualMonsterIndexDocument | VirtualGenericIndexDocument} shaped
    * @param {string} snapshotId
    * @param {SpellDisplayNameMode} nameMode
    * @param {ReadonlyMap<string, SourceCatalogEntry>} sourceCatalog
@@ -286,10 +311,12 @@ export function createNeptuniumEcosystemBridge(deps) {
    */
   function buildQuickSpec(prop, entry, shaped, snapshotId, nameMode, sourceCatalog, lang) {
     const isMonster = prop === "monster";
-    const docType = isMonster ? "Actor" : "Item";
-    const collection = isMonster ? NEPTUNIUM_MONSTER_PACK_ID : NEPTUNIUM_SPELL_PACK_ID;
-    const packName = isMonster ? "monsters" : "spells";
-    const packLabel = localize(isMonster ? "NEPTUNIUM.Ecosystem.MonsterPack" : "NEPTUNIUM.Ecosystem.SpellPack");
+    const isSpell = prop === "spell";
+    const packMeta = VIRTUAL_PACK_BY_PROP[prop] ?? VIRTUAL_PACK_BY_PROP.item;
+    const docType = packMeta.docType;
+    const collection = packMeta.collection;
+    const packName = packMeta.packName;
+    const packLabel = localize(packMeta.labelKey);
     const sourceInfo = resolveSourceDisplay(entry.source, sourceCatalog, { lang });
     const englishHint = nameMode === "zh" && entry.englishName && entry.englishName !== shaped.name
       ? entry.englishName
@@ -302,13 +329,26 @@ export function createNeptuniumEcosystemBridge(deps) {
       detailTooltip = [mEntry.cr ? `CR ${mEntry.cr}` : "", mEntry.type, sourceInfo.tooltip]
         .filter(Boolean)
         .join(" · ");
-    } else {
+    } else if (isSpell) {
       const sEntry = /** @type {SpellIndexEntry} */ (entry);
       const levelText = sEntry.level === 0
         ? localize("NEPTUNIUM.Spell.Cantrip")
         : localize("NEPTUNIUM.Spell.LevelN", { level: sEntry.level });
       detailTooltip = [levelText, sourceInfo.tooltip].filter(Boolean).join(" · ");
+    } else {
+      const gEntry = /** @type {GenericEntityIndexEntry} */ (entry);
+      detailTooltip = [
+        localize(`NEPTUNIUM.Entity.${prop}`),
+        gEntry.className ?? "",
+        typeof gEntry.level === "number" ? `Lv ${gEntry.level}` : "",
+        gEntry.rarity && gEntry.rarity !== "none" ? gEntry.rarity : "",
+        sourceInfo.tooltip,
+      ]
+        .filter(Boolean)
+        .join(" · ");
     }
+
+    const targetTab = isMonster ? "monsters" : (isSpell ? "spells" : prop);
 
     return {
       id: shaped._id,
@@ -342,9 +382,11 @@ export function createNeptuniumEcosystemBridge(deps) {
         });
       },
       getIcon() {
-        return isMonster
-          ? '<i class="fa-solid fa-dragon entity-icon"></i>'
-          : '<i class="fa-solid fa-book-sparkles entity-icon"></i>';
+        if (isMonster) return '<i class="fa-solid fa-dragon entity-icon"></i>';
+        if (isSpell) return '<i class="fa-solid fa-book-sparkles entity-icon"></i>';
+        if (docType === "RollTable") return '<i class="fa-solid fa-table-list entity-icon"></i>';
+        if (docType === "JournalEntry") return '<i class="fa-solid fa-book-open entity-icon"></i>';
+        return '<i class="fa-solid fa-suitcase entity-icon"></i>';
       },
       getJournalLink() {
         const existing = findExistingWorldDocument(prop, entry.key, snapshotId);
@@ -354,8 +396,7 @@ export function createNeptuniumEcosystemBridge(deps) {
         return shaped.name;
       },
       getScript() {
-        const tab = isMonster ? "monsters" : "spells";
-        return `game.modules.get("neptunium")?.api?.openBrowser({ tab: "${tab}", key: ${JSON.stringify(entry.key)} })`;
+        return `game.modules.get("neptunium")?.api?.openBrowser({ tab: "${targetTab}", key: ${JSON.stringify(entry.key)} })`;
       },
       getTagline() {
         return tagline;
@@ -365,7 +406,7 @@ export function createNeptuniumEcosystemBridge(deps) {
       },
       async show() {
         await openBrowser({
-          tab: isMonster ? "monsters" : "spells",
+          tab: targetTab,
           key: entry.key,
         });
       },
@@ -383,12 +424,30 @@ export function createNeptuniumEcosystemBridge(deps) {
           const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
           return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
         }
-        const { record } = await importer.loadRecordForKey(entry.key, /** @type {SpellIndexEntry} */ (entry));
-        const prepared = await importer.prepareSpellDocument(record, { snapshotId });
-        sanitizeVirtualProvenance(prepared.document);
-        const dropTargets = getDocumentDropTargets("Item");
-        const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
-        return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
+        if (isSpell) {
+          const { record } = await importer.loadRecordForKey(entry.key, /** @type {SpellIndexEntry} */ (entry));
+          const prepared = await importer.prepareSpellDocument(record, { snapshotId });
+          sanitizeVirtualProvenance(prepared.document);
+          const dropTargets = getDocumentDropTargets("Item");
+          const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
+          return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
+        }
+        if (typeof importer.loadEntityRecordForKey === "function" && typeof importer.prepareEntityDocument === "function") {
+          const { record } = await importer.loadEntityRecordForKey(
+            prop,
+            entry.key,
+            /** @type {GenericEntityIndexEntry} */ (entry),
+          );
+          const prepared = await importer.prepareEntityDocument(prop, record, {
+            snapshotId,
+            materializeDependencies: false,
+          });
+          sanitizeVirtualProvenance(prepared.document);
+          const dropTargets = getDocumentDropTargets(docType);
+          const Ctor = /** @type {(new (data: Record<string, unknown>) => unknown) | undefined} */ (dropTargets[0]);
+          return typeof Ctor === "function" ? new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document))) : prepared.document;
+        }
+        return shaped;
       },
     };
   }
@@ -402,8 +461,10 @@ export function createNeptuniumEcosystemBridge(deps) {
     preparedUuidMap = new Map();
     preparedSpellById = new Map();
     preparedMonsterById = new Map();
+    preparedGenericById = new Map();
     preparedSpellIndexMap = new Map();
     preparedMonsterIndexMap = new Map();
+    preparedGenericPacks = new Map();
     preparedQuickSpecs = [];
     preparedUsedSources = [];
     preparedSourceCatalog = createSourceCatalogLookup([]);
@@ -422,7 +483,10 @@ export function createNeptuniumEcosystemBridge(deps) {
    * @returns {{ registered: boolean, publicationCount: number }}
    */
   function applyTruesightSync(enabled) {
-    if (!enabled || (preparedSpellIndexMap.size === 0 && preparedMonsterIndexMap.size === 0)) {
+    const hasAnyEntries = preparedSpellIndexMap.size > 0
+      || preparedMonsterIndexMap.size > 0
+      || [...preparedGenericPacks.values()].some(p => p.indexMap.size > 0);
+    if (!enabled || !hasAnyEntries) {
       return tsBridge.sync({ enabled: false, packs: [], publications: [] });
     }
 
@@ -501,6 +565,43 @@ export function createNeptuniumEcosystemBridge(deps) {
       });
     }
 
+    for (const [collection, packInfo] of preparedGenericPacks.entries()) {
+      if (packInfo.indexMap.size === 0) continue;
+      const label = localize(packInfo.labelKey);
+      packs.push({
+        collection,
+        documentName: packInfo.docType,
+        title: label,
+        isVisible: () => Boolean(canBrowse()),
+        delivery: "fallback",
+        metadata: {
+          id: collection,
+          name: packInfo.packName,
+          label,
+          type: packInfo.docType,
+          packageType: "module",
+          packageName: PROVIDER_ID,
+        },
+        index: packInfo.indexMap,
+        async getDocument(docId) {
+          const entry = preparedGenericById.get(docId);
+          if (!entry) return null;
+          const existing = findExistingWorldDocument(entry.prop, entry.key, preparedSnapshotId);
+          if (existing?.document) return existing.document;
+          if (typeof importer.loadEntityRecordForKey !== "function" || typeof importer.prepareEntityDocument !== "function") {
+            return null;
+          }
+          const { record } = await importer.loadEntityRecordForKey(entry.prop, entry.key, entry);
+          const prepared = await importer.prepareEntityDocument(entry.prop, record, {
+            snapshotId: preparedSnapshotId ?? undefined,
+            materializeDependencies: false,
+          });
+          sanitizeVirtualProvenance(prepared.document);
+          return prepared.document;
+        },
+      });
+    }
+
     return tsBridge.sync({
       enabled: true,
       packs,
@@ -570,26 +671,36 @@ export function createNeptuniumEcosystemBridge(deps) {
       const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}`;
 
       if (preparedDatasetKey !== nextKey) {
-        const [spellEntries, monsterEntries, sourceCatalogEntries] = await Promise.all([
+        const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
+        const [spellEntries, monsterEntries, sourceCatalogEntries, ...genericEntryLists] = await Promise.all([
           scope.includeSpells ? snapshotClient.fetchSpellIndex(storePath, snapshotId) : Promise.resolve([]),
           scope.includeMonsters ? snapshotClient.fetchMonsterIndex(storePath, snapshotId) : Promise.resolve([]),
           typeof snapshotClient.fetchSourceCatalog === "function"
             ? snapshotClient.fetchSourceCatalog(storePath, snapshotId)
             : Promise.resolve([]),
+          ...(includeGeneric
+            ? BROWSABLE_GENERIC_ENTITY_TYPES.map(prop =>
+                snapshotClient.fetchEntityIndex?.(storePath, snapshotId, prop).catch(() => []) ?? Promise.resolve([]),
+              )
+            : []),
         ]);
         if (seq !== syncSeq) return lastSummary;
 
         const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
-        /** @type {Map<string, { prop: "spell" | "monster", key: string }>} */
+        /** @type {Map<string, { prop: EntityType, key: string }>} */
         const uuidMap = new Map();
         /** @type {Map<string, SpellIndexEntry>} */
         const spellById = new Map();
         /** @type {Map<string, MonsterIndexEntry>} */
         const monsterById = new Map();
+        /** @type {Map<string, GenericEntityIndexEntry>} */
+        const genericById = new Map();
         /** @type {Map<string, VirtualSpellIndexDocument>} */
         const spellIndexMap = new Map();
         /** @type {Map<string, VirtualMonsterIndexDocument>} */
         const monsterIndexMap = new Map();
+        /** @type {Map<string, { packName: string, docType: "Item" | "RollTable" | "JournalEntry", labelKey: string, indexMap: Map<string, VirtualGenericIndexDocument> }>} */
+        const genericPacks = new Map();
         /** @type {VirtualSearchItemSpec[]} */
         const quickSpecs = [];
         /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
@@ -619,13 +730,41 @@ export function createNeptuniumEcosystemBridge(deps) {
           );
         }
 
+        for (const list of genericEntryLists) {
+          for (const entry of list) {
+            if (!scope.libraries.has(entry.library)) continue;
+            const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
+            if (!packMeta || packMeta.docType === "Actor") continue;
+            const shaped = reconstructGenericEntityIndexShape(entry, { nameMode: settings.defaultNameMode });
+            uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
+            genericById.set(shaped._id, entry);
+            let packBucket = genericPacks.get(packMeta.collection);
+            if (!packBucket) {
+              packBucket = {
+                packName: packMeta.packName,
+                docType: packMeta.docType,
+                labelKey: packMeta.labelKey,
+                indexMap: new Map(),
+              };
+              genericPacks.set(packMeta.collection, packBucket);
+            }
+            packBucket.indexMap.set(shaped._id, shaped);
+            usedSources.push({ source: entry.source, library: entry.library });
+            quickSpecs.push(
+              buildQuickSpec(entry.prop, entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+            );
+          }
+        }
+
         preparedDatasetKey = nextKey;
         preparedSnapshotId = snapshotId;
         preparedUuidMap = uuidMap;
         preparedSpellById = spellById;
         preparedMonsterById = monsterById;
+        preparedGenericById = genericById;
         preparedSpellIndexMap = spellIndexMap;
         preparedMonsterIndexMap = monsterIndexMap;
+        preparedGenericPacks = genericPacks;
         preparedQuickSpecs = quickSpecs;
         preparedUsedSources = usedSources;
         preparedSourceCatalog = sourceCatalog;
@@ -689,7 +828,7 @@ export function createNeptuniumEcosystemBridge(deps) {
   function installDropInterceptors() {
     return installDocumentDropInterceptor({
       symbolKey: DROP_SYMBOL_KEY,
-      documentTypes: ["Item", "Actor"],
+      documentTypes: ["Item", "Actor", "RollTable", "JournalEntry"],
       getTargets: getDocumentDropTargets,
       match(data) {
         return parseNeptuniumDropPayload(data, preparedUuidMap);
@@ -711,6 +850,72 @@ export function createNeptuniumEcosystemBridge(deps) {
             const indexEntry = preparedSpellById.get(buildVirtualEntryId(matched.key)) ?? null;
             const { record } = await importer.loadRecordForKey(matched.key, indexEntry, { snapshotId: targetSnapshotId });
             const prepared = await importer.prepareSpellDocument(record, { snapshotId: targetSnapshotId });
+            sanitizeVirtualProvenance(prepared.document);
+            if (typeof DocumentClass === "function") {
+              const Ctor = /** @type {new (data: Record<string, unknown>) => unknown} */ (DocumentClass);
+              return new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document)));
+            }
+            return prepared.document;
+          }
+
+          if (matched.prop !== "monster") {
+            const loadEntity = importer.loadEntityRecordForKey;
+            const prepareEntity = importer.prepareEntityDocument;
+            if (typeof loadEntity !== "function" || typeof prepareEntity !== "function") {
+              throw new Error(`Unsupported dropped entity type "${matched.prop}".`);
+            }
+            const docName = getEntityDocumentName(matched.prop);
+            if (docName === "RollTable" || docName === "JournalEntry") {
+              const existing = findExistingWorldDocument(matched.prop, matched.key, targetSnapshotId);
+              if (existing?.document) return existing.document;
+              const allowed = docName === "RollTable" ? canCreateWorldTable() : canCreateWorldJournal();
+              if (!allowed) {
+                notify("warn", localize("NEPTUNIUM.Error.Forbidden"));
+                return null;
+              }
+              const dedupeKey = `${docName}|${targetSnapshotId}|${matched.key}`;
+              let pending = inflightMonsterImports.get(dedupeKey);
+              if (!pending) {
+                pending = (async () => {
+                  const again = findExistingWorldDocument(matched.prop, matched.key, targetSnapshotId);
+                  if (again?.document) return again.document;
+                  const indexEntry = preparedGenericById.get(buildVirtualEntryId(matched.key)) ?? null;
+                  const { record } = await loadEntity(matched.prop, matched.key, indexEntry, {
+                    snapshotId: targetSnapshotId,
+                  });
+                  const prepared = await prepareEntity(matched.prop, record, {
+                    snapshotId: targetSnapshotId,
+                    materializeDependencies: false,
+                  });
+                  sanitizeVirtualProvenance(prepared.document);
+                  if (typeof importer.importEntityData === "function") {
+                    return importer.importEntityData(matched.prop, prepared.document, "world");
+                  }
+                  if (typeof DocumentClass === "function") {
+                    const Ctor = /** @type {new (data: Record<string, unknown>) => unknown} */ (DocumentClass);
+                    return new Ctor(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document)));
+                  }
+                  return prepared.document;
+                })();
+                inflightMonsterImports.set(dedupeKey, pending);
+                try {
+                  return await pending;
+                } finally {
+                  if (inflightMonsterImports.get(dedupeKey) === pending) {
+                    inflightMonsterImports.delete(dedupeKey);
+                  }
+                }
+              }
+              return await pending;
+            }
+            const indexEntry = preparedGenericById.get(buildVirtualEntryId(matched.key)) ?? null;
+            const { record } = await loadEntity(matched.prop, matched.key, indexEntry, {
+              snapshotId: targetSnapshotId,
+            });
+            const prepared = await prepareEntity(matched.prop, record, {
+              snapshotId: targetSnapshotId,
+              materializeDependencies: true,
+            });
             sanitizeVirtualProvenance(prepared.document);
             if (typeof DocumentClass === "function") {
               const Ctor = /** @type {new (data: Record<string, unknown>) => unknown} */ (DocumentClass);

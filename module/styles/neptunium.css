@@ -590,3 +590,37 @@
 .neptunium-app .np-babele-body {
   max-height: 320px;
 }
+
+.neptunium-app .np-entity-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+}
+
+.neptunium-app .np-cat-btn {
+  padding: 0.18rem 0.5rem;
+  font-size: 0.78rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.neptunium-app .np-cat-btn[aria-pressed="true"] {
+  background: var(--color-warm-2, #b53d21);
+  color: #fff;
+  border-color: transparent;
+}
+
+.neptunium-app .np-progression-preview {
+  border-top: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.25));
+  padding-top: 0.3rem;
+}
+
+.neptunium-app .np-progression-list {
+  margin: 0.2rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.83rem;
+  line-height: 1.45;
+}

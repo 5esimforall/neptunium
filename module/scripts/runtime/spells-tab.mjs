@@ -34,7 +34,7 @@ import {
  *   createSourceBadge: (rawSource: string, options?: { library?: LibraryKind | string, page?: string | number | null, variant?: "row" | "pill" }) => HTMLElement,
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
- *   findExistingWorldDocument?: ((prop: "spell" | "monster", key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   openSnapshotsTab: () => void,

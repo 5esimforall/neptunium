@@ -148,6 +148,7 @@ const LINT_CORE_SCALES = new Set([
 ]);
 
 const RAW_TAG_LEAK_RE = /\{@[a-zA-Z0-9_]+(?:\s+[^{}]*)?\}|@(?:spell|item|class|feat|monster|condition|variantrule|action|sense|skill)\[[^\]]*\]|@srd5e\.[a-zA-Z0-9_.]+/;
+const VIRTUAL_UUID_LEAK_RE = /\bCompendium\.neptunium\./;
 const EXTERNAL_OR_PLUTONIUM_URL_RE = /https?:\/\/|(?:^|\/|\b)modules\/plutonium(?:-cn)?\//i;
 const COND_FN_RE = /(?<![A-Za-z_])(?:if|gte|lte|gt|lt|eq|ne)\s*\(/i;
 const ABILITY_SAVE_OBJ_RE = /@abilities\.(?:str|dex|con|int|wis|cha)\.save(?![.\w])/i;
@@ -163,7 +164,7 @@ const DOUBLE_PREFIX_SCALE_RE = /@scale\.([a-z0-9]+)-\1-[a-z0-9-]+/i;
  * @returns {boolean}
  */
 function checkBareFunctionDice(text) {
-  const rx = /(?<![A-Za-z_(])(?:floor|ceil|round|min|max|abs|trunc|sign)\s*\(/gi;
+  const rx = /(?<![A-Za-z_])(?:floor|ceil|round|min|max|abs|trunc|sign)\s*\(/gi;
   for (const m of text.matchAll(rx)) {
     const startParen = (m.index ?? 0) + m[0].length - 1;
     let depth = 0;
@@ -385,8 +386,34 @@ export function lintSingleDocument(doc, options = {}) {
     }
   }
 
+  const isRollTable = Array.isArray(doc.results) || prop === "table";
+  const isJournalEntry = Array.isArray(doc.pages) || prop === "action" || prop === "condition";
+
+  if (isRollTable) {
+    if (typeof doc.formula !== "string" || !doc.formula.trim()) {
+      emit(25, `RollTable "${String(doc.name ?? "")}" has empty roll formula.`, { field: "formula" });
+    }
+    const rows = Array.isArray(doc.results) ? doc.results : [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = /** @type {Record<string, unknown>} */ (rows[i]);
+      const rng = Array.isArray(r?.range) ? r.range : null;
+      if (!rng || rng.length !== 2 || !Number.isInteger(rng[0]) || !Number.isInteger(rng[1]) || rng[0] > rng[1]) {
+        emit(25, `RollTable "${String(doc.name ?? "")}" result[${i}] has invalid range ${JSON.stringify(rng)}.`, { field: `results.${i}.range` });
+      }
+    }
+  }
+  if (isJournalEntry) {
+    if (docType) {
+      emit(25, `Non-item rule entity "${String(doc.name ?? "")}" (${prop}) must be a JournalEntry, not typed document "${docType}".`, { field: "type" });
+    }
+    const pages = Array.isArray(doc.pages) ? doc.pages : [];
+    if (pages.length === 0) {
+      emit(25, `JournalEntry "${String(doc.name ?? "")}" has no pages.`, { field: "pages" });
+    }
+  }
+
   // Rule 53: Document system.identifier & subclass.classIdentifier
-  if (docType !== "npc" && docType !== "character") {
+  if (!isRollTable && !isJournalEntry && docType !== "npc" && docType !== "character") {
     const sysIdent = typeof system.identifier === "string" ? system.identifier : "";
     const allowEmptyZhOnly = (docType === "spell" || Boolean(parentActor)) && pairingStatus === "zh-only" && !npFlags.englishName;
     if (!allowEmptyZhOnly) {
@@ -456,6 +483,9 @@ export function lintSingleDocument(doc, options = {}) {
 
     if (RAW_TAG_LEAK_RE.test(value)) {
       emit(25, `Unrendered 5etools/Plutonium tag leaked in "${path}": "${value.slice(0, 80)}".`, { field: path });
+    }
+    if (VIRTUAL_UUID_LEAK_RE.test(value)) {
+      emit(25, `Private virtual UUID "Compendium.neptunium.*" leaked in "${path}": "${value.slice(0, 80)}".`, { field: path });
     }
     if (EXTERNAL_OR_PLUTONIUM_URL_RE.test(value)) {
       emit(30, `External URL or modules/plutonium path in "${path}": "${value.slice(0, 80)}".`, { field: path });

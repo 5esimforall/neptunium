@@ -11,6 +11,25 @@ export { getCoreIconsSet, isCoreOrSystemIconPrefix, isValidFoundryIconPath };
 /** Valid actor sizes in `dnd5e` `5.3.x` (`CONFIG.DND5E.actorSizes`, Rule 50). */
 export const VALID_ACTOR_SIZES = Object.freeze(new Set(["tiny", "sm", "med", "lg", "huge", "grg"]));
 
+/** Valid standard `dnd5e` `5.3.x` damage types (Rule 3). */
+export const VALID_DAMAGE_TYPES = Object.freeze(
+  new Set([
+    "acid",
+    "bludgeoning",
+    "cold",
+    "fire",
+    "force",
+    "lightning",
+    "necrotic",
+    "piercing",
+    "poison",
+    "psychic",
+    "radiant",
+    "slashing",
+    "thunder",
+  ]),
+);
+
 /** Valid healing types in `dnd5e` `5.3.x`. */
 export const VALID_HEALING_TYPES = Object.freeze(new Set(["healing", "temphp"]));
 
@@ -766,13 +785,38 @@ export function sanitizeIconPath(rawImg, fallbackImg, warnings, contextLabel = "
 export function sanitizeDamagePart(part, options = {}) {
   const { isSpell = true, isCreature = false, isHealing = false, warnings, contextLabel = "damage" } = options;
   const out = structuredClone(part);
-  out.types = (out.types ?? [])
-    .map(t => normalizeDamageTypeToken(t))
-    .filter(t => Boolean(t) && (!isHealing || VALID_HEALING_TYPES.has(t)));
-  if (out.types.length === 0 && (out.number || out.bonus || out.custom?.enabled)) {
+  const allowedSet = isHealing ? VALID_HEALING_TYPES : VALID_DAMAGE_TYPES;
+  const rawTypes = Array.isArray(out.types) ? out.types.filter(t => typeof t === "string" && t.trim()) : [];
+  /** @type {string[]} */
+  const invalidTypes = [];
+  out.types = [];
+  for (const rawType of rawTypes) {
+    const normalized = normalizeDamageTypeToken(rawType);
+    if (normalized && allowedSet.has(normalized)) {
+      if (!out.types.includes(normalized)) out.types.push(normalized);
+    } else {
+      invalidTypes.push(rawType);
+    }
+  }
+  if (invalidTypes.length > 0) {
+    warnings?.push(`Dropped invalid ${isHealing ? "healing" : "damage"} type(s) ${JSON.stringify(invalidTypes)} in ${contextLabel}.`);
+  }
+
+  // Guard non-dice junk formulas (e.g. broken upstream sideData string-split tuples like formula "p"/"2" with types ["i"]/["d"])
+  // when every raw damage type was invalid.
+  const allRawTypesInvalid = rawTypes.length > 0 && out.types.length === 0;
+  if (allRawTypesInvalid && !isHealing && !out.number && !out.bonus && out.custom?.enabled) {
+    const formulaText = typeof out.custom.formula === "string" ? out.custom.formula.trim() : "";
+    if (!/\d*d\d+|@/i.test(formulaText)) {
+      out.custom = { enabled: false, formula: "" };
+      warnings?.push(`Cleared non-dice formula "${formulaText}" with invalid damage types in ${contextLabel}.`);
+    }
+  }
+
+  if (out.types.length === 0 && (out.number || out.bonus || (out.custom?.enabled && out.custom.formula))) {
     out.types = isHealing
       ? ["healing"]
-      : ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
+      : [...VALID_DAMAGE_TYPES];
   }
   if (out.bonus) {
     out.bonus = normalizeDnd5eFormula(out.bonus, { isSpell, isCreature, warnings, contextLabel: `${contextLabel}.bonus` });

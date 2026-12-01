@@ -2,6 +2,7 @@
 
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
@@ -12,10 +13,10 @@ export const ENTITY_PAGE_SIZE = 50;
  * Bind Foundry drag-and-drop payload serialization onto a list row or detail portrait/icon.
  * @param {HTMLElement} node
  * @param {{
- *   prop: "spell" | "monster",
+ *   prop: EntityType,
  *   key: string,
  *   getSnapshotId: () => string | null,
- *   findExistingWorldDocument?: ((prop: "spell" | "monster", key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  * }} options
  */
 export function attachEntityDragPayload(node, options) {

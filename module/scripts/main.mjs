@@ -9,12 +9,15 @@ import {
   convertFeatureRecord,
   convertSubclassRecord,
 } from "./domain/class-converter.mjs";
+import { filterGenericEntityIndex } from "./domain/entity-index.mjs";
 import { convertItemRecord } from "./domain/item-converter.mjs";
 import { convertMonsterRecord } from "./domain/monster-converter.mjs";
 import { filterMonsterIndex } from "./domain/monster-index.mjs";
+import { convertBackgroundRecord, convertRaceRecord } from "./domain/origin-converter.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
+import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createBabelePackManager, DEFAULT_BABELE_OUTPUT_PATH } from "./runtime/babele-pack-manager.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
 import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
@@ -50,12 +53,16 @@ export const SETTING_ENABLE_BABELE_NAME_SANITIZER = "enableBabeleNameSanitizer";
 export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
 
 /**
+ * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | "babele" | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
+ */
+
+/**
  * @typedef {{
- *   tab?: "spells" | "monsters" | "snapshots" | "babele",
+ *   tab?: NeptuniumBrowserTabTarget,
  *   rendered?: boolean,
  *   minimized?: boolean,
- *   setTab?: (t: "spells" | "monsters" | "snapshots" | "babele") => void,
- *   focusEntry?: (options: { tab: "spells" | "monsters" | "snapshots" | "babele", key: string }) => Promise<void>,
+ *   setTab?: (t: NeptuniumBrowserTabTarget) => void,
+ *   focusEntry?: (options: { tab: NeptuniumBrowserTabTarget, key: string }) => Promise<void>,
  *   render: (options?: boolean | { force?: boolean }) => Promise<unknown>,
  *   maximize?: () => Promise<unknown>,
  *   bringToFront?: () => void,
@@ -342,7 +349,7 @@ export function generateBabeleGapPack(options = {}) {
 
 /**
  * Open (or focus) the singleton Neptunium browser window.
- * @param {{ tab?: "spells" | "monsters" | "snapshots" | "babele", key?: string | null }} [options]
+ * @param {{ tab?: NeptuniumBrowserTabTarget, key?: string | null }} [options]
  * @returns {Promise<unknown>}
  */
 export async function openBrowser(options = {}) {
@@ -499,6 +506,61 @@ export async function importMonster(key, targetId = "world", options = {}) {
 }
 
 /**
+ * Search any M5/M6 entity category from the active snapshot's lightweight `index/<entityType>.json`.
+ * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
+ * @param {import('./domain/entity-index.mjs').GenericEntityIndexFilter} [filter]
+ */
+export async function searchEntities(entityType, filter = {}) {
+  const { snapshotId, storePath } = await importer.resolveActiveContext();
+  if (!snapshotId) return [];
+  const [entries, sourceEntries] = await Promise.all([
+    snapshotClient.fetchEntityIndex(storePath, snapshotId, entityType),
+    snapshotClient.fetchSourceCatalog(storePath, snapshotId),
+  ]);
+  const sourceCatalog = createSourceCatalogLookup(sourceEntries);
+  return filterGenericEntityIndex(entries, filter, { sourceCatalog });
+}
+
+/**
+ * Fetch a single M5/M6 entity shard on demand and convert its preview document without mutating World state.
+ * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
+ * @param {string} key
+ * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions>} [options]
+ */
+export async function previewEntity(entityType, key, options = {}) {
+  const ctx = await importer.resolveActiveContext();
+  const snapshotId = typeof options.snapshotId === "string" && options.snapshotId.trim()
+    ? options.snapshotId.trim()
+    : ctx.snapshotId;
+  if (!snapshotId) {
+    throw new Error(localizeKey("NEPTUNIUM.Snapshot.None"));
+  }
+  const index = await snapshotClient.fetchEntityIndex(ctx.storePath, snapshotId, entityType);
+  const entry = index.find(item => item.key === key) ?? null;
+  if (!entry) {
+    throw new Error(localizeKey("NEPTUNIUM.Error.EntityNotFound", { key }));
+  }
+  const { record } = await importer.loadEntityRecordForKey(entityType, key, entry, { snapshotId });
+  return importer.prepareEntityDocument(entityType, record, {
+    ...options,
+    snapshotId,
+    materializeDependencies: false,
+  });
+}
+
+/**
+ * Fetch, convert (with SRD-first + idempotent World dependency materialization), and import an M5/M6 entity.
+ * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
+ * @param {string} key
+ * @param {string} [targetId]
+ * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions>} [options]
+ * @returns {Promise<unknown>}
+ */
+export async function importEntity(entityType, key, targetId = "world", options = {}) {
+  return importer.importEntityByKey(entityType, key, targetId, options);
+}
+
+/**
  * Lazily load and execute the isolated Foundry V13 live verification suite (GM + test world only).
  * @param {import('../../types/foundry-dnd5e.d.ts').LiveVerificationFixture | string} [fixtureOrUrl]
  * @param {import('../../types/foundry-dnd5e.d.ts').LiveVerificationOptions} [options]
@@ -536,6 +598,13 @@ export const api = {
   convertClassRecord,
   convertSubclassRecord,
   convertFeatureRecord,
+  convertRaceRecord,
+  convertBackgroundRecord,
+  convertTableRecord,
+  convertJournalRecord,
+  searchEntities,
+  previewEntity,
+  importEntity,
   runLiveVerification,
 };
 
@@ -855,6 +924,14 @@ Hooks.on("preUpdateItem", (doc, changes, options) => {
 });
 
 Hooks.on("preUpdateActor", (doc, changes, options) => {
+  guardNeptuniumFlags(doc, changes, options);
+});
+
+Hooks.on("preUpdateRollTable", (doc, changes, options) => {
+  guardNeptuniumFlags(doc, changes, options);
+});
+
+Hooks.on("preUpdateJournalEntry", (doc, changes, options) => {
   guardNeptuniumFlags(doc, changes, options);
 });
 

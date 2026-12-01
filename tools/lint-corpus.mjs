@@ -16,7 +16,9 @@ import { sanitizeInnateSpellActivities } from "../module/scripts/domain/dnd5e/dn
 import { normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
+import { convertBackgroundRecord, convertRaceRecord } from "../module/scripts/domain/origin-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
+import { convertJournalRecord, convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
 import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs";
 
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
@@ -39,6 +41,9 @@ export const CONVERTIBLE_LINT_ENTITY_TYPES = Object.freeze([
   "optionalfeature",
   "background",
   "race",
+  "action",
+  "condition",
+  "table",
 ]);
 
 /**
@@ -243,7 +248,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     });
   }
 
-  for (const prop of /** @type {const} */ (["classFeature", "subclassFeature", "feat", "optionalfeature", "background", "race"])) {
+  for (const prop of /** @type {const} */ (["classFeature", "subclassFeature", "feat", "optionalfeature"])) {
     for (const rawRec of recordsByType.get(prop) ?? []) {
       const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
       const res = convertFeatureRecord(rec, { snapshotId });
@@ -252,6 +257,60 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
         sourceRow: rec.english ?? rec.chinese ?? null,
       });
     }
+  }
+
+  for (const rawRec of recordsByType.get("background") ?? []) {
+    const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
+    const res = convertBackgroundRecord(rec, { snapshotId });
+    convertedEntries.push({
+      document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
+      sourceRow: rec.english ?? rec.chinese ?? null,
+    });
+  }
+
+  // Index base races for subrace parent lookup
+  /** @type {Map<string, GenericEntityShardRecord>} */
+  const baseRaceBySourceAndName = new Map();
+  const raceRecords = /** @type {GenericEntityShardRecord[]} */ (recordsByType.get("race") ?? []);
+  for (const rec of raceRecords) {
+    if (rec.subprop === "subrace" || rec.identity?.subprop === "subrace") continue;
+    const src = normalizeKeyPart(rec.identity?.source);
+    const name = normalizeKeyPart(rec.identity?.englishName || rec.identity?.chineseName);
+    if (src && name) baseRaceBySourceAndName.set(`${src}|${name}`, rec);
+  }
+  for (const rec of raceRecords) {
+    let parentRace = null;
+    if (rec.subprop === "subrace" || rec.identity?.subprop === "subrace") {
+      const raw = rec.english ?? rec.chinese;
+      const rSrc = normalizeKeyPart(raw?.raceSource ?? rec.identity?.source);
+      const rName = normalizeKeyPart(raw?.raceName);
+      if (rSrc && rName) parentRace = baseRaceBySourceAndName.get(`${rSrc}|${rName}`) ?? null;
+    }
+    const res = convertRaceRecord(rec, { snapshotId, parentRace });
+    convertedEntries.push({
+      document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
+      sourceRow: rec.english ?? rec.chinese ?? null,
+    });
+  }
+
+  for (const prop of /** @type {const} */ (["action", "condition"])) {
+    for (const rawRec of recordsByType.get(prop) ?? []) {
+      const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
+      const res = convertJournalRecord(rec, { snapshotId });
+      convertedEntries.push({
+        document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
+        sourceRow: rec.english ?? rec.chinese ?? null,
+      });
+    }
+  }
+
+  for (const rawRec of recordsByType.get("table") ?? []) {
+    const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
+    const res = convertTableRecord(rec, { snapshotId });
+    convertedEntries.push({
+      document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
+      sourceRow: rec.english ?? rec.chinese ?? null,
+    });
   }
 
   return lintConvertedCorpus(convertedEntries);

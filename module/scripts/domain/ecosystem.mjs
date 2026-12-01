@@ -2,33 +2,79 @@
 
 import {
   BOOK_LABEL_MAP,
+  DEFAULT_ACTION_IMG,
+  DEFAULT_BACKGROUND_IMG,
+  DEFAULT_CLASS_IMG,
+  DEFAULT_CONDITION_IMG,
+  DEFAULT_EQUIPMENT_IMG,
+  DEFAULT_FEAT_IMG,
   DEFAULT_MONSTER_IMG,
+  DEFAULT_RACE_IMG,
   DEFAULT_SPELL_IMG,
+  DEFAULT_SUBCLASS_IMG,
+  DEFAULT_TABLE_IMG,
   SPELL_SCHOOL_MAP,
+  buildAsciiIdentifier,
   convertSourceMeta,
   deterministicFoundryId,
   formatDisplayName,
 } from "./conversion-utils.mjs";
+import { getEntityDocumentName } from "./entity-index.mjs";
 import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
 import { buildMonsterIdentifier } from "./monster-converter.mjs";
 import { resolveSourceDisplay } from "./source-catalog.mjs";
 import { buildSpellIdentifier } from "./spell-converter.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualGenericIndexDocument} VirtualGenericIndexDocument */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualMonsterIndexDocument} VirtualMonsterIndexDocument */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualSpellIndexDocument} VirtualSpellIndexDocument */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').TruesightPublicationInputLike} TruesightPublicationInputLike */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 export const NEPTUNIUM_SPELL_PACK_ID = "neptunium.spells";
 export const NEPTUNIUM_MONSTER_PACK_ID = "neptunium.monsters";
+export const NEPTUNIUM_ITEM_PACK_ID = "neptunium.items";
+export const NEPTUNIUM_CLASS_PACK_ID = "neptunium.classes";
+export const NEPTUNIUM_FEATURE_PACK_ID = "neptunium.features";
+export const NEPTUNIUM_ORIGIN_PACK_ID = "neptunium.origins";
+export const NEPTUNIUM_TABLE_PACK_ID = "neptunium.tables";
+export const NEPTUNIUM_RULE_PACK_ID = "neptunium.rules";
+
+/**
+ * Virtual compendium pack descriptor per entity type.
+ * @type {Readonly<Record<string, { collection: string, packName: string, docType: "Item" | "Actor" | "RollTable" | "JournalEntry", labelKey: string, defaultProp: EntityType }>>}
+ */
+export const VIRTUAL_PACK_BY_PROP = Object.freeze({
+  spell: { collection: NEPTUNIUM_SPELL_PACK_ID, packName: "spells", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.SpellPack", defaultProp: "spell" },
+  monster: { collection: NEPTUNIUM_MONSTER_PACK_ID, packName: "monsters", docType: "Actor", labelKey: "NEPTUNIUM.Ecosystem.MonsterPack", defaultProp: "monster" },
+  item: { collection: NEPTUNIUM_ITEM_PACK_ID, packName: "items", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.ItemPack", defaultProp: "item" },
+  class: { collection: NEPTUNIUM_CLASS_PACK_ID, packName: "classes", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.ClassPack", defaultProp: "class" },
+  subclass: { collection: NEPTUNIUM_CLASS_PACK_ID, packName: "classes", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.ClassPack", defaultProp: "class" },
+  classFeature: { collection: NEPTUNIUM_FEATURE_PACK_ID, packName: "features", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.FeaturePack", defaultProp: "feat" },
+  subclassFeature: { collection: NEPTUNIUM_FEATURE_PACK_ID, packName: "features", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.FeaturePack", defaultProp: "feat" },
+  feat: { collection: NEPTUNIUM_FEATURE_PACK_ID, packName: "features", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.FeaturePack", defaultProp: "feat" },
+  optionalfeature: { collection: NEPTUNIUM_FEATURE_PACK_ID, packName: "features", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.FeaturePack", defaultProp: "feat" },
+  race: { collection: NEPTUNIUM_ORIGIN_PACK_ID, packName: "origins", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.OriginPack", defaultProp: "race" },
+  background: { collection: NEPTUNIUM_ORIGIN_PACK_ID, packName: "origins", docType: "Item", labelKey: "NEPTUNIUM.Ecosystem.OriginPack", defaultProp: "race" },
+  table: { collection: NEPTUNIUM_TABLE_PACK_ID, packName: "tables", docType: "RollTable", labelKey: "NEPTUNIUM.Ecosystem.TablePack", defaultProp: "table" },
+  action: { collection: NEPTUNIUM_RULE_PACK_ID, packName: "rules", docType: "JournalEntry", labelKey: "NEPTUNIUM.Ecosystem.RulePack", defaultProp: "action" },
+  condition: { collection: NEPTUNIUM_RULE_PACK_ID, packName: "rules", docType: "JournalEntry", labelKey: "NEPTUNIUM.Ecosystem.RulePack", defaultProp: "condition" },
+});
+
+const VIRTUAL_PACK_BY_NAME = Object.freeze(
+  Object.fromEntries(Object.values(VIRTUAL_PACK_BY_PROP).map(meta => [meta.packName, meta])),
+);
+
 export const NEPTUNIUM_VIRTUAL_COLLECTIONS = Object.freeze(
-  new Set([NEPTUNIUM_SPELL_PACK_ID, NEPTUNIUM_MONSTER_PACK_ID]),
+  new Set(Object.values(VIRTUAL_PACK_BY_PROP).map(meta => meta.collection)),
 );
 
 /** @type {Readonly<Record<string, string>>} */
@@ -102,21 +148,20 @@ export function buildVirtualEntryId(key) {
 /**
  * Build the canonical virtual compendium UUID for an unimported Neptunium snapshot entry.
  * Used strictly in memory by Quick Insert / Truesight / Slow Insert; never persisted on documents.
- * @param {"spell" | "monster"} prop
+ * @param {EntityType} prop
  * @param {string} key
  * @returns {string}
  */
 export function buildVirtualCompendiumUuid(prop, key) {
   const docId = buildVirtualEntryId(key);
-  return prop === "monster"
-    ? `Compendium.${NEPTUNIUM_MONSTER_PACK_ID}.Actor.${docId}`
-    : `Compendium.${NEPTUNIUM_SPELL_PACK_ID}.Item.${docId}`;
+  const meta = VIRTUAL_PACK_BY_PROP[prop] ?? VIRTUAL_PACK_BY_PROP.item;
+  return `Compendium.${meta.collection}.${meta.docType}.${docId}`;
 }
 
 /**
  * Parse a virtual Neptunium compendium UUID (5-segment canonical or 4-segment legacy format).
  * @param {unknown} rawUuid
- * @returns {{ collection: string, prop: "spell" | "monster", docType: "Item" | "Actor", docId: string } | null}
+ * @returns {{ collection: string, prop: EntityType, docType: "Item" | "Actor" | "RollTable" | "JournalEntry", docId: string } | null}
  */
 export function parseVirtualCompendiumUuid(rawUuid) {
   if (typeof rawUuid !== "string") return null;
@@ -127,11 +172,9 @@ export function parseVirtualCompendiumUuid(rawUuid) {
   if (segments.length === 5) {
     const [, modId, packName, docType, docId] = segments;
     if (modId !== "neptunium" || !docId) return null;
-    if (packName === "spells" && docType === "Item") {
-      return { collection: NEPTUNIUM_SPELL_PACK_ID, prop: "spell", docType: "Item", docId };
-    }
-    if (packName === "monsters" && docType === "Actor") {
-      return { collection: NEPTUNIUM_MONSTER_PACK_ID, prop: "monster", docType: "Actor", docId };
+    const meta = VIRTUAL_PACK_BY_NAME[packName];
+    if (meta && meta.docType === docType) {
+      return { collection: meta.collection, prop: meta.defaultProp, docType: meta.docType, docId };
     }
     return null;
   }
@@ -139,11 +182,9 @@ export function parseVirtualCompendiumUuid(rawUuid) {
   if (segments.length === 4) {
     const [, modId, packName, docId] = segments;
     if (modId !== "neptunium" || !docId) return null;
-    if (packName === "spells") {
-      return { collection: NEPTUNIUM_SPELL_PACK_ID, prop: "spell", docType: "Item", docId };
-    }
-    if (packName === "monsters") {
-      return { collection: NEPTUNIUM_MONSTER_PACK_ID, prop: "monster", docType: "Actor", docId };
+    const meta = VIRTUAL_PACK_BY_NAME[packName];
+    if (meta) {
+      return { collection: meta.collection, prop: meta.defaultProp, docType: meta.docType, docId };
     }
   }
 
@@ -316,10 +357,113 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
 }
 
 /**
+ * Infer a lightweight preview icon and Foundry subtype for a generic entity index row without fetching shard JSON.
+ * @param {GenericEntityIndexEntry} entry
+ * @returns {{ subType: string, img: string }}
+ */
+function inferGenericVirtualMeta(entry) {
+  switch (entry.prop) {
+    case "class":
+      return { subType: "class", img: DEFAULT_CLASS_IMG };
+    case "subclass":
+      return { subType: "subclass", img: DEFAULT_SUBCLASS_IMG };
+    case "race":
+      return { subType: "race", img: DEFAULT_RACE_IMG };
+    case "background":
+      return { subType: "background", img: DEFAULT_BACKGROUND_IMG };
+    case "feat":
+    case "optionalfeature":
+    case "classFeature":
+    case "subclassFeature":
+      return { subType: "feat", img: DEFAULT_FEAT_IMG };
+    case "table":
+      return { subType: "RollTable", img: DEFAULT_TABLE_IMG };
+    case "action":
+      return { subType: "JournalEntry", img: DEFAULT_ACTION_IMG };
+    case "condition":
+      return { subType: "JournalEntry", img: DEFAULT_CONDITION_IMG };
+    case "item": {
+      const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
+      if (code === "M" || code === "R") return { subType: "weapon", img: DEFAULT_EQUIPMENT_IMG };
+      if (["P", "SC", "WD", "A", "AF", "FD"].includes(code)) return { subType: "consumable", img: DEFAULT_EQUIPMENT_IMG };
+      if (["AT", "INS", "GS", "T"].includes(code)) return { subType: "tool", img: DEFAULT_EQUIPMENT_IMG };
+      return { subType: "equipment", img: DEFAULT_EQUIPMENT_IMG };
+    }
+    default:
+      return { subType: "feat", img: DEFAULT_FEAT_IMG };
+  }
+}
+
+/**
+ * Reconstruct a lightweight index-level virtual document shape from a `GenericEntityIndexEntry`
+ * without loading any shard JSON.
+ * @param {GenericEntityIndexEntry} entry
+ * @param {{ nameMode?: SpellDisplayNameMode }} [options]
+ * @returns {VirtualGenericIndexDocument}
+ */
+export function reconstructGenericEntityIndexShape(entry, options = {}) {
+  const nameMode = options.nameMode ?? "zh";
+  const { subType, img } = inferGenericVirtualMeta(entry);
+  const id = buildVirtualEntryId(entry.key);
+  const uuid = buildVirtualCompendiumUuid(entry.prop, entry.key);
+  const name = formatDisplayName({
+    englishName: entry.englishName,
+    chineseName: entry.chineseName,
+    nameMode,
+  }) || entry.key;
+  const originalName = typeof entry.englishName === "string" && entry.englishName.trim()
+    ? entry.englishName.trim()
+    : null;
+  const identifier = buildAsciiIdentifier(entry.englishName);
+  const source = convertSourceMeta(
+    {
+      source: entry.source,
+      rulesEdition: entry.rulesEdition,
+      library: entry.library,
+    },
+    null,
+  );
+  const docName = getEntityDocumentName(entry.prop);
+
+  /** @type {Record<string, unknown> | undefined} */
+  const system = docName === "Item"
+    ? {
+        source,
+        ...(identifier ? { identifier } : {}),
+        ...(entry.rarity ? { rarity: entry.rarity === "very rare" ? "veryRare" : entry.rarity } : {}),
+        ...(entry.className && entry.prop === "subclass" ? { classIdentifier: buildAsciiIdentifier(entry.className) } : {}),
+      }
+    : undefined;
+
+  return {
+    _id: id,
+    uuid,
+    name,
+    type: subType,
+    img,
+    ...(originalName ? { originalName } : {}),
+    flags: {
+      ...(originalName ? { babele: { originalName } } : {}),
+      neptunium: {
+        key: entry.key,
+        prop: entry.prop,
+        source: entry.source,
+        rulesEdition: entry.rulesEdition,
+        library: entry.library,
+        pairingStatus: entry.pairingStatus,
+        englishName: entry.englishName,
+        chineseName: entry.chineseName,
+      },
+    },
+    ...(system ? { system } : {}),
+  };
+}
+
+/**
  * Build drag/drop payload for a virtual Neptunium search item.
  * Reuses an existing visible world Actor directly for monsters when available.
  * @param {{
- *   prop: "spell" | "monster",
+ *   prop: EntityType,
  *   key: string,
  *   uuid: string,
  *   snapshotId?: string | null,
@@ -341,7 +485,7 @@ export function buildNeptuniumDragData({
     };
   }
   return {
-    type: prop === "monster" ? "Actor" : "Item",
+    type: getEntityDocumentName(prop),
     uuid,
     neptunium: true,
     prop,
@@ -351,26 +495,27 @@ export function buildNeptuniumDragData({
 }
 
 /**
- * Parse and validate an incoming Foundry `fromDropData` payload for a virtual Neptunium item or monster.
+ * Parse and validate an incoming Foundry `fromDropData` payload for any virtual Neptunium document.
  * Supports both explicit `{ neptunium: true, prop, key }` payloads and stripped `{ type, uuid }` payloads.
  * @param {unknown} data
- * @param {ReadonlyMap<string, { prop: "spell" | "monster", key: string }> | ((uuid: string) => { prop: "spell" | "monster", key: string } | null | undefined) | null | undefined} uuidLookup
- * @returns {{ prop: "spell" | "monster", key: string, uuid: string, snapshotId: string | null } | null}
+ * @param {ReadonlyMap<string, { prop: EntityType, key: string }> | ((uuid: string) => { prop: EntityType, key: string } | null | undefined) | null | undefined} uuidLookup
+ * @returns {{ prop: EntityType, key: string, uuid: string, snapshotId: string | null } | null}
  */
 export function parseNeptuniumDropPayload(data, uuidLookup) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const obj = /** @type {Record<string, unknown>} */ (data);
   const snapshotId = typeof obj.snapshotId === "string" && obj.snapshotId.trim() ? obj.snapshotId.trim() : null;
 
-  if (obj.neptunium === true && (obj.prop === "spell" || obj.prop === "monster")) {
+  if (obj.neptunium === true && typeof obj.prop === "string" && obj.prop in VIRTUAL_PACK_BY_PROP) {
+    const prop = /** @type {EntityType} */ (obj.prop);
     const key = typeof obj.key === "string" ? obj.key.trim() : "";
     if (!key) return null;
-    const expectedType = obj.prop === "monster" ? "Actor" : "Item";
+    const expectedType = getEntityDocumentName(prop);
     if (typeof obj.type === "string" && obj.type && obj.type !== expectedType) return null;
     const uuid = typeof obj.uuid === "string" && obj.uuid.trim()
       ? obj.uuid.trim()
-      : buildVirtualCompendiumUuid(obj.prop, key);
-    return { prop: obj.prop, key, uuid, snapshotId };
+      : buildVirtualCompendiumUuid(prop, key);
+    return { prop, key, uuid, snapshotId };
   }
 
   const parsed = parseVirtualCompendiumUuid(obj.uuid);

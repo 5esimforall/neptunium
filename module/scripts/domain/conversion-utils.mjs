@@ -28,6 +28,10 @@ export const DEFAULT_CLASS_IMG = "systems/dnd5e/icons/svg/items/class.svg";
 export const DEFAULT_SUBCLASS_IMG = "systems/dnd5e/icons/svg/items/subclass.svg";
 export const DEFAULT_BACKGROUND_IMG = "systems/dnd5e/icons/svg/items/background.svg";
 export const DEFAULT_RACE_IMG = "systems/dnd5e/icons/svg/items/race.svg";
+export const DEFAULT_TABLE_IMG = "icons/svg/d20-grey.svg";
+export const DEFAULT_JOURNAL_IMG = "icons/svg/book.svg";
+export const DEFAULT_ACTION_IMG = "icons/svg/combat.svg";
+export const DEFAULT_CONDITION_IMG = "icons/svg/aura.svg";
 
 /** @type {Readonly<Record<string, number>>} */
 export const ACTIVE_EFFECT_MODE_MAP = Object.freeze({
@@ -240,6 +244,69 @@ export const LANGUAGE_MAP = Object.freeze({
   gith: "gith",
   gnoll: "gnoll",
 });
+
+/** @type {Readonly<Record<string, { id: string, category: string, ability: string }>>} */
+export const TOOL_INFO_MAP = Object.freeze({
+  "alchemist's supplies": { id: "alchemist", category: "art", ability: "int" },
+  "brewer's supplies": { id: "brewer", category: "art", ability: "int" },
+  "calligrapher's supplies": { id: "calligrapher", category: "art", ability: "dex" },
+  "carpenter's tools": { id: "carpenter", category: "art", ability: "str" },
+  "cartographer's tools": { id: "cartographer", category: "art", ability: "wis" },
+  "cobbler's tools": { id: "cobbler", category: "art", ability: "dex" },
+  "cook's utensils": { id: "cook", category: "art", ability: "wis" },
+  "glassblower's tools": { id: "glassblower", category: "art", ability: "int" },
+  "jeweler's tools": { id: "jeweler", category: "art", ability: "int" },
+  "leatherworker's tools": { id: "leatherworker", category: "art", ability: "dex" },
+  "mason's tools": { id: "mason", category: "art", ability: "str" },
+  "painter's supplies": { id: "painter", category: "art", ability: "wis" },
+  "potter's tools": { id: "potter", category: "art", ability: "int" },
+  "smith's tools": { id: "smith", category: "art", ability: "str" },
+  "tinker's tools": { id: "tinker", category: "art", ability: "dex" },
+  "weaver's tools": { id: "weaver", category: "art", ability: "dex" },
+  "woodcarver's tools": { id: "woodcarver", category: "art", ability: "dex" },
+  "disguise kit": { id: "disg", category: "", ability: "cha" },
+  "forgery kit": { id: "forg", category: "", ability: "dex" },
+  "herbalism kit": { id: "herb", category: "", ability: "int" },
+  "navigator's tools": { id: "navg", category: "", ability: "wis" },
+  "poisoner's kit": { id: "pois", category: "", ability: "int" },
+  "thieves' tools": { id: "thief", category: "", ability: "dex" },
+  "dice set": { id: "dice", category: "game", ability: "wis" },
+  "dragonchess set": { id: "chess", category: "game", ability: "wis" },
+  "playing card set": { id: "card", category: "game", ability: "wis" },
+  "playing cards": { id: "card", category: "game", ability: "wis" },
+  "three-dragon ante set": { id: "card", category: "game", ability: "wis" },
+  bagpipes: { id: "bagpipes", category: "music", ability: "cha" },
+  drum: { id: "drum", category: "music", ability: "cha" },
+  dulcimer: { id: "dulcimer", category: "music", ability: "cha" },
+  flute: { id: "flute", category: "music", ability: "cha" },
+  horn: { id: "horn", category: "music", ability: "cha" },
+  lute: { id: "lute", category: "music", ability: "cha" },
+  lyre: { id: "lyre", category: "music", ability: "cha" },
+  "pan flute": { id: "panflute", category: "music", ability: "cha" },
+  shawm: { id: "shawm", category: "music", ability: "cha" },
+  viol: { id: "viol", category: "music", ability: "cha" },
+});
+
+/**
+ * Look up canonical `dnd5e` `5.3.x` tool metadata (`id`, `category`, `ability`) from a 5etools tool name.
+ * @param {unknown} rawName
+ * @returns {{ id: string, category: string, ability: string } | null}
+ */
+export function resolveToolInfo(rawName) {
+  if (typeof rawName !== "string" || !rawName.trim()) return null;
+  const cleaned = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/\{@item\s+([^|}]+)(?:\|[^}]*)?\}/g, "$1")
+    .replace(/’/g, "'")
+    .trim();
+  const exact = TOOL_INFO_MAP[/** @type {keyof typeof TOOL_INFO_MAP} */ (cleaned)];
+  if (exact) return exact;
+  for (const [k, info] of Object.entries(TOOL_INFO_MAP)) {
+    if (cleaned.includes(k)) return info;
+  }
+  return null;
+}
 
 /** @type {Readonly<Record<string, { en: string, zh: string }>>} */
 export const ALIGNMENT_CODE_LABELS = Object.freeze({

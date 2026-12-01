@@ -1,0 +1,217 @@
+// @ts-check
+
+import { normalizeKeyPart } from "./identity.mjs";
+import { resolveSourceDisplay } from "./source-catalog.mjs";
+
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
+/** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
+
+/**
+ * Ordered list of M5 & M6 generic entity types supported by the config-driven browser, importer, and ecosystem bridge.
+ * @type {readonly GenericEntityType[]}
+ */
+export const BROWSABLE_GENERIC_ENTITY_TYPES = Object.freeze([
+  "item",
+  "class",
+  "subclass",
+  "classFeature",
+  "subclassFeature",
+  "feat",
+  "optionalfeature",
+  "race",
+  "background",
+  "action",
+  "condition",
+  "table",
+]);
+
+/** @type {ReadonlySet<string>} */
+export const BROWSABLE_GENERIC_ENTITY_SET = Object.freeze(new Set(BROWSABLE_GENERIC_ENTITY_TYPES));
+
+/**
+ * Map a Neptunium entity type to its canonical Foundry V13 top-level Document class name.
+ * @param {EntityType} entityType
+ * @returns {"Item" | "Actor" | "RollTable" | "JournalEntry"}
+ */
+export function getEntityDocumentName(entityType) {
+  if (entityType === "monster") return "Actor";
+  if (entityType === "table") return "RollTable";
+  if (entityType === "action" || entityType === "condition") return "JournalEntry";
+  return "Item";
+}
+
+/**
+ * @typedef {{
+ *   text?: string,
+ *   source?: string | null,
+ *   rulesEdition?: RulesEdition | null,
+ *   library?: LibraryKind | null,
+ *   pairingStatus?: PairingStatus | null,
+ *   rarity?: string | null,
+ *   itemType?: string | null,
+ *   level?: number | null,
+ *   className?: string | null,
+ *   subclassShortName?: string | null,
+ *   featureType?: string | null,
+ *   subprop?: string | null,
+ * }} GenericEntityIndexFilter
+ */
+
+/**
+ * Filter a generic entity index client-side using multi-token bilingual search and category facets.
+ * @param {readonly GenericEntityIndexEntry[]} entries
+ * @param {GenericEntityIndexFilter} [filter]
+ * @param {{ sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null }} [options]
+ * @returns {GenericEntityIndexEntry[]}
+ */
+export function filterGenericEntityIndex(entries, filter = {}, options = {}) {
+  const tokens = typeof filter.text === "string"
+    ? filter.text
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean)
+    : [];
+
+  const sourceNorm = filter.source ? normalizeKeyPart(filter.source) : null;
+  const rarityNorm = filter.rarity ? filter.rarity.trim().toLowerCase() : null;
+  const itemTypeNorm = filter.itemType ? filter.itemType.trim().toUpperCase() : null;
+  const classNorm = filter.className ? normalizeKeyPart(filter.className) : null;
+  const subclassNorm = filter.subclassShortName ? normalizeKeyPart(filter.subclassShortName) : null;
+  const featTypeNorm = filter.featureType ? filter.featureType.trim().toUpperCase() : null;
+  const subpropNorm = filter.subprop ? filter.subprop.trim().toLowerCase() : null;
+  const sourceCatalog = options.sourceCatalog ?? null;
+
+  return entries.filter(entry => {
+    if (filter.rulesEdition && entry.rulesEdition !== filter.rulesEdition) return false;
+    if (filter.library && entry.library !== filter.library) return false;
+    if (filter.pairingStatus && entry.pairingStatus !== filter.pairingStatus) return false;
+    if (sourceNorm && normalizeKeyPart(entry.source) !== sourceNorm) return false;
+    if (rarityNorm && (entry.rarity ?? "").toLowerCase() !== rarityNorm) return false;
+    if (itemTypeNorm) {
+      const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
+      if (code !== itemTypeNorm) return false;
+    }
+    if (typeof filter.level === "number" && entry.level !== filter.level) return false;
+    if (classNorm && normalizeKeyPart(entry.className) !== classNorm) return false;
+    if (subclassNorm && normalizeKeyPart(entry.subclassShortName) !== subclassNorm) return false;
+    if (featTypeNorm) {
+      const ftList = Array.isArray(entry.featureType) ? entry.featureType : [];
+      if (!ftList.some(ft => ft.trim().toUpperCase() === featTypeNorm)) return false;
+    }
+    if (subpropNorm) {
+      const actualSub = (entry.subprop ?? entry.prop).toLowerCase();
+      if (actualSub !== subpropNorm) return false;
+    }
+
+    if (tokens.length > 0) {
+      const srcInfo = sourceCatalog ? resolveSourceDisplay(entry.source, sourceCatalog) : null;
+      const haystack = [
+        entry.chineseName ?? "",
+        entry.englishName ?? "",
+        entry.source,
+        srcInfo?.abbreviation ?? "",
+        srcInfo?.chineseName ?? "",
+        srcInfo?.englishName ?? "",
+        entry.className ?? "",
+        entry.subclassShortName ?? "",
+        entry.rarity ?? "",
+        entry.key,
+      ]
+        .join(" ")
+        .toLowerCase();
+      for (const tok of tokens) {
+        if (!haystack.includes(tok)) return false;
+      }
+    }
+
+    return true;
+  });
+}
+
+const RARITY_SORT_ORDER = Object.freeze([
+  "none",
+  "common",
+  "uncommon",
+  "rare",
+  "very rare",
+  "legendary",
+  "artifact",
+  "varies",
+  "unknown",
+  "unknown (magic)",
+]);
+
+/**
+ * Extract deterministic sorted facet values from a generic entity index list.
+ * @param {readonly GenericEntityIndexEntry[]} entries
+ */
+export function extractGenericEntityFacets(entries) {
+  /** @type {Set<string>} */
+  const sources = new Set();
+  /** @type {Set<RulesEdition>} */
+  const editions = new Set();
+  /** @type {Set<LibraryKind>} */
+  const libraries = new Set();
+  /** @type {Set<PairingStatus>} */
+  const pairingStatuses = new Set();
+  /** @type {Set<string>} */
+  const rarities = new Set();
+  /** @type {Set<string>} */
+  const itemTypes = new Set();
+  /** @type {Set<number>} */
+  const levels = new Set();
+  /** @type {Set<string>} */
+  const classNames = new Set();
+  /** @type {Set<string>} */
+  const subclassShortNames = new Set();
+  /** @type {Set<string>} */
+  const featureTypes = new Set();
+  /** @type {Set<string>} */
+  const subprops = new Set();
+
+  for (const e of entries) {
+    if (e.source) sources.add(e.source);
+    if (e.rulesEdition) editions.add(e.rulesEdition);
+    if (e.library) libraries.add(e.library);
+    if (e.pairingStatus) pairingStatuses.add(e.pairingStatus);
+    if (e.rarity) rarities.add(e.rarity.toLowerCase());
+    if (e.itemType) {
+      const code = e.itemType.split("|")[0]?.trim().toUpperCase();
+      if (code) itemTypes.add(code);
+    }
+    if (typeof e.level === "number" && Number.isInteger(e.level)) levels.add(e.level);
+    if (e.className) classNames.add(e.className);
+    if (e.subclassShortName) subclassShortNames.add(e.subclassShortName);
+    if (Array.isArray(e.featureType)) {
+      for (const ft of e.featureType) {
+        if (ft) featureTypes.add(ft.trim().toUpperCase());
+      }
+    }
+    subprops.add((e.subprop ?? e.prop).toLowerCase());
+  }
+
+  return {
+    sources: [...sources].sort((a, b) => a.localeCompare(b, "en")),
+    editions: [...editions].sort(),
+    libraries: [...libraries].sort(),
+    pairingStatuses: [...pairingStatuses].sort(),
+    rarities: [...rarities].sort((a, b) => {
+      const ia = RARITY_SORT_ORDER.indexOf(a);
+      const ib = RARITY_SORT_ORDER.indexOf(b);
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      return a.localeCompare(b, "en");
+    }),
+    itemTypes: [...itemTypes].sort((a, b) => a.localeCompare(b, "en")),
+    levels: [...levels].sort((a, b) => a - b),
+    classNames: [...classNames].sort((a, b) => a.localeCompare(b, "en")),
+    subclassShortNames: [...subclassShortNames].sort((a, b) => a.localeCompare(b, "en")),
+    featureTypes: [...featureTypes].sort((a, b) => a.localeCompare(b, "en")),
+    subprops: [...subprops].sort((a, b) => a.localeCompare(b, "en")),
+  };
+}

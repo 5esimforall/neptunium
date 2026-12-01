@@ -1,16 +1,20 @@
 // @ts-check
 
+import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
 import {
   createSourceCatalogLookup,
   formatSourceFilterOptionLabel,
   resolveSourceDisplay,
 } from "../domain/source-catalog.mjs";
 import { createBabeleTabController } from "./babele-tab.mjs";
+import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 
 /** @typedef {import('../../../types/babele.d.ts').BabelePackManager} BabelePackManager */
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
@@ -21,6 +25,26 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
+
+/** @typedef {"spells" | "monsters" | "compendium" | "snapshots" | "babele"} BrowserTopTab */
+/** @typedef {BrowserTopTab | EntityType} BrowserTabTarget */
+
+/**
+ * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`, `"babele"`,
+ * or any specific M5/M6 `EntityType` like `"item"`, `"class"`, `"table"`) into `{ topTab, entityType }`.
+ * @param {unknown} rawTab
+ * @returns {{ topTab: BrowserTopTab, entityType: GenericEntityType | null }}
+ */
+function normalizeBrowserTabTarget(rawTab) {
+  if (rawTab === "monsters" || rawTab === "monster") return { topTab: "monsters", entityType: null };
+  if (rawTab === "snapshots") return { topTab: "snapshots", entityType: null };
+  if (rawTab === "babele") return { topTab: "babele", entityType: null };
+  if (rawTab === "compendium") return { topTab: "compendium", entityType: null };
+  if (typeof rawTab === "string" && BROWSABLE_GENERIC_ENTITY_SET.has(rawTab)) {
+    return { topTab: "compendium", entityType: /** @type {GenericEntityType} */ (rawTab) };
+  }
+  return { topTab: "spells", entityType: null };
+}
 
 /**
  * Create a minimal DOM element safely with textContent & className.
@@ -55,7 +79,7 @@ function getApplicationV2Base() {
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
  *   babelePackManager?: BabelePackManager | null,
- *   findExistingWorldDocument?: ((prop: "spell" | "monster", key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
  *     snapshotStorePath: string,
@@ -119,37 +143,42 @@ export function createNeptuniumBrowserClass(deps) {
     };
 
     /**
-     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: "spells" | "monsters" | "snapshots" | "babele", initialKey?: string | null }} [options]
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.Configuration> & { initialTab?: BrowserTabTarget, initialKey?: string | null }} [options]
      */
     constructor(options = {}) {
       super(options);
-      /** @type {"spells" | "monsters" | "snapshots" | "babele"} */
-      this._activeTab = options.initialTab === "snapshots" || options.initialTab === "monsters" || options.initialTab === "babele"
-        ? options.initialTab
-        : "spells";
-      /** @type {{ tab: "spells" | "monsters", key: string } | null} */
+      const normalized = normalizeBrowserTabTarget(options.initialTab);
+      /** @type {BrowserTopTab} */
+      this._activeTab = normalized.topTab;
+      /** @type {GenericEntityType | null} */
+      this._initialEntityType = normalized.entityType;
+      /** @type {{ tab: "spells" | "monsters" | "compendium", entityType: GenericEntityType | null, key: string } | null} */
       this._pendingFocus = typeof options.initialKey === "string" && options.initialKey.trim()
-        && (this._activeTab === "spells" || this._activeTab === "monsters")
-        ? { tab: this._activeTab, key: options.initialKey.trim() }
+        && (this._activeTab === "spells" || this._activeTab === "monsters" || this._activeTab === "compendium")
+        ? { tab: this._activeTab, entityType: normalized.entityType, key: options.initialKey.trim() }
         : null;
       /** @type {number | null} */
       this._changeHookId = null;
-      /** @type {(tab: "spells" | "monsters" | "snapshots" | "babele") => void} */
+      /** @type {(tab: BrowserTabTarget) => void} */
       this._setTabFn = tab => {
-        this._activeTab = tab;
+        const next = normalizeBrowserTabTarget(tab);
+        this._activeTab = next.topTab;
+        if (next.entityType) this._initialEntityType = next.entityType;
       };
-      /** @type {(tab: "spells" | "monsters" | "snapshots" | "babele", key: string) => Promise<void>} */
+      /** @type {(tab: BrowserTabTarget, key: string) => Promise<void>} */
       this._focusEntryFn = async (tab, key) => {
-        this._activeTab = tab;
-        if (tab === "spells" || tab === "monsters") {
-          this._pendingFocus = { tab, key };
+        const next = normalizeBrowserTabTarget(tab);
+        this._activeTab = next.topTab;
+        if (next.entityType) this._initialEntityType = next.entityType;
+        if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
+          this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key };
         }
       };
     }
 
     /**
      * Currently selected browser tab.
-     * @returns {"spells" | "monsters" | "snapshots" | "babele"}
+     * @returns {BrowserTopTab}
      */
     get tab() {
       return this._activeTab;
@@ -157,23 +186,25 @@ export function createNeptuniumBrowserClass(deps) {
 
     /**
      * Switch active tab cleanly without rebuilding the whole Application instance.
-     * @param {"spells" | "monsters" | "snapshots" | "babele"} tab
+     * @param {BrowserTabTarget} tab
      */
     setTab(tab) {
       this._setTabFn(tab);
     }
 
     /**
-     * Switch to the requested tab and focus/preview a canonical spell or monster key.
-     * @param {{ tab: "spells" | "monsters" | "snapshots" | "babele", key: string }} options
+     * Switch to the requested tab (or M5/M6 entity type) and focus/preview a canonical key.
+     * @param {{ tab: BrowserTabTarget, key: string }} options
      * @returns {Promise<void>}
      */
     async focusEntry({ tab, key }) {
       const normalizedKey = typeof key === "string" ? key.trim() : "";
       if (!normalizedKey) return;
-      this._activeTab = tab;
-      if (tab === "spells" || tab === "monsters") {
-        this._pendingFocus = { tab, key: normalizedKey };
+      const next = normalizeBrowserTabTarget(tab);
+      this._activeTab = next.topTab;
+      if (next.entityType) this._initialEntityType = next.entityType;
+      if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
+        this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key: normalizedKey };
       }
       await this._focusEntryFn(tab, normalizedKey);
     }
@@ -184,7 +215,7 @@ export function createNeptuniumBrowserClass(deps) {
     async _renderHTML() {
       const root = el("div", null, "np-root");
 
-      /** @type {"spells" | "monsters" | "snapshots" | "babele"} */
+      /** @type {BrowserTopTab} */
       let activeTab = this._activeTab;
       /** @type {RegistryFetchResult | null} */
       let registryState = null;
@@ -211,12 +242,14 @@ export function createNeptuniumBrowserClass(deps) {
       spellsTabBtn.type = "button";
       const monstersTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Monsters"), "np-tab-btn"));
       monstersTabBtn.type = "button";
+      const compendiumTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Compendium"), "np-tab-btn"));
+      compendiumTabBtn.type = "button";
       const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
       snapshotsTabBtn.type = "button";
       const babeleTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Babele"), "np-tab-btn np-tab-babele-btn"));
       babeleTabBtn.type = "button";
       babeleTabBtn.hidden = !Boolean(getUser()?.isGM) || !babelePackManager;
-      tabsNav.append(spellsTabBtn, monstersTabBtn, snapshotsTabBtn, babeleTabBtn);
+      tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn, babeleTabBtn);
 
       const headerRight = el("div", null, "np-header-right");
       const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
@@ -350,6 +383,12 @@ export function createNeptuniumBrowserClass(deps) {
         getStorePath: () => getSettings().snapshotStorePath,
       });
 
+      const compendiumTab = createGenericEntityTabController({
+        ...sharedEntityCtx,
+        snapshotClient,
+        getStorePath: () => getSettings().snapshotStorePath,
+      });
+
       const snapshotsTab = createSnapshotsTabController({
         el,
         fillSelect,
@@ -400,6 +439,7 @@ export function createNeptuniumBrowserClass(deps) {
         errorLine,
         spellsTab.element,
         monsterTab.element,
+        compendiumTab.element,
         snapshotsTab.element,
         babeleTab.element,
       );
@@ -414,10 +454,12 @@ export function createNeptuniumBrowserClass(deps) {
 
         spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
         monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
+        compendiumTabBtn.setAttribute("aria-selected", String(activeTab === "compendium"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
         babeleTabBtn.setAttribute("aria-selected", String(activeTab === "babele"));
         spellsTab.element.hidden = activeTab !== "spells";
         monsterTab.element.hidden = activeTab !== "monsters";
+        compendiumTab.element.hidden = activeTab !== "compendium";
         snapshotsTab.element.hidden = activeTab !== "snapshots";
         babeleTab.element.hidden = !showBabeleTab || activeTab !== "babele";
 
@@ -441,6 +483,9 @@ export function createNeptuniumBrowserClass(deps) {
 
         spellsTab.render();
         monsterTab.render();
+        if (activeTab === "compendium") {
+          compendiumTab.render();
+        }
         snapshotsTab.setState({ registryState, resolvedSnapshotId });
         snapshotsTab.render();
         babeleTab.setSnapshotId(resolvedSnapshotId);
@@ -491,16 +536,20 @@ export function createNeptuniumBrowserClass(deps) {
 
         spellsTab.setEntries(spellEntries);
         monsterTab.setEntries(monsterEntries);
+        compendiumTab.invalidateSnapshot();
 
         this._focusEntryFn = async (tab, key) => {
-          activeTab = tab;
-          this._activeTab = tab;
+          const next = normalizeBrowserTabTarget(tab);
+          activeTab = next.topTab;
+          this._activeTab = next.topTab;
           this._pendingFocus = null;
           renderAll();
-          if (tab === "spells") {
+          if (next.topTab === "spells") {
             await spellsTab.focusKey(key);
-          } else if (tab === "monsters") {
+          } else if (next.topTab === "monsters") {
             await monsterTab.focusKey(key);
+          } else if (next.topTab === "compendium") {
+            await compendiumTab.focusEntity(next.entityType, key);
           }
         };
 
@@ -518,28 +567,47 @@ export function createNeptuniumBrowserClass(deps) {
           this._activeTab = "monsters";
           renderAll();
           await monsterTab.focusKey(pendingFocus.key);
+        } else if (pendingFocus?.tab === "compendium") {
+          activeTab = "compendium";
+          this._activeTab = "compendium";
+          renderAll();
+          await compendiumTab.focusEntity(pendingFocus.entityType, pendingFocus.key);
         } else if (activeTab === "spells") {
           await spellsTab.onActivate();
         } else if (activeTab === "monsters") {
           await monsterTab.onActivate();
+        } else if (activeTab === "compendium") {
+          if (this._initialEntityType) {
+            await compendiumTab.setEntityType(this._initialEntityType, { activate: true });
+          } else {
+            await compendiumTab.onActivate();
+          }
         }
       };
 
       this._setTabFn = tab => {
-        activeTab = tab;
-        this._activeTab = tab;
+        const next = normalizeBrowserTabTarget(tab);
+        activeTab = next.topTab;
+        this._activeTab = next.topTab;
         renderAll();
-        if (tab === "spells") {
+        if (next.topTab === "spells") {
           void spellsTab.onActivate();
-        } else if (tab === "monsters") {
+        } else if (next.topTab === "monsters") {
           void monsterTab.onActivate();
-        } else if (tab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
+        } else if (next.topTab === "compendium") {
+          if (next.entityType) {
+            void compendiumTab.setEntityType(next.entityType, { activate: true });
+          } else {
+            void compendiumTab.onActivate();
+          }
+        } else if (next.topTab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
           void babeleTab.onActivate();
         }
       };
 
       spellsTabBtn.onclick = () => this._setTabFn("spells");
       monstersTabBtn.onclick = () => this._setTabFn("monsters");
+      compendiumTabBtn.onclick = () => this._setTabFn("compendium");
       snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
       babeleTabBtn.onclick = () => this._setTabFn("babele");
       refreshBtn.onclick = () => {
@@ -573,12 +641,16 @@ export function createNeptuniumBrowserClass(deps) {
      */
     async _onClose(options = {}) {
       this._setTabFn = tab => {
-        this._activeTab = tab;
+        const next = normalizeBrowserTabTarget(tab);
+        this._activeTab = next.topTab;
+        if (next.entityType) this._initialEntityType = next.entityType;
       };
       this._focusEntryFn = async (tab, key) => {
-        this._activeTab = tab;
-        if (tab === "spells" || tab === "monsters") {
-          this._pendingFocus = { tab, key };
+        const next = normalizeBrowserTabTarget(tab);
+        this._activeTab = next.topTab;
+        if (next.entityType) this._initialEntityType = next.entityType;
+        if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
+          this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key };
         }
       };
       if (this._changeHookId !== null) {

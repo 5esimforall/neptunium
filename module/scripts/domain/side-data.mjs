@@ -15,6 +15,7 @@ import {
 } from "./conversion-utils.mjs";
 import {
   VALID_ACTOR_SIZES,
+  VALID_DAMAGE_TYPES,
   applyAttackOtherActivityPolicy,
   normalizeActiveEffectChangeKey,
   normalizeConsumptionTargets,
@@ -520,7 +521,7 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
       let resolvedUuid = "";
       let spellLabel = "";
 
-      if (FOUNDRY_UUID_RE.test(rawUuid)) {
+      if (FOUNDRY_UUID_RE.test(rawUuid) && !rawUuid.startsWith("Compendium.neptunium.")) {
         resolvedUuid = rawUuid;
       } else {
         const tagMatch = SPELL_TAG_UUID_RE.exec(rawUuid);
@@ -529,7 +530,10 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
           const spSrc = (tagMatch[2] ?? (rulesEdition === "2024" ? "XPHB" : "PHB")).trim();
           spellLabel = spName;
           if (typeof ctx.resolveSpellUuid === "function") {
-            resolvedUuid = ctx.resolveSpellUuid({ name: spName, source: spSrc, rulesEdition }) ?? "";
+            const candidate = (ctx.resolveSpellUuid({ name: spName, source: spSrc, rulesEdition }) ?? "").trim();
+            if (candidate && FOUNDRY_UUID_RE.test(candidate) && !candidate.startsWith("Compendium.neptunium.")) {
+              resolvedUuid = candidate;
+            }
           }
         }
       }
@@ -835,6 +839,7 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
               contextLabel: `activity "${actName || actType}" damage`,
             }),
           )
+          .filter(p => Boolean(p.number || p.bonus || (p.custom?.enabled && p.custom.formula)))
         : [];
       const resolvedOnSave = dmgObj.onSave === "none" || dmgObj.onSave === "half" || dmgObj.onSave === "full"
         ? (actType === "save" && dmgObj.onSave === "none" && ctx.defaultOnSave === "half" ? "half" : dmgObj.onSave)
@@ -852,7 +857,7 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
     if (Array.isArray(raw.chooseDamageTypes) && raw.chooseDamageTypes.length > 0 && base.damage?.parts) {
       const allowedTypes = raw.chooseDamageTypes
         .map(t => normalizeDamageTypeToken(t))
-        .filter(Boolean);
+        .filter(t => VALID_DAMAGE_TYPES.has(t));
       if (allowedTypes.length > 0) {
         for (const p of base.damage.parts) {
           p.types = [...allowedTypes];
@@ -1059,11 +1064,37 @@ function normalizeScaleValueEntry(scaleType, rawVal) {
  *   canonicalKey: string,
  *   warnings: string[],
  *   rulesEdition?: RulesEdition,
+ *   resolveSpellUuid?: (ref: { name: string, source: string, rulesEdition: RulesEdition }) => string | null,
  * }} ctx
  * @returns {Record<string, unknown>[]}
  */
 export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
   if (!Array.isArray(rawAdvancements) || rawAdvancements.length === 0) return [];
+  const rulesEdition = ctx.rulesEdition ?? "unknown";
+  /** @param {string} rawUuid @returns {string | null} */
+  const resolveAdvUuid = rawUuid => {
+    const trimmed = rawUuid.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("Compendium.neptunium.")) {
+      ctx.warnings.push(`Dropped virtual UUID "${trimmed}" from advancement configuration.`);
+      return null;
+    }
+    if (FOUNDRY_UUID_RE.test(trimmed)) return trimmed;
+    const tagMatch = SPELL_TAG_UUID_RE.exec(trimmed);
+    if (tagMatch) {
+      if (typeof ctx.resolveSpellUuid === "function") {
+        const spName = tagMatch[1].trim();
+        const spSrc = (tagMatch[2] ?? (rulesEdition === "2024" ? "XPHB" : "PHB")).trim();
+        const resolved = (ctx.resolveSpellUuid({ name: spName, source: spSrc, rulesEdition }) ?? "").trim();
+        if (resolved && FOUNDRY_UUID_RE.test(resolved) && !resolved.startsWith("Compendium.neptunium.")) {
+          return resolved;
+        }
+      }
+      ctx.warnings.push(`Dropped unresolved pseudo-UUID "${trimmed}" from advancement configuration.`);
+      return null;
+    }
+    return trimmed;
+  };
   /** @type {Record<string, unknown>[]} */
   const out = [];
 
@@ -1196,10 +1227,14 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
       const rawItems = Array.isArray(rawCfg.items) ? rawCfg.items : [];
       const items = rawItems
         .map(entry => {
-          if (typeof entry === "string" && entry.trim()) return { uuid: entry.trim(), optional: false };
+          if (typeof entry === "string" && entry.trim()) {
+            const uuid = resolveAdvUuid(entry);
+            return uuid ? { uuid, optional: false } : null;
+          }
           if (entry && typeof entry === "object" && typeof (/** @type {Record<string, unknown>} */ (entry)).uuid === "string") {
             const eObj = /** @type {Record<string, unknown>} */ (entry);
-            return { uuid: String(eObj.uuid).trim(), optional: Boolean(eObj.optional) };
+            const uuid = resolveAdvUuid(String(eObj.uuid));
+            return uuid ? { uuid, optional: Boolean(eObj.optional) } : null;
           }
           return null;
         })
@@ -1221,6 +1256,21 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
     }
 
     if (type === "ItemChoice") {
+      const pool = Array.isArray(rawCfg.pool)
+        ? rawCfg.pool
+            .map(p => {
+              if (typeof p === "string") {
+                const uuid = resolveAdvUuid(p);
+                return uuid ? { uuid } : null;
+              }
+              if (p && typeof p === "object" && typeof (/** @type {Record<string, unknown>} */ (p)).uuid === "string") {
+                const uuid = resolveAdvUuid(String((/** @type {Record<string, unknown>} */ (p)).uuid));
+                return uuid ? { ...(/** @type {Record<string, unknown>} */ (p)), uuid } : null;
+              }
+              return null;
+            })
+            .filter(Boolean)
+        : [];
       out.push({
         _id,
         type: "ItemChoice",
@@ -1230,9 +1280,7 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
         configuration: {
           allowDrops: rawCfg.allowDrops !== false,
           choices: rawCfg.choices && typeof rawCfg.choices === "object" ? rawCfg.choices : {},
-          pool: Array.isArray(rawCfg.pool)
-            ? rawCfg.pool.map(p => (typeof p === "string" ? { uuid: p } : p)).filter(Boolean)
-            : [],
+          pool,
           spell: rawCfg.spell && typeof rawCfg.spell === "object" ? rawCfg.spell : null,
           type: typeof rawCfg.type === "string" ? rawCfg.type : "feat",
           restriction: rawCfg.restriction && typeof rawCfg.restriction === "object"
@@ -1478,6 +1526,7 @@ export function mergeSideData({
       canonicalKey,
       warnings,
       rulesEdition,
+      resolveSpellUuid,
     });
     const advMode = sideData.advancementMode === "replace" ? "replace" : "merge";
     advancement = mergeAdvancements(advancement, hydratedAdv, advMode);

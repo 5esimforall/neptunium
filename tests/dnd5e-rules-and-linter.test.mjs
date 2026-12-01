@@ -10,6 +10,7 @@ import {
   normalizeConsumptionTargets,
   normalizeDnd5eFormula,
   resolveCanonicalResourceIdentifier,
+  sanitizeDamagePart,
   sanitizeIconPath,
   sanitizeInnateSpellActivities,
   wrapBareFunctionDice,
@@ -397,4 +398,110 @@ test("corpus-linter independently catches negative violations and passes complia
     flags: { neptunium: { prop: "spell" } },
   });
   assert.ok(badInnateIssues.some(i => i.rule === 55));
+
+  // Rule 45 outer-parenthesized bare function dice check:
+  // `(floor(@details.level / 2)d8 + 2)` MUST be caught, while `(floor(@details.level / 2))d8 + 2` MUST pass.
+  const mkFormulaDoc = formula => ({
+    name: "公式测试",
+    type: "feat",
+    img: "systems/dnd5e/icons/svg/items/feature.svg",
+    system: {
+      identifier: "formula-test",
+      activities: {
+        a1: {
+          _id: "a1",
+          type: "damage",
+          activation: { type: "action", value: 1 },
+          consumption: { spellSlot: false, targets: [] },
+          damage: {
+            parts: [
+              {
+                number: null,
+                denomination: null,
+                bonus: "",
+                types: ["force"],
+                custom: { enabled: true, formula },
+                scaling: { mode: "", number: null, formula: "" },
+              },
+            ],
+          },
+        },
+      },
+    },
+    effects: [],
+    flags: { neptunium: { prop: "feat" } },
+  });
+
+  const outerParenBareIssues = lintSingleDocument(mkFormulaDoc("(floor(@details.level / 2)d8 + 2)"));
+  assert.ok(
+    outerParenBareIssues.some(i => i.rule === 45 && i.severity === "error"),
+    "Outer-parenthesized bare function dice must trigger Rule 45 error",
+  );
+  const properlyWrappedIssues = lintSingleDocument(mkFormulaDoc("((floor(@details.level / 2))d8 + 2)"));
+  assert.deepEqual(properlyWrappedIssues, []);
+});
+
+test("sanitizeDamagePart filters non-healing damage types against VALID_DAMAGE_TYPES and clears junk non-dice formulas", () => {
+  const warnings = [];
+  // Broken upstream Oversized Longbow sideData parts: formula "2" with ["d"] and formula "p" with ["i"]
+  const junkA = sanitizeDamagePart(
+    {
+      number: null,
+      denomination: null,
+      bonus: "",
+      types: ["d"],
+      custom: { enabled: true, formula: "2" },
+      scaling: { mode: "", number: null, formula: "" },
+    },
+    { isSpell: false, warnings, contextLabel: "Oversized Longbow" },
+  );
+  assert.deepEqual(junkA.types, []);
+  assert.deepEqual(junkA.custom, { enabled: false, formula: "" });
+
+  const junkB = sanitizeDamagePart(
+    {
+      number: null,
+      denomination: null,
+      bonus: "",
+      types: ["i"],
+      custom: { enabled: true, formula: "p" },
+      scaling: { mode: "", number: null, formula: "" },
+    },
+    { isSpell: false, warnings, contextLabel: "Oversized Longbow" },
+  );
+  assert.deepEqual(junkB.types, []);
+  assert.deepEqual(junkB.custom, { enabled: false, formula: "" });
+
+  // Valid dice formula with invalid damage type keeps formula and falls back to all 13 standard damage types
+  const validDiceInvalidType = sanitizeDamagePart(
+    {
+      number: null,
+      denomination: null,
+      bonus: "",
+      types: ["bogus"],
+      custom: { enabled: true, formula: "2d6" },
+      scaling: { mode: "", number: null, formula: "" },
+    },
+    { isSpell: false, warnings },
+  );
+  assert.equal(validDiceInvalidType.custom.enabled, true);
+  assert.equal(validDiceInvalidType.custom.formula, "2d6");
+  assert.equal(validDiceInvalidType.types.length, 13);
+
+  // Valid flat damage with valid type (e.g. Torch 1 fire) and mixed valid+invalid types are preserved cleanly
+  const flatFire = sanitizeDamagePart(
+    {
+      number: null,
+      denomination: null,
+      bonus: "",
+      types: ["fire", "notatype"],
+      custom: { enabled: true, formula: "1" },
+      scaling: { mode: "", number: null, formula: "" },
+    },
+    { isSpell: false, warnings },
+  );
+  assert.equal(flatFire.custom.enabled, true);
+  assert.equal(flatFire.custom.formula, "1");
+  assert.deepEqual(flatFire.types, ["fire"]);
+  assert.ok(warnings.length >= 3);
 });

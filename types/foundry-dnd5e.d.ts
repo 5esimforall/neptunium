@@ -504,7 +504,7 @@ export interface Dnd5eNpcEmbeddedItem {
 
 export interface VirtualIndexNeptuniumFlags {
   key: string;
-  prop: "spell" | "monster";
+  prop: EntityType;
   source: string;
   rulesEdition: RulesEdition;
   library: LibraryKind;
@@ -512,6 +512,21 @@ export interface VirtualIndexNeptuniumFlags {
   englishName: string | null;
   chineseName: string | null;
 }
+
+export type VirtualGenericIndexDocument = {
+  _id: string;
+  uuid: string;
+  name: string;
+  type: string;
+  img: string;
+  originalName?: string;
+  _stats?: { compendiumSource?: string | null };
+  flags: {
+    babele?: { originalName: string };
+    neptunium: VirtualIndexNeptuniumFlags;
+  };
+  system?: Record<string, unknown>;
+};
 
 export type VirtualSpellIndexDocument = {
   _id: string;
@@ -700,6 +715,21 @@ export interface SnapshotClient {
   getShardCacheStats?(): { spell: LruCacheStats; monster: LruCacheStats; entity?: LruCacheStats };
 }
 
+export type GenericEntityDocumentData =
+  | Dnd5eGenericItemDocumentData
+  | Dnd5eRollTableDocumentData
+  | Dnd5eJournalDocumentData;
+
+export interface GenericEntityPreviewResult {
+  prop: EntityType;
+  documentName: "Item" | "RollTable" | "JournalEntry";
+  document: GenericEntityDocumentData;
+  warnings: string[];
+  degraded: boolean;
+  srdReused: boolean;
+  srdSourceUuid: string | null;
+}
+
 export interface SpellImporter {
   resolveActiveContext(): Promise<{ snapshotId: string | null; storePath: string }>;
   findOfficialSrdSpell(record: SpellShardRecord): Promise<SrdSpellLike | null>;
@@ -724,6 +754,35 @@ export interface SpellImporter {
     targetId?: string,
     spellReferences?: readonly MonsterSpellReference[],
     options?: Partial<MonsterConversionOptions>,
+  ): Promise<unknown>;
+  findOfficialSrdEntityDocument?(
+    entityType: EntityType,
+    rulesEdition: RulesEdition,
+    englishName: string | null,
+    options?: { expectedType?: string | null; classIdentifier?: string | null },
+  ): Promise<SrdSpellLike | null>;
+  loadEntityRecordForKey?(
+    entityType: EntityType,
+    key: string,
+    indexEntry?: GenericEntityIndexEntry | null,
+    options?: { snapshotId?: string | null },
+  ): Promise<{ record: GenericEntityShardRecord; snapshotId: string }>;
+  prepareEntityDocument?(
+    entityType: EntityType,
+    record: GenericEntityShardRecord,
+    overrides?: Partial<GenericItemConversionOptions> & { materializeDependencies?: boolean; targetId?: string },
+  ): Promise<GenericEntityPreviewResult>;
+  listEntityImportTargets?(entityType: EntityType): ImportTargetDescriptor[];
+  importEntityData?(
+    entityType: EntityType,
+    documentData: GenericEntityDocumentData,
+    targetId?: string,
+  ): Promise<unknown>;
+  importEntityByKey?(
+    entityType: EntityType,
+    key: string,
+    targetId?: string,
+    overrides?: Partial<GenericItemConversionOptions>,
   ): Promise<unknown>;
 }
 
@@ -837,9 +896,10 @@ export interface GenericItemConversionOptions {
   nameMode?: SpellDisplayNameMode;
   descriptionLanguage?: SpellDescriptionLanguage;
   defaultImg?: string;
+  parentRace?: GenericEntityShardRecord | null;
   resolveSpellUuid?: (ref: { name: string; source: string; rulesEdition: RulesEdition }) => string | null;
   resolveFeatureUuid?: (ref: {
-    prop: "classFeature" | "subclassFeature" | "feat";
+    prop: "classFeature" | "subclassFeature" | "feat" | "optionalfeature";
     name: string;
     source: string;
     className?: string;
@@ -849,6 +909,63 @@ export interface GenericItemConversionOptions {
     level?: number;
     rulesEdition: RulesEdition;
   }) => string | null;
+}
+
+export interface Dnd5eTableResultData {
+  _id: string;
+  type: "text";
+  name: string;
+  description: string;
+  img: string;
+  weight: number;
+  range: [number, number];
+  drawn: boolean;
+  flags: Record<string, unknown>;
+}
+
+export interface Dnd5eRollTableDocumentData {
+  name: string;
+  img: string;
+  description: string;
+  formula: string;
+  replacement: boolean;
+  displayRoll: boolean;
+  results: Dnd5eTableResultData[];
+  flags: {
+    neptunium: NeptuniumFlags;
+    [moduleId: string]: unknown;
+  };
+}
+
+export interface Dnd5eJournalPageData {
+  _id: string;
+  name: string;
+  type: "text";
+  title: { show: boolean; level: number };
+  text: { format: 1; content: string };
+  sort: number;
+  flags: Record<string, unknown>;
+}
+
+export interface Dnd5eJournalDocumentData {
+  name: string;
+  pages: Dnd5eJournalPageData[];
+  flags: {
+    neptunium: NeptuniumFlags;
+    [moduleId: string]: unknown;
+  };
+}
+
+export interface TableConversionResult {
+  document: Dnd5eRollTableDocumentData;
+  warnings: string[];
+  degraded: boolean;
+}
+
+export interface JournalConversionResult {
+  document: Dnd5eJournalDocumentData;
+  warnings: string[];
+  degraded: boolean;
 }
 
 export interface Dnd5eGenericItemDocumentData {
@@ -956,7 +1073,7 @@ export interface NeptuniumModuleApi {
   getStatus(): NeptuniumStatus;
   getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
   syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
-  openBrowser(options?: { tab?: "spells" | "monsters" | "snapshots" | "babele", key?: string | null }): Promise<unknown>;
+  openBrowser(options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "babele" | EntityType, key?: string | null }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
   buildSnapshot?(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;
@@ -978,6 +1095,13 @@ export interface NeptuniumModuleApi {
   convertClassRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
   convertSubclassRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
   convertFeatureRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertRaceRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertBackgroundRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
+  convertTableRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): TableConversionResult;
+  convertJournalRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): JournalConversionResult;
+  searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
+  previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions>): Promise<GenericEntityPreviewResult>;
+  importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions>): Promise<unknown>;
   runLiveVerification?(
     fixtureOrUrl?: LiveVerificationFixture | string,
     options?: LiveVerificationOptions,
