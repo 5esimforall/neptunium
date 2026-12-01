@@ -44,6 +44,7 @@ export const SETTING_SNAPSHOT_STORE_PATH = "snapshotStorePath";
 export const SETTING_DEFAULT_NAME_MODE = "defaultNameMode";
 export const SETTING_DEFAULT_DESCRIPTION_LANGUAGE = "defaultDescriptionLanguage";
 export const SETTING_REUSE_OFFICIAL_SRD = "reuseOfficialSrd";
+export const SETTING_REUSE_INSTALLED_PACK_ICONS = "reuseInstalledPackIcons";
 export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
 export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
@@ -113,7 +114,7 @@ function readStringSetting(key, fallback) {
 
 /**
  * Read a boolean setting safely with fallback before registration.
- * @param {"reuseOfficialSrd" | "allowPlayerBrowse" | "enableBabeleNameSanitizer"} key
+ * @param {"reuseOfficialSrd" | "reuseInstalledPackIcons" | "allowPlayerBrowse" | "enableBabeleNameSanitizer"} key
  * @param {boolean} fallback
  * @returns {boolean}
  */
@@ -136,6 +137,7 @@ function readBooleanSetting(key, fallback) {
  *   defaultNameMode: SpellDisplayNameMode,
  *   defaultDescriptionLanguage: SpellDescriptionLanguage,
  *   reuseOfficialSrd: boolean,
+ *   reuseInstalledPackIcons: boolean,
  *   allowPlayerBrowse: boolean,
  *   globalSearchEntities: NeptuniumGlobalSearchEntities,
  *   globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -177,6 +179,7 @@ function getRuntimeSettings() {
     defaultNameMode,
     defaultDescriptionLanguage,
     reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
+    reuseInstalledPackIcons: readBooleanSetting(SETTING_REUSE_INSTALLED_PACK_ICONS, false),
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
@@ -560,6 +563,17 @@ export async function importEntity(entityType, key, targetId = "world", options 
   return importer.importEntityByKey(entityType, key, targetId, options);
 }
 
+/**
+ * Deterministically resolve a World Document (`flags.neptunium` or legacy non-Neptunium Item/Actor/RollTable/Journal)
+ * back to its canonical entry in the active snapshot.
+ * @param {unknown} worldDoc
+ * @param {import('../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} [options]
+ * @returns {Promise<import('../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult>}
+ */
+export function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
+  return importer.matchWorldDocumentToSnapshot(worldDoc, options);
+}
+
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
@@ -595,6 +609,7 @@ export const api = {
   searchEntities,
   previewEntity,
   importEntity,
+  matchWorldDocumentToSnapshot,
 };
 
 const BaseApplicationV2 = /** @type {typeof foundry.applications.api.ApplicationV2} */ (
@@ -708,6 +723,15 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: true,
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_REUSE_INSTALLED_PACK_ICONS, {
+    name: "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Name",
+    hint: "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false,
   });
 
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {

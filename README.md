@@ -40,6 +40,14 @@ node tools/snapshot.mjs activate --store "<Data>/neptunium-snapshots" --id "<sna
 node tools/snapshot.mjs delete --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
 ```
 
+## 规范条目对应与分层视觉富化
+
+纯领域双向对应引擎（`entry-correspondence.mjs`）统一归一化英文原名、Babele `originalName`、双语标题、充能/频次后缀、细粒度实体类别、出版物代号、规则代际（`2014` / `2024`）、母职业上下文以及法术环阶、挑战等级与 `baseItem` 不变量，并在运行期可选消费 `truesight` 已确认的同组审核关系：
+
+- **机制与视觉分层复用**：启用 `reuseOfficialSrd` 时，原生 `Activities`、`Advancement` 与 `ActiveEffect` 仅在同代际官方规则书及扩展合集的精确或重印对应（`explicit` / `strict-identity` / `same-edition-reprint`）下继承；未命中同代际合集且无显式 `sideData.img` 时，允许按 `visual-sibling` 借用跨代际同名条目或基础武器/护甲图标（怪物同步只读对齐内嵌动作图标，保留转换后的数值与伤害骰）。
+- **受控本地合集图标借用**：世界设置 `reuseInstalledPackIcons` 默认关闭；启用后可在官方合集未提供图标时从其他已安装内容合集中仅借用图标与立绘（绝不混入第三方规则机制），并在检测到 `modules/512-zh-fix/thumbs/map.json` 时自动映射为轻量缩略图。
+- **存量世界文档认领**：`api.matchWorldDocumentToSnapshot(worldDoc, options)` 同时支持凭 `flags.neptunium` 显式回溯，以及将世界中既有的非 Neptunium 法术、物品、特性与怪物无歧义对齐至当前激活快照，遇到缺少代际或来源消歧依据的同名条目时显式报告歧义。
+
 ## 规则质量防线与隔离实机验收
 
 `dnd5e` `5.3.x` 对公式路径、Activity 消费目标、先天施法缩放与图标路径存在严格的模型契约，纯散文解析亦难以完整表达多分支职业资源或特殊范围勘误。纯领域转换管线内置声明式 `sideData` 合并层（`curated-side-data.mjs` 与 `side-data.mjs`）及 `dnd5e` `5.3.3` 规则防线，在保持 `2014` 与 `2024` 规则版本隔离的前提下归一化公式、资源标识符与中英文条件附加伤害拆分。

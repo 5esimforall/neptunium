@@ -1,11 +1,15 @@
 // @ts-check
 
+import {
+  resolveBackgroundDefaultIcon,
+  resolveEntityIconWithPrecedence,
+  resolveRaceDefaultIcon,
+} from "./core-icon-resolver.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
   VALID_ACTOR_SIZES,
   VALID_DAMAGE_TYPES,
   normalizeDamageTypeToken,
-  sanitizeIconPath,
 } from "./dnd5e/dnd5e-rules.mjs";
 import {
   ABILITY_CODE_MAP,
@@ -660,10 +664,19 @@ export function convertRaceRecord(record, options) {
     chineseRaw: zhMerged,
   });
 
-  const fallbackImg = sanitizeIconPath(options.defaultImg || DEFAULT_RACE_IMG, DEFAULT_RACE_IMG, warnings, "race.defaultImg");
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `race "${displayName}" sideData.img`)
-    : fallbackImg;
+  const enrichedRaceImg = resolveRaceDefaultIcon({
+    englishName: fullEnName,
+    chineseName: fullZhName,
+    raceName: enRaceBase || zhRaceBase || null,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedRaceImg,
+    fallbackImg: DEFAULT_RACE_IMG,
+    warnings,
+    contextPrefix: `race "${displayName}"`,
+  });
 
   const identifier = resolveSafeAsciiIdentifier(fullEnName, fullZhName, "race", record.identity.key);
   const sourceMeta = convertSourceMeta(
@@ -983,10 +996,18 @@ export function convertBackgroundRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
-  const fallbackImg = sanitizeIconPath(options.defaultImg || DEFAULT_BACKGROUND_IMG, DEFAULT_BACKGROUND_IMG, warnings, "background.defaultImg");
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `background "${displayName}" sideData.img`)
-    : fallbackImg;
+  const enrichedBgImg = resolveBackgroundDefaultIcon({
+    englishName,
+    chineseName,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedBgImg,
+    fallbackImg: DEFAULT_BACKGROUND_IMG,
+    warnings,
+    contextPrefix: `background "${displayName}"`,
+  });
 
   const identifier = resolveSafeAsciiIdentifier(englishName, chineseName, "background", record.identity.key);
   const sourceMeta = convertSourceMeta(

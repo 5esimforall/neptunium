@@ -6,14 +6,23 @@ import { convertMonsterRecord } from "../module/scripts/domain/monster-converter
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
 import {
+  ALL_OFFICIAL_PACK_IDS,
+  OFFICIAL_MONSTER_PACKS_BY_EDITION,
+  OFFICIAL_PACKS_BY_ENTITY,
+  OFFICIAL_SPELL_PACKS_BY_EDITION,
   applyGenericSrdReuse,
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
   applyTableSrdReuse,
+  getOfficialPackEdition,
+  isGenericSystemSvgIcon,
+  isNonSpecificReuseIcon,
   resolvePackEntryOriginalName,
   selectCandidateEntityPackIds,
   selectCandidateMonsterPackIds,
   selectCandidatePackIds,
+  selectVisualFallbackEntityPackIds,
+  shouldAdoptReuseIcon,
 } from "../module/scripts/domain/srd-reuse.mjs";
 
 test("resolvePackEntryOriginalName reads Babele originalName without depending on Babele", () => {
@@ -315,4 +324,332 @@ test("selectCandidateEntityPackIds, applyGenericSrdReuse, and applyTableSrdReuse
   assert.equal(reusedTable.document.img, "icons/sundries/misc/key-ornate-gold.webp");
   assert.equal(reusedTable.document.results[0].name, "硬币");
   assert.equal(reusedTable.document.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.tables24.RollTable.phbtblTrinkets00");
+});
+
+test("expanded OFFICIAL_PACKS_BY_ENTITY covers TCE 2014, Bastions 2024, and all 2024 official supplements with zero cross-edition overlap", () => {
+  assert.equal(OFFICIAL_SPELL_PACKS_BY_EDITION, OFFICIAL_PACKS_BY_ENTITY.spell);
+  assert.equal(OFFICIAL_MONSTER_PACKS_BY_EDITION, OFFICIAL_PACKS_BY_ENTITY.monster);
+
+  // Bilingual & pure-CJK delegation to entry-correspondence.resolveFoundryOriginalEnglishName
+  assert.equal(resolvePackEntryOriginalName({ name: "火球术 Fireball" }), "Fireball");
+  assert.equal(resolvePackEntryOriginalName({ name: "纯中文无原名" }), "");
+
+  const packs2014 = new Set();
+  const packs2024 = new Set();
+  for (const [entityType, table] of Object.entries(OFFICIAL_PACKS_BY_ENTITY)) {
+    for (const pid of table["2014"]) {
+      packs2014.add(pid);
+      assert.equal(getOfficialPackEdition(pid), "2014", `${entityType} 2014 pack ${pid} must report 2014`);
+      assert.ok(ALL_OFFICIAL_PACK_IDS.has(pid));
+    }
+    for (const pid of table["2024"]) {
+      packs2024.add(pid);
+      assert.equal(getOfficialPackEdition(pid), "2024", `${entityType} 2024 pack ${pid} must report 2024`);
+      assert.ok(ALL_OFFICIAL_PACK_IDS.has(pid));
+    }
+  }
+  for (const pid of packs2014) {
+    assert.equal(packs2024.has(pid), false, `Pack ${pid} must never appear in both 2014 and 2024`);
+  }
+
+  const installedSupplementPacks = [
+    "dnd-tashas-cauldron.tcoe-character-options",
+    "dnd-tashas-cauldron.tcoe-magic-items",
+    "dnd-tashas-cauldron.tcoe-actors",
+    "dnd-tashas-cauldron.tcoe-tables",
+    "dnd-tashas-cauldron.tcoe-content",
+    "dnd-dungeon-masters-guide.bastions",
+    "dnd-dungeon-masters-guide.features",
+    "dnd-dungeon-masters-guide.actors",
+    "dnd-players-handbook.actors",
+    "dnd-monster-manual.features",
+    "dnd-monster-manual.tables",
+    "dnd-heroes-faerun.options",
+    "dnd-heroes-faerun.items",
+    "dnd-heroes-faerun.actors",
+    "dnd-heroes-faerun.tables",
+    "dnd-adventures-faerun.items",
+    "dnd-forge-artificer.options",
+    "dnd-forge-artificer.bastions",
+    "dnd-ravenloft-horrors-within.options",
+    "dnd-ravenloft-horrors-within.fallback-actors",
+    "dnd-ravenloft-horrors-within.bastions",
+    "dnd-arcana-unleashed.spells",
+    "dnd-arcana-unleashed.subclasses",
+    "dnd-arcana-unleashed.backgrounds",
+    "dnd-arcana-unleashed.feats",
+    "dnd-arcana-unleashed.bastions",
+    "dnd-deadfall.items",
+    "dnd-deadfall.actors",
+    "dnd-deadfall.tables",
+  ];
+
+  assert.deepEqual(selectCandidateEntityPackIds("bastion", "2014", installedSupplementPacks), []);
+  assert.deepEqual(selectCandidateEntityPackIds("bastion", "2024", installedSupplementPacks), [
+    "dnd-dungeon-masters-guide.bastions",
+    "dnd-forge-artificer.bastions",
+    "dnd-ravenloft-horrors-within.bastions",
+    "dnd-arcana-unleashed.bastions",
+  ]);
+  assert.deepEqual(selectCandidateEntityPackIds("spell", "2014", installedSupplementPacks), [
+    "dnd-tashas-cauldron.tcoe-character-options",
+  ]);
+  assert.deepEqual(selectCandidateEntityPackIds("spell", "2024", installedSupplementPacks), [
+    "dnd-heroes-faerun.options",
+    "dnd-forge-artificer.options",
+    "dnd-ravenloft-horrors-within.options",
+    "dnd-arcana-unleashed.spells",
+  ]);
+  assert.deepEqual(selectCandidateEntityPackIds("item", "2014", installedSupplementPacks), [
+    "dnd-tashas-cauldron.tcoe-magic-items",
+  ]);
+  assert.ok(selectCandidateEntityPackIds("item", "2024", installedSupplementPacks).includes("dnd-heroes-faerun.items"));
+  assert.ok(selectCandidateEntityPackIds("item", "2024", installedSupplementPacks).includes("dnd-deadfall.items"));
+  assert.ok(selectCandidateEntityPackIds("monster", "2024", installedSupplementPacks).includes("dnd-ravenloft-horrors-within.fallback-actors"));
+  assert.ok(selectCandidateEntityPackIds("monster", "2014", installedSupplementPacks).includes("dnd-tashas-cauldron.tcoe-actors"));
+
+  const fallbackOrder14 = selectVisualFallbackEntityPackIds("spell", "2014", installedSupplementPacks);
+  assert.equal(fallbackOrder14[0], "dnd-tashas-cauldron.tcoe-character-options");
+  assert.ok(fallbackOrder14.includes("dnd-arcana-unleashed.spells"));
+});
+
+test("matchTier visual-sibling borrows ONLY non-placeholder icons and generic item SVGs never clobber specific converted icons", () => {
+  assert.equal(isNonSpecificReuseIcon("icons/svg/mystery-man.svg"), true);
+  assert.equal(isNonSpecificReuseIcon("icons/svg/blank.svg"), true);
+  assert.equal(isNonSpecificReuseIcon("icons/svg/dice-target.svg"), true);
+  assert.equal(isNonSpecificReuseIcon("tokens/placeholder.webp"), true);
+  assert.equal(isNonSpecificReuseIcon("systems/dnd5e/icons/svg/items/weapon.svg"), true);
+  assert.equal(isNonSpecificReuseIcon("systems/dnd5e/icons/svg/items/spell.svg"), true);
+  assert.equal(isNonSpecificReuseIcon("icons/weapons/swords/sword-broad-steel.webp"), false);
+  assert.equal(isGenericSystemSvgIcon("systems/dnd5e/icons/svg/schools/evocation.svg"), true);
+  assert.equal(isGenericSystemSvgIcon("icons/weapons/swords/sword-broad-steel.webp"), false);
+  assert.equal(
+    shouldAdoptReuseIcon("systems/dnd5e/icons/svg/schools/evocation.svg", "systems/dnd5e/icons/svg/schools/evocation.svg"),
+    false,
+    "Generic school SVG must not clobber #4 school SVG or report reusedIcon: true",
+  );
+  assert.equal(
+    shouldAdoptReuseIcon("icons/svg/dice-target.svg", "systems/dnd5e/icons/svg/dice/d12.svg"),
+    false,
+    "Wireframe icons/svg/*.svg must never clobber #4 die-size SVG",
+  );
+
+  const spell14 = convertSpellRecord({
+    identity: {
+      key: "spell|phb|counterspell",
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      englishName: "Counterspell",
+      chineseName: "法术反制",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Counterspell",
+      source: "PHB",
+      level: 3,
+      school: "A",
+      time: [{ number: 1, unit: "reaction" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { s: true },
+      duration: [{ type: "instant" }],
+      entries: ["Attempt to interrupt a creature in the process of casting a spell."],
+    },
+    chinese: { name: "法术反制", ENG_name: "Counterspell", source: "PHB", entries: ["尝试打断施法。"] },
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-tier" }).document;
+
+  const spell24Srd = {
+    uuid: "Compendium.dnd5e.spells24.Item.phbsplCountersp0",
+    name: "Counterspell",
+    img: "icons/magic/defensive/shield-barrier-deflect-teal.webp",
+    system: {
+      activities: {
+        srd24SaveAct0001: { _id: "srd24SaveAct0001", type: "save", name: "2024 CON Save" },
+      },
+    },
+    effects: [{ _id: "srd24Eff00000001", name: "2024 Effect" }],
+  };
+
+  // Visual sibling borrows icon ONLY — never 2024 CON save activity, never effects, never automationSource/srdSourceUuid
+  const visSpell = applySrdReuse(spell14, spell24Srd, { matchTier: "visual-sibling" });
+  assert.equal(visSpell.reusedIcon, true);
+  assert.equal(visSpell.reusedActivities, false);
+  assert.equal(visSpell.srdSourceUuid, null);
+  assert.equal(visSpell.document.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
+  assert.equal(Object.hasOwn(visSpell.document.system.activities, "srd24SaveAct0001"), false);
+  assert.equal(visSpell.document.effects.length, spell14.effects.length);
+  assert.equal(visSpell.document.flags.neptunium.automationSource, "english-structured");
+  assert.equal(visSpell.document.flags.neptunium.srdSourceUuid ?? null, null);
+
+  // Even on strict-identity, generic systems/dnd5e/icons/svg/items/*.svg must NOT clobber #4's structural weapon icon
+  const flameSword = convertItemRecord({
+    identity: {
+      key: "item|dmg|+1 flame tongue longsword",
+      prop: "item",
+      source: "DMG",
+      rulesEdition: "2014",
+      englishName: "+1 Flame Tongue Longsword",
+      chineseName: "+1 焰舌长剑",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "+1 Flame Tongue Longsword",
+      source: "DMG",
+      type: "M",
+      rarity: "rare",
+      baseItem: "longsword|phb",
+      weaponCategory: "martial",
+      bonusWeapon: "+1",
+      dmg1: "1d8",
+      dmgType: "S",
+      entries: ["Deals an extra {@damage 2d6} fire damage on hit."],
+    },
+    chinese: { name: "+1 焰舌长剑", ENG_name: "+1 Flame Tongue Longsword", source: "DMG", entries: ["额外造成 2d6 火焰伤害。"] },
+    auditNotes: [],
+  }, { snapshotId: "snap-tier" }).document;
+
+  assert.equal(isNonSpecificReuseIcon(flameSword.img), false, "Converter structural weapon icon is already specific");
+
+  const clobberAttempt = applyGenericSrdReuse(flameSword, {
+    uuid: "Compendium.dnd5e.items.Item.genericWepSvg001",
+    name: "+1 Flame Tongue Longsword",
+    img: "systems/dnd5e/icons/svg/items/weapon.svg",
+    system: { activities: { strictAct0000001: { _id: "strictAct0000001", type: "attack", name: "Slash" } } },
+  }, { matchTier: "strict-identity" });
+  assert.equal(clobberAttempt.reusedIcon, false, "Generic weapon.svg must never clobber specific converted sword icon");
+  assert.equal(clobberAttempt.document.img, flameSword.img);
+  assert.equal(clobberAttempt.reusedActivities, true);
+
+  // Visual sibling from base Longsword borrows real sword icon without overwriting +1 Flame Tongue mechanics
+  const baseSwordBorrow = applyGenericSrdReuse(flameSword, {
+    uuid: "Compendium.dnd5e.items.Item.srdLongsword0001",
+    name: "Longsword",
+    img: "icons/weapons/swords/sword-broad-steel.webp",
+    system: { activities: { mundaneAtk000001: { _id: "mundaneAtk000001", type: "attack", name: "Mundane" } } },
+  }, { matchTier: "visual-sibling" });
+  assert.equal(baseSwordBorrow.reusedIcon, true);
+  assert.equal(baseSwordBorrow.reusedActivities, false);
+  assert.equal(baseSwordBorrow.srdSourceUuid, null);
+  assert.equal(baseSwordBorrow.document.img, "icons/weapons/swords/sword-broad-steel.webp");
+  assert.equal(Object.hasOwn(baseSwordBorrow.document.system.activities, "mundaneAtk000001"), false);
+  assert.equal(baseSwordBorrow.document.flags.neptunium.automationSource, "english-structured");
+});
+
+test("applyMonsterSrdPortraitReuse inherits embedded action icons via matchEmbeddedFeatureByName without touching damage or stats", () => {
+  const dragonDoc = convertMonsterRecord({
+    identity: {
+      key: "monster|mm|en:young red dragon",
+      prop: "monster",
+      source: "MM",
+      rulesEdition: "2014",
+      englishName: "Young Red Dragon",
+      chineseName: "青年红龙",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Young Red Dragon",
+      source: "MM",
+      cr: "10",
+      ac: [18],
+      hp: { average: 178, formula: "17d10 + 85" },
+      str: 23,
+      dex: 10,
+      con: 21,
+      action: [
+        { name: "Bite", entries: ["{@atk mw} {@hit 10} to hit, reach 10 ft., one target. {@h}17 ({@damage 2d10 + 6}) piercing damage."] },
+        { name: "Fire Breath {@recharge 5}", entries: ["Each creature in a 30-foot cone must make a DC 17 Dexterity saving throw, taking 56 ({@damage 16d6}) fire damage on a failed save, or half as much damage on a successful one."] },
+      ],
+    },
+    chinese: {
+      name: "青年红龙",
+      ENG_name: "Young Red Dragon",
+      source: "MM",
+      action: [
+        { name: "啮咬", entries: ["近战武器攻击：命中+10，伤害 17（2d10+6）穿刺伤害。"] },
+        { name: "火焰吐息（充能 5–6）", entries: ["30尺锥状区域敏捷豁免 DC 17，失败受 56（16d6）火焰伤害，成功减半。"] },
+      ],
+    },
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-dragon" }).document;
+
+  const origBite = structuredClone(dragonDoc.items.find(i => i.name === "啮咬"));
+  const origBreath = structuredClone(dragonDoc.items.find(i => i.name.startsWith("火焰吐息")));
+  assert.ok(origBite && origBreath);
+
+  const srdItemsMap = new Map([
+    [
+      "srdBite000000001",
+      {
+        name: "Bite",
+        img: "icons/creatures/abilities/fang-tooth-blood-red.webp",
+        system: { damage: { base: { number: 99, denomination: 12 } } },
+      },
+    ],
+    [
+      "srdBreath0000002",
+      {
+        name: "火焰吐息",
+        flags: { babele: { originalName: "Fire Breath (Recharge 5-6)" } },
+        img: "icons/magic/fire/beam-jet-stream-embers.webp",
+        system: { activities: { fakeSrdSave: { _id: "fakeSrdSave", type: "save" } } },
+      },
+    ],
+  ]);
+
+  const reused = applyMonsterSrdPortraitReuse(dragonDoc, {
+    uuid: "Compendium.dnd5e.monsters.Actor.youngRedDragon01",
+    name: "Young Red Dragon",
+    img: "tokens/monsters/young-red-dragon.webp",
+    prototypeToken: { texture: { src: "icons/svg/mystery-man.svg" } },
+    items: srdItemsMap,
+  });
+
+  assert.equal(reused.reusedPortrait, true);
+  assert.equal(reused.reusedItemIcons, 2);
+  assert.equal(reused.document.img, "tokens/monsters/young-red-dragon.webp");
+  assert.equal(reused.document.prototypeToken.texture.src, "tokens/monsters/young-red-dragon.webp");
+
+  const nextBite = reused.document.items.find(i => i.name === "啮咬");
+  const nextBreath = reused.document.items.find(i => i.name.startsWith("火焰吐息"));
+  assert.equal(nextBite.img, "icons/creatures/abilities/fang-tooth-blood-red.webp");
+  assert.equal(nextBreath.img, "icons/magic/fire/beam-jet-stream-embers.webp");
+  // Converted damage formulas and activities MUST remain 100% untouched
+  assert.deepEqual(nextBite.system, origBite.system);
+  assert.deepEqual(nextBreath.system, origBreath.system);
+  assert.equal(reused.document.system.attributes.hp.max, 178);
+
+  // When reuseIcon: false (explicit sideData portrait), top-level img/token stay intact while srdSourceUuid AND embedded action icons still apply!
+  const explicitPortraitDoc = {
+    ...structuredClone(dragonDoc),
+    img: "icons/creatures/reptiles/dragon-horned-flame-red.webp",
+    prototypeToken: {
+      ...structuredClone(dragonDoc.prototypeToken),
+      texture: { src: "icons/creatures/reptiles/dragon-horned-flame-red.webp" },
+    },
+  };
+  const explicitPortraitReused = applyMonsterSrdPortraitReuse(
+    explicitPortraitDoc,
+    {
+      uuid: "Compendium.dnd5e.monsters.Actor.youngRedDragon01",
+      name: "Young Red Dragon",
+      img: "tokens/monsters/young-red-dragon.webp",
+      prototypeToken: { texture: { src: "tokens/monsters/young-red-dragon-token.webp" } },
+      items: srdItemsMap,
+    },
+    { matchTier: "strict-identity", reuseIcon: false },
+  );
+  assert.equal(explicitPortraitReused.reusedPortrait, false);
+  assert.equal(explicitPortraitReused.reusedItemIcons, 2);
+  assert.equal(explicitPortraitReused.srdSourceUuid, "Compendium.dnd5e.monsters.Actor.youngRedDragon01");
+  assert.equal(explicitPortraitReused.document.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.monsters.Actor.youngRedDragon01");
+  assert.equal(explicitPortraitReused.document.img, "icons/creatures/reptiles/dragon-horned-flame-red.webp");
+  assert.equal(explicitPortraitReused.document.prototypeToken.texture.src, "icons/creatures/reptiles/dragon-horned-flame-red.webp");
+  assert.equal(explicitPortraitReused.document.items.find(i => i.name === "啮咬").img, "icons/creatures/abilities/fang-tooth-blood-red.webp");
 });

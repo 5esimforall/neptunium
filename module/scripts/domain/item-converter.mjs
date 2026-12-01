@@ -1,21 +1,18 @@
 // @ts-check
 
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import {
+  resolveEntityIconWithPrecedence,
+  resolveItemDefaultIcon,
+} from "./core-icon-resolver.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
   applyAttackOtherActivityPolicy,
   normalizeDnd5eFormula,
   sanitizeDamagePart,
-  sanitizeIconPath,
 } from "./dnd5e/dnd5e-rules.mjs";
 import {
-  DEFAULT_CONSUMABLE_IMG,
-  DEFAULT_CONTAINER_IMG,
-  DEFAULT_EQUIPMENT_IMG,
   DEFAULT_LOOT_IMG,
-  DEFAULT_RANGED_IMG,
-  DEFAULT_TOOL_IMG,
-  DEFAULT_WEAPON_IMG,
   buildAsciiIdentifier,
   computeConversionHash,
   convertSourceMeta,
@@ -236,31 +233,6 @@ function inferAmmoSubtype(englishName, chineseName, typeCode) {
 }
 
 /**
- * Choose a verified real Foundry V13 / `dnd5e` 5.3.3 icon for an item category (Rules 29 & 51).
- * @param {Dnd5eGenericItemDocumentData["type"]} docType
- * @param {string} typeCode
- * @param {boolean} isRangedWeapon
- * @returns {string}
- */
-function selectDefaultItemIcon(docType, typeCode, isRangedWeapon, isPoison = false) {
-  if (docType === "weapon") {
-    return isRangedWeapon ? DEFAULT_RANGED_IMG : DEFAULT_WEAPON_IMG;
-  }
-  if (isPoison) return "icons/consumables/potions/bottle-corked-green.webp";
-  if (typeCode === "P") return "icons/consumables/potions/bottle-corked-red.webp";
-  if (typeCode === "SC") return "icons/sundries/scrolls/scroll-bound-black-brown.webp";
-  if (typeCode === "A" || typeCode === "AF") return "icons/weapons/ammunition/arrow-broadhead-green.webp";
-  if (typeCode === "RG") return "icons/equipment/finger/ring-ball-gold.webp";
-  if (typeCode === "S") return "icons/equipment/shield/buckler-boss-iron-wood-brown.webp";
-  if (typeCode === "WD" || typeCode === "RD" || typeCode === "SCF") return "icons/weapons/wands/wand-carved-fire.webp";
-  if (docType === "equipment") return DEFAULT_EQUIPMENT_IMG;
-  if (docType === "consumable") return DEFAULT_CONSUMABLE_IMG;
-  if (docType === "container") return DEFAULT_CONTAINER_IMG;
-  if (docType === "tool") return DEFAULT_TOOL_IMG;
-  return DEFAULT_LOOT_IMG;
-}
-
-/**
  * Classify a 5etools item into a `dnd5e` `5.3.3` Item document type and `system.type` block.
  * @param {Record<string, unknown>} item
  * @param {string | null} englishName
@@ -440,13 +412,25 @@ export function convertItemRecord(record, options) {
     docType = /** @type {Dnd5eGenericItemDocumentData["type"]} */ (effectiveSideData.type.trim());
   }
 
-  const defaultCategoryImg = selectDefaultItemIcon(docType, classified.typeCode, classified.isRangedWeapon, classified.isPoison);
-  const fallbackImg = options.defaultImg
-    ? sanitizeIconPath(options.defaultImg, defaultCategoryImg, warnings, "item.defaultImg")
-    : defaultCategoryImg;
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `item "${displayName}" sideData.img`)
-    : fallbackImg;
+  const enrichedItemImg = resolveItemDefaultIcon({
+    docType,
+    typeCode: classified.typeCode,
+    baseItem: classified.systemType.baseItem ?? null,
+    subtype: classified.systemType.subtype ?? null,
+    isRangedWeapon: classified.isRangedWeapon,
+    isPoison: classified.isPoison,
+    englishName,
+    chineseName,
+    rawBaseItem: structural.baseItem,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedItemImg,
+    fallbackImg: DEFAULT_LOOT_IMG,
+    warnings,
+    contextPrefix: `item "${displayName}"`,
+  });
 
   const asciiIdent = buildAsciiIdentifier(englishName)
     || `item-${fnv1a32(record.identity.key).toString(16).padStart(8, "0")}`;

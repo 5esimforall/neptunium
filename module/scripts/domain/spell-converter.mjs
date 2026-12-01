@@ -16,11 +16,14 @@ import {
   deterministicFoundryId,
   formatDisplayName,
 } from "./conversion-utils.mjs";
+import {
+  resolveEntityIconWithPrecedence,
+  resolveSpellDefaultIcon,
+} from "./core-icon-resolver.mjs";
 import { mergeSideData } from "./side-data.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
   applyAttackOtherActivityPolicy,
-  sanitizeIconPath,
   sanitizeInnateSpellActivities,
 } from "./dnd5e/dnd5e-rules.mjs";
 import { renderSpellDescription, stripTags } from "./text-renderer.mjs";
@@ -495,10 +498,19 @@ export function convertSpellRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
-  const fallbackSpellImg = sanitizeIconPath(options.defaultImg || DEFAULT_SPELL_IMG, DEFAULT_SPELL_IMG, warnings, "spell.defaultImg");
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img, fallbackSpellImg, warnings, "spell.sideData.img")
-    : fallbackSpellImg;
+  const enrichedSpellImg = resolveSpellDefaultIcon({
+    school: school || rawSchoolCode,
+    englishName,
+    chineseName,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedSpellImg,
+    fallbackImg: DEFAULT_SPELL_IMG,
+    warnings,
+    contextPrefix: "spell",
+  });
 
   const generated = buildGeneratedSpellAutomation(semantics, {
     level,

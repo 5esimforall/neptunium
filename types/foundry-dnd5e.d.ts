@@ -4,6 +4,13 @@ import type {
   BabelePackRunOptions,
   BabeleSeedDiscovery,
 } from "./babele.d.ts";
+import type {
+  CorrespondenceMatchResult,
+  CorrespondenceTier,
+  FoundryEntryDescriptor,
+  ReadonlySourceAliasLookup,
+  SnapshotEntryDescriptor,
+} from "./correspondence.d.ts";
 import type { EntityType, LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
 import type { LruCacheStats } from "./shared/bifrost.d.ts";
 import type {
@@ -355,16 +362,27 @@ export interface SrdSpellLike {
   _id?: string;
   uuid?: string;
   name: string;
+  type?: string;
   originalName?: string;
   img?: string;
+  prototypeToken?: {
+    texture?: {
+      src?: string;
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  };
+  items?: unknown;
   system?: Record<string, unknown>;
-  effects?: Record<string, unknown>[];
+  effects?: Record<string, unknown>[] | unknown;
   flags?: {
     babele?: {
       originalName?: string;
+      [key: string]: unknown;
     };
     neptunium?: {
       englishName?: string | null;
+      key?: string | null;
       [key: string]: unknown;
     };
     [moduleId: string]: unknown;
@@ -372,6 +390,7 @@ export interface SrdSpellLike {
 }
 
 export interface SrdReuseOptions {
+  matchTier?: CorrespondenceTier;
   reuseIcon?: boolean;
   reuseActivities?: boolean;
   ignoreSrdActivities?: boolean;
@@ -384,6 +403,34 @@ export interface SrdReuseResult {
   reusedActivities: boolean;
   srdSourceUuid: string | null;
 }
+
+export interface MonsterPortraitReuseOptions {
+  matchTier?: CorrespondenceTier;
+  reuseIcon?: boolean;
+}
+
+export interface MonsterPortraitReuseResult {
+  document: Dnd5eNpcDocumentData;
+  reusedPortrait: boolean;
+  reusedItemIcons: number;
+  srdSourceUuid: string | null;
+}
+
+export interface WorldDocumentSnapshotMatchOptions {
+  snapshotId?: string | null;
+  documentName?: string | null;
+  packId?: string | null;
+  allowVisualSibling?: boolean;
+  requireConcreteEdition?: boolean;
+  explicitSnapshotKeys?: ReadonlySet<string> | Iterable<string> | null;
+  sourceAliasMap?: ReadonlySourceAliasLookup | null;
+  sourceBooks?: Readonly<Record<string, string>> | null;
+}
+
+export type WorldDocumentSnapshotMatchResult = CorrespondenceMatchResult<SnapshotEntryDescriptor> & {
+  snapshotId: string | null;
+  foundryDescriptor: FoundryEntryDescriptor;
+};
 
 export interface ImportTargetDescriptor {
   id: string;
@@ -784,6 +831,10 @@ export interface SpellImporter {
     targetId?: string,
     overrides?: Partial<GenericItemConversionOptions>,
   ): Promise<unknown>;
+  matchWorldDocumentToSnapshot?(
+    worldDoc: unknown,
+    options?: WorldDocumentSnapshotMatchOptions,
+  ): Promise<WorldDocumentSnapshotMatchResult>;
 }
 
 export interface NeptuniumStatus {
@@ -1102,6 +1153,16 @@ export interface NeptuniumModuleApi {
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
   previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions>): Promise<GenericEntityPreviewResult>;
   importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions>): Promise<unknown>;
+  matchWorldDocumentToSnapshot?(
+    worldDoc: unknown,
+    options?: WorldDocumentSnapshotMatchOptions,
+  ): Promise<WorldDocumentSnapshotMatchResult>;
+}
+
+declare global {
+  interface SettingConfig {
+    "neptunium.reuseInstalledPackIcons": boolean;
+  }
 }
 
 export interface FoundryPackLike {

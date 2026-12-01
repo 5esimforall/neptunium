@@ -961,3 +961,200 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
   assert.equal(customSword.srdSourceUuid, null);
   assert.equal(customSword.document.system.damage.base.number, 2);
 });
+
+test("M6 dependency resolver binds installed official 2024 & 2014 supplement Compendium UUIDs with strict edition isolation", async () => {
+  const supplementPacks = [
+    {
+      collection: "dnd-heroes-faerun.options",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          [
+            "frhofFeatSpellf0",
+            {
+              _id: "frhofFeatSpellf0",
+              uuid: "Compendium.dnd-heroes-faerun.options.Item.frhofFeatSpellf0",
+              name: "Spellfire Spark",
+              type: "feat",
+              system: { source: { book: "FRHoF", rules: "2024" } },
+            },
+          ],
+        ]);
+      },
+      async getDocument() { return null; },
+    },
+    {
+      collection: "dnd-arcana-unleashed.spells",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          [
+            "auSpellArcSurge0",
+            {
+              _id: "auSpellArcSurge0",
+              uuid: "Compendium.dnd-arcana-unleashed.spells.Item.auSpellArcSurge0",
+              name: "奥术奔涌",
+              type: "spell",
+              flags: { babele: { originalName: "Arcane Surge" } },
+              system: { level: 2, source: { book: "AU", rules: "2024" } },
+            },
+          ],
+        ]);
+      },
+      async getDocument() { return null; },
+    },
+    {
+      collection: "dnd-tashas-cauldron.tcoe-character-options",
+      documentName: "Item",
+      locked: true,
+      async getIndex() {
+        return new Map([
+          [
+            "tcoeMindWhip0001",
+            {
+              _id: "tcoeMindWhip0001",
+              uuid: "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001",
+              name: "Tasha's Mind Whip",
+              type: "spell",
+              system: { level: 2, source: { book: "TCoE", rules: "2014" } },
+            },
+          ],
+        ]);
+      },
+      async getDocument() { return null; },
+    },
+  ];
+
+  const records = {
+    background: {
+      "background|ours|spellfire-acolyte": {
+        identity: {
+          key: "background|ours|spellfire-acolyte",
+          prop: "background",
+          source: "OURS",
+          rulesEdition: "2024",
+          englishName: "Spellfire Acolyte",
+          chineseName: "咒火侍僧",
+          library: "ours",
+        },
+        pairingStatus: "bilingual",
+        english: {
+          name: "Spellfire Acolyte",
+          source: "OURS",
+          feats: [{ "spellfire spark|frhof": true }],
+          additionalSpells: [{ prepared: { "1": ["arcane surge|au"] } }],
+          entries: ["Touched by Faerun spellfire."],
+        },
+        chinese: { name: "咒火侍僧", ENG_name: "Spellfire Acolyte", source: "OURS", entries: ["受咒火眷顾。"] },
+        auditNotes: [],
+      },
+    },
+    subclass: {
+      "subclass|ours|wizard:xphb|mindbender24": {
+        identity: {
+          key: "subclass|ours|wizard:xphb|mindbender24",
+          prop: "subclass",
+          source: "OURS",
+          rulesEdition: "2024",
+          englishName: "Mindbender",
+          chineseName: "心灵塑师",
+          library: "ours",
+          qualifier: "wizard:xphb",
+        },
+        pairingStatus: "bilingual",
+        english: {
+          name: "Mindbender",
+          shortName: "Mindbender",
+          source: "OURS",
+          className: "Wizard",
+          classSource: "XPHB",
+          additionalSpells: [{ prepared: { "3": ["tasha's mind whip|tce"] } }],
+          subclassFeatures: [],
+        },
+        chinese: { name: "心灵塑师", ENG_name: "Mindbender", source: "OURS", className: "法师" },
+        auditNotes: [],
+      },
+      "subclass|ours|wizard:phb|mindbender14": {
+        identity: {
+          key: "subclass|ours|wizard:phb|mindbender14",
+          prop: "subclass",
+          source: "OURS",
+          rulesEdition: "2014",
+          englishName: "Mindbender",
+          chineseName: "心灵塑师",
+          library: "ours",
+          qualifier: "wizard:phb",
+        },
+        pairingStatus: "bilingual",
+        english: {
+          name: "Mindbender",
+          shortName: "Mindbender",
+          source: "OURS",
+          className: "Wizard",
+          classSource: "PHB",
+          additionalSpells: [{ prepared: { "3": ["tasha's mind whip|tce"] } }],
+          subclassFeatures: [],
+        },
+        chinese: { name: "心灵塑师", ENG_name: "Mindbender", source: "OURS", className: "法师" },
+        auditNotes: [],
+      },
+    },
+  };
+
+  const worldItems = [];
+  const importer = createSpellImporter({
+    snapshotClient: /** @type {any} */ ({
+      async fetchEntityIndex() { return []; },
+      async fetchEntityRecord(_s, _id, prop, key) { return records[prop]?.[key] ?? null; },
+      async fetchSpellIndex() { return []; },
+      async fetchSpellRecord() { return null; },
+    }),
+    getSettings: () => ({
+      activeSnapshotId: "snap-m6-supp",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+    }),
+    getPacks: () => supplementPacks,
+    getItems: () => worldItems,
+    getFolders: () => [],
+    getUser: () => ({ id: "gm1", isGM: true }),
+    canCreateWorldItem: () => true,
+    createItem: async data => {
+      const doc = { id: `suppItm${worldItems.length + 1}`, uuid: `Item.suppItm${worldItems.length + 1}`, ...data };
+      worldItems.push(doc);
+      return doc;
+    },
+    localize: k => k,
+  });
+
+  // 2024 Background binds FRHoF Origin Feat & Arcana Unleashed Spell directly from official supplement packs
+  const bg = /** @type {any} */ (await importer.importEntityByKey("background", "background|ours|spellfire-acolyte", "world"));
+  const featGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Origin Feat");
+  const spellGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  assert.deepEqual(featGrant.configuration.items, [
+    { uuid: "Compendium.dnd-heroes-faerun.options.Item.frhofFeatSpellf0", optional: false },
+  ]);
+  assert.deepEqual(spellGrant.configuration.items, [
+    { uuid: "Compendium.dnd-arcana-unleashed.spells.Item.auSpellArcSurge0", optional: false },
+  ]);
+  assert.equal(worldItems.length, 1, "Supplement UUID binding must not create extra World Items");
+
+  // 2014 Subclass binds 2014 TCE spell UUID, whereas 2024 Subclass strictly isolates and refuses 2014 TCE pack
+  const sub14 = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:phb|mindbender14"], {
+    snapshotId: "snap-m6-supp",
+  });
+  const sub14Spells = sub14.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  assert.deepEqual(sub14Spells.configuration.items, [
+    { uuid: "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001", optional: false },
+  ]);
+
+  const sub24 = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:xphb|mindbender24"], {
+    snapshotId: "snap-m6-supp",
+  });
+  const sub24Spells = sub24.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  assert.equal(sub24Spells, undefined, "2024 subclass must never bind 2014 TCE compendium spell UUID");
+});

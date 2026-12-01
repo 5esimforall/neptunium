@@ -11,6 +11,71 @@ const PATH_TRAVERSAL_RE = /(?:^|\/)\.\.(?:\/|$)/;
 const KNOWN_BROKEN_UPSTREAM_ICON_RE = /^icons\/(?:commodities\/treasure\/broach-|magic\/air\/angel-winged-humanoid-blue\.webp$|magic\/nature\/(?:explosion-flame-blue|vines-throned-entwined-glow-green)\.webp$|creatures\/abilities\/fish-man-eye-green\.webp$)/i;
 
 /**
+ * Exact 13 valid Foundry V13 `brooch-*.webp` filenames in `icons/commodities/treasure/`.
+ * Used by `repairUpstreamIconPath` so upstream `broach-*` typos are repaired ONLY when the real brooch exists.
+ */
+const VALID_CORE_BROOCH_FILENAMES = Object.freeze(
+  new Set([
+    "brooch-crown-gold.webp",
+    "brooch-eye-silver-teal.webp",
+    "brooch-gold-eye-green.webp",
+    "brooch-gold-green.webp",
+    "brooch-gold-ruby.webp",
+    "brooch-jewel-gold-blue.webp",
+    "brooch-jeweled-green.webp",
+    "brooch-jeweled-pink.webp",
+    "brooch-lightning-gold.webp",
+    "brooch-pink-orbs.webp",
+    "brooch-shield-grey.webp",
+    "brooch-skull-dagger-grey.webp",
+    "brooch-spiral-blue.webp",
+  ]),
+);
+
+/**
+ * Exact upstream 5etools `foundry*.json` core-icon directory/spelling typos mapped to their real Foundry V13 counterparts.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const UPSTREAM_ICON_TYPO_REPAIRS = Object.freeze({
+  "icons/magic/air/angel-winged-humanoid-blue.webp": "icons/magic/holy/angel-winged-humanoid-blue.webp",
+  "icons/magic/nature/explosion-flame-blue.webp": "icons/magic/fire/explosion-flame-blue.webp",
+  "icons/magic/nature/vines-throned-entwined-glow-green.webp": "icons/magic/nature/vines-thorned-entwined-glow-green.webp",
+  "icons/creatures/abilities/fish-man-eye-green.webp": "icons/creatures/fish/fish-man-eye-green.webp",
+});
+
+/**
+ * Repair known upstream 5etools `foundry*.json` icon typos (`broach-*` -> `brooch-*` when the target brooch exists in
+ * Foundry V13 core icons, plus the 4 misplaced magic/creature paths) while leaving unknown or unfixable paths intact.
+ * @param {unknown} rawPath
+ * @returns {string}
+ */
+export function repairUpstreamIconPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+
+  const qIdx = trimmed.search(/[?#]/);
+  const basePath = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
+  const suffix = qIdx === -1 ? "" : trimmed.slice(qIdx);
+  const lowerBase = basePath.toLowerCase();
+
+  const directRepair = UPSTREAM_ICON_TYPO_REPAIRS[lowerBase];
+  if (directRepair) {
+    return `${directRepair}${suffix}`;
+  }
+
+  const broachPrefix = "icons/commodities/treasure/broach-";
+  if (lowerBase.startsWith(broachPrefix)) {
+    const candidateFile = `brooch-${lowerBase.slice(broachPrefix.length)}`;
+    if (VALID_CORE_BROOCH_FILENAMES.has(candidateFile)) {
+      return `icons/commodities/treasure/${candidateFile}${suffix}`;
+    }
+  }
+
+  return trimmed;
+}
+
+/**
  * Lightweight runtime icon path guard (rejects empty strings, external URLs, Plutonium media paths,
  * `..` path traversal, non-image paths, and known broken upstream core-icon typos; full 6,563-file
  * Foundry manifest verification lives offline in `tools/lib/core-icons.mjs`).
@@ -787,12 +852,12 @@ export function sanitizeIconPath(rawImg, fallbackImg, warnings, contextLabel = "
   if (typeof rawImg !== "string" || !rawImg.trim()) {
     return fallbackImg;
   }
-  const trimmed = rawImg.trim();
-  if (!isValidFoundryIconPath(trimmed)) {
-    warnings?.push(`Invalid or non-existent icon path "${trimmed}" in ${contextLabel}; fell back to "${fallbackImg}".`);
+  const repaired = repairUpstreamIconPath(rawImg);
+  if (!isValidFoundryIconPath(repaired)) {
+    warnings?.push(`Invalid or non-existent icon path "${rawImg.trim()}" in ${contextLabel}; fell back to "${fallbackImg}".`);
     return fallbackImg;
   }
-  return trimmed;
+  return repaired;
 }
 
 /**

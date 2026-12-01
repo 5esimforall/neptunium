@@ -2,23 +2,20 @@
 
 import {
   BOOK_LABEL_MAP,
-  DEFAULT_ACTION_IMG,
-  DEFAULT_BACKGROUND_IMG,
-  DEFAULT_CLASS_IMG,
-  DEFAULT_CONDITION_IMG,
-  DEFAULT_EQUIPMENT_IMG,
-  DEFAULT_FEAT_IMG,
   DEFAULT_MONSTER_IMG,
-  DEFAULT_RACE_IMG,
   DEFAULT_SPELL_IMG,
-  DEFAULT_SUBCLASS_IMG,
-  DEFAULT_TABLE_IMG,
   SPELL_SCHOOL_MAP,
   buildAsciiIdentifier,
   convertSourceMeta,
   deterministicFoundryId,
   formatDisplayName,
 } from "./conversion-utils.mjs";
+import {
+  resolveSpellDefaultIcon,
+  resolveVirtualEntityPreviewMeta,
+} from "./core-icon-resolver.mjs";
+import { lookupCuratedCoreIcon } from "./curated-core-icons.mjs";
+import { sanitizeIconPath } from "./dnd5e/dnd5e-rules.mjs";
 import { getEntityDocumentName } from "./entity-index.mjs";
 import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
 import { buildMonsterIdentifier } from "./monster-converter.mjs";
@@ -200,7 +197,13 @@ export function parseVirtualCompendiumUuid(rawUuid) {
  */
 export function reconstructSpellIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
-  const img = (typeof options.defaultImg === "string" && options.defaultImg.trim()) || DEFAULT_SPELL_IMG;
+  const img = (typeof options.defaultImg === "string" && options.defaultImg.trim())
+    ? sanitizeIconPath(options.defaultImg.trim(), DEFAULT_SPELL_IMG)
+    : resolveSpellDefaultIcon({
+        school: entry.school,
+        englishName: entry.englishName,
+        chineseName: entry.chineseName,
+      });
   const id = buildVirtualEntryId(entry.key);
   const uuid = buildVirtualCompendiumUuid("spell", entry.key);
   const name = formatDisplayName({
@@ -291,7 +294,9 @@ export function reconstructSpellIndexShape(entry, options = {}) {
  */
 export function reconstructMonsterIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
-  const img = (typeof options.defaultImg === "string" && options.defaultImg.trim()) || DEFAULT_MONSTER_IMG;
+  const img = (typeof options.defaultImg === "string" && options.defaultImg.trim())
+    ? sanitizeIconPath(options.defaultImg.trim(), DEFAULT_MONSTER_IMG)
+    : (lookupCuratedCoreIcon("monster", entry.englishName, entry.chineseName) || DEFAULT_MONSTER_IMG);
   const id = buildVirtualEntryId(entry.key);
   const uuid = buildVirtualCompendiumUuid("monster", entry.key);
   const name = formatDisplayName({
@@ -362,36 +367,7 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
  * @returns {{ subType: string, img: string }}
  */
 function inferGenericVirtualMeta(entry) {
-  switch (entry.prop) {
-    case "class":
-      return { subType: "class", img: DEFAULT_CLASS_IMG };
-    case "subclass":
-      return { subType: "subclass", img: DEFAULT_SUBCLASS_IMG };
-    case "race":
-      return { subType: "race", img: DEFAULT_RACE_IMG };
-    case "background":
-      return { subType: "background", img: DEFAULT_BACKGROUND_IMG };
-    case "feat":
-    case "optionalfeature":
-    case "classFeature":
-    case "subclassFeature":
-      return { subType: "feat", img: DEFAULT_FEAT_IMG };
-    case "table":
-      return { subType: "RollTable", img: DEFAULT_TABLE_IMG };
-    case "action":
-      return { subType: "JournalEntry", img: DEFAULT_ACTION_IMG };
-    case "condition":
-      return { subType: "JournalEntry", img: DEFAULT_CONDITION_IMG };
-    case "item": {
-      const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
-      if (code === "M" || code === "R") return { subType: "weapon", img: DEFAULT_EQUIPMENT_IMG };
-      if (["P", "SC", "WD", "A", "AF", "FD"].includes(code)) return { subType: "consumable", img: DEFAULT_EQUIPMENT_IMG };
-      if (["AT", "INS", "GS", "T"].includes(code)) return { subType: "tool", img: DEFAULT_EQUIPMENT_IMG };
-      return { subType: "equipment", img: DEFAULT_EQUIPMENT_IMG };
-    }
-    default:
-      return { subType: "feat", img: DEFAULT_FEAT_IMG };
-  }
+  return resolveVirtualEntityPreviewMeta(entry);
 }
 
 /**

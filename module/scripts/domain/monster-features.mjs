@@ -5,13 +5,12 @@ import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import {
   ABILITY_CODE_MAP,
   DEFAULT_FEAT_IMG,
-  DEFAULT_RANGED_IMG,
-  DEFAULT_WEAPON_IMG,
   buildAsciiIdentifier,
   deterministicFoundryId,
   flattenEntryText,
   formatDisplayName,
 } from "./conversion-utils.mjs";
+import { resolveMonsterFeatureDefaultIcon } from "./core-icon-resolver.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
 import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
@@ -713,11 +712,17 @@ function convertSingleCreatureFeature({
     const activities = mappedZhOnly.activities;
     const zhEffects = mappedZhOnly.effects;
     const emitZhWeapon = Boolean(resolvedZhAttack?.isWeaponItem);
-    const zhImg = emitZhWeapon && resolvedZhAttack
-      ? (resolvedZhAttack.attackTypeValue === "ranged" && !resolvedZhAttack.hasReach
-        ? DEFAULT_RANGED_IMG
-        : DEFAULT_WEAPON_IMG)
-      : DEFAULT_FEAT_IMG;
+    const zhDamageTypes = Object.values(activities).flatMap(a =>
+      (a.damage?.parts ?? []).flatMap(p => p.types ?? []),
+    );
+    const zhImg = resolveMonsterFeatureDefaultIcon({
+      englishName: cleanEnName || null,
+      chineseName: cleanZhName || rawZhName || null,
+      section,
+      isWeapon: emitZhWeapon,
+      isRanged: Boolean(resolvedZhAttack && resolvedZhAttack.attackTypeValue === "ranged" && !resolvedZhAttack.hasReach),
+      damageTypes: zhDamageTypes,
+    });
 
     if (hasEnglishMonster) {
       warnings.push(`Entry "${displayName}" is missing an English counterpart; skipped prose rule extraction.`);
@@ -834,11 +839,17 @@ function convertSingleCreatureFeature({
   const effects = mapped.effects;
 
   const emitWeapon = Boolean(resolvedAttack?.isWeaponItem);
-  const img = emitWeapon && resolvedAttack
-    ? (resolvedAttack.attackTypeValue === "ranged" && !resolvedAttack.hasReach
-      ? DEFAULT_RANGED_IMG
-      : DEFAULT_WEAPON_IMG)
-    : DEFAULT_FEAT_IMG;
+  const actDamageTypes = Object.values(activities).flatMap(a =>
+    (a.damage?.parts ?? []).flatMap(p => p.types ?? []),
+  );
+  const img = resolveMonsterFeatureDefaultIcon({
+    englishName: cleanEnName || null,
+    chineseName: cleanZhName || rawZhName || null,
+    section,
+    isWeapon: emitWeapon,
+    isRanged: Boolean(resolvedAttack && resolvedAttack.attackTypeValue === "ranged" && !resolvedAttack.hasReach),
+    damageTypes: actDamageTypes,
+  });
 
   /** @type {string[]} */
   const weaponProps = [];
@@ -1065,7 +1076,11 @@ export function buildMonsterEmbeddedItems(record, context) {
       _id: deterministicFoundryId(`${context.canonicalKey}|spellcasting|${idx}|${rawEnName || rawZhName}`),
       name: displayName,
       type: "feat",
-      img: DEFAULT_FEAT_IMG,
+      img: resolveMonsterFeatureDefaultIcon({
+        englishName: cleanScEnName || null,
+        chineseName: cleanScZhName || null,
+        section: "spellcasting",
+      }),
       system: {
         identifier: hasEnScName ? buildAsciiIdentifier(cleanScEnName) : "",
         source: structuredClone(context.sourceMeta),

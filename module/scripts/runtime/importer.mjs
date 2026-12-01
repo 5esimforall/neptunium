@@ -1,5 +1,6 @@
 // @ts-check
 
+import { DEFAULT_SKIP_ASSET_MODULES } from "../domain/babele/gap-matcher.mjs";
 import {
   convertClassRecord,
   convertFeatureRecord,
@@ -8,8 +9,30 @@ import {
   resolveParentClassIdentifier,
 } from "../domain/class-converter.mjs";
 import { buildAsciiIdentifier, deterministicFoundryId } from "../domain/conversion-utils.mjs";
-import { applyAttackOtherActivityPolicy, sanitizeInnateSpellActivities } from "../domain/dnd5e/dnd5e-rules.mjs";
+import {
+  applyAttackOtherActivityPolicy,
+  isValidFoundryIconPath,
+  repairUpstreamIconPath,
+  sanitizeInnateSpellActivities,
+} from "../domain/dnd5e/dnd5e-rules.mjs";
+import {
+  NEPTUNIUM_VIRTUAL_COLLECTIONS,
+  buildVirtualCompendiumUuid,
+  parseVirtualCompendiumUuid,
+} from "../domain/ecosystem.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
+import {
+  buildFoundryCorrespondenceIndex,
+  buildSnapshotCorrespondenceIndex,
+  buildSourceAliasLookup,
+  describeFoundryEntry,
+  describeSnapshotEntry,
+  hasCjk,
+  matchFoundryToSnapshotIndex,
+  matchSnapshotToFoundryIndex,
+  normalizeChineseKey,
+  resolveSourceCodes,
+} from "../domain/entry-correspondence.mjs";
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertItemRecord, extractItemAttachedSpellRefs } from "../domain/item-converter.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
@@ -26,14 +49,21 @@ import {
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
   applyTableSrdReuse,
-  resolvePackEntryOriginalName,
+  getOfficialPackEdition,
+  isGenericSystemSvgIcon,
+  isNonSpecificReuseIcon,
   selectCandidateEntityPackIds,
-  selectCandidateMonsterPackIds,
-  selectCandidatePackIds,
+  selectVisualFallbackEntityPackIds,
 } from "../domain/srd-reuse.mjs";
 import { convertJournalRecord, convertTableRecord } from "../domain/table-journal-converter.mjs";
 import { collectionValues } from "./runtime-utils.mjs";
 
+/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceTier} CorrespondenceTier */
+/** @template [TRaw=unknown] @typedef {import('../../../types/correspondence.d.ts').FoundryEntryDescriptor<TRaw>} FoundryEntryDescriptor */
+/** @typedef {import('../../../types/correspondence.d.ts').ReadonlySourceAliasLookup} ReadonlySourceAliasLookup */
+/** @typedef {import('../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
+/** @typedef {import('../../../types/correspondence.d.ts').SnapshotDependencyQuery} SnapshotDependencyQuery */
+/** @typedef {import('../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -57,6 +87,8 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} WorldDocumentSnapshotMatchOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult} WorldDocumentSnapshotMatchResult */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
@@ -66,14 +98,37 @@ import { collectionValues } from "./runtime-utils.mjs";
 
 const SPELL_TAG_RE = /@spell\[([^|\]]+)(?:\|([^\]]+))?\]/gi;
 const OFFICIAL_SOURCE_SET = new Set(OFFICIAL_SOURCE_ENTRIES.map(e => normalizeKeyPart(e.source)));
+const THUMB_MAP_REL_PATH = "modules/512-zh-fix/thumbs/map.json";
+
+const PACK_INDEX_FIELDS = [
+  "img",
+  "type",
+  "flags.babele.originalName",
+  "flags.neptunium.englishName",
+  "flags.neptunium.key",
+  "system.identifier",
+  "system.classIdentifier",
+  "system.requirements",
+  "system.prerequisites",
+  "system.source",
+  "system.type",
+  "system.level",
+  "system.details.cr",
+];
 
 /**
- * Check whether a 5etools source abbreviation belongs to the built-in official catalog.
+ * Check whether a 5etools source abbreviation or book alias belongs to the official catalog.
  * @param {string | null | undefined} rawSource
  * @returns {boolean}
  */
 function isOfficialSourceRef(rawSource) {
-  return Boolean(rawSource && OFFICIAL_SOURCE_SET.has(normalizeKeyPart(rawSource)));
+  if (!rawSource) return false;
+  if (OFFICIAL_SOURCE_SET.has(normalizeKeyPart(rawSource))) return true;
+  const resolved = resolveSourceCodes(rawSource, { allowUnknownDirect: false });
+  for (const code of resolved) {
+    if (OFFICIAL_SOURCE_SET.has(code)) return true;
+  }
+  return false;
 }
 
 /**
@@ -140,34 +195,160 @@ function extractSideDataSpellTagRefs(sideData, rulesEdition) {
 }
 
 /**
- * Determine the expected Foundry Item `type` for an entity category when filtering mixed official packs (`classes24`, `origins24`).
- * @param {EntityType} entityType
- * @returns {string | null}
+ * Safe URI decode helper.
+ * @param {string} value
+ * @returns {string}
  */
-function expectedFoundryItemSubtype(entityType) {
-  switch (entityType) {
-    case "spell":
-      return "spell";
-    case "class":
-      return "class";
-    case "subclass":
-      return "subclass";
-    case "race":
-      return "race";
-    case "background":
-      return "background";
-    case "feat":
-    case "optionalfeature":
-    case "classFeature":
-    case "subclassFeature":
-      return "feat";
-    default:
-      return null;
+function safeDecodeUri(value) {
+  try {
+    return decodeURI(value);
+  } catch {
+    return value;
   }
 }
 
 /**
- * Create an on-demand entity loader, SRD reuse resolver, M6 dependency materializer, and Foundry Document importer.
+ * Safe URI encode helper.
+ * @param {string} value
+ * @returns {string}
+ */
+function safeEncodeUri(value) {
+  try {
+    return encodeURI(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Rewrite an image path using a loaded `512-zh-fix` thumbnail map when mapped.
+ * @param {unknown} rawImg
+ * @param {ReadonlyMap<string, string>} thumbMap
+ * @returns {string | undefined}
+ */
+function lookupThumbPath(rawImg, thumbMap) {
+  if (typeof rawImg !== "string") return undefined;
+  const trimmed = rawImg.trim();
+  if (!trimmed || thumbMap.size === 0) return trimmed || undefined;
+  const clean = trimmed.replace(/^\/+/, "");
+  return (
+    thumbMap.get(clean)
+    ?? thumbMap.get(safeDecodeUri(clean))
+    ?? thumbMap.get(safeEncodeUri(clean))
+    ?? trimmed
+  );
+}
+
+/**
+ * Shallow-clone a visual candidate document rewriting its `img`, `prototypeToken.texture.src`, and embedded `items[].img`
+ * to lightweight thumbnail paths when mapped in `thumbMap`.
+ * @param {SrdSpellLike} visualDoc
+ * @param {ReadonlyMap<string, string>} thumbMap
+ * @returns {SrdSpellLike}
+ */
+function rewriteVisualDocWithThumbMap(visualDoc, thumbMap) {
+  if (!thumbMap || thumbMap.size === 0) return visualDoc;
+  /** @type {SrdSpellLike} */
+  const cloned = { ...visualDoc };
+  if (typeof cloned.img === "string") {
+    cloned.img = lookupThumbPath(cloned.img, thumbMap);
+  }
+  if (cloned.prototypeToken?.texture && typeof cloned.prototypeToken.texture.src === "string") {
+    cloned.prototypeToken = {
+      ...cloned.prototypeToken,
+      texture: {
+        ...cloned.prototypeToken.texture,
+        src: lookupThumbPath(cloned.prototypeToken.texture.src, thumbMap),
+      },
+    };
+  }
+  if (cloned.items && typeof cloned.items === "object") {
+    const rawItems = /** @type {{ toObject?: () => unknown, contents?: unknown[], [Symbol.iterator]?: () => Iterator<unknown> }} */ (cloned.items);
+    /** @type {unknown[] | null} */
+    let list = null;
+    if (Array.isArray(cloned.items)) {
+      list = cloned.items;
+    } else if (cloned.items instanceof Map) {
+      list = [...cloned.items.values()];
+    } else if (typeof rawItems.toObject === "function") {
+      const plain = rawItems.toObject();
+      if (Array.isArray(plain)) list = plain;
+    } else if (Array.isArray(rawItems.contents)) {
+      list = rawItems.contents;
+    } else if (typeof rawItems[Symbol.iterator] === "function") {
+      list = [.../** @type {Iterable<unknown>} */ (cloned.items)];
+    }
+    if (list) {
+      cloned.items = list.map(entry => {
+        if (!entry || typeof entry !== "object") return entry;
+        const rec = /** @type {Record<string, unknown>} */ (entry);
+        if (typeof rec.img !== "string") return rec;
+        return { ...rec, img: lookupThumbPath(rec.img, thumbMap) };
+      });
+    }
+  }
+  return cloned;
+}
+
+/**
+ * Check whether a shard record or caller options explicitly specified a valid Foundry icon override
+ * (`sideData.img`, inline `foundryImg`, or `overrides.defaultImg`) that survives `repairUpstreamIconPath` + `isValidFoundryIconPath`.
+ * Rejected/external paths discarded by `sanitizeIconPath` return `false` so SRD and installed-pack icons are not blocked.
+ * @param {{
+ *   sideData?: { img?: unknown } | null,
+ *   english?: Record<string, unknown> | null,
+ *   chinese?: Record<string, unknown> | null,
+ * }} record
+ * @param {{ defaultImg?: unknown } | undefined} overrides
+ * @returns {boolean}
+ */
+function hasExplicitIconOverride(record, overrides) {
+  if (typeof overrides?.defaultImg === "string" && overrides.defaultImg.trim()) {
+    const repairedOverride = repairUpstreamIconPath(overrides.defaultImg.trim());
+    if (isValidFoundryIconPath(repairedOverride)) return true;
+  }
+
+  const recordCandidates = [
+    record.sideData?.img,
+    record.english?.foundryImg,
+    record.chinese?.foundryImg,
+    /** @type {Record<string, unknown> | undefined} */ (record.english?.sideData)?.img,
+    /** @type {Record<string, unknown> | undefined} */ (record.chinese?.sideData)?.img,
+  ];
+  for (const rawCandidate of recordCandidates) {
+    if (typeof rawCandidate !== "string" || !rawCandidate.trim()) continue;
+    const repaired = repairUpstreamIconPath(rawCandidate.trim());
+    if (isValidFoundryIconPath(repaired) && !isNonSpecificReuseIcon(repaired)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extract `flags.dnd5e.sourceBooks` dictionary from a compendium pack or its owning Foundry module when available.
+ * @param {FoundryPackLike} pack
+ * @returns {Readonly<Record<string, string>> | null}
+ */
+function resolvePackSourceBooks(pack) {
+  const meta = /** @type {{ packageName?: string, flags?: { dnd5e?: { sourceBooks?: Record<string, string> } } } | undefined} */ (pack.metadata);
+  if (meta?.flags?.dnd5e?.sourceBooks && typeof meta.flags.dnd5e.sourceBooks === "object") {
+    return meta.flags.dnd5e.sourceBooks;
+  }
+  const pkgName = meta?.packageName || pack.collection.split(".")[0] || "";
+  if (pkgName && typeof game !== "undefined") {
+    const mod = /** @type {{ flags?: { dnd5e?: { sourceBooks?: Record<string, string> } } } | undefined} */ (
+      game.modules?.get?.(pkgName)
+    );
+    if (mod?.flags?.dnd5e?.sourceBooks && typeof mod.flags.dnd5e.sourceBooks === "object") {
+      return mod.flags.dnd5e.sourceBooks;
+    }
+  }
+  return null;
+}
+
+/**
+ * Create an on-demand entity loader, tiered correspondence resolver, M6 dependency materializer, and Foundry Document importer.
  * @param {{
  *   snapshotClient: SnapshotClient,
  *   getSettings: () => {
@@ -176,12 +357,15 @@ function expectedFoundryItemSubtype(entityType) {
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
+ *     reuseInstalledPackIcons?: boolean,
  *   },
  *   getPacks?: () => unknown,
  *   getActors?: () => unknown,
  *   getItems?: () => unknown,
  *   getFolders?: () => unknown,
  *   getUser?: () => { id?: string, isGM?: boolean } | null | undefined,
+ *   getTruesightCatalog?: () => unknown,
+ *   fetchThumbMap?: () => Promise<Readonly<Record<string, string>> | null | undefined>,
  *   canCreateWorldItem?: () => boolean,
  *   createItem?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
  *   canCreateWorldActor?: () => boolean,
@@ -203,6 +387,28 @@ export function createSpellImporter(deps) {
     getItems = () => (typeof game !== "undefined" ? game.items : undefined),
     getFolders = () => (typeof game !== "undefined" ? game.folders : undefined),
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
+    getTruesightCatalog = () => {
+      if (typeof game === "undefined") return null;
+      const mod = game.modules?.get?.("truesight");
+      if (!mod || mod.active === false) return null;
+      return mod.api?.catalog ?? null;
+    },
+    fetchThumbMap = async () => {
+      if (typeof fetch !== "function") return null;
+      const url = typeof foundry !== "undefined" && typeof foundry?.utils?.getRoute === "function"
+        ? foundry.utils.getRoute(THUMB_MAP_REL_PATH)
+        : `/${THUMB_MAP_REL_PATH}`;
+      try {
+        const res = await fetch(url);
+        if (!res || !res.ok) return null;
+        const parsed = await res.json();
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? /** @type {Record<string, string>} */ (parsed)
+          : null;
+      } catch {
+        return null;
+      }
+    },
     canCreateWorldItem = () => {
       const user = getUser();
       if (user?.isGM) return true;
@@ -284,20 +490,19 @@ export function createSpellImporter(deps) {
     localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
   } = deps;
 
-  /**
-   * @typedef {{
-   *   id: string,
-   *   uuid: string,
-   *   originalNameNorm: string,
-   *   type: string,
-   *   identifier: string,
-   *   classIdentifier: string,
-   *   requirements: string,
-   * }} CachedPackIndexRow
-   */
+  const defaultSourceAliasMap = buildSourceAliasLookup();
 
-  /** @type {Map<string, CachedPackIndexRow[]>} */
-  const srdPackEntriesCache = new Map();
+  /** @type {Map<string, FoundryEntryDescriptor<SrdSpellLike>[]>} */
+  const packDescriptorsCache = new Map();
+
+  /** @type {Map<string, Promise<ReadonlySourceAliasLookup>>} */
+  const snapshotSourceAliasCache = new Map();
+
+  /** @type {Map<string, Map<EntityType, Promise<SnapshotEntryDescriptor[]>>>} */
+  const snapshotEntityDescriptorsCache = new Map();
+
+  /** @type {Promise<ReadonlyMap<string, string>> | null} */
+  let thumbLookupPromise = null;
 
   /**
    * Resolve effective active snapshot ID (world setting takes precedence; falls back to store registry active ID).
@@ -317,117 +522,358 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Build and cache normalized index rows for an official compendium pack.
-   * @param {FoundryPackLike} pack
-   * @returns {Promise<CachedPackIndexRow[]>}
+   * Lazily fetch `/modules/512-zh-fix/thumbs/map.json` once and index normalized/URI-encoded/URI-decoded keys.
+   * Safe fallback to an empty map in Node or when `512-zh-fix` is not installed.
+   * @returns {Promise<ReadonlyMap<string, string>>}
    */
-  async function getPackIndexRows(pack) {
-    const existing = srdPackEntriesCache.get(pack.collection);
-    if (existing) return existing;
-
-    /** @type {CachedPackIndexRow[]} */
-    const list = [];
-    if (typeof pack.getIndex === "function") {
-      const index = await pack.getIndex({
-        fields: [
-          "type",
-          "flags.babele.originalName",
-          "flags.neptunium.englishName",
-          "system.identifier",
-          "system.classIdentifier",
-          "system.requirements",
-        ],
-      });
-      const rows = index instanceof Map ? [...index.values()] : [...index.values()];
-      for (const row of rows) {
-        const originalNameNorm = normalizeKeyPart(resolvePackEntryOriginalName(row));
-        if (!originalNameNorm || !row._id) continue;
-        const sys = row.system && typeof row.system === "object" ? /** @type {Record<string, unknown>} */ (row.system) : {};
-        list.push({
-          id: row._id,
-          uuid: typeof row.uuid === "string" && row.uuid.trim()
-            ? row.uuid.trim()
-            : `Compendium.${pack.collection}.${pack.documentName}.${row._id}`,
-          originalNameNorm,
-          type: typeof (/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (row))).type === "string"
-            ? String((/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (row))).type)
-            : "",
-          identifier: typeof sys.identifier === "string" ? sys.identifier.trim().toLowerCase() : "",
-          classIdentifier: typeof sys.classIdentifier === "string" ? sys.classIdentifier.trim().toLowerCase() : "",
-          requirements: typeof sys.requirements === "string" ? sys.requirements.trim().toLowerCase() : "",
-        });
-      }
+  function getThumbLookupMap() {
+    if (!thumbLookupPromise) {
+      thumbLookupPromise = Promise.resolve()
+        .then(() => fetchThumbMap())
+        .then(raw => {
+          /** @type {Map<string, string>} */
+          const map = new Map();
+          if (!raw || typeof raw !== "object") return map;
+          for (const [origKey, thumbVal] of Object.entries(raw)) {
+            if (typeof origKey !== "string" || typeof thumbVal !== "string") continue;
+            const cleanOrig = origKey.trim().replace(/^\/+/, "");
+            const cleanThumb = thumbVal.trim().replace(/^\/+/, "");
+            if (!cleanOrig || !cleanThumb) continue;
+            map.set(cleanOrig, cleanThumb);
+            map.set(safeDecodeUri(cleanOrig), cleanThumb);
+            map.set(safeEncodeUri(cleanOrig), cleanThumb);
+          }
+          return map;
+        })
+        .catch(() => new Map());
     }
-    srdPackEntriesCache.set(pack.collection, list);
-    return list;
+    return thumbLookupPromise;
   }
 
   /**
-   * Find an edition-matching official compendium index hit without loading full documents.
-   * @param {EntityType} entityType
-   * @param {RulesEdition} rulesEdition
-   * @param {string | null} rawEnglishName
-   * @param {{
-   *   expectedType?: string | null,
-   *   classIdentifier?: string | null,
-   *   selectFn?: (rulesEdition: RulesEdition, availablePackIds: Iterable<string>) => string[],
-   * }} [options]
-   * @returns {Promise<{ pack: FoundryPackLike, id: string, uuid: string } | null>}
+   * Resolve `SourceAliasLookup` enriched with the snapshot's `index/sources.json` when available.
+   * @param {string} storePath
+   * @param {string | null} snapshotId
+   * @returns {Promise<ReadonlySourceAliasLookup>}
    */
-  async function findOfficialSrdIndexMatch(entityType, rulesEdition, rawEnglishName, options = {}) {
-    const englishName = normalizeKeyPart(rawEnglishName);
-    if (!englishName || rulesEdition === "unknown") {
+  function getSnapshotSourceAliasMap(storePath, snapshotId) {
+    if (!snapshotId || typeof snapshotClient.fetchSourceCatalog !== "function") {
+      return Promise.resolve(defaultSourceAliasMap);
+    }
+    const cacheKey = `${storePath}::${snapshotId}`;
+    let pending = snapshotSourceAliasCache.get(cacheKey);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(() => snapshotClient.fetchSourceCatalog(storePath, snapshotId))
+        .then(entries => (Array.isArray(entries) && entries.length > 0 ? buildSourceAliasLookup(entries) : defaultSourceAliasMap))
+        .catch(() => defaultSourceAliasMap);
+      snapshotSourceAliasCache.set(cacheKey, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Read confirmed Truesight reviewed group peers for `seedUuids` when Truesight is active and `status === "ready"`.
+   * @param {Iterable<string>} seedUuids
+   * @returns {Set<string> | null}
+   */
+  function collectTruesightReviewedPeers(seedUuids) {
+    /** @type {string[]} */
+    const seeds = [];
+    for (const raw of seedUuids) {
+      if (typeof raw === "string" && raw.trim()) seeds.push(raw.trim());
+    }
+    if (seeds.length === 0) return null;
+
+    try {
+      const catalog = /** @type {{
+        getStatus?: () => { status?: string } | null | undefined,
+        read?: (uuids?: readonly string[]) => {
+          status?: string,
+          entries?: Map<string, { key?: string | null, status?: string }> | Record<string, { key?: string | null, status?: string }>,
+          groups?: Map<string, { members?: string[] }> | Record<string, { members?: string[] }>,
+        } | null | undefined,
+        getMember?: (uuid: string) => { key?: string | null, status?: string } | undefined,
+      } | null} */ (getTruesightCatalog());
+      if (!catalog) return null;
+
+      if (typeof catalog.getStatus === "function") {
+        const statusObj = catalog.getStatus();
+        if (statusObj?.status && statusObj.status !== "ready") return null;
+      }
+      if (typeof catalog.read !== "function") return null;
+
+      const readRes = catalog.read(seeds);
+      if (!readRes || (readRes.status && readRes.status !== "ready")) return null;
+
+      const seedSet = new Set(seeds);
+      /** @type {Set<string>} */
+      const peers = new Set();
+
+      for (const seed of seeds) {
+        const member = readRes.entries instanceof Map
+          ? readRes.entries.get(seed)
+          : (readRes.entries && typeof readRes.entries === "object"
+            ? readRes.entries[seed]
+            : catalog.getMember?.(seed));
+        if (!member || member.status !== "member" || typeof member.key !== "string" || !member.key) {
+          continue;
+        }
+        const group = readRes.groups instanceof Map
+          ? readRes.groups.get(member.key)
+          : (readRes.groups && typeof readRes.groups === "object" ? readRes.groups[member.key] : undefined);
+        if (!Array.isArray(group?.members)) continue;
+        for (const peerUuid of group.members) {
+          if (typeof peerUuid === "string" && peerUuid.trim() && !seedSet.has(peerUuid.trim())) {
+            peers.add(peerUuid.trim());
+          }
+        }
+      }
+
+      return peers.size > 0 ? peers : null;
+    } catch {
       return null;
     }
-    const documentName = getEntityDocumentName(entityType);
-    const expectedType = options.expectedType !== undefined
-      ? options.expectedType
-      : expectedFoundryItemSubtype(entityType);
-    const classIdent = options.classIdentifier ? buildAsciiIdentifier(options.classIdentifier) : "";
-    const classIdentSpaced = classIdent ? classIdent.replace(/-/g, " ") : "";
-    const escapeRe = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const classWordRe = classIdentSpaced
-      ? new RegExp(`(?:^|[^a-z0-9])${escapeRe(classIdentSpaced)}(?:$|[^a-z0-9])`, "i")
-      : null;
-    const classSlugRe = classIdent
-      ? new RegExp(`(?:^|[^a-z0-9])${escapeRe(classIdent)}(?:$|[^a-z0-9])`, "i")
-      : null;
+  }
 
+  /**
+   * Resolve non-virtual Foundry peer UUIDs confirmed by Truesight for a Neptunium snapshot entry.
+   * @param {EntityType} prop
+   * @param {string | null | undefined} key
+   * @param {string | null} [targetUuid]
+   * @returns {Set<string> | null}
+   */
+  function resolveTruesightFoundryPeersForSnapshot(prop, key, targetUuid = null) {
+    /** @type {string[]} */
+    const seeds = [];
+    if (key) {
+      seeds.push(buildVirtualCompendiumUuid(prop, key));
+      const existingWorld = prop !== "monster" ? findExistingWorldItemUuid(prop, key) : null;
+      if (existingWorld) seeds.push(existingWorld);
+    }
+    if (targetUuid) seeds.push(targetUuid);
+
+    const peers = collectTruesightReviewedPeers(seeds);
+    if (!peers) return null;
+
+    /** @type {Set<string>} */
+    const realPeers = new Set();
+    for (const uuid of peers) {
+      if (!uuid.startsWith("Compendium.neptunium.")) {
+        realPeers.add(uuid);
+      }
+    }
+    return realPeers.size > 0 ? realPeers : null;
+  }
+
+  /**
+   * Collect installed compendium packs matching `documentName` keyed by `pack.collection`.
+   * @param {string} documentName
+   * @returns {Map<string, FoundryPackLike>}
+   */
+  function getPacksByDocumentName(documentName) {
     const packs = collectionValues(/** @type {unknown} */ (getPacks()));
     /** @type {Map<string, FoundryPackLike>} */
     const packMap = new Map();
-    for (const pack of packs) {
+    for (const rawPack of packs) {
+      const pack = /** @type {FoundryPackLike | null | undefined} */ (rawPack);
       if (pack?.collection && pack.documentName === documentName) {
-        packMap.set(pack.collection, /** @type {FoundryPackLike} */ (pack));
+        packMap.set(pack.collection, pack);
+      }
+    }
+    return packMap;
+  }
+
+  /**
+   * Select installed third-party / non-virtual content pack IDs for `reuseInstalledPackIcons`,
+   * excluding `neptunium.*` virtual packs, `DEFAULT_SKIP_ASSET_MODULES`, and packs already searched.
+   * @param {string} documentName
+   * @param {ReadonlyMap<string, FoundryPackLike>} packMap
+   * @param {ReadonlySet<string>} excludePackIds
+   * @returns {string[]}
+   */
+  function selectInstalledVisualFallbackPackIds(documentName, packMap, excludePackIds) {
+    /** @type {string[]} */
+    const out = [];
+    for (const [collection, pack] of packMap.entries()) {
+      if (excludePackIds.has(collection)) continue;
+      if (collection.startsWith("neptunium.") || NEPTUNIUM_VIRTUAL_COLLECTIONS.has(collection)) continue;
+      const pkgId = pack.metadata?.packageName || collection.split(".")[0] || "";
+      if (!pkgId || pkgId === "neptunium" || DEFAULT_SKIP_ASSET_MODULES.has(pkgId)) continue;
+      if (pack.documentName !== documentName) continue;
+      out.push(collection);
+    }
+    return out;
+  }
+
+  /**
+   * Build and cache `FoundryEntryDescriptor` entries for a single compendium pack using rich index fields.
+   * @param {FoundryPackLike} pack
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @returns {Promise<FoundryEntryDescriptor<SrdSpellLike>[]>}
+   */
+  async function getPackCorrespondenceDescriptors(pack, sourceAliasMap) {
+    const cached = packDescriptorsCache.get(pack.collection);
+    if (cached) return cached;
+
+    /** @type {FoundryEntryDescriptor<SrdSpellLike>[]} */
+    const descriptors = [];
+    if (typeof pack.getIndex === "function") {
+      const index = await pack.getIndex({ fields: PACK_INDEX_FIELDS });
+      const rows = index instanceof Map ? [...index.values()] : [...index.values()];
+      const sourceBooks = resolvePackSourceBooks(pack);
+      const officialEdition = getOfficialPackEdition(pack.collection);
+
+      for (const row of rows) {
+        if (!row || typeof row !== "object" || !row._id) continue;
+        const rowRec = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (row));
+        const uuid = typeof row.uuid === "string" && row.uuid.trim()
+          ? row.uuid.trim()
+          : `Compendium.${pack.collection}.${pack.documentName}.${row._id}`;
+        const sys = rowRec.system && typeof rowRec.system === "object"
+          ? /** @type {Record<string, unknown>} */ (rowRec.system)
+          : null;
+        const sysSrc = sys?.source && typeof sys.source === "object"
+          ? /** @type {Record<string, unknown>} */ (sys.source)
+          : null;
+        const npFlags = row.flags?.neptunium && typeof row.flags.neptunium === "object"
+          ? row.flags.neptunium
+          : null;
+        const hasRowEdition = typeof rowRec.rulesEdition === "string"
+          || (typeof sysSrc?.rules === "string" && sysSrc.rules.trim() !== "")
+          || typeof npFlags?.rulesEdition === "string";
+
+        const normalizedRow = /** @type {SrdSpellLike} */ ({
+          ...row,
+          uuid,
+          ...(officialEdition && !hasRowEdition ? { rulesEdition: officialEdition } : {}),
+        });
+
+        const desc = describeFoundryEntry(normalizedRow, {
+          packId: pack.collection,
+          documentName: pack.documentName,
+          sourceAliasMap,
+          sourceBooks,
+        });
+        descriptors.push(desc);
       }
     }
 
-    const candidates = options.selectFn
-      ? options.selectFn(rulesEdition, packMap.keys())
-      : selectCandidateEntityPackIds(entityType, rulesEdition, packMap.keys());
+    packDescriptorsCache.set(pack.collection, descriptors);
+    return descriptors;
+  }
 
-    for (const packId of candidates) {
+  /**
+   * Match a snapshot descriptor/input against an ordered list of candidate packs via `entry-correspondence.mjs`.
+   * @param {SnapshotEntryDescriptor | SnapshotDependencyQuery | SpellShardRecord | MonsterShardRecord | GenericEntityShardRecord} snapInput
+   * @param {string} documentName
+   * @param {readonly string[]} candidatePackIds
+   * @param {ReadonlyMap<string, FoundryPackLike>} packMap
+   * @param {{
+   *   allowVisualSibling: boolean,
+   *   requireConcreteEdition?: boolean,
+   *   explicitPeerUuids?: ReadonlySet<string> | null,
+   *   expectedType?: string | null,
+   *   filterUnusableIndexIcons?: boolean,
+   *   sourceAliasMap?: ReadonlySourceAliasLookup,
+   * }} options
+   * @returns {Promise<{
+   *   tier: CorrespondenceTier,
+   *   canReuseMechanics: boolean,
+   *   canReuseVisuals: boolean,
+   *   descriptor: FoundryEntryDescriptor<SrdSpellLike>,
+   *   pack: FoundryPackLike,
+   * } | null>}
+   */
+  async function matchPacksByCorrespondence(snapInput, documentName, candidatePackIds, packMap, options) {
+    if (candidatePackIds.length === 0) return null;
+    const sourceAliasMap = options.sourceAliasMap ?? defaultSourceAliasMap;
+
+    /** @type {FoundryEntryDescriptor<SrdSpellLike>[]} */
+    const poolDescriptors = [];
+    for (const packId of candidatePackIds) {
       const pack = packMap.get(packId);
       if (!pack) continue;
-      const rows = await getPackIndexRows(pack);
-      const matches = rows.filter(r =>
-        r.originalNameNorm === englishName
-        && (!expectedType || !r.type || r.type === expectedType),
-      );
-      if (matches.length === 0) continue;
-
-      if (classIdent) {
-        const classMatch = matches.find(r =>
-          r.classIdentifier === classIdent
-          || (r.requirements && (Boolean(classSlugRe?.test(r.requirements)) || Boolean(classWordRe?.test(r.requirements))))
-          || (r.identifier && Boolean(classSlugRe?.test(r.identifier))),
-        );
-        if (!classMatch) continue;
-        return { pack, id: classMatch.id, uuid: classMatch.uuid };
+      const packDescs = await getPackCorrespondenceDescriptors(pack, sourceAliasMap);
+      for (const desc of packDescs) {
+        if (options.expectedType) {
+          const rawType = typeof desc.raw?.type === "string" ? desc.raw.type.trim() : "";
+          if (rawType && rawType !== options.expectedType) continue;
+        }
+        if (options.filterUnusableIndexIcons && documentName !== "Actor") {
+          if (typeof desc.raw?.img === "string" && isGenericSystemSvgIcon(desc.raw.img)) {
+            continue;
+          }
+        }
+        poolDescriptors.push(desc);
       }
-      const chosen = matches[0];
-      return { pack, id: chosen.id, uuid: chosen.uuid };
     }
+
+    if (poolDescriptors.length === 0) return null;
+
+    const poolIndex = buildFoundryCorrespondenceIndex(poolDescriptors, {
+      packPriority: candidatePackIds,
+      sourceAliasMap,
+    });
+    const matchRes = matchSnapshotToFoundryIndex(snapInput, poolIndex, {
+      allowVisualSibling: options.allowVisualSibling,
+      requireConcreteEdition: options.requireConcreteEdition ?? false,
+      explicitPeerUuids: options.explicitPeerUuids ?? null,
+      packPriority: candidatePackIds,
+      sourceAliasMap,
+    });
+
+    if (!matchRes.matched || !matchRes.candidate.packId || !matchRes.candidate.id) {
+      return null;
+    }
+    const winningPack = packMap.get(matchRes.candidate.packId);
+    if (!winningPack) return null;
+
+    return {
+      tier: matchRes.tier,
+      canReuseMechanics: matchRes.canReuseMechanics,
+      canReuseVisuals: matchRes.canReuseVisuals,
+      descriptor: matchRes.candidate,
+      pack: winningPack,
+    };
+  }
+
+  /**
+   * Load either a lightweight visual stub directly from the index row (when `fullDocumentRequired` is `false`
+   * and `row.img` is already specific) or the full document via `pack.getDocument(id)`.
+   * @param {{ descriptor: FoundryEntryDescriptor<SrdSpellLike>, pack: FoundryPackLike }} hit
+   * @param {{ fullDocumentRequired: boolean }} options
+   * @returns {Promise<SrdSpellLike | null>}
+   */
+  async function loadMatchedPackDocument(hit, { fullDocumentRequired }) {
+    const rawImg = hit.descriptor.raw?.img;
+    if (!fullDocumentRequired && typeof rawImg === "string" && !isGenericSystemSvgIcon(rawImg)) {
+      return {
+        _id: hit.descriptor.id ?? undefined,
+        uuid: hit.descriptor.uuid ?? undefined,
+        name: hit.descriptor.englishName ?? hit.descriptor.raw?.name ?? "",
+        img: rawImg,
+      };
+    }
+
+    if (typeof hit.pack.getDocument === "function" && hit.descriptor.id) {
+      const doc = await hit.pack.getDocument(hit.descriptor.id);
+      if (doc) {
+        return doc.uuid
+          ? doc
+          : { ...doc, uuid: hit.descriptor.uuid ?? undefined };
+      }
+    }
+
+    if (!fullDocumentRequired && typeof rawImg === "string" && rawImg.trim()) {
+      return {
+        _id: hit.descriptor.id ?? undefined,
+        uuid: hit.descriptor.uuid ?? undefined,
+        name: hit.descriptor.englishName ?? hit.descriptor.raw?.name ?? "",
+        img: rawImg,
+      };
+    }
+
     return null;
   }
 
@@ -436,46 +882,299 @@ export function createSpellImporter(deps) {
    * @param {EntityType} entityType
    * @param {RulesEdition} rulesEdition
    * @param {string | null} rawEnglishName
-   * @param {{ expectedType?: string | null, classIdentifier?: string | null }} [options]
+   * @param {{ expectedType?: string | null, classIdentifier?: string | null, source?: string | null }} [options]
    * @returns {Promise<SrdSpellLike | null>}
    */
   async function findOfficialSrdEntityDocument(entityType, rulesEdition, rawEnglishName, options = {}) {
-    const hit = await findOfficialSrdIndexMatch(entityType, rulesEdition, rawEnglishName, options);
-    if (!hit || typeof hit.pack.getDocument !== "function") return null;
-    const doc = await hit.pack.getDocument(hit.id);
-    if (!doc) return null;
-    if (!doc.uuid) {
-      return { ...doc, uuid: hit.uuid };
+    if (!rawEnglishName || !rawEnglishName.trim() || rulesEdition === "unknown") {
+      return null;
     }
-    return doc;
+    const documentName = getEntityDocumentName(entityType);
+    const packMap = getPacksByDocumentName(documentName);
+    const candidatePackIds = selectCandidateEntityPackIds(entityType, rulesEdition, packMap.keys());
+    if (candidatePackIds.length === 0) return null;
+
+    /** @type {SnapshotDependencyQuery} */
+    const query = {
+      prop: entityType,
+      englishName: rawEnglishName,
+      rulesEdition,
+      ...(options.source ? { source: options.source } : {}),
+      ...(options.classIdentifier ? { classIdentifier: options.classIdentifier } : {}),
+    };
+
+    const hit = await matchPacksByCorrespondence(query, documentName, candidatePackIds, packMap, {
+      allowVisualSibling: false,
+      requireConcreteEdition: true,
+      expectedType: options.expectedType,
+    });
+    if (!hit) return null;
+    return loadMatchedPackDocument(hit, { fullDocumentRequired: true });
   }
 
   /**
-   * Find an official SRD compendium spell matching `record.identity.rulesEdition` and `englishName`.
+   * Find an official SRD compendium spell matching `record` strictly within the same rules edition.
    * @param {SpellShardRecord} record
    * @returns {Promise<SrdSpellLike | null>}
    */
   async function findOfficialSrdSpell(record) {
-    const hit = await findOfficialSrdIndexMatch("spell", record.identity.rulesEdition, record.identity.englishName, {
-      expectedType: "spell",
-      selectFn: selectCandidatePackIds,
+    if (record.identity.rulesEdition === "unknown") return null;
+    const packMap = getPacksByDocumentName("Item");
+    const candidatePackIds = selectCandidateEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
+    if (candidatePackIds.length === 0) return null;
+
+    const hit = await matchPacksByCorrespondence(record, "Item", candidatePackIds, packMap, {
+      allowVisualSibling: false,
+      requireConcreteEdition: true,
     });
-    if (!hit || typeof hit.pack.getDocument !== "function") return null;
-    return hit.pack.getDocument(hit.id);
+    if (!hit) return null;
+    return loadMatchedPackDocument(hit, { fullDocumentRequired: true });
   }
 
   /**
-   * Find an official SRD compendium monster matching `record.identity.rulesEdition` and `englishName`.
+   * Find an official SRD compendium monster matching `record` strictly within the same rules edition.
    * @param {MonsterShardRecord} record
    * @returns {Promise<SrdSpellLike | null>}
    */
   async function findOfficialSrdMonster(record) {
-    const hit = await findOfficialSrdIndexMatch("monster", record.identity.rulesEdition, record.identity.englishName, {
-      expectedType: null,
-      selectFn: selectCandidateMonsterPackIds,
+    if (record.identity.rulesEdition === "unknown") return null;
+    const packMap = getPacksByDocumentName("Actor");
+    const candidatePackIds = selectCandidateEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
+    if (candidatePackIds.length === 0) return null;
+
+    const hit = await matchPacksByCorrespondence(record, "Actor", candidatePackIds, packMap, {
+      allowVisualSibling: false,
+      requireConcreteEdition: true,
     });
-    if (!hit || typeof hit.pack.getDocument !== "function") return null;
-    return hit.pack.getDocument(hit.id);
+    if (!hit) return null;
+    return loadMatchedPackDocument(hit, { fullDocumentRequired: true });
+  }
+
+  /**
+   * Load and cache `SnapshotEntryDescriptor` list for one `EntityType` in `(storePath, snapshotId)`.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {EntityType} prop
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @returns {Promise<SnapshotEntryDescriptor[]>}
+   */
+  function getSnapshotDescriptorsForProp(storePath, snapshotId, prop, sourceAliasMap) {
+    const snapCacheKey = `${storePath}::${snapshotId}`;
+    let byProp = snapshotEntityDescriptorsCache.get(snapCacheKey);
+    if (!byProp) {
+      byProp = new Map();
+      snapshotEntityDescriptorsCache.set(snapCacheKey, byProp);
+    }
+    let pending = byProp.get(prop);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(async () => {
+          if (prop === "spell") {
+            if (typeof snapshotClient.fetchSpellIndex !== "function") return [];
+            const spells = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
+            return spells.map(s => describeSnapshotEntry(s, { sourceAliasMap }));
+          }
+          if (prop === "monster") {
+            if (typeof snapshotClient.fetchMonsterIndex !== "function") return [];
+            const monsters = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
+            return monsters.map(m => describeSnapshotEntry(m, { sourceAliasMap }));
+          }
+          if (typeof snapshotClient.fetchEntityIndex !== "function") return [];
+          const entities = await snapshotClient.fetchEntityIndex(storePath, snapshotId, prop);
+          return entities.map(e => describeSnapshotEntry(e.prop ? e : { ...e, prop }, { sourceAliasMap }));
+        })
+        .catch(() => []);
+      byProp.set(prop, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Build a `SnapshotCorrespondenceIndex` covering `entityTypes` in `(storePath, snapshotId)`.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {readonly EntityType[]} entityTypes
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @returns {Promise<SnapshotCorrespondenceIndex>}
+   */
+  async function getSnapshotCorrespondencePool(storePath, snapshotId, entityTypes, sourceAliasMap) {
+    /** @type {Set<EntityType>} */
+    const uniqueTypes = new Set(entityTypes);
+    const lists = await Promise.all(
+      [...uniqueTypes].map(prop => getSnapshotDescriptorsForProp(storePath, snapshotId, prop, sourceAliasMap)),
+    );
+    /** @type {SnapshotEntryDescriptor[]} */
+    const combined = [];
+    for (const list of lists) {
+      combined.push(...list);
+    }
+    return buildSnapshotCorrespondenceIndex(
+      { records: /** @type {any} */ (combined.map(d => d.raw)) },
+      { sourceAliasMap },
+    );
+  }
+
+  /**
+   * Resolve a referenced spell in `spellIndex` via `buildSnapshotCorrespondenceIndex` + `matchFoundryToSnapshotIndex`
+   * (with CJK fallback when a `zh-only` spell is referenced by Chinese name).
+   * @param {{ englishName: string, source?: string | null }} ref
+   * @param {SnapshotCorrespondenceIndex} spellPool
+   * @param {RulesEdition} edition
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @returns {SpellIndexEntry | null}
+   */
+  function matchSpellRefInSnapshotPool(ref, spellPool, edition, sourceAliasMap) {
+    const rawName = (ref.englishName ?? "").trim();
+    if (!rawName) return null;
+
+    if (!hasCjk(rawName)) {
+      const effectiveSource = ref.source?.trim()
+        || (edition === "2024" ? "XPHB" : edition === "2014" ? "PHB" : undefined);
+      const res = matchFoundryToSnapshotIndex(
+        {
+          docType: "Item",
+          subtype: "spell",
+          name: rawName,
+          ...(effectiveSource ? { sourceBook: effectiveSource } : {}),
+          ...(edition === "2014" || edition === "2024" ? { rulesEdition: edition } : {}),
+        },
+        spellPool,
+        { allowVisualSibling: false, sourceAliasMap },
+      );
+      if (res.matched) {
+        return /** @type {SpellIndexEntry} */ (res.candidate.raw);
+      }
+      if (res.reason === "ambiguous" && res.candidates.length > 0) {
+        const sameEdOfficial = (edition === "2014" || edition === "2024")
+          ? res.candidates.find(c => c.rulesEdition === edition && c.library === "official")
+          : null;
+        const chosen = sameEdOfficial
+          ?? ((edition === "2014" || edition === "2024") ? res.candidates.find(c => c.rulesEdition === edition) : null)
+          ?? res.candidates.find(c => c.library === "official")
+          ?? res.candidates[0];
+        return chosen ? /** @type {SpellIndexEntry} */ (chosen.raw) : null;
+      }
+      if (edition !== "unknown") {
+        // Fallback when parent monster/entity edition differs from a non-reprinted official spell (e.g. XGE spell on 2024 brew)
+        const crossRes = matchFoundryToSnapshotIndex(
+          {
+            docType: "Item",
+            subtype: "spell",
+            name: rawName,
+            ...(ref.source?.trim() ? { sourceBook: ref.source.trim() } : {}),
+          },
+          spellPool,
+          { allowVisualSibling: true, sourceAliasMap },
+        );
+        if (crossRes.matched) {
+          return /** @type {SpellIndexEntry} */ (crossRes.candidate.raw);
+        }
+      }
+    }
+
+    const zhNorm = normalizeChineseKey(rawName);
+    if (!zhNorm) return null;
+    const zhHits = spellPool.entries.filter(c => c.chineseNameNorm === zhNorm);
+    if (zhHits.length === 0) return null;
+    if (ref.source) {
+      const reqCodes = resolveSourceCodes(ref.source, { sourceAliasMap, allowUnknownDirect: true });
+      const exactSrc = zhHits.find(c => [...reqCodes].some(code => c.sourceCodes.has(code)));
+      if (exactSrc) return /** @type {SpellIndexEntry} */ (exactSrc.raw);
+    }
+    if (edition === "2014" || edition === "2024") {
+      const sameEd = zhHits.find(c => c.rulesEdition === edition);
+      if (sameEd) return /** @type {SpellIndexEntry} */ (sameEd.raw);
+    }
+    return /** @type {SpellIndexEntry} */ (zhHits[0].raw);
+  }
+
+  /**
+   * Resolve a referenced `classFeature`, `subclassFeature`, or `feat` in `featurePool` via `entry-correspondence.mjs`
+   * (with CJK fallback for `zh-only` homebrew features).
+   * @param {{
+   *   prop: "classFeature" | "subclassFeature" | "feat",
+   *   name: string,
+   *   source?: string | null,
+   *   className?: string,
+   *   subclassShortName?: string,
+   *   level?: number,
+   *   rulesEdition: RulesEdition,
+   * }} ref
+   * @param {SnapshotCorrespondenceIndex} featurePool
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @returns {GenericEntityIndexEntry | null}
+   */
+  function matchFeatureRefInSnapshotPool(ref, featurePool, sourceAliasMap) {
+    const rawName = (ref.name ?? "").trim();
+    if (!rawName) return null;
+
+    const queryDesc = describeSnapshotEntry(
+      {
+        prop: ref.prop,
+        name: rawName,
+        source: ref.source ?? null,
+        rulesEdition: ref.rulesEdition,
+        className: ref.className ?? null,
+        subclassShortName: ref.subclassShortName ?? null,
+        level: ref.level ?? null,
+      },
+      { sourceAliasMap },
+    );
+
+    if (!hasCjk(rawName)) {
+      const res = matchFoundryToSnapshotIndex(
+        {
+          docType: "Item",
+          subtype: "feat",
+          ...(ref.prop !== "feat" ? { featSubType: "class" } : {}),
+          name: rawName,
+          ...(ref.source ? { sourceBook: ref.source } : {}),
+          ...(ref.rulesEdition !== "unknown" ? { rulesEdition: ref.rulesEdition } : {}),
+          system: {
+            ...(queryDesc.ownerContext.classIdentifier ? { classIdentifier: queryDesc.ownerContext.classIdentifier } : {}),
+            ...(typeof ref.level === "number" ? { prerequisites: { level: ref.level } } : {}),
+            ...(ref.subclassShortName ? { requirements: `(${ref.subclassShortName})` } : {}),
+          },
+        },
+        featurePool,
+        { allowVisualSibling: false, sourceAliasMap },
+      );
+      if (res.matched) {
+        return /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
+      }
+      if (res.reason === "ambiguous" && res.candidates.length > 0) {
+        const sameEd = ref.rulesEdition === "2014" || ref.rulesEdition === "2024"
+          ? res.candidates.find(c => c.rulesEdition === ref.rulesEdition)
+          : null;
+        return /** @type {GenericEntityIndexEntry} */ ((sameEd ?? res.candidates[0]).raw);
+      }
+    }
+
+    const zhNorm = queryDesc.chineseNameNorm || normalizeChineseKey(rawName);
+    if (!zhNorm) return null;
+    let candidates = featurePool.entries.filter(c => c.prop === ref.prop && c.chineseNameNorm === zhNorm);
+    if (candidates.length === 0) return null;
+    if (typeof ref.level === "number") {
+      const lvMatches = candidates.filter(c => c.ownerContext.level === ref.level);
+      if (lvMatches.length > 0) candidates = lvMatches;
+    }
+    if (queryDesc.ownerContext.classIdentifier) {
+      const clsMatches = candidates.filter(c => c.ownerContext.classIdentifier === queryDesc.ownerContext.classIdentifier);
+      if (clsMatches.length > 0) candidates = clsMatches;
+    }
+    if (queryDesc.ownerContext.subclassShortName) {
+      const subMatches = candidates.filter(c => c.ownerContext.subclassShortName === queryDesc.ownerContext.subclassShortName);
+      if (subMatches.length > 0) candidates = subMatches;
+    }
+    if (queryDesc.sourceCodes.size > 0) {
+      const exactSrc = candidates.find(c => [...queryDesc.sourceCodes].some(code => c.sourceCodes.has(code)));
+      if (exactSrc) return /** @type {GenericEntityIndexEntry} */ (exactSrc.raw);
+    }
+    if (ref.rulesEdition === "2014" || ref.rulesEdition === "2024") {
+      const sameEd = candidates.find(c => c.rulesEdition === ref.rulesEdition);
+      if (sameEd) return /** @type {GenericEntityIndexEntry} */ (sameEd.raw);
+    }
+    return /** @type {GenericEntityIndexEntry} */ (candidates[0].raw);
   }
 
   /**
@@ -521,16 +1220,15 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Convert a shard record and optionally enrich icon/activities from matching official SRD pack.
+   * Convert a shard record and enrich mechanics/icons across Two-Stage Official Reuse + optional Installed Pack Visual Fallback.
    * @param {SpellShardRecord} record
    * @param {Partial<SpellConversionOptions>} [overrides]
    * @returns {Promise<SpellPreviewResult>}
    */
   async function prepareSpellDocument(record, overrides = {}) {
     const settings = getSettings();
-    const { snapshotId } = overrides.snapshotId
-      ? { snapshotId: overrides.snapshotId }
-      : await resolveActiveContext();
+    const ctx = await resolveActiveContext();
+    const snapshotId = overrides.snapshotId ?? ctx.snapshotId;
     if (!snapshotId) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
@@ -542,7 +1240,7 @@ export function createSpellImporter(deps) {
       defaultImg: overrides.defaultImg,
     });
 
-    if (!settings.reuseOfficialSrd) {
+    if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
       return {
         ...converted,
         srdReused: false,
@@ -550,29 +1248,108 @@ export function createSpellImporter(deps) {
       };
     }
 
-    const srdDoc = await findOfficialSrdSpell(record);
-    if (!srdDoc) {
-      return {
-        ...converted,
-        srdReused: false,
-        srdSourceUuid: null,
-      };
+    const sourceAliasMap = await getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
+    const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
+    const explicitPeerUuids = resolveTruesightFoundryPeersForSnapshot("spell", record.identity.key);
+    const explicitIcon = hasExplicitIconOverride(record, overrides);
+    const packMap = getPacksByDocumentName("Item");
+
+    let currentDoc = converted.document;
+    let srdReused = false;
+    /** @type {string | null} */
+    let srdSourceUuid = null;
+    let visualObtained = explicitIcon;
+    /** @type {Set<string>} */
+    const searchedPacks = new Set();
+
+    // Stage 1: Same-edition official candidate packs (mechanics + visuals)
+    if (settings.reuseOfficialSrd && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size))) {
+      const sameEdPacks = selectCandidateEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
+      for (const pid of sameEdPacks) searchedPacks.add(pid);
+
+      const stage1Packs = explicitPeerUuids?.size
+        ? [...new Set([...sameEdPacks, ...packMap.keys()])]
+        : sameEdPacks;
+
+      const stage1Hit = await matchPacksByCorrespondence(snapDesc, "Item", stage1Packs, packMap, {
+        allowVisualSibling: false,
+        requireConcreteEdition: !explicitPeerUuids?.size,
+        explicitPeerUuids,
+        sourceAliasMap,
+      });
+
+      if (stage1Hit && stage1Hit.canReuseMechanics) {
+        const srdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
+        if (srdDoc) {
+          const reused = applySrdReuse(currentDoc, srdDoc, {
+            matchTier: stage1Hit.tier,
+            reuseIcon: !explicitIcon,
+            ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
+            ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+          });
+          if (reused.reusedActivities) {
+            applyAttackOtherActivityPolicy(reused.document.system.activities);
+          }
+          currentDoc = reused.document;
+          srdReused = reused.reusedActivities || reused.reusedIcon;
+          srdSourceUuid = reused.srdSourceUuid;
+          if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+        }
+      }
     }
 
-    const reused = applySrdReuse(converted.document, srdDoc, {
-      ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
-      ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
-    });
-    if (reused.reusedActivities) {
-      applyAttackOtherActivityPolicy(reused.document.system.activities);
+    // Stage 2: Official visual-sibling fallback across both editions (icons ONLY, never cross-edition mechanics)
+    if (settings.reuseOfficialSrd && !visualObtained) {
+      const visualOfficialPacks = selectVisualFallbackEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
+      for (const pid of visualOfficialPacks) searchedPacks.add(pid);
+
+      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Item", visualOfficialPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        filterUnusableIndexIcons: true,
+        sourceAliasMap,
+      });
+
+      if (stage2Hit) {
+        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: false });
+        if (visDoc) {
+          const visReused = applySrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
+          currentDoc = visReused.document;
+          if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+        }
+      }
+    }
+
+    // Stage 3: Optional installed content packs visual fallback + thumbnail rewrite (icons ONLY, never third-party mechanics)
+    if (settings.reuseInstalledPackIcons && !visualObtained) {
+      const installedPacks = selectInstalledVisualFallbackPackIds("Item", packMap, searchedPacks);
+      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Item", installedPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        filterUnusableIndexIcons: true,
+        sourceAliasMap,
+      });
+
+      if (stage3Hit) {
+        const visDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: false });
+        if (visDoc) {
+          const thumbMap = await getThumbLookupMap();
+          const rewritten = rewriteVisualDocWithThumbMap(visDoc, thumbMap);
+          const instReused = applySrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
+          currentDoc = instReused.document;
+          if (instReused.reusedIcon) visualObtained = true;
+        }
+      }
     }
 
     return {
-      document: reused.document,
+      document: currentDoc,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused: reused.reusedActivities || reused.reusedIcon,
-      srdSourceUuid: reused.srdSourceUuid,
+      srdReused,
+      srdSourceUuid,
     };
   }
 
@@ -700,16 +1477,16 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Convert a monster shard record and optionally reuse ONLY official SRD portrait & token texture.
+   * Convert a monster shard record and enrich portrait, token, and embedded action icons ONLY
+   * (never overwriting converted stats, damage, or activities).
    * @param {MonsterShardRecord} record
    * @param {Partial<MonsterConversionOptions>} [overrides]
    * @returns {Promise<MonsterPreviewResult>}
    */
   async function prepareMonsterDocument(record, overrides = {}) {
     const settings = getSettings();
-    const { snapshotId } = overrides.snapshotId
-      ? { snapshotId: overrides.snapshotId }
-      : await resolveActiveContext();
+    const ctx = await resolveActiveContext();
+    const snapshotId = overrides.snapshotId ?? ctx.snapshotId;
     if (!snapshotId) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
@@ -721,7 +1498,7 @@ export function createSpellImporter(deps) {
       defaultImg: overrides.defaultImg,
     });
 
-    if (!settings.reuseOfficialSrd) {
+    if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
       return {
         ...converted,
         srdReused: false,
@@ -729,27 +1506,102 @@ export function createSpellImporter(deps) {
       };
     }
 
-    const srdDoc = await findOfficialSrdMonster(record);
-    if (!srdDoc) {
-      return {
-        ...converted,
-        srdReused: false,
-        srdSourceUuid: null,
-      };
+    const sourceAliasMap = await getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
+    const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
+    const explicitPeerUuids = resolveTruesightFoundryPeersForSnapshot("monster", record.identity.key);
+    const explicitIcon = hasExplicitIconOverride(record, overrides);
+    const packMap = getPacksByDocumentName("Actor");
+
+    let currentDoc = converted.document;
+    let srdReused = false;
+    /** @type {string | null} */
+    let srdSourceUuid = null;
+    let visualObtained = explicitIcon;
+    /** @type {Set<string>} */
+    const searchedPacks = new Set();
+
+    // Stage 1: Same-edition official monster packs (portrait + token + embedded action icons + SRD provenance)
+    if (settings.reuseOfficialSrd && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size))) {
+      const sameEdPacks = selectCandidateEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
+      for (const pid of sameEdPacks) searchedPacks.add(pid);
+
+      const stage1Packs = explicitPeerUuids?.size
+        ? [...new Set([...sameEdPacks, ...packMap.keys()])]
+        : sameEdPacks;
+
+      const stage1Hit = await matchPacksByCorrespondence(snapDesc, "Actor", stage1Packs, packMap, {
+        allowVisualSibling: false,
+        requireConcreteEdition: !explicitPeerUuids?.size,
+        explicitPeerUuids,
+        sourceAliasMap,
+      });
+
+      if (stage1Hit && stage1Hit.canReuseMechanics) {
+        const srdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
+        if (srdDoc) {
+          const reused = applyMonsterSrdPortraitReuse(currentDoc, srdDoc, {
+            matchTier: stage1Hit.tier,
+            reuseIcon: !explicitIcon,
+          });
+          currentDoc = reused.document;
+          srdReused = reused.reusedPortrait || reused.reusedItemIcons > 0;
+          srdSourceUuid = reused.srdSourceUuid;
+          if (reused.reusedPortrait && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+        }
+      }
     }
 
-    const reused = applyMonsterSrdPortraitReuse(
-      converted.document,
-      /** @type {SrdSpellLike & { prototypeToken?: { texture?: { src?: string } } }} */ (srdDoc),
-    );
+    // Stage 2: Cross-edition official visual-sibling fallback
+    if (settings.reuseOfficialSrd && !visualObtained) {
+      const visualOfficialPacks = selectVisualFallbackEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
+      for (const pid of visualOfficialPacks) searchedPacks.add(pid);
+
+      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Actor", visualOfficialPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        sourceAliasMap,
+      });
+
+      if (stage2Hit) {
+        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: true });
+        if (visDoc) {
+          const visReused = applyMonsterSrdPortraitReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
+          currentDoc = visReused.document;
+          if (visReused.reusedPortrait && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+        }
+      }
+    }
+
+    // Stage 3: Optional installed Actor packs visual fallback + thumbnail rewrite
+    if (settings.reuseInstalledPackIcons && !visualObtained) {
+      const installedPacks = selectInstalledVisualFallbackPackIds("Actor", packMap, searchedPacks);
+      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Actor", installedPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        sourceAliasMap,
+      });
+
+      if (stage3Hit) {
+        const instDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: true });
+        if (instDoc) {
+          const thumbMap = await getThumbLookupMap();
+          const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
+          const instReused = applyMonsterSrdPortraitReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
+          currentDoc = instReused.document;
+          if (instReused.reusedPortrait) visualObtained = true;
+        }
+      }
+    }
 
     return {
-      document: reused.document,
+      document: currentDoc,
       spellReferences: converted.spellReferences,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused: reused.reusedPortrait,
-      srdSourceUuid: reused.srdSourceUuid,
+      srdReused,
+      srdSourceUuid,
     };
   }
 
@@ -771,92 +1623,6 @@ export function createSpellImporter(deps) {
 
     targets.push(...listUnlockedPackTargets("Actor"));
     return targets;
-  }
-
-  /**
-   * Select best matching `SpellIndexEntry` for a spell reference.
-   * @param {{ englishName: string, source?: string | null }} ref
-   * @param {readonly SpellIndexEntry[]} spellIndex
-   * @param {RulesEdition} edition
-   * @returns {SpellIndexEntry | null}
-   */
-  function selectMatchingSpellEntry(ref, spellIndex, edition) {
-    const normName = normalizeKeyPart(ref.englishName);
-    if (!normName) return null;
-    const candidates = spellIndex.filter(entry => (
-      normalizeKeyPart(entry.englishName) === normName
-      || normalizeKeyPart(entry.chineseName) === normName
-    ));
-    if (candidates.length === 0) return null;
-
-    if (ref.source) {
-      const normSource = normalizeKeyPart(ref.source);
-      const exactSource = candidates.find(e => normalizeKeyPart(e.source) === normSource);
-      if (exactSource) return exactSource;
-    }
-
-    if (edition === "2014" || edition === "2024") {
-      const sameEditionOfficial = candidates.find(e => e.rulesEdition === edition && e.library === "official");
-      if (sameEditionOfficial) return sameEditionOfficial;
-      const sameEdition = candidates.find(e => e.rulesEdition === edition);
-      if (sameEdition) return sameEdition;
-    }
-
-    const officialFallback = candidates.find(e => e.library === "official");
-    return officialFallback ?? candidates[0];
-  }
-
-  /**
-   * Select best matching `GenericEntityIndexEntry` for a referenced `classFeature`, `subclassFeature`, or `feat`.
-   * @param {{
-   *   prop: "classFeature" | "subclassFeature" | "feat",
-   *   name: string,
-   *   source?: string | null,
-   *   className?: string,
-   *   subclassShortName?: string,
-   *   level?: number,
-   *   rulesEdition: RulesEdition,
-   * }} ref
-   * @param {readonly GenericEntityIndexEntry[]} entries
-   * @returns {GenericEntityIndexEntry | null}
-   */
-  function selectMatchingFeatureEntry(ref, entries) {
-    const normName = normalizeKeyPart(ref.name);
-    if (!normName) return null;
-    let candidates = entries.filter(e =>
-      normalizeKeyPart(e.englishName) === normName
-      || normalizeKeyPart(e.chineseName) === normName,
-    );
-    if (candidates.length === 0) return null;
-
-    if (typeof ref.level === "number") {
-      const lvMatches = candidates.filter(e => e.level === ref.level);
-      if (lvMatches.length > 0) candidates = lvMatches;
-    }
-    if (ref.className) {
-      const clsSlug = buildAsciiIdentifier(ref.className) || normalizeKeyPart(ref.className);
-      const clsMatches = candidates.filter(e => {
-        const eCls = buildAsciiIdentifier(e.className) || normalizeKeyPart(e.className);
-        const qCls = e.qualifier ? buildAsciiIdentifier(e.qualifier.split(/[/:@]/)[0]) : "";
-        return eCls === clsSlug || qCls === clsSlug;
-      });
-      if (clsMatches.length > 0) candidates = clsMatches;
-    }
-    if (ref.subclassShortName) {
-      const subNorm = normalizeKeyPart(ref.subclassShortName);
-      const subMatches = candidates.filter(e => normalizeKeyPart(e.subclassShortName) === subNorm);
-      if (subMatches.length > 0) candidates = subMatches;
-    }
-    if (ref.source) {
-      const srcNorm = normalizeKeyPart(ref.source);
-      const exactSrc = candidates.find(e => normalizeKeyPart(e.source) === srcNorm);
-      if (exactSrc) return exactSrc;
-    }
-    if (ref.rulesEdition === "2014" || ref.rulesEdition === "2024") {
-      const sameEd = candidates.find(e => e.rulesEdition === ref.rulesEdition);
-      if (sameEd) return sameEd;
-    }
-    return candidates[0];
   }
 
   /**
@@ -935,7 +1701,7 @@ export function createSpellImporter(deps) {
   /**
    * Resolve and optionally materialize referenced feature & spell UUIDs for `class`, `subclass`, `background`, `race`, or `item`.
    * Priority:
-   * 1. Edition-matching official SRD compendium UUID (`Compendium.<pkg>.<pack>.Item.<id>`) when `reuseOfficialSrd` is enabled;
+   * 1. Edition-matching official compendium UUID (`Compendium.<pkg>.<pack>.Item.<id>`) when `reuseOfficialSrd` is enabled;
    * 2. Existing World `Item` matching `flags.neptunium.key` (`Item.<id>`);
    * 3. When `materializeDependencies` is true, idempotently create the dependency `Item` inside a managed World Folder
    *    and bind its real persisted `Item.<id>` UUID. Never returns `Compendium.neptunium.*` or `@spell[...]`.
@@ -947,6 +1713,7 @@ export function createSpellImporter(deps) {
    *   materializeDependencies: boolean,
    *   nameMode: SpellDisplayNameMode,
    *   descriptionLanguage: SpellDescriptionLanguage,
+   *   sourceAliasMap: ReadonlySourceAliasLookup,
    * }} ctx
    * @returns {Promise<{
    *   resolveFeatureUuid: NonNullable<GenericItemConversionOptions["resolveFeatureUuid"]>,
@@ -957,6 +1724,7 @@ export function createSpellImporter(deps) {
     const settings = getSettings();
     const rulesEdition = record.identity.rulesEdition;
     const structural = record.english ?? record.chinese ?? {};
+    const packMap = getPacksByDocumentName("Item");
 
     /** @type {Array<{ prop: "classFeature" | "subclassFeature" | "feat", name: string, baseName?: string, source: string, className?: string, subclassShortName?: string, level?: number, rulesEdition: RulesEdition }>} */
     const featureRefs = [];
@@ -994,8 +1762,8 @@ export function createSpellImporter(deps) {
     const spellUuidMap = new Map();
     /** @type {Map<string, string>} */
     const materializedByKey = new Map();
-    /** @type {Map<string, GenericEntityIndexEntry[]>} */
-    const featureIndexCache = new Map();
+    /** @type {Map<string, SnapshotCorrespondenceIndex>} */
+    const featurePoolCache = new Map();
 
     const makeFeatureLookupKey = (/** @type {{ prop: string, name: string, className?: string, subclassShortName?: string, level?: number }} */ r) =>
       `${r.prop}|${normalizeKeyPart(r.name)}|${buildAsciiIdentifier(r.className) || normalizeKeyPart(r.className)}|${normalizeKeyPart(r.subclassShortName)}|${r.level ?? ""}`;
@@ -1009,6 +1777,7 @@ export function createSpellImporter(deps) {
       const fKey = makeFeatureLookupKey(fRef);
       if (featureUuidMap.has(fKey)) continue;
 
+      /** @type {string | null} */
       let resolvedUuid = null;
       const clsIdent = fRef.className ? resolveParentClassIdentifier(fRef.className, null, fRef.className) : null;
       const allowFeatureSrd = fRef.prop === "feat"
@@ -1016,31 +1785,41 @@ export function createSpellImporter(deps) {
         : parentIsOfficial;
 
       if (settings.reuseOfficialSrd && allowFeatureSrd && fRef.rulesEdition !== "unknown") {
-        const srdHit = await findOfficialSrdIndexMatch(fRef.prop, fRef.rulesEdition, fRef.name, {
-          expectedType: "feat",
-          classIdentifier: clsIdent,
-        }) ?? (fRef.baseName && fRef.baseName !== fRef.name
-          ? await findOfficialSrdIndexMatch(fRef.prop, fRef.rulesEdition, fRef.baseName, {
-              expectedType: "feat",
-              classIdentifier: clsIdent,
-            })
-          : null);
-        if (srdHit) resolvedUuid = srdHit.uuid;
+        const candPacks = selectCandidateEntityPackIds(fRef.prop, fRef.rulesEdition, packMap.keys());
+        const tryOfficialFeature = async (/** @type {string} */ featName) => {
+          /** @type {SnapshotDependencyQuery} */
+          const q = {
+            prop: fRef.prop,
+            englishName: featName,
+            source: fRef.source,
+            rulesEdition: fRef.rulesEdition,
+            classIdentifier: clsIdent,
+            subclassShortName: fRef.subclassShortName ?? null,
+            level: fRef.level ?? null,
+          };
+          return matchPacksByCorrespondence(q, "Item", candPacks, packMap, {
+            allowVisualSibling: false,
+            requireConcreteEdition: true,
+            expectedType: "feat",
+            sourceAliasMap: ctx.sourceAliasMap,
+          });
+        };
+        const srdHit = (await tryOfficialFeature(fRef.name))
+          ?? (fRef.baseName && fRef.baseName !== fRef.name ? await tryOfficialFeature(fRef.baseName) : null);
+        if (srdHit?.descriptor.uuid) {
+          resolvedUuid = srdHit.descriptor.uuid;
+        }
       }
 
       if (!resolvedUuid && typeof snapshotClient.fetchEntityIndex === "function") {
-        let index = featureIndexCache.get(fRef.prop);
-        if (!index) {
-          try {
-            index = await snapshotClient.fetchEntityIndex(ctx.storePath, ctx.snapshotId, fRef.prop);
-          } catch {
-            index = [];
-          }
-          featureIndexCache.set(fRef.prop, index);
+        let pool = featurePoolCache.get(fRef.prop);
+        if (!pool) {
+          pool = await getSnapshotCorrespondencePool(ctx.storePath, ctx.snapshotId, [fRef.prop], ctx.sourceAliasMap);
+          featurePoolCache.set(fRef.prop, pool);
         }
-        const matched = selectMatchingFeatureEntry(fRef, index)
+        const matched = matchFeatureRefInSnapshotPool(fRef, pool, ctx.sourceAliasMap)
           ?? (fRef.baseName && fRef.baseName !== fRef.name
-            ? selectMatchingFeatureEntry({ ...fRef, name: fRef.baseName }, index)
+            ? matchFeatureRefInSnapshotPool({ ...fRef, name: fRef.baseName }, pool, ctx.sourceAliasMap)
             : null);
 
         if (matched) {
@@ -1088,32 +1867,45 @@ export function createSpellImporter(deps) {
     }
 
     // 2. Resolve spell dependencies
-    /** @type {SpellIndexEntry[] | null} */
-    let spellIndexCache = null;
+    /** @type {SnapshotCorrespondenceIndex | null} */
+    let spellPoolCache = null;
     for (const sRef of spellRefs) {
       const sKey = makeSpellLookupKey(sRef);
       const nameOnlyKey = makeSpellLookupKey({ name: sRef.name, source: "" });
       if (spellUuidMap.has(sKey)) continue;
 
+      /** @type {string | null} */
       let resolvedUuid = null;
       const allowSpellSrd = !sRef.source || isOfficialSourceRef(sRef.source);
       if (settings.reuseOfficialSrd && allowSpellSrd && sRef.rulesEdition !== "unknown") {
-        const srdHit = await findOfficialSrdIndexMatch("spell", sRef.rulesEdition, sRef.name, {
-          expectedType: "spell",
-          selectFn: selectCandidatePackIds,
-        });
-        if (srdHit) resolvedUuid = srdHit.uuid;
+        const candPacks = selectCandidateEntityPackIds("spell", sRef.rulesEdition, packMap.keys());
+        const srdHit = await matchPacksByCorrespondence(
+          { prop: "spell", englishName: sRef.name, source: sRef.source, rulesEdition: sRef.rulesEdition },
+          "Item",
+          candPacks,
+          packMap,
+          {
+            allowVisualSibling: false,
+            requireConcreteEdition: true,
+            expectedType: "spell",
+            sourceAliasMap: ctx.sourceAliasMap,
+          },
+        );
+        if (srdHit?.descriptor.uuid) {
+          resolvedUuid = srdHit.descriptor.uuid;
+        }
       }
 
       if (!resolvedUuid) {
-        if (!spellIndexCache) {
-          try {
-            spellIndexCache = await snapshotClient.fetchSpellIndex(ctx.storePath, ctx.snapshotId);
-          } catch {
-            spellIndexCache = [];
-          }
+        if (!spellPoolCache) {
+          spellPoolCache = await getSnapshotCorrespondencePool(ctx.storePath, ctx.snapshotId, ["spell"], ctx.sourceAliasMap);
         }
-        const matched = selectMatchingSpellEntry({ englishName: sRef.name, source: sRef.source }, spellIndexCache, sRef.rulesEdition);
+        const matched = matchSpellRefInSnapshotPool(
+          { englishName: sRef.name, source: sRef.source },
+          spellPoolCache,
+          sRef.rulesEdition,
+          ctx.sourceAliasMap,
+        );
         if (matched) {
           resolvedUuid = materializedByKey.get(`spell|${matched.key}`)
             ?? findExistingWorldItemUuid("spell", matched.key);
@@ -1193,29 +1985,52 @@ export function createSpellImporter(deps) {
    * @param {GenericEntityShardRecord} record
    * @param {string} storePath
    * @param {string} snapshotId
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
    * @returns {Promise<GenericEntityShardRecord | null>}
    */
-  async function loadParentRaceIfNeeded(record, storePath, snapshotId) {
+  async function loadParentRaceIfNeeded(record, storePath, snapshotId, sourceAliasMap) {
     if (record.subprop !== "subrace" && record.identity.subprop !== "subrace") return null;
     if (typeof snapshotClient.fetchEntityIndex !== "function" || typeof snapshotClient.fetchEntityRecord !== "function") {
       return null;
     }
     const raw = record.english ?? record.chinese;
-    const raceName = normalizeKeyPart(raw?.raceName);
+    const raceName = typeof raw?.raceName === "string" ? raw.raceName.trim() : "";
     if (!raceName) return null;
-    const raceSource = normalizeKeyPart(raw?.raceSource ?? record.identity.source);
     try {
-      const raceIndex = await snapshotClient.fetchEntityIndex(storePath, snapshotId, "race");
-      const parentEntry = raceIndex.find(e =>
-        e.subprop !== "subrace"
-        && (normalizeKeyPart(e.englishName) === raceName || normalizeKeyPart(e.chineseName) === raceName)
-        && (!raceSource || normalizeKeyPart(e.source) === raceSource),
-      ) ?? raceIndex.find(e =>
-        e.subprop !== "subrace"
-        && (normalizeKeyPart(e.englishName) === raceName || normalizeKeyPart(e.chineseName) === raceName),
+      const raceDescs = await getSnapshotDescriptorsForProp(storePath, snapshotId, "race", sourceAliasMap);
+      const baseRaceEntries = raceDescs
+        .map(d => /** @type {GenericEntityIndexEntry} */ (d.raw))
+        .filter(e => e.subprop !== "subrace");
+      const basePool = buildSnapshotCorrespondenceIndex({ entitiesByType: { race: baseRaceEntries } }, { sourceAliasMap });
+
+      if (!hasCjk(raceName)) {
+        const res = matchFoundryToSnapshotIndex(
+          {
+            docType: "Item",
+            subtype: "race",
+            name: raceName,
+            sourceBook: String(raw?.raceSource ?? record.identity.source ?? ""),
+            rulesEdition: record.identity.rulesEdition,
+          },
+          basePool,
+          { allowVisualSibling: true, sourceAliasMap },
+        );
+        if (res.matched) {
+          const parentEntry = /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
+          return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", parentEntry.key, parentEntry.bucket);
+        }
+      }
+
+      const normRace = normalizeKeyPart(raceName);
+      const normSrc = normalizeKeyPart(raw?.raceSource ?? record.identity.source);
+      const fallbackEntry = baseRaceEntries.find(e =>
+        (normalizeKeyPart(e.englishName) === normRace || normalizeKeyPart(e.chineseName) === normRace)
+        && (!normSrc || normalizeKeyPart(e.source) === normSrc),
+      ) ?? baseRaceEntries.find(e =>
+        normalizeKeyPart(e.englishName) === normRace || normalizeKeyPart(e.chineseName) === normRace,
       );
-      if (!parentEntry) return null;
-      return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", parentEntry.key, parentEntry.bucket);
+      if (!fallbackEntry) return null;
+      return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", fallbackEntry.key, fallbackEntry.bucket);
     } catch {
       return null;
     }
@@ -1223,7 +2038,7 @@ export function createSpellImporter(deps) {
 
   /**
    * Convert a generic M5/M6 entity shard record, resolving dependencies (SRD-first + idempotent World materialization
-   * when `overrides.materializeDependencies === true`) and applying official SRD reuse when enabled.
+   * when `overrides.materializeDependencies === true`) and applying Two-Stage Official Reuse + Installed Pack Visual Fallback.
    * @param {EntityType} entityType
    * @param {GenericEntityShardRecord} record
    * @param {Partial<GenericItemConversionOptions> & { materializeDependencies?: boolean }} [overrides]
@@ -1239,38 +2054,7 @@ export function createSpellImporter(deps) {
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const descriptionLanguage = overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage;
 
-    const allowOfficialSrdReuse = settings.reuseOfficialSrd && record.identity.library === "official";
-
-    // 1. Table -> Foundry V13 RollTable
-    if (entityType === "table") {
-      const converted = convertTableRecord(record, { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg });
-      if (allowOfficialSrdReuse) {
-        const srdDoc = await findOfficialSrdEntityDocument("table", record.identity.rulesEdition, record.identity.englishName);
-        if (srdDoc) {
-          const reused = applyTableSrdReuse(converted.document, srdDoc);
-          return {
-            prop: "table",
-            documentName: "RollTable",
-            document: reused.document,
-            warnings: converted.warnings,
-            degraded: converted.degraded,
-            srdReused: reused.reusedIcon,
-            srdSourceUuid: reused.srdSourceUuid,
-          };
-        }
-      }
-      return {
-        prop: "table",
-        documentName: "RollTable",
-        document: converted.document,
-        warnings: converted.warnings,
-        degraded: converted.degraded,
-        srdReused: false,
-        srdSourceUuid: null,
-      };
-    }
-
-    // 2. Action / Condition -> Foundry V13 JournalEntry (never fake Items)
+    // 1. Action / Condition -> Foundry V13 JournalEntry (never fake Items)
     if (entityType === "action" || entityType === "condition") {
       const converted = convertJournalRecord(record, { snapshotId, nameMode, descriptionLanguage });
       return {
@@ -1284,24 +2068,153 @@ export function createSpellImporter(deps) {
       };
     }
 
-    // 3. Official SRD check first for official classes/subclasses/origins/items/feats so we can skip unnecessary World
-    // materialization when an edition-matching official SRD document already provides valid Compendium Advancements.
-    const srdDoc = allowOfficialSrdReuse
-      ? await findOfficialSrdEntityDocument(entityType, record.identity.rulesEdition, record.identity.englishName, {
-          expectedType: expectedFoundryItemSubtype(entityType),
-          classIdentifier: entityType === "classFeature" || entityType === "subclassFeature" || entityType === "subclass"
-            ? resolveParentClassIdentifier(
-                (record.english ?? record.chinese)?.className,
-                record.identity.qualifier,
-                record.identity.key,
-              )
-            : null,
-        })
+    const sourceAliasMap = await getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
+    const explicitPeerUuids = resolveTruesightFoundryPeersForSnapshot(entityType, record.identity.key);
+    const explicitIcon = hasExplicitIconOverride(record, overrides);
+    const allowOfficialMechanics = settings.reuseOfficialSrd
+      && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size));
+
+    // 2. Table -> Foundry V13 RollTable
+    if (entityType === "table") {
+      const converted = convertTableRecord(record, { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg });
+      if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
+        return {
+          prop: "table",
+          documentName: "RollTable",
+          document: converted.document,
+          warnings: converted.warnings,
+          degraded: converted.degraded,
+          srdReused: false,
+          srdSourceUuid: null,
+        };
+      }
+
+      const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
+      const packMap = getPacksByDocumentName("RollTable");
+      let currentDoc = converted.document;
+      let srdReused = false;
+      /** @type {string | null} */
+      let srdSourceUuid = null;
+      let visualObtained = explicitIcon;
+      /** @type {Set<string>} */
+      const searchedPacks = new Set();
+
+      if (allowOfficialMechanics) {
+        const sameEdPacks = selectCandidateEntityPackIds("table", record.identity.rulesEdition, packMap.keys());
+        for (const pid of sameEdPacks) searchedPacks.add(pid);
+        const stage1Packs = explicitPeerUuids?.size ? [...new Set([...sameEdPacks, ...packMap.keys()])] : sameEdPacks;
+        const hit1 = await matchPacksByCorrespondence(snapDesc, "RollTable", stage1Packs, packMap, {
+          allowVisualSibling: false,
+          requireConcreteEdition: !explicitPeerUuids?.size,
+          explicitPeerUuids,
+          sourceAliasMap,
+        });
+        if (hit1 && hit1.canReuseMechanics) {
+          const srdDoc = await loadMatchedPackDocument(hit1, { fullDocumentRequired: true });
+          if (srdDoc) {
+            const reused = applyTableSrdReuse(currentDoc, srdDoc, { matchTier: hit1.tier, reuseIcon: !explicitIcon });
+            currentDoc = reused.document;
+            srdReused = reused.reusedIcon;
+            srdSourceUuid = reused.srdSourceUuid;
+            if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+          }
+        }
+      }
+
+      if (settings.reuseOfficialSrd && !visualObtained) {
+        const visPacks = selectVisualFallbackEntityPackIds("table", record.identity.rulesEdition, packMap.keys());
+        for (const pid of visPacks) searchedPacks.add(pid);
+        const hit2 = await matchPacksByCorrespondence(snapDesc, "RollTable", visPacks, packMap, {
+          allowVisualSibling: true,
+          requireConcreteEdition: false,
+          explicitPeerUuids,
+          filterUnusableIndexIcons: true,
+          sourceAliasMap,
+        });
+        if (hit2) {
+          const visDoc = await loadMatchedPackDocument(hit2, { fullDocumentRequired: false });
+          if (visDoc) {
+            const visReused = applyTableSrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
+            currentDoc = visReused.document;
+            if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+          }
+        }
+      }
+
+      if (settings.reuseInstalledPackIcons && !visualObtained) {
+        const instPacks = selectInstalledVisualFallbackPackIds("RollTable", packMap, searchedPacks);
+        const hit3 = await matchPacksByCorrespondence(snapDesc, "RollTable", instPacks, packMap, {
+          allowVisualSibling: true,
+          requireConcreteEdition: false,
+          explicitPeerUuids,
+          filterUnusableIndexIcons: true,
+          sourceAliasMap,
+        });
+        if (hit3) {
+          const instDoc = await loadMatchedPackDocument(hit3, { fullDocumentRequired: false });
+          if (instDoc) {
+            const thumbMap = await getThumbLookupMap();
+            const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
+            const instReused = applyTableSrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
+            currentDoc = instReused.document;
+            if (instReused.reusedIcon) visualObtained = true;
+          }
+        }
+      }
+
+      return {
+        prop: "table",
+        documentName: "RollTable",
+        document: currentDoc,
+        warnings: converted.warnings,
+        degraded: converted.degraded,
+        srdReused,
+        srdSourceUuid,
+      };
+    }
+
+    // 3. Item entities: probe Stage 1 Official SRD first so classes/subclasses/origins with SRD Advancements
+    //    do not materialize redundant World dependency Items.
+    const parentClsIdent = entityType === "classFeature" || entityType === "subclassFeature" || entityType === "subclass"
+      ? resolveParentClassIdentifier(
+          (record.english ?? record.chinese)?.className,
+          record.identity.qualifier,
+          record.identity.key,
+        )
       : null;
 
-    const srdHasAdvancement = hasNonEmptyAdvancement(srdDoc?.system?.advancement);
+    const snapDesc = describeSnapshotEntry(
+      parentClsIdent ? { ...record, classIdentifier: parentClsIdent } : record,
+      { sourceAliasMap },
+    );
+    const packMap = getPacksByDocumentName("Item");
+    /** @type {Set<string>} */
+    const searchedPacks = new Set();
+
+    /** @type {Awaited<ReturnType<typeof matchPacksByCorrespondence>>} */
+    let stage1Hit = null;
+    /** @type {SrdSpellLike | null} */
+    let stage1SrdDoc = null;
+
+    if (allowOfficialMechanics) {
+      const sameEdPacks = selectCandidateEntityPackIds(entityType, record.identity.rulesEdition, packMap.keys());
+      for (const pid of sameEdPacks) searchedPacks.add(pid);
+      const stage1Packs = explicitPeerUuids?.size ? [...new Set([...sameEdPacks, ...packMap.keys()])] : sameEdPacks;
+      stage1Hit = await matchPacksByCorrespondence(snapDesc, "Item", stage1Packs, packMap, {
+        allowVisualSibling: false,
+        requireConcreteEdition: !explicitPeerUuids?.size,
+        explicitPeerUuids,
+        sourceAliasMap,
+      });
+      if (stage1Hit && stage1Hit.canReuseMechanics) {
+        stage1SrdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
+      }
+    }
+
+    const srdHasAdvancement = hasNonEmptyAdvancement(stage1SrdDoc?.system?.advancement);
     const needsDependencies = ["class", "subclass", "background", "race", "item"].includes(entityType);
-    const shouldMaterialize = Boolean(overrides.materializeDependencies) && !(srdHasAdvancement && ["class", "subclass", "background", "race"].includes(entityType));
+    const shouldMaterialize = Boolean(overrides.materializeDependencies)
+      && !(srdHasAdvancement && ["class", "subclass", "background", "race"].includes(entityType));
 
     const depResolvers = needsDependencies
       ? await resolveEntityDependencies(entityType, record, {
@@ -1310,11 +2223,12 @@ export function createSpellImporter(deps) {
           materializeDependencies: shouldMaterialize,
           nameMode,
           descriptionLanguage,
+          sourceAliasMap,
         })
       : null;
 
     const parentRace = entityType === "race"
-      ? (overrides.parentRace ?? await loadParentRaceIfNeeded(record, ctx.storePath, snapshotId))
+      ? (overrides.parentRace ?? await loadParentRaceIfNeeded(record, ctx.storePath, snapshotId, sourceAliasMap))
       : null;
 
     /** @type {GenericItemConversionOptions} */
@@ -1340,34 +2254,183 @@ export function createSpellImporter(deps) {
               ? convertBackgroundRecord(record, convOpts)
               : convertFeatureRecord(record, convOpts);
 
-    if (!srdDoc) {
-      return {
-        prop: entityType,
-        documentName: "Item",
-        document: converted.document,
-        warnings: converted.warnings,
-        degraded: converted.degraded,
-        srdReused: false,
-        srdSourceUuid: null,
-      };
+    let currentDoc = converted.document;
+    let srdReused = false;
+    /** @type {string | null} */
+    let srdSourceUuid = null;
+    let visualObtained = explicitIcon;
+
+    if (stage1Hit && stage1SrdDoc) {
+      const reused = applyGenericSrdReuse(currentDoc, stage1SrdDoc, {
+        matchTier: stage1Hit.tier,
+        reuseIcon: !explicitIcon,
+        ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
+        ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+      });
+      if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
+        applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));
+      }
+      currentDoc = reused.document;
+      srdReused = reused.reusedActivities || reused.reusedAdvancement || reused.reusedEffects || reused.reusedIcon;
+      srdSourceUuid = reused.srdSourceUuid;
+      if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
     }
 
-    const reused = applyGenericSrdReuse(converted.document, srdDoc, {
-      ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
-      ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
-    });
-    if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
-      applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));
+    // Stage 2: Official visual-sibling fallback (cross-edition same-name art OR magic variant -> mundane base weapon/armor art)
+    if (settings.reuseOfficialSrd && !visualObtained) {
+      const visOfficialPacks = selectVisualFallbackEntityPackIds(entityType, record.identity.rulesEdition, packMap.keys());
+      for (const pid of visOfficialPacks) searchedPacks.add(pid);
+      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Item", visOfficialPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        filterUnusableIndexIcons: true,
+        sourceAliasMap,
+      });
+      if (stage2Hit) {
+        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: false });
+        if (visDoc) {
+          const visReused = applyGenericSrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
+          currentDoc = visReused.document;
+          if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+        }
+      }
+    }
+
+    // Stage 3: Optional installed content packs visual fallback + thumbnail rewrite
+    if (settings.reuseInstalledPackIcons && !visualObtained) {
+      const instPacks = selectInstalledVisualFallbackPackIds("Item", packMap, searchedPacks);
+      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Item", instPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        filterUnusableIndexIcons: true,
+        sourceAliasMap,
+      });
+      if (stage3Hit) {
+        const instDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: false });
+        if (instDoc) {
+          const thumbMap = await getThumbLookupMap();
+          const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
+          const instReused = applyGenericSrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
+          currentDoc = instReused.document;
+          if (instReused.reusedIcon) visualObtained = true;
+        }
+      }
     }
 
     return {
       prop: entityType,
       documentName: "Item",
-      document: reused.document,
+      document: currentDoc,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused: reused.reusedActivities || reused.reusedAdvancement || reused.reusedEffects || reused.reusedIcon,
-      srdSourceUuid: reused.srdSourceUuid,
+      srdReused,
+      srdSourceUuid,
+    };
+  }
+
+  /**
+   * Deterministically claim or match a persisted World Document (either carrying `flags.neptunium` or a legacy
+   * non-Neptunium `Item` / `Actor` / `RollTable` / `JournalEntry`) back to an entry in the active snapshot.
+   * Defaults `allowVisualSibling` to `false` so only `"explicit"`, `"strict-identity"`, and `"same-edition-reprint"`
+   * claim world documents unless explicitly requested otherwise.
+   * @param {unknown} worldDoc
+   * @param {WorldDocumentSnapshotMatchOptions} [options]
+   * @returns {Promise<WorldDocumentSnapshotMatchResult>}
+   */
+  async function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
+    const ctx = await resolveActiveContext();
+    const snapshotId = typeof options.snapshotId === "string" && options.snapshotId.trim()
+      ? options.snapshotId.trim()
+      : ctx.snapshotId;
+    const sourceAliasMap = options.sourceAliasMap ?? (await getSnapshotSourceAliasMap(ctx.storePath, snapshotId));
+    const foundryDescriptor = describeFoundryEntry(
+      /** @type {Record<string, unknown>} */ (worldDoc && typeof worldDoc === "object" ? worldDoc : {}),
+      {
+        packId: options.packId,
+        documentName: options.documentName,
+        sourceAliasMap,
+        sourceBooks: options.sourceBooks,
+      },
+    );
+
+    if (!snapshotId) {
+      return {
+        matched: false,
+        reason: "unmatched",
+        candidates: [],
+        snapshotId: null,
+        foundryDescriptor,
+      };
+    }
+
+    /** @type {Set<EntityType>} */
+    const candidateProps = new Set(foundryDescriptor.candidateEntityTypes);
+    if (foundryDescriptor.prop) {
+      candidateProps.add(foundryDescriptor.prop);
+    }
+    if (candidateProps.size === 0) {
+      return {
+        matched: false,
+        reason: "unmatched",
+        candidates: [],
+        snapshotId,
+        foundryDescriptor,
+      };
+    }
+
+    const snapshotPool = await getSnapshotCorrespondencePool(
+      ctx.storePath,
+      snapshotId,
+      [...candidateProps],
+      sourceAliasMap,
+    );
+
+    // Optional Truesight reviewed group bridge: if `worldDoc.uuid` is grouped with a Neptunium virtual UUID,
+    // resolve that virtual UUID to its snapshot `key` as an explicit claim!
+    /** @type {Set<string>} */
+    const explicitKeys = new Set();
+    if (options.explicitSnapshotKeys) {
+      for (const k of options.explicitSnapshotKeys) {
+        if (typeof k === "string" && k.trim()) explicitKeys.add(k.trim());
+      }
+    }
+    if (foundryDescriptor.uuid) {
+      const peers = collectTruesightReviewedPeers([foundryDescriptor.uuid]);
+      if (peers) {
+        const virtualPeerIds = new Set();
+        for (const pUuid of peers) {
+          const parsed = parseVirtualCompendiumUuid(pUuid);
+          if (parsed?.docId) virtualPeerIds.add(`${parsed.collection}|${parsed.docId}`);
+        }
+        if (virtualPeerIds.size > 0) {
+          for (const entryDesc of snapshotPool.entries) {
+            if (!entryDesc.key) continue;
+            const vUuid = buildVirtualCompendiumUuid(entryDesc.prop, entryDesc.key);
+            const parsedV = parseVirtualCompendiumUuid(vUuid);
+            if (parsedV && virtualPeerIds.has(`${parsedV.collection}|${parsedV.docId}`)) {
+              explicitKeys.add(entryDesc.key);
+            }
+          }
+        }
+      }
+    }
+
+    const matchRes = matchFoundryToSnapshotIndex(foundryDescriptor, snapshotPool, {
+      allowVisualSibling: options.allowVisualSibling ?? false,
+      requireConcreteEdition: options.requireConcreteEdition ?? false,
+      explicitSnapshotKeys: explicitKeys.size > 0 ? explicitKeys : null,
+      sourceAliasMap,
+      sourceBooks: options.sourceBooks,
+      packId: options.packId,
+      documentName: options.documentName,
+    });
+
+    return {
+      ...matchRes,
+      snapshotId,
+      foundryDescriptor,
     };
   }
 
@@ -1499,12 +2562,13 @@ export function createSpellImporter(deps) {
       const effectiveSnapshotId = options.snapshotId ?? finalDoc.flags?.neptunium?.snapshotId ?? ctx.snapshotId;
       if (effectiveSnapshotId && ctx.storePath) {
         try {
-          const spellIndex = await snapshotClient.fetchSpellIndex(ctx.storePath, effectiveSnapshotId);
+          const sourceAliasMap = await getSnapshotSourceAliasMap(ctx.storePath, effectiveSnapshotId);
+          const spellPool = await getSnapshotCorrespondencePool(ctx.storePath, effectiveSnapshotId, ["spell"], sourceAliasMap);
           const monsterEdition = finalDoc.flags?.neptunium?.rulesEdition ?? "unknown";
           const monsterKey = finalDoc.flags?.neptunium?.key ?? finalDoc.name;
 
           for (const ref of spellReferences) {
-            const matchedEntry = selectMatchingSpellEntry(ref, spellIndex, monsterEdition);
+            const matchedEntry = matchSpellRefInSnapshotPool(ref, spellPool, monsterEdition, sourceAliasMap);
             if (!matchedEntry) {
               console.warn(`neptunium | Could not resolve monster spell "${ref.englishName}" in snapshot "${effectiveSnapshotId}".`);
               continue;
@@ -1592,5 +2656,6 @@ export function createSpellImporter(deps) {
     listEntityImportTargets,
     importEntityData,
     importEntityByKey,
+    matchWorldDocumentToSnapshot,
   };
 }

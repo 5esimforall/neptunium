@@ -1,10 +1,15 @@
 // @ts-check
 
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import {
+  resolveClassDefaultIcon,
+  resolveEntityIconWithPrecedence,
+  resolveFeatureDefaultIcon,
+  resolveSubclassDefaultIcon,
+} from "./core-icon-resolver.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
   applyAttackOtherActivityPolicy,
-  sanitizeIconPath,
 } from "./dnd5e/dnd5e-rules.mjs";
 import {
   ABILITY_CODE_MAP,
@@ -643,16 +648,24 @@ export function convertClassRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
-  const fallbackImg = sanitizeIconPath(options.defaultImg || DEFAULT_CLASS_IMG, DEFAULT_CLASS_IMG, warnings, "class.defaultImg");
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `class "${displayName}" sideData.img`)
-    : fallbackImg;
-
   const identifier = resolveCanonicalClassIdentifier(
     englishName,
     chineseName || (typeof structural.name === "string" ? structural.name : null),
     record.identity.key,
   );
+  const enrichedClassImg = resolveClassDefaultIcon({
+    identifier,
+    englishName,
+    chineseName,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedClassImg,
+    fallbackImg: DEFAULT_CLASS_IMG,
+    warnings,
+    contextPrefix: `class "${displayName}"`,
+  });
   const sourceMeta = convertSourceMeta(
     record.identity,
     { page: typeof structural.page === "number" ? structural.page : undefined },
@@ -1080,10 +1093,22 @@ export function convertSubclassRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
-  const fallbackImg = sanitizeIconPath(options.defaultImg || DEFAULT_SUBCLASS_IMG, DEFAULT_SUBCLASS_IMG, warnings, "subclass.defaultImg");
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `subclass "${displayName}" sideData.img`)
-    : fallbackImg;
+  const enrichedSubclassImg = resolveSubclassDefaultIcon({
+    identifier,
+    shortName: rawShortEn || (typeof structural.shortName === "string" ? structural.shortName : null),
+    classIdentifier,
+    className: typeof structural.className === "string" ? structural.className : null,
+    englishName,
+    chineseName,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedSubclassImg,
+    fallbackImg: DEFAULT_SUBCLASS_IMG,
+    warnings,
+    contextPrefix: `subclass "${displayName}"`,
+  });
 
   const sourceMeta = convertSourceMeta(
     record.identity,
@@ -1291,10 +1316,23 @@ export function convertFeatureRecord(record, options) {
     chineseRaw: record.chinese,
   });
 
-  const fallbackImg = sanitizeIconPath(options.defaultImg || DEFAULT_FEAT_IMG, DEFAULT_FEAT_IMG, warnings, `${prop}.defaultImg`);
-  const img = typeof effectiveSideData?.img === "string" && effectiveSideData.img.trim()
-    ? sanitizeIconPath(effectiveSideData.img.trim(), fallbackImg, warnings, `${prop} "${displayName}" sideData.img`)
-    : fallbackImg;
+  const enrichedFeatImg = resolveFeatureDefaultIcon({
+    prop,
+    englishName,
+    chineseName,
+    parentClassSlug: parentClassSlug ?? null,
+    featureTypes: Array.isArray(structural.featureType) ? structural.featureType.map(String) : null,
+    featCategory: typeof structural.category === "string" ? structural.category : null,
+    facilityOrders: Array.isArray(structural.orders) ? structural.orders.map(String) : null,
+  });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: effectiveSideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedFeatImg,
+    fallbackImg: DEFAULT_FEAT_IMG,
+    warnings,
+    contextPrefix: `${prop} "${displayName}"`,
+  });
 
   const identifier = resolveSafeAsciiIdentifier(englishName, chineseName, "feat", record.identity.key);
   const sourceMeta = convertSourceMeta(

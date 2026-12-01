@@ -13,8 +13,7 @@ import {
   normalizeDnd5eFormula,
   sanitizeIconPath,
 } from "./dnd5e/dnd5e-rules.mjs";
-import { normalizeKeyPart } from "./identity.mjs";
-import { parseCreatureFeatureUses, stripRechargeTag } from "./monster-features.mjs";
+import { matchEmbeddedFeatureByName, stripFeatureUsageSuffix } from "./entry-correspondence.mjs";
 import {
   collectItemActivityRiders,
   hydrateSideDataActivities,
@@ -445,22 +444,8 @@ export function applyMonsterSideData({
       if (!rawSideItem || typeof rawSideItem !== "object" || Array.isArray(rawSideItem)) continue;
       const sideItem = /** @type {Record<string, unknown>} */ (rawSideItem);
       const rawSideName = typeof sideItem.name === "string" ? sideItem.name.trim() : "";
-      const cleanSideName = parseCreatureFeatureUses(rawSideName).cleanName || stripRechargeTag(rawSideName);
-      const targetKeys = new Set([normalizeKeyPart(rawSideName), normalizeKeyPart(cleanSideName)]);
-      targetKeys.delete("");
-
-      const matchedItem = targetKeys.size > 0
-        ? items.find(candidate => {
-            const np = /** @type {Record<string, unknown> | undefined} */ (candidate.flags?.neptunium);
-            const candidateNames = [
-              np?.englishName,
-              np?.rawEnglishName,
-              np?.chineseName,
-              candidate.name,
-            ];
-            return candidateNames.some(n => typeof n === "string" && targetKeys.has(normalizeKeyPart(n)));
-          })
-        : undefined;
+      const cleanSideName = stripFeatureUsageSuffix(rawSideName);
+      const matchedItem = matchEmbeddedFeatureByName(sideItem, items);
 
       if (matchedItem) {
         if (typeof sideItem.img === "string" && sideItem.img.trim()) {

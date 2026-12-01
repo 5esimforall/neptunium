@@ -6,7 +6,10 @@ import {
   deterministicFoundryId,
   formatDisplayName,
 } from "./conversion-utils.mjs";
-import { sanitizeIconPath } from "./dnd5e/dnd5e-rules.mjs";
+import {
+  resolveEntityIconWithPrecedence,
+  resolveTableDefaultIcon,
+} from "./core-icon-resolver.mjs";
 import {
   escapeHtml,
   renderEntries,
@@ -183,8 +186,6 @@ export function convertTableRecord(record, options) {
       || String(primary.name ?? "RollTable"),
   ).trim();
 
-  const img = sanitizeIconPath(options.defaultImg || DEFAULT_TABLE_IMG, DEFAULT_TABLE_IMG, warnings, "table.defaultImg");
-
   const headerFormula = parseFormulaFromHeader(structural.colLabels) || parseFormulaFromHeader(primary.colLabels);
   const isD100 = /d100\b/i.test(headerFormula);
 
@@ -250,7 +251,7 @@ export function convertTableRecord(record, options) {
       type: "text",
       name: shortName,
       description: htmlDesc,
-      img,
+      img: DEFAULT_TABLE_IMG,
       weight: Math.max(1, range[1] - range[0] + 1),
       range,
       drawn: false,
@@ -269,6 +270,19 @@ export function convertTableRecord(record, options) {
     } else {
       formula = `1d${results.length}`;
     }
+  }
+
+  const enrichedTableImg = resolveTableDefaultIcon({ formula });
+  const img = resolveEntityIconWithPrecedence({
+    sideDataImg: record.sideData?.img,
+    defaultImg: options.defaultImg,
+    enrichedDefaultImg: enrichedTableImg,
+    fallbackImg: DEFAULT_TABLE_IMG,
+    warnings,
+    contextPrefix: "table",
+  });
+  for (const row of results) {
+    row.img = img;
   }
 
   const captionEn = typeof record.english?.caption === "string" ? renderInlineText(record.english.caption, { lang: "en" }) : "";
