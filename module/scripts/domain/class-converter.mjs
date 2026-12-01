@@ -25,7 +25,10 @@ import {
   convertBackgroundRecord,
   convertRaceRecord,
   extractAdditionalSpellRefs,
+  extractTraitProficiencyParts,
+  isValidRealFoundryItemUuid,
   mapSkillToTraitKey,
+  mapToolToTraitKey,
   renderEntityHtmlDescription,
   resolveSafeAsciiIdentifier,
 } from "./origin-converter.mjs";
@@ -49,6 +52,188 @@ const CASTER_PROGRESSION_MAP = Object.freeze({
   pact: "pact",
   artificer: "artificer",
 });
+
+/** Map 5etools `optionalfeature` / `optionalfeatureProgression` codes to `dnd5e` `5.3.3` class feature subtypes. */
+const OPTIONAL_FEATURE_SUBTYPE_MAP = Object.freeze({
+  EI: "eldritchInvocation",
+  MM: "metamagic",
+  "MV:B": "maneuver",
+  MV: "maneuver",
+  "MV:C2-UA": "maneuver",
+  AI: "artificerInfusion",
+  AS: "arcaneShot",
+  "AS:V1-UA": "arcaneShot",
+  "AS:V2-UA": "arcaneShot",
+  ED: "elementalDiscipline",
+  RN: "rune",
+  PB: "pact",
+  FS: "fightingStyle",
+  "FS:F": "fightingStyle",
+  "FS:P": "fightingStyle",
+  "FS:R": "fightingStyle",
+  "FS:B": "fightingStyle",
+  SHP: "huntersPrey",
+});
+
+/** Map specific 5etools weapon names in `startingProficiencies.weapons` to `dnd5e` `5.3.3` Trait keys. */
+const SPECIFIC_WEAPON_TRAIT_MAP = Object.freeze({
+  club: "weapon:sim:club",
+  dagger: "weapon:sim:dagger",
+  dart: "weapon:sim:dart",
+  greatclub: "weapon:sim:greatclub",
+  handaxe: "weapon:sim:handaxe",
+  javelin: "weapon:sim:javelin",
+  "light crossbow": "weapon:sim:lightcrossbow",
+  "light hammer": "weapon:sim:lighthammer",
+  mace: "weapon:sim:mace",
+  quarterstaff: "weapon:sim:quarterstaff",
+  shortbow: "weapon:sim:shortbow",
+  sickle: "weapon:sim:sickle",
+  sling: "weapon:sim:sling",
+  spear: "weapon:sim:spear",
+  battleaxe: "weapon:mar:battleaxe",
+  blowgun: "weapon:mar:blowgun",
+  flail: "weapon:mar:flail",
+  glaive: "weapon:mar:glaive",
+  greataxe: "weapon:mar:greataxe",
+  greatsword: "weapon:mar:greatsword",
+  halberd: "weapon:mar:halberd",
+  "hand crossbow": "weapon:mar:handcrossbow",
+  "heavy crossbow": "weapon:mar:heavycrossbow",
+  lance: "weapon:mar:lance",
+  longbow: "weapon:mar:longbow",
+  longsword: "weapon:mar:longsword",
+  maul: "weapon:mar:maul",
+  morningstar: "weapon:mar:morningstar",
+  musket: "weapon:mar:musket",
+  pike: "weapon:mar:pike",
+  pistol: "weapon:mar:pistol",
+  rapier: "weapon:mar:rapier",
+  scimitar: "weapon:mar:scimitar",
+  shortsword: "weapon:mar:shortsword",
+  trident: "weapon:mar:trident",
+  "war pick": "weapon:mar:warpick",
+  warhammer: "weapon:mar:warhammer",
+  whip: "weapon:mar:whip",
+});
+
+/** Canonicalize 5etools class table scale column identifiers to match `dnd5e` `5.3.3` `@scale.<owner>.<id>`. */
+const SCALE_COLUMN_IDENTIFIER_MAP = Object.freeze({
+  "infused-items": "infused",
+  "weapon-mastery": "mastery",
+  "bardic-die": "inspiration",
+  "focus-points": "focus",
+});
+
+/**
+ * Map a 5etools `optionalfeature` type code (e.g. `"EI"`, `"MM"`, `"MV:B"`, `"FS:F"`) to a `dnd5e` `5.3.3` subtype.
+ * @param {string} rawCode
+ * @returns {string}
+ */
+function mapOptionalFeatureSubtype(rawCode) {
+  const upper = rawCode.trim().toUpperCase();
+  if (!upper) return "";
+  const exact = OPTIONAL_FEATURE_SUBTYPE_MAP[/** @type {keyof typeof OPTIONAL_FEATURE_SUBTYPE_MAP} */ (upper)];
+  if (exact) return exact;
+  const prefix = upper.split(":")[0] ?? "";
+  return OPTIONAL_FEATURE_SUBTYPE_MAP[/** @type {keyof typeof OPTIONAL_FEATURE_SUBTYPE_MAP} */ (prefix)] ?? buildAsciiIdentifier(rawCode);
+}
+
+/**
+ * Map a single 5etools `startingProficiencies.weapons` string (including `{@item dagger|phb|daggers}`) to a `dnd5e` Trait key.
+ * @param {string} rawWeapon
+ * @returns {string | null}
+ */
+function mapWeaponProficiencyToken(rawWeapon) {
+  const trimmed = rawWeapon.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === "simple" || lower.includes("simple weapon") || lower.includes("简易")) return "weapon:sim";
+  if (lower === "martial" || lower.includes("martial weapon") || lower.includes("军用")) return "weapon:mar";
+  const itemTag = /\{@item\s+([^|}]+)/i.exec(trimmed);
+  const candidate = (itemTag ? itemTag[1] : stripTags(trimmed)).trim().toLowerCase().replace(/s$/, "");
+  const exact = SPECIFIC_WEAPON_TRAIT_MAP[/** @type {keyof typeof SPECIFIC_WEAPON_TRAIT_MAP} */ (candidate)]
+    ?? SPECIFIC_WEAPON_TRAIT_MAP[/** @type {keyof typeof SPECIFIC_WEAPON_TRAIT_MAP} */ ((itemTag ? itemTag[1] : stripTags(trimmed)).trim().toLowerCase())];
+  return exact ?? null;
+}
+
+/**
+ * Build compliant `dnd5e` `5.3.3` `ItemChoice` advancements from 5etools `optionalfeatureProgression` blocks
+ * (converting cumulative counts into per-level deltas).
+ * @param {unknown} rawProgressions
+ * @param {string} canonicalKey
+ * @returns {Record<string, unknown>[]}
+ */
+function buildOptionalFeatureChoiceAdvancements(rawProgressions, canonicalKey) {
+  if (!Array.isArray(rawProgressions) || rawProgressions.length === 0) return [];
+  /** @type {Record<string, unknown>[]} */
+  const out = [];
+
+  for (let idx = 0; idx < rawProgressions.length; idx += 1) {
+    const raw = rawProgressions[idx];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const obj = /** @type {Record<string, unknown>} */ (raw);
+    const title = typeof obj.name === "string" && obj.name.trim() ? stripTags(obj.name.trim()) : `Feature Choice ${idx + 1}`;
+    const featTypes = Array.isArray(obj.featureType) ? obj.featureType.filter(v => typeof v === "string") : [];
+    const subtype = featTypes.length > 0 ? mapOptionalFeatureSubtype(String(featTypes[0])) : "";
+
+    /** @type {Array<[number, number]>} */
+    const cumulativeEntries = [];
+    const prog = obj.progression;
+    if (Array.isArray(prog)) {
+      for (let i = 0; i < Math.min(20, prog.length); i += 1) {
+        const val = prog[i];
+        if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+          cumulativeEntries.push([i + 1, Math.floor(val)]);
+        }
+      }
+    } else if (prog && typeof prog === "object") {
+      for (const [lvKey, rawVal] of Object.entries(prog)) {
+        const lv = Number.parseInt(lvKey, 10);
+        if (!Number.isFinite(lv) || lv < 1 || lv > 20) continue;
+        if (typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal > 0) {
+          cumulativeEntries.push([lv, Math.floor(rawVal)]);
+        }
+      }
+      cumulativeEntries.sort((a, b) => a[0] - b[0]);
+    }
+
+    /** @type {Record<string, { count: number, replacement: boolean }>} */
+    const choices = {};
+    let prevTotal = 0;
+    for (const [lv, total] of cumulativeEntries) {
+      const delta = total - prevTotal;
+      if (delta > 0) {
+        choices[String(lv)] = { count: delta, replacement: false };
+        prevTotal = total;
+      }
+    }
+    if (Object.keys(choices).length === 0) continue;
+
+    out.push({
+      _id: deterministicFoundryId(`${canonicalKey}|adv|choice|${subtype || idx}|${title.toLowerCase()}`),
+      type: "ItemChoice",
+      level: 0,
+      title,
+      hint: "",
+      configuration: {
+        allowDrops: true,
+        choices,
+        pool: [],
+        spell: null,
+        type: "feat",
+        restriction: {
+          type: "class",
+          subtype,
+          level: "",
+          list: [],
+        },
+      },
+      value: { added: {}, replaced: {} },
+    });
+  }
+  return out;
+}
 
 /**
  * Resolve parent `classIdentifier` on a subclass or class/subclass feature into a clean ASCII identifier.
@@ -139,12 +324,21 @@ function parseSubclassFeatureRef(entry, defaultSource) {
 }
 
 /**
- * Detect whether a class feature ref represents a standard Ability Score Improvement / Epic Boon slot.
+ * Detect whether a class feature ref represents a standard Ability Score Improvement or 2024 Epic Boon slot.
  * @param {string} featureName
  * @returns {boolean}
  */
 function isAsiPlaceholderName(featureName) {
-  return /^(?:ability score improvement|属性值提升)$/i.test(featureName.trim());
+  return /^(?:ability score improvement|属性值提升|epic boon|传奇恩惠)$/i.test(featureName.trim());
+}
+
+/**
+ * Detect whether a class feature ref is specifically a 2024 Epic Boon slot.
+ * @param {string} featureName
+ * @returns {boolean}
+ */
+function isEpicBoonPlaceholderName(featureName) {
+  return /^(?:epic boon|传奇恩惠)$/i.test(featureName.trim());
 }
 
 /**
@@ -254,13 +448,15 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
   /** @type {Record<string, unknown>[]} */
   const advancements = [];
   const skipIdents = new Set([
+    "cantrips",
     "cantrips-known",
     "spells-known",
     "prepared-spells",
     "spell-slots",
     "slot-level",
+    "invocations",
     "invocations-known",
-    "weapon-mastery",
+    "infusions-known",
   ]);
   /** @type {Set<string>} */
   const seenIdentifiers = new Set();
@@ -276,8 +472,10 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
 
     for (let colIdx = 0; colIdx < labels.length; colIdx += 1) {
       const cleanTitle = stripTags(String(labels[colIdx] ?? "")).trim();
-      const ident = buildAsciiIdentifier(cleanTitle);
-      if (!ident || skipIdents.has(ident) || seenIdentifiers.has(ident)) continue;
+      const rawIdent = buildAsciiIdentifier(cleanTitle);
+      if (!rawIdent || skipIdents.has(rawIdent)) continue;
+      const ident = SCALE_COLUMN_IDENTIFIER_MAP[/** @type {keyof typeof SCALE_COLUMN_IDENTIFIER_MAP} */ (rawIdent)] ?? rawIdent;
+      if (!ident || seenIdentifiers.has(ident)) continue;
 
       /** @type {"dice" | "distance" | "number" | null} */
       let scaleKind = null;
@@ -484,29 +682,70 @@ export function convertClassRecord(record, options) {
     }
   }
 
-  // Starting armor / weapon / skill proficiencies at level 1
+  // Starting armor / weapon / tool / skill proficiencies at level 1
   if (structural.startingProficiencies && typeof structural.startingProficiencies === "object") {
     const sp = /** @type {Record<string, unknown>} */ (structural.startingProficiencies);
     /** @type {string[]} */
     const grants = [];
+    /** @type {Array<{ count: number, pool: string[] }>} */
+    const choices = [];
+
     if (Array.isArray(sp.armor)) {
       for (const arm of sp.armor) {
-        const s = typeof arm === "string" ? arm.toLowerCase() : (arm && typeof arm === "object" ? String((/** @type {Record<string, unknown>} */ (arm)).proficiency ?? "").toLowerCase() : "");
+        const s = typeof arm === "string"
+          ? arm.toLowerCase()
+          : (arm && typeof arm === "object" ? String((/** @type {Record<string, unknown>} */ (arm)).proficiency ?? "").toLowerCase() : "");
         if (s.includes("light") || s.includes("轻甲")) grants.push("armor:lgt");
         else if (s.includes("medium") || s.includes("中甲")) grants.push("armor:med");
         else if (s.includes("heavy") || s.includes("重甲")) grants.push("armor:hvy");
         else if (s.includes("shield") || s.includes("盾")) grants.push("armor:shl");
       }
-    }
-    if (Array.isArray(sp.weapons)) {
-      for (const wpn of sp.weapons) {
-        const s = typeof wpn === "string" ? wpn.toLowerCase() : "";
-        if (s.includes("simple") || s.includes("简易")) grants.push("weapon:sim");
-        else if (s.includes("martial") || s.includes("军用")) grants.push("weapon:mar");
+    } else if (Array.isArray(sp.armorProficiencies)) {
+      for (const block of sp.armorProficiencies) {
+        if (!block || typeof block !== "object") continue;
+        const b = /** @type {Record<string, unknown>} */ (block);
+        if (b.light === true) grants.push("armor:lgt");
+        if (b.medium === true) grants.push("armor:med");
+        if (b.heavy === true) grants.push("armor:hvy");
+        if (b.shield === true) grants.push("armor:shl");
       }
     }
-    /** @type {Array<{ count: number, pool: string[] }>} */
-    const choices = [];
+
+    if (Array.isArray(sp.weapons)) {
+      for (const wpn of sp.weapons) {
+        if (typeof wpn !== "string") continue;
+        const mapped = mapWeaponProficiencyToken(wpn);
+        if (mapped) grants.push(mapped);
+      }
+    }
+
+    if (Array.isArray(sp.toolProficiencies)) {
+      const toolParts = extractTraitProficiencyParts(sp.toolProficiencies, "tool");
+      grants.push(...toolParts.grants);
+      choices.push(...toolParts.choices);
+    } else if (Array.isArray(sp.tools)) {
+      for (const rawTool of sp.tools) {
+        if (typeof rawTool !== "string") continue;
+        const lowerTool = rawTool.toLowerCase();
+        const countMatch = /\b(one|two|three|four|\d+)\b/i.exec(lowerTool);
+        const wordCounts = /** @type {Record<string, number>} */ ({ one: 1, two: 2, three: 3, four: 4 });
+        const parsedCount = countMatch
+          ? (wordCounts[countMatch[1].toLowerCase()] ?? (Number.parseInt(countMatch[1], 10) || 1))
+          : 1;
+        if (/musical instrument/i.test(lowerTool)) {
+          choices.push({ count: parsedCount, pool: ["tool:music:*"] });
+        } else if (/artisan'?s tools?/i.test(lowerTool)) {
+          choices.push({ count: parsedCount, pool: ["tool:art:*"] });
+        } else if (/gaming set/i.test(lowerTool)) {
+          choices.push({ count: parsedCount, pool: ["tool:game:*"] });
+        } else {
+          const itemTag = /\{@item\s+([^|}]+)/i.exec(rawTool);
+          const mapped = mapToolToTraitKey(itemTag ? itemTag[1] : stripTags(rawTool));
+          if (mapped) grants.push(mapped);
+        }
+      }
+    }
+
     if (Array.isArray(sp.skills)) {
       for (const skBlock of sp.skills) {
         if (!skBlock || typeof skBlock !== "object") continue;
@@ -515,7 +754,7 @@ export function convertClassRecord(record, options) {
           const ch = /** @type {Record<string, unknown>} */ (skObj.choose);
           const count = typeof ch.count === "number" && ch.count > 0 ? ch.count : 2;
           const pool = Array.isArray(ch.from)
-            ? ch.from.map(mapSkillToTraitKey).filter(s => typeof s === "string")
+            ? ch.from.map(mapSkillToTraitKey).filter(/** @returns {s is string} */ s => typeof s === "string")
             : ["skills:*"];
           if (pool.length > 0) choices.push({ count, pool });
         } else if (skObj.any && typeof skObj.any === "number") {
@@ -541,10 +780,12 @@ export function convertClassRecord(record, options) {
     }
   }
 
-  // Parse classFeatures for Subclass unlock level, ASI levels, and per-level ItemGrants
-  let subclassLevel = record.identity.rulesEdition === "2024" ? 3 : null;
+  // Parse classFeatures for Subclass unlock level, ASI / Epic Boon levels, and per-level ItemGrants
+  let subclassLevel = null;
   /** @type {Set<number>} */
   const asiLevels = new Set();
+  /** @type {Set<number>} */
+  const epicBoonLevels = new Set();
   /** @type {Map<number, string[]>} */
   const grantedUuidsByLevel = new Map();
 
@@ -557,6 +798,9 @@ export function convertClassRecord(record, options) {
       }
       if (isAsiPlaceholderName(parsed.name)) {
         asiLevels.add(parsed.level);
+        if (isEpicBoonPlaceholderName(parsed.name)) {
+          epicBoonLevels.add(parsed.level);
+        }
         continue;
       }
       if (parsed.gainSubclassFeature) {
@@ -572,9 +816,10 @@ export function convertClassRecord(record, options) {
           level: parsed.level,
           rulesEdition: record.identity.rulesEdition,
         });
-        if (uuid) {
+        if (isValidRealFoundryItemUuid(uuid)) {
+          const cleanUuid = uuid.trim();
           const list = grantedUuidsByLevel.get(parsed.level) ?? [];
-          if (!list.includes(uuid)) list.push(uuid);
+          if (!list.includes(cleanUuid)) list.push(cleanUuid);
           grantedUuidsByLevel.set(parsed.level, list);
         }
       }
@@ -593,19 +838,21 @@ export function convertClassRecord(record, options) {
   });
 
   if (asiLevels.size === 0) {
-    for (const lv of (record.identity.rulesEdition === "2024" ? [4, 8, 12, 16] : [4, 8, 12, 16, 19])) {
+    for (const lv of [4, 8, 12, 16, 19]) {
       asiLevels.add(lv);
+      if (record.identity.rulesEdition === "2024" && lv === 19) epicBoonLevels.add(lv);
     }
   }
   for (const lv of [...asiLevels].sort((a, b) => a - b)) {
     /** @type {Record<string, number>} */
     const fixed = {};
     for (const ab of ABILITY_KEYS) fixed[ab] = 0;
+    const isEpicBoon = epicBoonLevels.has(lv) || (record.identity.rulesEdition === "2024" && lv >= 19);
     generatedAdvancements.push({
       _id: deterministicFoundryId(`${record.identity.key}|adv|asi|${lv}`),
       type: "AbilityScoreImprovement",
       level: lv,
-      title: "Ability Score Improvement",
+      title: isEpicBoon ? "Epic Boon" : "Ability Score Improvement",
       hint: "",
       configuration: {
         points: 2,
@@ -632,6 +879,17 @@ export function convertClassRecord(record, options) {
       value: {},
     });
   }
+
+  generatedAdvancements.push(
+    ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
+    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      canonicalKey: record.identity.key,
+      defaultSource: record.identity.source,
+      rulesEdition: record.identity.rulesEdition,
+      spellcastingAbility: spellAbility,
+      resolveSpellUuid: options.resolveSpellUuid,
+    }),
+  );
 
   /** @type {Record<string, unknown>} */
   const system = {
@@ -800,7 +1058,9 @@ export function convertSubclassRecord(record, options) {
     : "";
 
   /** @type {Record<string, unknown>[]} */
-  const generatedAdvancements = [];
+  const generatedAdvancements = [
+    ...extractClassTableScaleValues(structural.subclassTableGroups, record.identity.key),
+  ];
   /** @type {Map<number, string[]>} */
   const featureUuidsByLevel = new Map();
 
@@ -819,9 +1079,10 @@ export function convertSubclassRecord(record, options) {
         level: parsed.level,
         rulesEdition: record.identity.rulesEdition,
       });
-      if (uuid) {
+      if (isValidRealFoundryItemUuid(uuid)) {
+        const cleanUuid = uuid.trim();
         const list = featureUuidsByLevel.get(parsed.level) ?? [];
-        if (!list.includes(uuid)) list.push(uuid);
+        if (!list.includes(cleanUuid)) list.push(cleanUuid);
         featureUuidsByLevel.set(parsed.level, list);
       }
     }
@@ -844,6 +1105,7 @@ export function convertSubclassRecord(record, options) {
   }
 
   generatedAdvancements.push(
+    ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -1062,7 +1324,7 @@ export function convertFeatureRecord(record, options) {
     ? "class"
     : (prop === "optionalfeature" ? "class" : "feat");
   const featSubtype = prop === "optionalfeature" && Array.isArray(structural.featureType) && structural.featureType[0]
-    ? buildAsciiIdentifier(String(structural.featureType[0]))
+    ? mapOptionalFeatureSubtype(String(structural.featureType[0]))
     : (prop === "feat" && typeof structural.category === "string"
       ? (structural.category === "O" ? "origin" : (structural.category === "G" ? "general" : (structural.category === "FS" ? "fightingStyle" : (structural.category === "EB" ? "epicBoon" : ""))))
       : "");

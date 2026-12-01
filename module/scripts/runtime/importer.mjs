@@ -953,6 +953,8 @@ export function createSpellImporter(deps) {
     const featureUuidMap = new Map();
     /** @type {Map<string, string>} */
     const spellUuidMap = new Map();
+    /** @type {Map<string, string>} */
+    const materializedByKey = new Map();
     /** @type {Map<string, GenericEntityIndexEntry[]>} */
     const featureIndexCache = new Map();
 
@@ -999,7 +1001,8 @@ export function createSpellImporter(deps) {
             : null);
 
         if (matched) {
-          resolvedUuid = findExistingWorldItemUuid(fRef.prop, matched.key);
+          resolvedUuid = materializedByKey.get(`${fRef.prop}|${matched.key}`)
+            ?? findExistingWorldItemUuid(fRef.prop, matched.key);
           if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
             try {
               const { record: depRecord } = await loadEntityRecordForKey(fRef.prop, matched.key, matched, {
@@ -1023,6 +1026,7 @@ export function createSpellImporter(deps) {
                 : (created?.id || created?._id ? `Item.${created.id ?? created._id}` : null);
               if (createdUuid && !createdUuid.startsWith("Compendium.neptunium.")) {
                 resolvedUuid = createdUuid;
+                materializedByKey.set(`${fRef.prop}|${matched.key}`, createdUuid);
               }
             } catch (depErr) {
               console.warn(`neptunium | Failed to materialize dependency ${fRef.prop} "${fRef.name}":`, depErr);
@@ -1067,7 +1071,8 @@ export function createSpellImporter(deps) {
         }
         const matched = selectMatchingSpellEntry({ englishName: sRef.name, source: sRef.source }, spellIndexCache, sRef.rulesEdition);
         if (matched) {
-          resolvedUuid = findExistingWorldItemUuid("spell", matched.key);
+          resolvedUuid = materializedByKey.get(`spell|${matched.key}`)
+            ?? findExistingWorldItemUuid("spell", matched.key);
           if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
             try {
               const { record: spRecord } = await loadRecordForKey(matched.key, matched, { snapshotId: ctx.snapshotId });
@@ -1088,6 +1093,7 @@ export function createSpellImporter(deps) {
                 : (created?.id || created?._id ? `Item.${created.id ?? created._id}` : null);
               if (createdUuid && !createdUuid.startsWith("Compendium.neptunium.")) {
                 resolvedUuid = createdUuid;
+                materializedByKey.set(`spell|${matched.key}`, createdUuid);
               }
             } catch (spErr) {
               console.warn(`neptunium | Failed to materialize dependency spell "${sRef.name}":`, spErr);

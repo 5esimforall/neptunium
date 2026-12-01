@@ -1324,6 +1324,18 @@ export function mergeAdvancements(generatedAdvancements, sideAdvancements, mode 
       .map(a => String((/** @type {Record<string, unknown>} */ (a.configuration ?? {})).identifier ?? ""))
       .filter(Boolean),
   );
+  const sideChoiceKeys = new Set(
+    sideAdvancements
+      .filter(a => a.type === "ItemChoice")
+      .map(a => {
+        const cfg = /** @type {Record<string, unknown>} */ (a.configuration ?? {});
+        const rest = /** @type {Record<string, unknown>} */ (cfg.restriction ?? {});
+        const sub = String(rest.subtype ?? "").trim().toLowerCase();
+        const title = String(a.title ?? "").trim().toLowerCase();
+        return sub ? `sub:${sub}` : (title ? `title:${title}` : "");
+      })
+      .filter(Boolean),
+  );
   const sideKeyedSingletons = new Set(
     sideAdvancements
       .filter(a => a.type === "HitPoints" || a.type === "Subclass" || a.type === "Size" || a.type === "AbilityScoreImprovement")
@@ -1336,6 +1348,15 @@ export function mergeAdvancements(generatedAdvancements, sideAdvancements, mode 
     if (adv.type === "ScaleValue") {
       const ident = String((/** @type {Record<string, unknown>} */ (adv.configuration ?? {})).identifier ?? "");
       if (ident && sideScaleIds.has(ident)) return false;
+    }
+    if (adv.type === "ItemChoice") {
+      const cfg = /** @type {Record<string, unknown>} */ (adv.configuration ?? {});
+      const rest = /** @type {Record<string, unknown>} */ (cfg.restriction ?? {});
+      const sub = String(rest.subtype ?? "").trim().toLowerCase();
+      const title = String(adv.title ?? "").trim().toLowerCase();
+      if ((sub && sideChoiceKeys.has(`sub:${sub}`)) || (title && sideChoiceKeys.has(`title:${title}`))) {
+        return false;
+      }
     }
     if (sideKeyedSingletons.has(`${adv.type}|${adv.level ?? 0}`)) {
       return false;
