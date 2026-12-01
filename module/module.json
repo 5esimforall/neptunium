@@ -2,7 +2,7 @@
   "id": "neptunium",
   "title": "Neptunium",
   "description": "5etools 按需内容桥梁：基于本地不可变双语快照生成标准原生 dnd5e 文档。 On-demand 5etools bridge producing native dnd5e documents from local immutable bilingual snapshots.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "compatibility": {
     "minimum": "13",
     "verified": "13",
