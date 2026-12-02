@@ -382,6 +382,8 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   activation: { type: string, value: number | null, condition: string },
  *   spellDurationSeconds: number | null,
  *   isOngoingDuration?: boolean,
+ *   buffEffectBaseName?: string,
+ *   fallbackImg?: string,
  *   canonicalKey: string,
  * }} ctx
  * @returns {{
@@ -397,7 +399,8 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
     activation: ctx.activation,
     spellSlot,
     durationSeconds: ctx.spellDurationSeconds,
-    fallbackEffectImg: DEFAULT_SPELL_IMG,
+    fallbackEffectImg: ctx.fallbackImg ?? DEFAULT_SPELL_IMG,
+    ...(ctx.buffEffectBaseName ? { buffEffectBaseName: ctx.buffEffectBaseName } : {}),
     ...(ctx.isOngoingDuration ? { isOngoingDuration: true } : {}),
   });
 
@@ -546,6 +549,8 @@ export function convertSpellRecord(record, options) {
     spellDurationSeconds: seconds,
     isOngoingDuration: Boolean(duration.units && duration.units !== "inst"),
     canonicalKey: record.identity.key,
+    buffEffectBaseName: displayName,
+    fallbackImg: img,
   });
 
   warnings.push(...generated.warnings);

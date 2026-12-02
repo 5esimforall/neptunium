@@ -11,6 +11,7 @@ import {
   extractStandardConditions,
   extractTargetArea,
 } from "./attack-save-target.mjs";
+import { extractSpellBuffEffects } from "./buff-effects.mjs";
 import {
   extractDamageClauses,
   isConditionalChineseRider,
@@ -38,6 +39,7 @@ export {
   extractDamageClauses,
   extractOngoingRepeatTrigger,
   extractSavingThrow,
+  extractSpellBuffEffects,
   extractSpellCantripScaling,
   extractSpellUpcastScaling,
   extractStandardConditions,
@@ -85,6 +87,7 @@ export function createEmptySemantics(sourceKind) {
       },
     },
     conditions: [],
+    buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: false,
     ongoingRepeat: null,
@@ -181,6 +184,7 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     entityDamageTypes,
     target,
     conditions,
+    buffEffects: extractSpellBuffEffects(structuralSpell),
     isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
     hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
     ongoingRepeat: level > 0 ? extractOngoingRepeatTrigger(strsMain) : null,
@@ -227,6 +231,7 @@ export function extractCreatureFeatureSemantics(entry) {
     entityDamageTypes: [],
     target,
     conditions,
+    buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
     ongoingRepeat: null,
@@ -272,6 +277,7 @@ export function extractPlayerFeatureSemantics(entry) {
     entityDamageTypes: [],
     target,
     conditions,
+    buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
     ongoingRepeat: null,

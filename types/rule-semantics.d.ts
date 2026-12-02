@@ -132,6 +132,33 @@ export interface OngoingRepeatIr {
   condition: string;
 }
 
+export type BuffChangeKind =
+  | "ac-bonus"
+  | "ac-calc-mage"
+  | "ac-formula"
+  | "ac-min"
+  | "save-bonus"
+  | "speed-add"
+  | "speed-multiply"
+  | "speed-grant"
+  | "damage-resist"
+  | "damage-immune"
+  | "condition-immune"
+  | "sense-grant";
+
+export interface BuffChangeIr {
+  kind: BuffChangeKind;
+  value: string;
+  target?: string;
+  bypasses?: string[];
+}
+
+export interface BuffEffectIr {
+  slug: string;
+  label: string;
+  changes: BuffChangeIr[];
+}
+
 export interface RuleSemanticsIr {
   sourceKind: "spell" | "creature-feature";
   attack: AttackHeaderIr | null;
@@ -147,6 +174,7 @@ export interface RuleSemanticsIr {
   isSummon: boolean;
   hasUnconditionalOnHitSave?: boolean;
   ongoingRepeat?: OngoingRepeatIr | null;
+  buffEffects?: BuffEffectIr[];
 }
 
 export interface ResolvedDamageBlock {
@@ -223,6 +251,7 @@ export interface ActivityMappingOptions {
   includeTargetOnActivity?: boolean;
   emitUtilityFallback?: boolean;
   isOngoingDuration?: boolean;
+  buffEffectBaseName?: string;
 }
 
 export interface MappedAutomationResult {

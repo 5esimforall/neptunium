@@ -8,6 +8,7 @@ import {
   extractDamageClauses,
   extractOngoingRepeatTrigger,
   extractSavingThrow,
+  extractSpellBuffEffects,
   extractSpellCantripScaling,
   extractSpellSemantics,
   extractSpellUpcastScaling,
@@ -457,4 +458,241 @@ test("extractAttackHeader, extractSavingThrow, extractTargetArea, and composite 
   assert.deepEqual(extractTargetArea({ entries: ["创造出半径20尺的淡蓝色薄雾球体。"], areaTags: ["S"] }).template, {
     type: "sphere", size: "20", width: "", height: "", count: "", contiguous: false, units: "ft",
   });
+});
+
+test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses, and safety guards", () => {
+  const timed = (entries, extra = {}) => ({
+    level: 4,
+    duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+    entries,
+    ...extra,
+  });
+
+  // 1. Compound single buff: Investiture of Stone / Wind + Hover
+  assert.deepEqual(
+    extractSpellBuffEffects(timed([
+      "You have resistance to nonmagical bludgeoning, piercing, and slashing damage.",
+      "You gain a flying speed of 30 feet and can hover.",
+    ])),
+    [
+      {
+        slug: "buff",
+        label: "",
+        changes: [
+          { kind: "damage-resist", value: "bludgeoning", bypasses: ["mgc"] },
+          { kind: "damage-resist", value: "piercing", bypasses: ["mgc"] },
+          { kind: "damage-resist", value: "slashing", bypasses: ["mgc"] },
+          { kind: "speed-grant", target: "fly", value: "30" },
+          { kind: "speed-grant", target: "hover", value: "true" },
+        ],
+      },
+    ],
+  );
+
+  // 2. Inline binary choice: Tasha's Otherworldly Guise
+  const tashas = extractSpellBuffEffects(timed([
+    "You have a +2 bonus to AC.",
+    "You gain a flying speed of 40 feet.",
+    "You are immune to fire and poison damage (Lower Planes) or radiant and necrotic damage (Upper Planes).",
+    "You are immune to the {@condition poisoned} condition (Lower Planes) or the {@condition charmed} condition (Upper Planes).",
+  ]));
+  assert.equal(tashas.length, 2);
+  assert.equal(tashas[0].label, "Lower Planes");
+  assert.deepEqual(tashas[0].changes, [
+    { kind: "damage-immune", value: "fire" },
+    { kind: "damage-immune", value: "poison" },
+    { kind: "condition-immune", value: "poisoned" },
+    { kind: "ac-bonus", value: "2" },
+    { kind: "speed-grant", target: "fly", value: "40" },
+  ]);
+  assert.equal(tashas[1].label, "Upper Planes");
+  assert.deepEqual(tashas[1].changes, [
+    { kind: "damage-immune", value: "radiant" },
+    { kind: "damage-immune", value: "necrotic" },
+    { kind: "condition-immune", value: "charmed" },
+    { kind: "ac-bonus", value: "2" },
+    { kind: "speed-grant", target: "fly", value: "40" },
+  ]);
+
+  // 3. Guardian of Nature: sibling { type: "list" } blocks after { type: "entries", name }
+  const guardian = extractSpellBuffEffects(timed([
+    "Choose one of the following forms.",
+    { type: "entries", name: "Primal Beast", entries: [] },
+    {
+      type: "list",
+      items: [
+        "Your walking speed increases by 10 feet.",
+        "You gain darkvision with a range of 120 feet.",
+      ],
+    },
+    { type: "entries", name: "Great Tree", entries: [] },
+    {
+      type: "list",
+      items: [
+        "You gain resistance to poison damage.",
+      ],
+    },
+  ]));
+  assert.equal(guardian.length, 2);
+  assert.equal(guardian[0].label, "Primal Beast");
+  assert.deepEqual(guardian[0].changes, [
+    { kind: "speed-add", value: "10" },
+    { kind: "sense-grant", target: "darkvision", value: "120" },
+  ]);
+  assert.equal(guardian[1].label, "Great Tree");
+  assert.deepEqual(guardian[1].changes, [
+    { kind: "damage-resist", value: "poison" },
+  ]);
+
+  // 4. Alter Self: named entries choice (only Aquatic Adaptation produces numeric buff)
+  const alterSelf = extractSpellBuffEffects(timed([
+    "When you cast the spell, choose one of the following options, the effects of which last for the duration of the spell.",
+    {
+      type: "entries",
+      name: "Aquatic Adaptation",
+      entries: ["You gain a swimming speed equal to 40 feet."],
+    },
+    {
+      type: "entries",
+      name: "Natural Weapons",
+      entries: ["You grow claws, fangs, spines, horns, or a different natural weapon of your choice."],
+    },
+  ].map(n => (typeof n === "object" && n.name === "Aquatic Adaptation"
+    ? { ...n, entries: ["You gain a swimming speed of 40 feet."] }
+    : n))));
+  assert.equal(alterSelf.length, 1);
+  assert.equal(alterSelf[0].label, "Aquatic Adaptation");
+  assert.deepEqual(alterSelf[0].changes, [{ kind: "speed-grant", target: "swim", value: "40" }]);
+
+  // 5. Primordial Ward: sentence 1 resistances kept, sentence 2 reaction immunity rejected
+  const primordial = extractSpellBuffEffects(timed([
+    "You have resistance to acid, cold, fire, lightning, and thunder damage for the spell's duration.",
+    "When you take damage of one of those types, you can use your reaction to gain immunity to that type of damage, including against the triggering attack.",
+  ]));
+  assert.equal(primordial.length, 1);
+  assert.deepEqual(
+    primordial[0].changes,
+    ["acid", "cold", "fire", "lightning", "thunder"].map(dt => ({ kind: "damage-resist", value: dt })),
+  );
+
+  // 6. Ordainment of Mist "除...外所有伤害" guard keeps only cold immunity
+  const mist = extractSpellBuffEffects(timed([
+    "在法术持续时间内，你对除火焰伤害外的所有伤害具有抗性，并对寒冷伤害具有免疫。",
+  ]));
+  assert.deepEqual(mist, [
+    { slug: "buff", label: "", changes: [{ kind: "damage-immune", value: "cold" }] },
+  ]);
+
+  // 7. Object subject, exclusion guard, and random/conditional trigger exclusions
+  assert.deepEqual(extractSpellBuffEffects(timed(["The wall has resistance to cold damage."])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed(["The target loses resistance to fire damage."])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed(["你克服目标对火焰伤害的抗性。"])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed(["Whenever a creature hits you, roll a d6; on a roll of 6, you gain a +2 bonus to AC."])), []);
+
+  // 8. extractSpellSemantics integrates buffEffects
+  const sem = extractSpellSemantics(timed(["You gain a +2 bonus to AC."]), { level: 4 });
+  assert.deepEqual(sem.buffEffects, [
+    { slug: "buff", label: "", changes: [{ kind: "ac-bonus", value: "2" }] },
+  ]);
+
+  // 9. Investiture of Flame / Ice: immune clause truncation avoids leaking paired resistance into immunity
+  assert.deepEqual(
+    extractSpellBuffEffects(timed(["You are immune to fire damage, and you have resistance to cold damage."])),
+    [{
+      slug: "buff",
+      label: "",
+      changes: [
+        { kind: "damage-resist", value: "cold" },
+        { kind: "damage-immune", value: "fire" },
+      ],
+    }],
+  );
+  assert.deepEqual(
+    extractSpellBuffEffects(timed(["You are immune to cold damage, and you have resistance to fire damage."])),
+    [{
+      slug: "buff",
+      label: "",
+      changes: [
+        { kind: "damage-resist", value: "fire" },
+        { kind: "damage-immune", value: "cold" },
+      ],
+    }],
+  );
+
+  // 10. Real Tasha's Otherworldly Guise flight wording ("giving you a flying speed of 40 feet") & PHB True Seeing
+  const tashasReal = extractSpellBuffEffects(timed([
+    "Uttering an incantation, you draw on the magic of the Lower Planes or Upper Planes (your choice) to transform yourself.",
+    {
+      type: "list",
+      items: [
+        "You are immune to fire and poison damage (Lower Planes) or radiant and necrotic damage (Upper Planes).",
+        "You are immune to the {@condition poisoned} condition (Lower Planes) or the {@condition charmed} condition (Upper Planes).",
+        "Spectral wings appear on your back, giving you a flying speed of 40 feet.",
+        "You have a +2 bonus to AC.",
+      ],
+    },
+  ]));
+  assert.equal(tashasReal.length, 2);
+  assert.equal(tashasReal[0].changes.some(c => c.kind === "speed-grant" && c.target === "fly" && c.value === "40"), true);
+  assert.equal(tashasReal[1].changes.some(c => c.kind === "speed-grant" && c.target === "fly" && c.value === "40"), true);
+
+  assert.deepEqual(
+    extractSpellBuffEffects(timed([
+      "For the duration, the creature has {@sense truesight}, notices secret doors hidden by magic, and can see into the Ethereal Plane, all out to a range of 120 feet.",
+    ])),
+    [{
+      slug: "buff",
+      label: "",
+      changes: [{ kind: "sense-grant", target: "truesight", value: "120" }],
+    }],
+  );
+
+  // 11. False-positive rejections for created walls/eyes, immunity predicates, one-turn burst, tables, and thresholds
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "An {@condition Invisible|XPHB} wall of force springs into existence at a point you choose within range.",
+    "It is immune to all damage and can't be dispelled by dispel magic.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "A nonmagical wall of solid stone springs into existence at a point you choose within range.",
+    "The wall is an object made of stone that can be damaged and thus breached. Each panel has AC 15 and 30 Hit Points per inch of thickness, and it has Immunity to Poison and Psychic damage.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "You create an {@condition Invisible|XPHB}, invulnerable eye within range that hovers for the duration. It also has {@sense Darkvision|XPHB} with a range of 30 feet.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "The target succeeds automatically if it is immune to being {@condition charmed}.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "Creatures that don't sleep, such as elves, or that have {@variantrule Immunity|XPHB} to the {@condition Exhaustion|XPHB} condition automatically succeed on saves against this spell.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "Whether you hit or miss, your walking speed increases by 30 feet until the end of that turn.",
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "你让射程内的一个生物窥见自己的未来。掷一枚{@dice d4}决定结果：",
+    {
+      type: "table",
+      rows: [["3", "它获得10点临时生命值，并在法术持续时间内免疫{@condition 恐慌}状态。"]],
+    },
+  ])), []);
+  assert.deepEqual(extractSpellBuffEffects(timed([
+    "此法术对免疫寒冷伤害的生物、构装体和亡灵无效。",
+  ])), []);
+
+  // Crustacean Form keeps creature buffs (ac-min, swim, blindsight) while rejecting threshold sentence's di:ALL
+  assert.deepEqual(
+    extractSpellBuffEffects(timed([
+      "持续时间内，你的护甲等级变为20（如果原本不高于此值），获得40尺的游泳速度，并获得30尺范围内的{@sense 盲视}。",
+      "此外，你的以太壳具有15生命值的伤害阈值。伤害阈值使你免疫所有伤害，除非伤害数量等于或超过阈值价值，在这种情况下你会正常受到伤害。",
+    ])),
+    [{
+      slug: "buff",
+      label: "",
+      changes: [
+        { kind: "ac-min", value: "20" },
+        { kind: "speed-grant", target: "swim", value: "40" },
+        { kind: "sense-grant", target: "blindsight", value: "30" },
+      ],
+    }],
+  );
 });

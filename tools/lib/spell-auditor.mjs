@@ -827,28 +827,30 @@ export function auditSingleSpell(entry) {
         .filter(Boolean),
     );
     const emittedStatuses = [...new Set(effects.flatMap(e => e.statuses ?? []).map(normalizeConditionToken).filter(Boolean))];
-    const extraStatuses = emittedStatuses.filter(s => !condInflictNorm.has(s));
+    if (emittedStatuses.length > 0) {
+      const extraStatuses = emittedStatuses.filter(s => !condInflictNorm.has(s));
 
-    if (record.english) {
-      if (extraStatuses.length > 0) {
+      if (record.english) {
+        if (extraStatuses.length > 0) {
+          addFinding(
+            findings,
+            "L2_SUSPECT_FALSE_CONDITION",
+            `Emitted statuses [${extraStatuses.join(",")}] missing from English conditionInflict=[${[...condInflictNorm].join(",")}].`,
+            "error",
+          );
+        }
+      } else if (
+        condInflictNorm.size > 0
+          ? extraStatuses.length > 0
+          : RE_ZH_COND_EXCLUSION.test(prose)
+      ) {
         addFinding(
           findings,
           "L2_SUSPECT_FALSE_CONDITION",
-          `Emitted statuses [${extraStatuses.join(",")}] missing from English conditionInflict=[${[...condInflictNorm].join(",")}].`,
-          "error",
+          `zh-only spell emitted statuses [${emittedStatuses.join(",")}] (conditionInflict=[${[...condInflictNorm].join(",")}]) with exclusion/mismatch cues.`,
+          "warning",
         );
       }
-    } else if (
-      condInflictNorm.size > 0
-        ? extraStatuses.length > 0
-        : RE_ZH_COND_EXCLUSION.test(prose)
-    ) {
-      addFinding(
-        findings,
-        "L2_SUSPECT_FALSE_CONDITION",
-        `zh-only spell emitted statuses [${emittedStatuses.join(",")}] (conditionInflict=[${[...condInflictNorm].join(",")}]) with exclusion/mismatch cues.`,
-        "warning",
-      );
     }
   }
 

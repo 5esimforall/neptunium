@@ -11,10 +11,13 @@ import { resolveCreatureAttack, resolveSavingThrow } from "./creature-math.mjs";
 import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
 import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
 
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule} Dnd5eUsesRecoveryRule */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ActivityMappingOptions} ActivityMappingOptions */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').BuffChangeIr} BuffChangeIr */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').BuffEffectIr} BuffEffectIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').MappedAutomationResult} MappedAutomationResult */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ResolvedCreatureAttack} ResolvedCreatureAttack */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ResolvedDamageBlock} ResolvedDamageBlock */
@@ -68,6 +71,122 @@ export function buildConditionEffects({
       system: {},
     };
   });
+}
+
+/**
+ * Map a single structured `BuffChangeIr` into native Foundry `dnd5e` `5.3.x` `ActiveEffect` change entries.
+ * @param {BuffChangeIr} ch
+ * @returns {Dnd5eActiveEffectChange[]}
+ */
+function mapBuffChangeToFoundryChanges(ch) {
+  switch (ch.kind) {
+    case "ac-bonus":
+      return [{ key: "system.attributes.ac.bonus", mode: 2, value: ch.value }];
+    case "ac-calc-mage":
+      return [{ key: "system.attributes.ac.calc", mode: 5, value: "mage" }];
+    case "ac-formula":
+      return [
+        { key: "system.attributes.ac.calc", mode: 5, value: "custom" },
+        { key: "system.attributes.ac.formula", mode: 5, value: ch.value },
+      ];
+    case "ac-min":
+      return [{ key: "system.attributes.ac.min", mode: 4, value: ch.value }];
+    case "save-bonus":
+      return [{ key: "system.bonuses.abilities.save", mode: 2, value: ch.value }];
+    case "speed-add":
+      return [{ key: "system.attributes.movement.walk", mode: 2, value: ch.value }];
+    case "speed-multiply":
+      return [{ key: "system.attributes.movement.walk", mode: 1, value: ch.value }];
+    case "speed-grant":
+      if (ch.target === "hover") {
+        return [{ key: "system.attributes.movement.hover", mode: 5, value: "true" }];
+      }
+      return ch.target ? [{ key: `system.attributes.movement.${ch.target}`, mode: 4, value: ch.value }] : [];
+    case "damage-resist":
+      return [
+        { key: "system.traits.dr.value", mode: 2, value: ch.value },
+        ...(ch.bypasses ?? []).map(b => ({ key: "system.traits.dr.bypasses", mode: 2, value: b })),
+      ];
+    case "damage-immune":
+      return [{ key: "system.traits.di.value", mode: 2, value: ch.value }];
+    case "condition-immune":
+      return [{ key: "system.traits.ci.value", mode: 2, value: ch.value }];
+    case "sense-grant":
+      return ch.target ? [{ key: `system.attributes.senses.ranges.${ch.target}`, mode: 4, value: ch.value }] : [];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Build native Foundry `ActiveEffect` definitions for extracted high-confidence buff effects.
+ * @param {{
+ *   buffEffects: BuffEffectIr[],
+ *   baseName?: string,
+ *   canonicalKey: string,
+ *   durationSeconds?: number | null,
+ *   fallbackImg?: string,
+ *   sortOffset?: number,
+ * }} params
+ * @returns {Dnd5eActiveEffectData[]}
+ */
+export function buildBuffEffects({
+  buffEffects,
+  baseName = "",
+  canonicalKey,
+  durationSeconds = null,
+  fallbackImg = DEFAULT_SPELL_IMG,
+  sortOffset = 0,
+}) {
+  /** @type {Dnd5eActiveEffectData[]} */
+  const built = [];
+  for (let idx = 0; idx < buffEffects.length; idx += 1) {
+    const buff = buffEffects[idx];
+    /** @type {Dnd5eActiveEffectChange[]} */
+    const rawChanges = buff.changes.flatMap(mapBuffChangeToFoundryChanges);
+    /** @type {Dnd5eActiveEffectChange[]} */
+    const changes = [];
+    const seen = new Set();
+    for (const ch of rawChanges) {
+      const sig = `${ch.key}|${ch.mode}|${ch.value}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      changes.push(ch);
+    }
+    if (!changes.length) continue;
+
+    const cleanBase = baseName.trim();
+    const effectName = buff.label
+      ? (cleanBase ? `${cleanBase} (${buff.label})` : buff.label)
+      : (cleanBase || "Buff");
+
+    built.push({
+      _id: deterministicFoundryId(`${canonicalKey}|buff-effect|${buff.slug}`),
+      name: effectName,
+      img: fallbackImg,
+      type: "base",
+      origin: null,
+      transfer: false,
+      disabled: false,
+      duration: {
+        startTime: null,
+        seconds: durationSeconds,
+        combat: null,
+        rounds: null,
+        turns: null,
+        startRound: null,
+        startTurn: null,
+      },
+      changes,
+      statuses: [],
+      description: "",
+      tint: "#ffffff",
+      sort: sortOffset + idx * 10,
+      flags: {},
+      system: {},
+    });
+  }
+  return built;
 }
 
 /**
@@ -444,12 +563,21 @@ export function mapSemanticsToActivities(ir, options) {
     summonSpellLevel: creatureCtx?.summonSpellLevel ?? options.summonSpellLevel ?? null,
   });
 
-  const effects = buildConditionEffects({
+  const conditionEffects = buildConditionEffects({
     conditions: ir.conditions,
     canonicalKey: options.canonicalSeed,
     durationSeconds: options.durationSeconds ?? null,
     fallbackImg: options.fallbackEffectImg ?? DEFAULT_SPELL_IMG,
   });
+  const buffEffects = buildBuffEffects({
+    buffEffects: ir.buffEffects ?? [],
+    baseName: options.buffEffectBaseName ?? "",
+    canonicalKey: options.canonicalSeed,
+    durationSeconds: options.durationSeconds ?? null,
+    fallbackImg: options.fallbackEffectImg ?? DEFAULT_SPELL_IMG,
+    sortOffset: conditionEffects.length * 10,
+  });
+  const effects = [...conditionEffects, ...buffEffects];
 
   const effRefs = effects.map(e => ({ _id: e._id }));
   const hasAttackState = Boolean(resolvedAttack?.isAttack);

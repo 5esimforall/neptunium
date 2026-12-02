@@ -11,6 +11,7 @@ import {
 } from "../module/scripts/domain/dnd5e/damage-parts.mjs";
 import {
   assignClausesToRoles,
+  buildBuffEffects,
   buildConditionEffects,
   mapSemanticsToActivities,
 } from "../module/scripts/domain/dnd5e/activity-mapper.mjs";
@@ -458,4 +459,92 @@ test("mapSemanticsToActivities builds attack+save, multi-variant fork, heal, sum
   const repairAct = Object.values(repairMapped.activities)[0];
   assert.equal(repairAct.type, "heal");
   assert.equal(repairAct.healing?.bonus, "@prof");
+});
+
+test("buildBuffEffects and mapSemanticsToActivities synthesize native dnd5e 5.3.x buff changes", () => {
+  const allBuffEffects = buildBuffEffects({
+    buffEffects: [
+      {
+        slug: "compound",
+        label: "",
+        changes: [
+          { kind: "ac-bonus", value: "2" },
+          { kind: "ac-bonus", value: "2" },
+          { kind: "ac-calc-mage", value: "mage" },
+          { kind: "ac-formula", value: "14 + @abilities.con.mod" },
+          { kind: "ac-min", value: "17" },
+          { kind: "save-bonus", value: "1" },
+          { kind: "speed-add", value: "10" },
+          { kind: "speed-multiply", value: "2" },
+          { kind: "speed-grant", target: "fly", value: "60" },
+          { kind: "speed-grant", target: "hover", value: "true" },
+          { kind: "damage-resist", value: "bludgeoning", bypasses: ["mgc"] },
+          { kind: "damage-immune", value: "psychic" },
+          { kind: "condition-immune", value: "charmed" },
+          { kind: "sense-grant", target: "darkvision", value: "60" },
+        ],
+      },
+      {
+        slug: "opt-a",
+        label: "Fire",
+        changes: [{ kind: "damage-resist", value: "fire" }],
+      },
+    ],
+    baseName: "Ward Test",
+    canonicalKey: "spell|phb|ward-test",
+    durationSeconds: 600,
+    sortOffset: 10,
+  });
+
+  assert.equal(allBuffEffects.length, 2);
+  assert.equal(allBuffEffects[0].name, "Ward Test");
+  assert.equal(allBuffEffects[0].sort, 10);
+  assert.equal(allBuffEffects[0].duration.seconds, 600);
+  assert.deepEqual(allBuffEffects[0].statuses, []);
+  assert.equal(allBuffEffects[0].description, "");
+  assert.deepEqual(allBuffEffects[0].changes, [
+    { key: "system.attributes.ac.bonus", mode: 2, value: "2" },
+    { key: "system.attributes.ac.calc", mode: 5, value: "mage" },
+    { key: "system.attributes.ac.calc", mode: 5, value: "custom" },
+    { key: "system.attributes.ac.formula", mode: 5, value: "14 + @abilities.con.mod" },
+    { key: "system.attributes.ac.min", mode: 4, value: "17" },
+    { key: "system.bonuses.abilities.save", mode: 2, value: "1" },
+    { key: "system.attributes.movement.walk", mode: 2, value: "10" },
+    { key: "system.attributes.movement.walk", mode: 1, value: "2" },
+    { key: "system.attributes.movement.fly", mode: 4, value: "60" },
+    { key: "system.attributes.movement.hover", mode: 5, value: "true" },
+    { key: "system.traits.dr.value", mode: 2, value: "bludgeoning" },
+    { key: "system.traits.dr.bypasses", mode: 2, value: "mgc" },
+    { key: "system.traits.di.value", mode: 2, value: "psychic" },
+    { key: "system.traits.ci.value", mode: 2, value: "charmed" },
+    { key: "system.attributes.senses.ranges.darkvision", mode: 4, value: "60" },
+  ]);
+
+  assert.equal(allBuffEffects[1].name, "Ward Test (Fire)");
+  assert.equal(allBuffEffects[1].sort, 20);
+  assert.deepEqual(allBuffEffects[1].changes, [
+    { key: "system.traits.dr.value", mode: 2, value: "fire" },
+  ]);
+
+  // mapSemanticsToActivities combines condition and buff effects and attaches all refs to the primary activity
+  const combined = mapSemanticsToActivities(
+    makeIr({
+      sourceKind: "spell",
+      conditions: ["charmed"],
+      buffEffects: [{ slug: "buff", label: "", changes: [{ kind: "ac-bonus", value: "2" }] }],
+    }),
+    {
+      canonicalSeed: "test|combined-buff",
+      activation: { type: "action", value: 1, condition: "" },
+      spellSlot: true,
+      buffEffectBaseName: "Combined Ward",
+      durationSeconds: 60,
+    },
+  );
+  assert.equal(combined.effects.length, 2);
+  assert.equal(combined.effects[0].statuses[0], "charmed");
+  assert.equal(combined.effects[1].name, "Combined Ward");
+  assert.equal(combined.effects[1].sort, 10);
+  const act = Object.values(combined.activities)[0];
+  assert.equal(act.effects.length, 2);
 });

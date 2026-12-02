@@ -1490,3 +1490,373 @@ test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, sc
   assert.equal(eldritchTentacles.document.system.target.template.type, "square");
   assert.equal(eldritchTentacles.document.system.target.template.size, "20");
 });
+
+test("Batch 3 high-confidence buff ActiveEffect synthesis: single compound buffs, choice variants, Chinese buffs, and exclusions", () => {
+  const timedSpell = (base) => ({
+    level: 1,
+    school: "A",
+    time: [{ number: 1, unit: "action" }],
+    range: { type: "point", distance: { type: "touch" } },
+    duration: [{ type: "timed", duration: { type: "hour", amount: 1 } }],
+    ...base,
+  });
+
+  // 1. Shield (+5 AC, reaction, 1 round)
+  const shield = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Shield",
+    chineseName: "护盾术",
+    english: timedSpell({
+      name: "Shield",
+      source: "PHB",
+      time: [{ number: 1, unit: "reaction" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      entries: ["An invisible barrier of magical force appears and protects you. Until the start of your next turn, you have a +5 bonus to AC, including against the triggering attack, and you take no damage from magic missile."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(shield.document.effects.length, 1);
+  assert.deepEqual(shield.document.effects[0].changes, [
+    { key: "system.attributes.ac.bonus", mode: 2, value: "5" },
+  ]);
+  assert.deepEqual(shield.document.effects[0].statuses, []);
+
+  // 2. Shield of Faith (+2 AC)
+  const shieldOfFaith = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Shield of Faith",
+    chineseName: "虔诚护盾",
+    english: timedSpell({
+      name: "Shield of Faith",
+      source: "PHB",
+      time: [{ number: 1, unit: "bonus" }],
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }],
+      entries: ["A shimmering field appears and surrounds a creature of your choice within range, granting it a +2 bonus to AC for the duration."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(shieldOfFaith.document.effects[0].changes, [
+    { key: "system.attributes.ac.bonus", mode: 2, value: "2" },
+  ]);
+
+  // 3. Mage Armor & Barkskin (XPHB 2024)
+  const mageArmor = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Mage Armor",
+    chineseName: "法师护甲",
+    english: timedSpell({
+      name: "Mage Armor",
+      source: "PHB",
+      duration: [{ type: "timed", duration: { type: "hour", amount: 8 } }],
+      entries: ["You touch a willing creature who isn't wearing armor, and a protective magical force surrounds it until the spell ends. The target's base AC becomes 13 + its Dexterity modifier."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(mageArmor.document.effects[0].changes, [
+    { key: "system.attributes.ac.calc", mode: 5, value: "mage" },
+  ]);
+
+  const barkskin = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Barkskin",
+    chineseName: "树肤术",
+    english: timedSpell({
+      name: "Barkskin",
+      source: "XPHB",
+      level: 2,
+      time: [{ number: 1, unit: "bonus" }],
+      entries: ["Until the spell ends, the target's skin assumes a bark-like appearance, and the target has an Armor Class of 17 if its AC is lower than that."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(barkskin.document.effects[0].changes, [
+    { key: "system.attributes.ac.min", mode: 4, value: "17" },
+  ]);
+
+  // 4. Haste compound buff -> single ActiveEffect with multiple changes, bound to activity
+  const haste = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Haste",
+    chineseName: "加速术",
+    english: timedSpell({
+      name: "Haste",
+      source: "XPHB",
+      level: 3,
+      school: "T",
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: ["Choose a willing creature that you can see within range. Until the spell ends, the target's speed is doubled, it gains a +2 bonus to AC, it has advantage on Dexterity saving throws, and it gains an additional action on each of its turns."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(haste.document.effects.length, 1);
+  assert.deepEqual(haste.document.effects[0].changes, [
+    { key: "system.attributes.ac.bonus", mode: 2, value: "2" },
+    { key: "system.attributes.movement.walk", mode: 1, value: "2" },
+  ]);
+  const hasteAct = Object.values(haste.document.system.activities)[0];
+  assert.deepEqual(hasteAct.effects, [{ _id: haste.document.effects[0]._id }]);
+
+  // 5. Longstrider & Fly
+  const longstrider = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Longstrider",
+    chineseName: "大步奔行",
+    english: timedSpell({
+      name: "Longstrider",
+      source: "PHB",
+      school: "T",
+      entries: ["You touch a creature. The target's speed increases by 10 feet until the spell ends."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(longstrider.document.effects[0].changes, [
+    { key: "system.attributes.movement.walk", mode: 2, value: "10" },
+  ]);
+
+  const fly = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Fly",
+    chineseName: "飞行术",
+    english: timedSpell({
+      name: "Fly",
+      source: "PHB",
+      level: 3,
+      school: "T",
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }],
+      entries: ["You touch a willing creature. The target gains a flying speed of 60 feet for the duration."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(fly.document.effects[0].changes, [
+    { key: "system.attributes.movement.fly", mode: 4, value: "60" },
+  ]);
+
+  // 6. Protection from Energy -> 5 mutually exclusive selectable effects
+  const protEnergy = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Protection from Energy",
+    chineseName: "防护能量伤害",
+    english: timedSpell({
+      name: "Protection from Energy",
+      source: "PHB",
+      level: 3,
+      entries: ["For the duration, the willing creature you touch has resistance to one damage type of your choice: acid, cold, fire, lightning, or thunder."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(protEnergy.document.effects.length, 5);
+  assert.deepEqual(
+    protEnergy.document.effects.map(e => e.changes[0].value),
+    ["acid", "cold", "fire", "lightning", "thunder"],
+  );
+  const protAct = Object.values(protEnergy.document.system.activities)[0];
+  assert.equal(protAct.effects.length, 5);
+
+  // 7. Stoneskin PHB (nonmagical bypass) vs XPHB (all BPS)
+  const stoneskinPhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Stoneskin",
+    chineseName: "石肤术",
+    english: timedSpell({
+      name: "Stoneskin",
+      source: "PHB",
+      level: 4,
+      entries: ["This spell turns the flesh of a willing creature you touch as hard as stone. Until the spell ends, the target has resistance to nonmagical bludgeoning, piercing, and slashing damage."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(stoneskinPhb.document.effects.length, 1);
+  assert.equal(stoneskinPhb.document.effects[0].changes.some(c => c.key === "system.traits.dr.bypasses" && c.value === "mgc"), true);
+
+  const stoneskinXphb = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Stoneskin",
+    chineseName: "石肤术",
+    english: timedSpell({
+      name: "Stoneskin",
+      source: "XPHB",
+      level: 4,
+      entries: ["Until the spell ends, one willing creature you touch has resistance to bludgeoning, piercing, and slashing damage."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(stoneskinXphb.document.effects.length, 1);
+  assert.equal(stoneskinXphb.document.effects[0].changes.some(c => c.key === "system.traits.dr.bypasses"), false);
+
+  // 8. Warding Bond, Mind Blank, Aura of Purity, Darkvision
+  const wardingBond = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Warding Bond",
+    chineseName: "守护之链",
+    english: timedSpell({
+      name: "Warding Bond",
+      source: "PHB",
+      level: 2,
+      entries: ["While the target is within 60 feet of you, it gains a +1 bonus to AC and saving throws, and it has resistance to all damage."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(wardingBond.document.effects[0].changes, [
+    { key: "system.attributes.ac.bonus", mode: 2, value: "1" },
+    { key: "system.bonuses.abilities.save", mode: 2, value: "1" },
+    { key: "system.traits.dr.value", mode: 2, value: "ALL" },
+  ]);
+
+  const mindBlank = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Mind Blank",
+    chineseName: "心灵屏障",
+    english: timedSpell({
+      name: "Mind Blank",
+      source: "PHB",
+      level: 8,
+      duration: [{ type: "timed", duration: { type: "hour", amount: 24 } }],
+      entries: ["Until the spell ends, one willing creature you touch is immune to psychic damage, any effect that would sense its emotions or read its thoughts, divination spells, and the {@condition charmed} condition."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(mindBlank.document.effects[0].changes, [
+    { key: "system.traits.di.value", mode: 2, value: "psychic" },
+    { key: "system.traits.ci.value", mode: 2, value: "charmed" },
+  ]);
+
+  const auraOfPurity = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Aura of Purity",
+    chineseName: "净化灵光",
+    english: timedSpell({
+      name: "Aura of Purity",
+      source: "PHB",
+      level: 4,
+      entries: ["Until the spell ends, the aura moves with you, centered on you. Each nonhostile creature in the aura (including you) can't become diseased, has resistance to poison damage, and has advantage on saving throws against effects that cause any of the following conditions: {@condition blinded}, {@condition charmed}, {@condition deafened}, {@condition frightened}, {@condition paralyzed}, {@condition poisoned}, and {@condition stunned}."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(auraOfPurity.document.effects[0].changes, [
+    { key: "system.traits.dr.value", mode: 2, value: "poison" },
+  ]);
+
+  const darkvision = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Darkvision",
+    chineseName: "黑暗视觉",
+    english: timedSpell({
+      name: "Darkvision",
+      source: "PHB",
+      level: 2,
+      school: "T",
+      duration: [{ type: "timed", duration: { type: "hour", amount: 8 } }],
+      entries: ["You touch a willing creature to grant it the ability to see in the dark. For the duration, that creature has darkvision out to a range of 60 feet."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(darkvision.document.effects[0].changes, [
+    { key: "system.attributes.senses.ranges.darkvision", mode: 4, value: "60" },
+  ]);
+
+  // 9. Chinese zh-only buffs
+  const zhStride = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "疾行",
+    chinese: timedSpell({
+      name: "疾行",
+      source: "HB",
+      entries: ["在法术持续期间，目标的移动速度增加10英尺。"],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(zhStride.document.effects[0].changes, [
+    { key: "system.attributes.movement.walk", mode: 2, value: "10" },
+  ]);
+
+  const zhFrostArmor = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "霜甲",
+    chinese: timedSpell({
+      name: "霜甲",
+      source: "HB",
+      entries: ["在法术持续时间内，目标的基础护甲等级变为 14 加上其体质调整值。"],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.deepEqual(zhFrostArmor.document.effects[0].changes, [
+    { key: "system.attributes.ac.calc", mode: 5, value: "custom" },
+    { key: "system.attributes.ac.formula", mode: 5, value: "14 + @abilities.con.mod" },
+  ]);
+
+  const zhSynesthesia = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "通感术",
+    chinese: timedSpell({
+      name: "通感术",
+      source: "HB",
+      entries: [
+        "从以下效应中选择一项：",
+        { type: "entries", name: "视觉共鸣", entries: ["目标获得60英尺黑暗视觉。"] },
+        { type: "entries", name: "灵能护壁", entries: ["目标对心灵伤害具有抗性。"] },
+      ],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(zhSynesthesia.document.effects.length, 2);
+  assert.equal(zhSynesthesia.document.effects[0].name, "通感术 (视觉共鸣)");
+  assert.deepEqual(zhSynesthesia.document.effects[0].changes, [
+    { key: "system.attributes.senses.ranges.darkvision", mode: 4, value: "60" },
+  ]);
+  assert.equal(zhSynesthesia.document.effects[1].name, "通感术 (灵能护壁)");
+  assert.deepEqual(zhSynesthesia.document.effects[1].changes, [
+    { key: "system.traits.dr.value", mode: 2, value: "psychic" },
+  ]);
+
+  // 10. Negative controls -> 0 effects
+  const instantBuff = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Instant Guard",
+    chineseName: "瞬时护卫",
+    english: {
+      name: "Instant Guard",
+      source: "PHB",
+      level: 1,
+      school: "A",
+      time: [{ number: 1, unit: "reaction" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "instant" }],
+      entries: ["You gain a +2 bonus to AC."],
+    },
+  }), { snapshotId: "snap-b3" });
+  assert.equal(instantBuff.document.effects.length, 0);
+
+  const summonSpell = convertSpellRecord(makeRecord({
+    source: "TCE",
+    englishName: "Summon Air",
+    chineseName: "召唤气元素",
+    english: timedSpell({
+      name: "Summon Air",
+      source: "TCE",
+      miscTags: ["SMN"],
+      entries: ["It gains a flying speed of 60 feet."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(summonSpell.document.effects.length, 0);
+
+  const weaponEnchant = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Magic Weapon",
+    chineseName: "魔化武器",
+    english: timedSpell({
+      name: "Magic Weapon",
+      source: "PHB",
+      level: 2,
+      entries: ["You touch a nonmagical weapon. Until the spell ends, that weapon becomes a magic weapon with a +1 bonus to attack rolls and damage rolls."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(weaponEnchant.document.effects.length, 0);
+
+  const slowDebuff = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Chill Bind",
+    chineseName: "寒霜迟滞",
+    english: timedSpell({
+      name: "Chill Bind",
+      source: "PHB",
+      entries: ["The target's speed is reduced by 10 feet."],
+    }),
+  }), { snapshotId: "snap-b3" });
+  assert.equal(slowDebuff.document.effects.length, 0);
+});

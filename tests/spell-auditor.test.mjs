@@ -217,6 +217,11 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
   });
   assert.equal(convertAndAudit(zhImmune).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"), false);
   const zhImmuneConverted = convertSpellRecord(zhImmune, { snapshotId: "test-snap" });
+  assert.equal(zhImmuneConverted.document.effects.length, 1);
+  assert.deepEqual(zhImmuneConverted.document.effects[0].statuses, []);
+  assert.deepEqual(zhImmuneConverted.document.effects[0].changes, [
+    { key: "system.traits.ci.value", mode: 2, value: "frightened" },
+  ]);
   const zhImmuneBrokenDoc = structuredClone(zhImmuneConverted.document);
   zhImmuneBrokenDoc.effects = [{ _id: "effzhimm00000001", name: "Frightened", statuses: ["frightened"] }];
   const zhImmuneFinding = auditSingleSpell({
@@ -805,7 +810,7 @@ test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff 
     true,
   );
 
-  // Buff utility with 0 effects
+  // High-confidence Mage Armor buff now synthesizes ac.calc="mage", avoiding L3_BUFF_UTILITY_NO_EFFECTS
   const mageArmor = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -822,9 +827,33 @@ test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff 
       entries: ["The target's base Armor Class becomes 13 plus its Dexterity modifier."],
     },
   });
-  const maRep = convertAndAudit(mageArmor).report;
-  assert.equal(maRep.archetype, "condition-buff-debuff");
-  assert.equal(maRep.findings.some(f => f.code === "L3_BUFF_UTILITY_NO_EFFECTS"), true);
+  const maConverted = convertAndAudit(mageArmor);
+  assert.equal(maConverted.report.archetype, "condition-buff-debuff");
+  assert.equal(maConverted.report.findings.some(f => f.code === "L3_BUFF_UTILITY_NO_EFFECTS"), false);
+  assert.equal(maConverted.entry.document.effects.length, 1);
+  assert.equal(maConverted.entry.document.effects[0].changes[0].key, "system.attributes.ac.calc");
+  assert.equal(maConverted.entry.document.effects[0].changes[0].value, "mage");
+
+  // Pure non-numeric utility buff with 0 effects still emits L3_BUFF_UTILITY_NO_EFFECTS
+  const perceptionUtilityBuff = makeSpellRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Keen Sight",
+    chineseName: "锐目术",
+    english: {
+      name: "Keen Sight",
+      source: "XPHB",
+      level: 1,
+      school: "T",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 } }],
+      entries: ["Until the spell ends, the target has advantage on Wisdom (Perception) checks."],
+    },
+  });
+  const utilRep = convertAndAudit(perceptionUtilityBuff).report;
+  assert.equal(utilRep.archetype, "condition-buff-debuff");
+  assert.equal(utilRep.findings.some(f => f.code === "L3_BUFF_UTILITY_NO_EFFECTS"), true);
 });
 
 test("archetype classification and deterministic stratified sampling", () => {
