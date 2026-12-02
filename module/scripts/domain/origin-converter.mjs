@@ -6,6 +6,7 @@ import {
   resolveRaceDefaultIcon,
 } from "./core-icon-resolver.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   VALID_ACTOR_SIZES,
   VALID_DAMAGE_TYPES,
@@ -895,6 +896,9 @@ export function convertRaceRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    parentEnglishName: fullEnName,
+    parentDisplayName: displayName,
   });
 
   system.advancement = merged.advancement;
@@ -1150,6 +1154,9 @@ export function convertBackgroundRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.advancement = merged.advancement;

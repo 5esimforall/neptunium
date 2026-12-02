@@ -395,6 +395,7 @@ export interface SrdReuseOptions {
   reuseActivities?: boolean;
   ignoreSrdActivities?: boolean;
   ignoreSrdEffects?: boolean;
+  nameMode?: SpellDisplayNameMode;
 }
 
 export interface SrdReuseResult {

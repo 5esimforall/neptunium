@@ -33,6 +33,7 @@ import { renderEntries } from "./text-renderer.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItemFlags} Dnd5eNpcEmbeddedItemFlags */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcSideItemSystemData} Dnd5eNpcSideItemSystemData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellSource} Dnd5eSpellSource */
+/** @typedef {import('../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
 
 /**
  * Extract inline `foundry*` properties from a raw 5etools / homebrew entry into a normalized `sideData` object.
@@ -148,6 +149,9 @@ export function mergeSideDataDefinitions(base, overlay) {
  *   isClassOrSubclassFeature?: boolean,
  *   defaultOnSave?: "none" | "half" | "full",
  *   resolveSpellUuid?: (ref: { name: string, source: string, rulesEdition: RulesEdition }) => string | null,
+ *   locale?: AutomationLabelLocale,
+ *   parentEnglishName?: string | null,
+ *   parentDisplayName?: string | null,
  * }} params
  * @returns {{
  *   activities: Record<string, Dnd5eActivity>,
@@ -175,6 +179,9 @@ export function mergeSideData({
   isClassOrSubclassFeature = false,
   defaultOnSave,
   resolveSpellUuid,
+  locale = "en",
+  parentEnglishName = null,
+  parentDisplayName = null,
 }) {
   const effectiveIsSpell = isSpell ?? (level > 0 || defaultSpellSlot === true);
   /** @type {Record<string, Dnd5eActivity>} */
@@ -202,6 +209,9 @@ export function mergeSideData({
     const converted = convertSideDataEffects(sideData.effects, canonicalKey, warnings, fallbackImg, {
       isSpell: effectiveIsSpell,
       isCreature,
+      locale,
+      parentEnglishName,
+      parentDisplayName,
     });
     effects = converted.effects;
     idByFoundryId = converted.idByFoundryId;
@@ -235,6 +245,9 @@ export function mergeSideData({
     isClassOrSubclassFeature,
     defaultOnSave,
     resolveSpellUuid,
+    locale,
+    parentEnglishName,
+    parentDisplayName,
   };
 
   if (rawSideActivities) {
@@ -377,6 +390,9 @@ export function mergeSideData({
  *   items: Dnd5eNpcEmbeddedItem[],
  *   warnings: string[],
  *   rulesEdition?: RulesEdition,
+ *   locale?: AutomationLabelLocale,
+ *   parentEnglishName?: string | null,
+ *   parentDisplayName?: string | null,
  * }} params
  * @returns {{
  *   actorImg: string,
@@ -396,6 +412,9 @@ export function applyMonsterSideData({
   items,
   warnings,
   rulesEdition = "unknown",
+  locale = "en",
+  parentEnglishName = null,
+  parentDisplayName = null,
 }) {
   const safeDefaultImg = sanitizeIconPath(defaultImg, "icons/svg/mystery-man.svg", warnings, "monster defaultImg");
   const actorImg = typeof sideData?.img === "string" && sideData.img.trim()
@@ -434,7 +453,13 @@ export function applyMonsterSideData({
       canonicalKey,
       warnings,
       actorImg,
-      { isSpell: false, isCreature: true },
+      {
+        isSpell: false,
+        isCreature: true,
+        locale,
+        parentEnglishName,
+        parentDisplayName: parentDisplayName ?? displayName,
+      },
     ).effects;
     if (actorEffects.length > 0) appliedSideData = true;
   }
@@ -483,6 +508,9 @@ export function applyMonsterSideData({
           rulesEdition,
           isSpell: matchedItem.type === "spell",
           isCreature: true,
+          locale,
+          parentEnglishName: matchedItem.flags?.neptunium?.englishName ?? (cleanSideName || null),
+          parentDisplayName: matchedItem.name,
         });
         matchedItem.system.activities = mergedItem.activities;
         if (baseActivation.type === "legendary") {
@@ -547,6 +575,9 @@ export function applyMonsterSideData({
           rulesEdition,
           isSpell: newItemType === "spell",
           isCreature: true,
+          locale,
+          parentEnglishName: cleanSideName || rawSideName || null,
+          parentDisplayName: fallbackName,
         });
         newSystem.activities = mergedNew.activities;
         /** @type {Dnd5eNpcEmbeddedItemFlags} */

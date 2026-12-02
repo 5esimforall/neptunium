@@ -1234,9 +1234,10 @@ export function createSpellImporter(deps) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
 
+    const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const converted = convertSpellRecord(record, {
       snapshotId,
-      nameMode: overrides.nameMode ?? settings.defaultNameMode,
+      nameMode,
       descriptionLanguage: overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage,
       defaultImg: overrides.defaultImg,
     });
@@ -1287,6 +1288,7 @@ export function createSpellImporter(deps) {
             reuseIcon: !explicitIcon,
             ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
             ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+            nameMode,
           });
           if (reused.reusedActivities) {
             applyAttackOtherActivityPolicy(reused.document.system.activities);
@@ -2267,6 +2269,7 @@ export function createSpellImporter(deps) {
         reuseIcon: !explicitIcon,
         ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
         ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+        nameMode,
       });
       if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
         applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));

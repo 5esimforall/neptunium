@@ -1,6 +1,7 @@
 // @ts-check
 
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   resolveClassDefaultIcon,
   resolveEntityIconWithPrecedence,
@@ -986,6 +987,9 @@ export function convertClassRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.advancement = merged.advancement;
@@ -1206,6 +1210,9 @@ export function convertSubclassRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.advancement = merged.advancement;
@@ -1386,6 +1393,7 @@ export function convertFeatureRecord(record, options) {
         spellSlot: false,
         fallbackEffectImg: img,
         emitUtilityFallback: Boolean(usesMax),
+        locale: resolveAutomationLocale(options.nameMode ?? "zh"),
         consumptionTargets: usesMax
           ? [{ type: "itemUses", target: "", value: "1", scaling: { mode: "", formula: "" } }]
           : [],
@@ -1439,6 +1447,9 @@ export function convertFeatureRecord(record, options) {
     isClassOrSubclassFeature: isClassFeature,
     defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.activities = merged.activities;

@@ -8,6 +8,10 @@ import {
   normalizeRawDamagePart,
 } from "../conversion-utils.mjs";
 import {
+  formatActivationConditionLabel,
+  localizeSideDataActivityName,
+} from "../dnd5e/automation-labels.mjs";
+import {
   VALID_DAMAGE_TYPES,
   applyAttackOtherActivityPolicy,
   normalizeConsumptionTargets,
@@ -28,6 +32,7 @@ import {
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivityActivation} Dnd5eActivityActivation */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivityEffectRef} Dnd5eActivityEffectRef */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
 
 
 /**
@@ -148,6 +153,9 @@ export function normalizeUsesRecoveryList(rawRecovery, ctx) {
  *   isClassOrSubclassFeature?: boolean,
  *   defaultOnSave?: "none" | "half" | "full",
  *   resolveSpellUuid?: (ref: { name: string, source: string, rulesEdition: RulesEdition }) => string | null,
+ *   locale?: AutomationLabelLocale,
+ *   parentEnglishName?: string | null,
+ *   parentDisplayName?: string | null,
  * }} ctx
  * @returns {Record<string, Dnd5eActivity>}
  */
@@ -156,6 +164,9 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
   const isSpell = ctx.isSpell ?? ((ctx.level ?? 0) > 0 || ctx.defaultSpellSlot === true);
   const isCreature = Boolean(ctx.isCreature);
   const isClassOrSubclassFeature = Boolean(ctx.isClassOrSubclassFeature);
+  const locale = ctx.locale ?? "en";
+  const parentEnglishName = ctx.parentEnglishName ?? null;
+  const parentDisplayName = ctx.parentDisplayName ?? null;
 
   /** @type {Array<[string | null, unknown]>} */
   const rawActivityEntries = Array.isArray(rawActivitiesInput)
@@ -173,7 +184,12 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
 
     const raw = /** @type {Record<string, unknown>} */ (expandDotPathObject(rawItem));
     let actType = typeof raw.type === "string" && raw.type ? raw.type : "utility";
-    const actName = typeof raw.name === "string" ? sanitizeShortText(raw.name) : "";
+    const rawActName = typeof raw.name === "string" ? sanitizeShortText(raw.name) : "";
+    const actName = localizeSideDataActivityName(rawActName, {
+      locale,
+      parentEnglishName,
+      parentDisplayName,
+    });
     const rawFoundryId = typeof raw.foundryId === "string" && raw.foundryId.trim()
       ? raw.foundryId.trim()
       : null;
@@ -184,8 +200,8 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
     const actSeed = rawFoundryId
       ? `${ctx.canonicalKey}|act|${rawFoundryId}`
       : (rawKey
-        ? `${ctx.canonicalKey}|act|key:${rawKey}:${actType}:${actName}`
-        : `${ctx.canonicalKey}|act|idx:${idx}:${actType}:${actName}`);
+        ? `${ctx.canonicalKey}|act|key:${rawKey}:${actType}:${rawActName}`
+        : `${ctx.canonicalKey}|act|idx:${idx}:${actType}:${rawActName}`);
     const _id = rawExplicitId ?? deterministicFoundryId(actSeed);
 
     // Handle `cast` activity hydration & Rule 11 level-up feature guard
@@ -252,6 +268,9 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
       ? /** @type {Record<string, unknown>} */ (raw.activation)
       : null;
     const activation = resolveSideDataActivation(rawActActivation, ctx.activation);
+    if (activation.condition) {
+      activation.condition = formatActivationConditionLabel(activation.condition, locale);
+    }
 
     const rawCons = raw.consumption && typeof raw.consumption === "object" && !Array.isArray(raw.consumption)
       ? /** @type {Record<string, unknown>} */ (raw.consumption)

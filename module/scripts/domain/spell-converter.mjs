@@ -2,6 +2,7 @@
 
 import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   BOOK_LABEL_MAP,
   DEFAULT_SPELL_IMG,
@@ -384,6 +385,7 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   isOngoingDuration?: boolean,
  *   buffEffectBaseName?: string,
  *   fallbackImg?: string,
+ *   locale?: import('../../../types/rule-semantics.d.ts').AutomationLabelLocale,
  *   canonicalKey: string,
  * }} ctx
  * @returns {{
@@ -401,6 +403,7 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
     durationSeconds: ctx.spellDurationSeconds,
     fallbackEffectImg: ctx.fallbackImg ?? DEFAULT_SPELL_IMG,
     ...(ctx.buffEffectBaseName ? { buffEffectBaseName: ctx.buffEffectBaseName } : {}),
+    ...(ctx.locale ? { locale: ctx.locale } : {}),
     ...(ctx.isOngoingDuration ? { isOngoingDuration: true } : {}),
   });
 
@@ -462,6 +465,7 @@ export function convertSpellRecord(record, options) {
   }
 
   const nameMode = options.nameMode ?? "zh";
+  const automationLocale = resolveAutomationLocale(nameMode);
   const descriptionLanguage = options.descriptionLanguage ?? "zh";
   const englishName = record.identity.englishName ?? record.english?.name ?? null;
   const chineseName = record.identity.chineseName ?? record.chinese?.name ?? null;
@@ -474,6 +478,7 @@ export function convertSpellRecord(record, options) {
   const semantics = extractSpellSemantics(structuralSpell, {
     level,
     isEnglishAuthoritative: Boolean(record.english),
+    chineseSpell: record.chinese,
   });
   const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
   const { range, target } = convertRangeAndTarget(structuralSpell, semantics.target ?? null, warnings);
@@ -551,6 +556,7 @@ export function convertSpellRecord(record, options) {
     canonicalKey: record.identity.key,
     buffEffectBaseName: displayName,
     fallbackImg: img,
+    locale: automationLocale,
   });
 
   warnings.push(...generated.warnings);
@@ -596,6 +602,9 @@ export function convertSpellRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: true,
     defaultOnSave: semantics?.defaultOnSave ?? detectSaveDamageMode(JSON.stringify(structuralSpell.entries ?? [])),
+    locale: automationLocale,
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.activities = merged.activities;

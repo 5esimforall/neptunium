@@ -441,12 +441,14 @@ function extractChoiceResistanceEffects(allTexts) {
     const mEn = EN_CHOICE_RESIST_RE.exec(text);
     if (mEn?.groups) {
       const isImm = /^immun/i.test(mEn.groups.mode);
+      const kind = isImm ? "damage-immune" : "damage-resist";
       const types = getDamageTypesFromText(`${mEn.groups.list} damage`);
       if (types.length >= 2) {
         return types.map(type => ({
           slug: `${isImm ? "immune" : "resist"}-${type}`,
           label: `${type[0].toUpperCase()}${type.slice(1)} ${isImm ? "Immunity" : "Resistance"}`,
-          changes: [{ kind: isImm ? "damage-immune" : "damage-resist", value: type }],
+          labelChoice: { kind, damageType: type },
+          changes: [{ kind, value: type }],
         }));
       }
     }
@@ -454,12 +456,14 @@ function extractChoiceResistanceEffects(allTexts) {
     const mZh = ZH_CHOICE_RESIST_RE.exec(text) ?? ZH_CHOICE_RESIST_REV_RE.exec(text);
     if (mZh?.groups) {
       const isImm = mZh.groups.mode === "免疫";
+      const kind = isImm ? "damage-immune" : "damage-resist";
       const types = extractZhDamageTypes(mZh.groups.list);
       if (types.length >= 2) {
         return types.map(type => ({
           slug: `${isImm ? "immune" : "resist"}-${type}`,
           label: `${type[0].toUpperCase()}${type.slice(1)} ${isImm ? "Immunity" : "Resistance"}`,
-          changes: [{ kind: isImm ? "damage-immune" : "damage-resist", value: type }],
+          labelChoice: { kind, damageType: type },
+          changes: [{ kind, value: type }],
         }));
       }
     }
@@ -538,14 +542,62 @@ function partitionStructuredOptions(nodes) {
 }
 
 /**
+ * Collect a lowercase English-title -> Chinese-title map from translated block headers (`ENG_name` + `name`).
+ * @param {Raw5etoolsSpell | null | undefined} chineseSpell
+ * @returns {Map<string, string>}
+ */
+function collectChineseOptionTitleMap(chineseSpell) {
+  /** @type {Map<string, string>} */
+  const titleMap = new Map();
+  if (!chineseSpell || typeof chineseSpell !== "object") return titleMap;
+  /** @param {unknown} node */
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    if (typeof obj.ENG_name === "string" && typeof obj.name === "string") {
+      const en = obj.ENG_name.replace(/[。.:：]+$/, "").trim().toLowerCase();
+      const zh = obj.name.replace(/[。.:：]+$/, "").trim();
+      if (en && zh && !titleMap.has(en)) titleMap.set(en, zh);
+    }
+    if (obj.entries) walk(obj.entries);
+    if (obj.items) walk(obj.items);
+  };
+  walk(chineseSpell.entries);
+  return titleMap;
+}
+
+/**
+ * Collect ordered Chinese parenthetical binary choice labels such as `...（下层位面）或...（上层位面）`.
+ * @param {Raw5etoolsSpell | null | undefined} chineseSpell
+ * @returns {[string, string] | null}
+ */
+function collectChineseInlineBinaryLabels(chineseSpell) {
+  if (!chineseSpell || typeof chineseSpell !== "object" || !chineseSpell.entries) return null;
+  const rawStrs = flattenEntryStrings(chineseSpell.entries);
+  for (const raw of rawStrs) {
+    const clean = normalizeBuffProse(raw);
+    const m = /（(?<a>[^（）]{1,24})）\s*或\s*[^。；]*?（(?<b>[^（）]{1,24})）/.exec(clean);
+    if (m?.groups?.a && m?.groups?.b) {
+      return [m.groups.a.trim(), m.groups.b.trim()];
+    }
+  }
+  return null;
+}
+
+/**
  * Extract high-confidence, unconditional buff `BuffEffectIr[]` definitions from a 5etools spell.
  * Emits a single effect carrying multiple `changes[]` for compound buffs (*Haste*, *Warding Bond*, *Investiture*),
  * or multiple selectable `BuffEffectIr`s for explicit exclusive-choice spells (*Protection from Energy*,
  * *Tasha's Otherworldly Guise*, *Guardian of Nature*, *Synesthesia*).
  * @param {Raw5etoolsSpell} structuralSpell
+ * @param {{ chineseSpell?: Raw5etoolsSpell | null }} [opts]
  * @returns {BuffEffectIr[]}
  */
-export function extractSpellBuffEffects(structuralSpell) {
+export function extractSpellBuffEffects(structuralSpell, opts = {}) {
   if (!structuralSpell || typeof structuralSpell !== "object") return [];
   const hasNonInstantDuration = Array.isArray(structuralSpell.duration)
     && structuralSpell.duration.some(d => d && typeof d === "object" && /** @type {Record<string, unknown>} */ (d).type !== "instant");
@@ -556,6 +608,9 @@ export function extractSpellBuffEffects(structuralSpell) {
     ? structuralSpell.entries
     : (structuralSpell.entries ? [structuralSpell.entries] : []);
   if (!nodes.length) return [];
+
+  const zhTitleMap = collectChineseOptionTitleMap(opts?.chineseSpell);
+  const zhBinaryLabels = collectChineseInlineBinaryLabels(opts?.chineseSpell);
 
   /** @type {unknown[]} */
   const filteredNodes = [];
@@ -609,7 +664,13 @@ export function extractSpellBuffEffects(structuralSpell) {
     for (const [label, optChanges] of inlineOptionChanges.entries()) {
       const combined = deduplicateChanges([...optChanges, ...sharedInlineChanges]);
       if (combined.length > 0) {
-        out.push({ slug: `option-${idx}`, label, changes: combined });
+        const labelZh = inlineOptionChanges.size === 2 && zhBinaryLabels ? zhBinaryLabels[idx] : undefined;
+        out.push({
+          slug: `option-${idx}`,
+          label,
+          ...(labelZh ? { labelZh } : {}),
+          changes: combined,
+        });
       }
       idx += 1;
     }
@@ -631,9 +692,11 @@ export function extractSpellBuffEffects(structuralSpell) {
           ...opt.sentences.flatMap(extractBuffChangesFromSentence),
         ]);
         if (optChanges.length > 0) {
+          const labelZh = zhTitleMap.get(opt.title.replace(/[。.:：]+$/, "").trim().toLowerCase());
           optionEffects.push({
             slug: `option-${i}`,
             label: opt.title,
+            ...(labelZh ? { labelZh } : {}),
             changes: optChanges,
           });
         }

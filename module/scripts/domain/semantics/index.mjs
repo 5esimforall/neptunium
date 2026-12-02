@@ -97,10 +97,10 @@ export function createEmptySemantics(sourceKind) {
 /**
  * Extract Stage-1 `RuleSemanticsIr` once from a structural 5etools spell object (English or Chinese).
  * @param {Raw5etoolsSpell} structuralSpell
- * @param {{ level: number, isEnglishAuthoritative?: boolean }} opts
+ * @param {{ level: number, isEnglishAuthoritative?: boolean, chineseSpell?: Raw5etoolsSpell | null }} opts
  * @returns {RuleSemanticsIr}
  */
-export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false }) {
+export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false, chineseSpell = null }) {
   const { strsMain, strCantripScaling, embeddedHigherEntries } = partitionSpellEntryStrings(
     structuralSpell.entries,
     level === 0 ? structuralSpell.entriesHigherLevel : null,
@@ -184,7 +184,7 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     entityDamageTypes,
     target,
     conditions,
-    buffEffects: extractSpellBuffEffects(structuralSpell),
+    buffEffects: extractSpellBuffEffects(structuralSpell, { chineseSpell }),
     isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
     hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
     ongoingRepeat: level > 0 ? extractOngoingRepeatTrigger(strsMain) : null,

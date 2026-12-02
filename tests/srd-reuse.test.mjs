@@ -653,3 +653,109 @@ test("applyMonsterSrdPortraitReuse inherits embedded action icons via matchEmbed
   assert.equal(explicitPortraitReused.document.prototypeToken.texture.src, "icons/creatures/reptiles/dragon-horned-flame-red.webp");
   assert.equal(explicitPortraitReused.document.items.find(i => i.name === "啮咬").img, "icons/creatures/abilities/fang-tooth-blood-red.webp");
 });
+
+test("applySrdReuse and applyGenericSrdReuse localize SRD labels when nameMode is zh or bilingual and preserve English for en", () => {
+  const spellDoc = convertSpellRecord({
+    identity: {
+      key: "spell|phb|protection from energy",
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      englishName: "Protection from Energy",
+      chineseName: "防护能量",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Protection from Energy",
+      source: "PHB",
+      level: 3,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }],
+      entries: ["For the duration, the willing creature you touch has resistance to one damage type of your choice: acid, cold, fire, lightning, or thunder."],
+    },
+    chinese: {
+      name: "防护能量",
+      source: "PHB",
+      level: 3,
+      school: "A",
+      entries: ["持续时间内，你触碰的一个自愿生物对由你选择的下列一种伤害类型具有抗性：强酸、寒冷、火焰、闪电或雷鸣。"],
+    },
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-srd-loc", nameMode: "zh" }).document;
+
+  const srdSpell = {
+    uuid: "Compendium.dnd5e.spells24.Item.phbsplProtEnergy",
+    img: "icons/magic/defensive/barrier-shield-dome-blue-purple.webp",
+    system: {
+      activities: {
+        srdActCast000001: {
+          _id: "srdActCast000001",
+          type: "utility",
+          name: "Cast Spell",
+          activation: { type: "action", value: 1, condition: "on a hit" },
+        },
+        srdActBespoke001: {
+          _id: "srdActBespoke001",
+          type: "utility",
+          name: "Prismatic Arcane Surge",
+          activation: { type: "action", value: 1, condition: "" },
+        },
+      },
+    },
+    effects: [
+      { _id: "srdEffAcid000001", name: "Acid Resistance", statuses: [] },
+      { _id: "srdEffSelf000001", name: "Protection from Energy", statuses: [] },
+      { _id: "srdEffCond000001", name: "Blinded", statuses: ["blinded"] },
+    ],
+  };
+
+  const zhReused = applySrdReuse(spellDoc, srdSpell, { nameMode: "zh" });
+  assert.equal(zhReused.document.system.activities.srdActCast000001.name, "施放法术");
+  assert.equal(zhReused.document.system.activities.srdActCast000001.activation.condition, "命中时");
+  assert.equal(zhReused.document.system.activities.srdActBespoke001.name, "Prismatic Arcane Surge");
+  assert.equal(zhReused.document.effects[0].name, "强酸抗性");
+  assert.equal(zhReused.document.effects[1].name, "防护能量");
+  assert.equal(zhReused.document.effects[2].name, "目盲");
+  assert.ok(zhReused.document.flags.neptunium.conversionHash);
+
+  const enDoc = structuredClone(spellDoc);
+  enDoc.name = "Protection from Energy";
+  const enReused = applySrdReuse(enDoc, srdSpell, { nameMode: "en" });
+  assert.equal(enReused.document.system.activities.srdActCast000001.name, "Cast Spell");
+  assert.equal(enReused.document.system.activities.srdActCast000001.activation.condition, "on a hit");
+  assert.equal(enReused.document.effects[0].name, "Acid Resistance");
+
+  const baseGeneric = convertItemRecord({
+    identity: {
+      key: "item|phb|torch",
+      prop: "item",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      englishName: "Torch",
+      chineseName: "火把",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Torch", source: "PHB", type: "G" },
+    chinese: { name: "火把", source: "PHB", type: "G" },
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-srd-loc", nameMode: "zh" }).document;
+  const genericReused = applyGenericSrdReuse(baseGeneric, {
+    uuid: "Compendium.dnd5e.items.Item.torch00000000001",
+    system: {
+      activities: {
+        srdTorchAtk00001: { _id: "srdTorchAtk00001", type: "attack", name: "Attack" },
+        srdTorchLit00001: { _id: "srdTorchLit00001", type: "utility", name: "Illuminate" },
+      },
+    },
+    effects: [{ _id: "srdTorchEff00001", name: "Burning Damage", statuses: [] }],
+  }, { nameMode: "bilingual" });
+  assert.equal(genericReused.document.system.activities.srdTorchAtk00001.name, "攻击");
+  assert.equal(genericReused.document.system.activities.srdTorchLit00001.name, "照明");
+  assert.equal(genericReused.document.effects[0].name, "燃烧伤害");
+});

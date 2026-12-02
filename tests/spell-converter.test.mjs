@@ -1795,11 +1795,11 @@ test("Batch 3 high-confidence buff ActiveEffect synthesis: single compound buffs
     }),
   }), { snapshotId: "snap-b3" });
   assert.equal(zhSynesthesia.document.effects.length, 2);
-  assert.equal(zhSynesthesia.document.effects[0].name, "通感术 (视觉共鸣)");
+  assert.equal(zhSynesthesia.document.effects[0].name, "通感术（视觉共鸣）");
   assert.deepEqual(zhSynesthesia.document.effects[0].changes, [
     { key: "system.attributes.senses.ranges.darkvision", mode: 4, value: "60" },
   ]);
-  assert.equal(zhSynesthesia.document.effects[1].name, "通感术 (灵能护壁)");
+  assert.equal(zhSynesthesia.document.effects[1].name, "通感术（灵能护壁）");
   assert.deepEqual(zhSynesthesia.document.effects[1].changes, [
     { key: "system.traits.dr.value", mode: 2, value: "psychic" },
   ]);
@@ -1859,4 +1859,265 @@ test("Batch 3 high-confidence buff ActiveEffect synthesis: single compound buffs
     }),
   }), { snapshotId: "snap-b3" });
   assert.equal(slowDebuff.document.effects.length, 0);
+});
+
+test("Systematic nameMode localization covers condition effects, damage variants, repeat triggers, bilingual choices, and sideData with stable IDs", () => {
+  // 1. Condition effects + on-hit save trigger + ongoing repeat trigger
+  const stormRecord = makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "bilingual",
+    englishName: "Storm Lash",
+    chineseName: "风暴鞭笞",
+    english: {
+      name: "Storm Lash",
+      source: "HB",
+      level: 3,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      spellAttack: ["R"],
+      savingThrow: ["constitution"],
+      conditionInflict: ["paralyzed"],
+      entries: [
+        "Make a ranged spell attack. On a hit, the target takes {@damage 3d8} lightning damage and must make a Constitution saving throw or become {@condition paralyzed}.",
+        "Until the spell ends, you can use a bonus action on each of your subsequent turns to force the save again.",
+      ],
+    },
+    chinese: {
+      name: "风暴鞭笞",
+      source: "HB",
+      level: 3,
+      school: "V",
+      entries: ["进行远程法术攻击，命中造成闪电伤害并可能使目标陷入麻痹，每回合可以用附赠动作再次触发。"],
+    },
+  });
+
+  const stormZh = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const stormEn = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const stormBi = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "bilingual" }).document;
+
+  assert.equal(stormZh.effects[0].name, "麻痹");
+  assert.equal(stormEn.effects[0].name, "Paralyzed");
+  assert.equal(stormBi.effects[0].name, "麻痹");
+  // Deterministic _id must remain invariant across locales
+  assert.equal(stormZh.effects[0]._id, stormEn.effects[0]._id);
+
+  // 2. Multi-variant save + ongoing repeat trigger ("ongoing turn trigger" & "Repeat (Bonus Action)")
+  const multiVariantRecord = makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "烈焰风雪",
+    chinese: {
+      name: "烈焰风雪",
+      source: "HB",
+      level: 4,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 90 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["dexterity"],
+      entries: [
+        "区域内生物必须进行敏捷豁免，失败受到 {@damage 4d6} 火焰伤害并处于 {@condition 目盲} 状态。",
+        "在法术持续时间内，每个回合你可以用一个附赠动作再次激发该效应。",
+      ],
+    },
+  });
+  const mvZh = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const mvEn = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const mvZhActs = Object.values(mvZh.system.activities);
+  const mvEnActs = Object.values(mvEn.system.activities);
+  assert.equal(mvZhActs[1].name, "重复触发（附赠动作）");
+  assert.equal(mvEnActs[1].name, "Repeat (Bonus Action)");
+  assert.equal(mvZh.effects[0].name, "目盲");
+  assert.equal(mvEn.effects[0].name, "Blinded");
+  assert.equal(mvZhActs[0]._id, mvEnActs[0]._id);
+
+  // Multi-variant damage block names + conditional damage block label localization
+  const multiDmgRecord = makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "元素连击",
+    chinese: {
+      name: "元素连击",
+      source: "HB",
+      level: 3,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "instant" }],
+      savingThrow: ["dexterity"],
+      entries: [
+        "目标必须进行敏捷豁免，失败受到 {@damage 4d6} 火焰伤害，或受到 {@damage 2d8} 寒冷伤害。",
+      ],
+    },
+  });
+  const mdZhActs = Object.values(convertSpellRecord(multiDmgRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document.system.activities);
+  const mdEnActs = Object.values(convertSpellRecord(multiDmgRecord, { snapshotId: "snap-loc", nameMode: "en" }).document.system.activities);
+  assert.equal(mdZhActs[0].name, "4d6 火焰");
+  assert.equal(mdEnActs[0].name, "4d6 fire");
+  assert.equal(mdZhActs[1].name, "2d8 寒冷");
+  assert.equal(mdEnActs[1].name, "2d8 cold");
+
+  // 3. Ongoing turn trigger condition localization
+  const cloudRecord = makeRecord({
+    source: "PHB",
+    englishName: "Toxic Mist",
+    chineseName: "剧毒薄雾",
+    english: {
+      name: "Toxic Mist",
+      source: "PHB",
+      level: 2,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["constitution"],
+      entries: [
+        "Creatures take {@damage 2d8} poison damage on a failed save.",
+        "Whenever a creature enters the area for the first time on a turn or starts its turn there, it must make this save.",
+      ],
+    },
+  });
+  const cloudZhActs = Object.values(convertSpellRecord(cloudRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document.system.activities);
+  const cloudEnActs = Object.values(convertSpellRecord(cloudRecord, { snapshotId: "snap-loc", nameMode: "en" }).document.system.activities);
+  assert.equal(cloudZhActs[1].name, "重复豁免");
+  assert.equal(cloudZhActs[1].activation.condition, "持续回合触发");
+  assert.equal(cloudEnActs[1].name, "Repeat Save");
+  assert.equal(cloudEnActs[1].activation.condition, "ongoing turn trigger");
+
+  // 4. Choice resistance & bilingual aligned options (*Protection from Energy*, *Tasha*, *Guardian of Nature*)
+  const protRec = makeRecord({
+    source: "PHB",
+    englishName: "Protection from Energy",
+    chineseName: "防护能量",
+    english: {
+      name: "Protection from Energy",
+      source: "PHB",
+      level: 3,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }],
+      entries: ["For the duration, the willing creature you touch has resistance to one damage type of your choice: acid, cold, fire, lightning, or thunder."],
+    },
+  });
+  const protZh = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const protEn = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const protBi = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "bilingual" }).document;
+  assert.equal(protZh.effects[0].name, "防护能量（强酸抗性）");
+  assert.equal(protEn.effects[0].name, "Protection from Energy (Acid Resistance)");
+  assert.equal(protBi.effects[0].name, "防护能量 Protection from Energy（强酸抗性）");
+
+  const guardianRec = makeRecord({
+    source: "XGE",
+    englishName: "Guardian of Nature",
+    chineseName: "自然守卫",
+    english: {
+      name: "Guardian of Nature",
+      source: "XGE",
+      level: 4,
+      school: "T",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: [
+        "Choose one of the following forms to assume: Primal Beast or Great Tree.",
+        { type: "entries", name: "Primal Beast", entries: [] },
+        { type: "list", items: ["Your walking speed increases by 10 feet."] },
+        { type: "entries", name: "Great Tree", entries: [] },
+        { type: "list", items: ["You gain resistance to poison damage."] },
+      ],
+    },
+    chinese: {
+      name: "自然守卫",
+      source: "XGE",
+      level: 4,
+      school: "T",
+      entries: [
+        "选择以下形态之一取得：",
+        { ENG_name: "Primal Beast", name: "原始猛兽", type: "entries", entries: ["形态增益"] },
+      ],
+    },
+  });
+  assert.equal(convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "zh" }).document.effects[0].name, "自然守卫（原始猛兽）");
+  assert.equal(convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "en" }).document.effects[0].name, "Guardian of Nature (Primal Beast)");
+
+  const tashaRec = makeRecord({
+    source: "TCE",
+    englishName: "Tasha's Otherworldly Guise",
+    chineseName: "塔莎超凡形态",
+    english: {
+      name: "Tasha's Otherworldly Guise",
+      source: "TCE",
+      level: 6,
+      school: "T",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: [
+        "Uttering an incantation, you draw on the magic of the Lower Planes or Upper Planes (your choice) to transform yourself.",
+        { type: "list", items: ["You are immune to fire and poison damage (Lower Planes) or radiant and necrotic damage (Upper Planes)."] },
+      ],
+    },
+    chinese: {
+      name: "塔莎超凡形态",
+      source: "TCE",
+      level: 6,
+      school: "T",
+      entries: [
+        "你免疫火焰和毒素伤害（下层位面）或光耀和暗蚀伤害（上层位面）。",
+      ],
+    },
+  });
+  const tashaZh = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  assert.equal(tashaZh.effects[0].name, "塔莎超凡形态（下层位面）");
+  assert.equal(tashaZh.effects[1].name, "塔莎超凡形态（上层位面）");
+
+  // 5. sideData localization + invariant _id across locales
+  const sideRec = makeRecord({
+    source: "PHB",
+    englishName: "Witch Bolt",
+    chineseName: "巫术箭",
+    english: {
+      name: "Witch Bolt",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      spellAttack: ["R"],
+      entries: ["A beam of lightning lances out."],
+    },
+    chinese: { name: "巫术箭", source: "PHB", level: 1, school: "V", entries: ["闪电光束射向目标。"] },
+    sideData: {
+      activities: [
+        { type: "attack", name: "Cast & Attack" },
+        { type: "damage", name: "Bonus Action Damage", activation: { type: "bonus", condition: "start of your turn" } },
+      ],
+      effects: [
+        { name: "Witch Bolt", duration: { seconds: 60 }, transfer: false },
+        { name: "Effect", transfer: false },
+      ],
+    },
+  });
+  const sideZh = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const sideEn = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const sideZhActs = Object.values(sideZh.system.activities);
+  const sideEnActs = Object.values(sideEn.system.activities);
+  assert.equal(sideZhActs[0].name, "施法与攻击");
+  assert.equal(sideZhActs[1].name, "附赠动作伤害");
+  assert.equal(sideZhActs[1].activation.condition, "你的回合开始时");
+  assert.equal(sideEnActs[0].name, "Cast & Attack");
+  assert.equal(sideZh.effects[0].name, "巫术箭");
+  assert.equal(sideZh.effects[1].name, "效果");
+  assert.equal(sideEn.effects[0].name, "Witch Bolt");
+  assert.equal(sideZhActs[0]._id, sideEnActs[0]._id);
+  assert.equal(sideZh.effects[0]._id, sideEn.effects[0]._id);
 });

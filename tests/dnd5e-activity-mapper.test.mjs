@@ -15,6 +15,17 @@ import {
   buildConditionEffects,
   mapSemanticsToActivities,
 } from "../module/scripts/domain/dnd5e/activity-mapper.mjs";
+import {
+  formatActivationConditionLabel,
+  formatBuffEffectDisplayName,
+  formatConditionLabel,
+  formatDamageTypeLabel,
+  formatOngoingRepeatActivityName,
+  localizeDocumentAutomationLabels,
+  localizeSideDataActivityName,
+  localizeSideDataEffectName,
+  resolveAutomationLocale,
+} from "../module/scripts/domain/dnd5e/automation-labels.mjs";
 
 function baseTarget() {
   return {
@@ -547,4 +558,87 @@ test("buildBuffEffects and mapSemanticsToActivities synthesize native dnd5e 5.3.
   assert.equal(combined.effects[1].sort, 10);
   const act = Object.values(combined.activities)[0];
   assert.equal(act.effects.length, 2);
+});
+
+test("automation-labels localizers and locale='zh' mapper outputs are systematic and preserve bespoke names", () => {
+  assert.equal(resolveAutomationLocale("zh"), "zh");
+  assert.equal(resolveAutomationLocale("bilingual"), "zh");
+  assert.equal(resolveAutomationLocale("en"), "en");
+
+  assert.equal(formatConditionLabel("paralyzed", "zh"), "麻痹");
+  assert.equal(formatConditionLabel("paralyzed", "en"), "Paralyzed");
+  assert.equal(formatDamageTypeLabel("lightning", "zh"), "闪电");
+  assert.equal(formatDamageTypeLabel("lightning", "en"), "lightning");
+  assert.equal(formatOngoingRepeatActivityName("bonus", "save", "zh"), "重复触发（附赠动作）");
+  assert.equal(formatOngoingRepeatActivityName("", "save", "zh"), "重复豁免");
+  assert.equal(formatOngoingRepeatActivityName("", "attack", "zh"), "重复攻击");
+  assert.equal(formatOngoingRepeatActivityName("", "damage", "zh"), "持续伤害");
+  assert.equal(formatActivationConditionLabel("ongoing turn trigger", "zh"), "持续回合触发");
+  assert.equal(formatActivationConditionLabel("on a hit", "zh"), "命中时");
+  assert.equal(formatActivationConditionLabel("Some custom trigger clause", "zh"), "Some custom trigger clause");
+
+  // Compositional sideData grammar + Parent Self + Phrase Tables
+  assert.equal(localizeSideDataEffectName("Acid Resistance", { locale: "zh" }), "强酸抗性");
+  assert.equal(localizeSideDataEffectName("Frost Damage", { locale: "zh" }), "寒冷伤害");
+  assert.equal(localizeSideDataEffectName("Elemental Lightning +2", { locale: "zh" }), "元素闪电 +2");
+  assert.equal(localizeSideDataEffectName("Resistant to All Damage", { locale: "zh" }), "全伤害抗性");
+  assert.equal(localizeSideDataEffectName("Immunity: All Damage", { locale: "zh" }), "全伤害免疫");
+  assert.equal(localizeSideDataEffectName("Physical Damage Resistances", { locale: "zh" }), "物理伤害抗性");
+  assert.equal(localizeSideDataEffectName("Speed Reduced 10 Ft.", { locale: "zh" }), "移动速度 -10 尺");
+  assert.equal(localizeSideDataEffectName("Speed -10 Ft. (Save Success)", { locale: "zh" }), "移动速度 -10 尺（豁免成功）");
+  assert.equal(localizeSideDataEffectName("Restrained (Save Failure)", { locale: "zh" }), "束缚（豁免失败）");
+  assert.equal(localizeSideDataEffectName("Charmed & Incapacitated", { locale: "zh" }), "魅惑与失能");
+  assert.equal(localizeSideDataEffectName("Poisoned and Unconscious", { locale: "zh" }), "中毒与昏迷");
+  assert.equal(localizeSideDataEffectName("Disadv. D20 Tests", { locale: "zh" }), "D20 检定劣势");
+  assert.equal(localizeSideDataEffectName("Disadv. CON Saves", { locale: "zh" }), "体质豁免劣势");
+  assert.equal(localizeSideDataEffectName("Stealth Advantage", { locale: "zh" }), "隐匿优势");
+  assert.equal(localizeSideDataEffectName("Transferred AC Bonus: 2", { locale: "zh" }), "转移 AC 加值：+2");
+  assert.equal(localizeSideDataEffectName("-1d6 Damage Penalty", { locale: "zh" }), "-1d6 伤害减值");
+  assert.equal(localizeSideDataEffectName("Fly Speed 60 Ft.", { locale: "zh" }), "飞行速度 60 尺");
+  assert.equal(localizeSideDataEffectName("Effect", { locale: "zh" }), "效果");
+  assert.equal(
+    localizeSideDataEffectName("Sigil of Flame Marker", {
+      locale: "zh",
+      parentEnglishName: "Sigil of Flame",
+      parentDisplayName: "烈焰符印",
+    }),
+    "烈焰符印（标记）",
+  );
+  // Bespoke unknown proper noun remains untouched
+  assert.equal(localizeSideDataEffectName("Emberstorm Burning", { locale: "zh" }), "Emberstorm Burning");
+
+  assert.equal(localizeSideDataActivityName("Cast Spell", { locale: "zh" }), "施放法术");
+  assert.equal(localizeSideDataActivityName("Cast & Save", { locale: "zh" }), "施法与豁免");
+  assert.equal(localizeSideDataActivityName("Recover 2nd-Level Slot", { locale: "zh" }), "恢复 2 环法术位");
+  assert.equal(localizeSideDataActivityName("Drink Potion (Recover 1st Level Slot)", { locale: "zh" }), "饮用药水（恢复 1 环法术位）");
+  assert.equal(localizeSideDataActivityName("Expend d12 Hit Dice", { locale: "zh" }), "消耗 d12 生命骰");
+  assert.equal(localizeSideDataActivityName("Breath Weapon (Cone)", { locale: "zh" }), "吐息武器（锥状）");
+  assert.equal(localizeSideDataActivityName("Save (1d8)", { locale: "zh" }), "豁免（1d8）");
+  assert.equal(localizeSideDataActivityName("Cast Spell", { locale: "en" }), "Cast Spell");
+
+  // Stage-2 mappers default to "en" when locale is omitted, and localize cleanly when locale="zh"
+  assert.equal(buildConditionEffects({ conditions: ["blinded"], canonicalKey: "k" })[0].name, "Blinded");
+  assert.equal(buildConditionEffects({ conditions: ["blinded"], canonicalKey: "k", locale: "zh" })[0].name, "目盲");
+  assert.equal(
+    formatBuffEffectDisplayName({
+      baseName: "防护能量",
+      buff: { slug: "resist-fire", label: "Fire Resistance", labelChoice: { kind: "damage-resist", damageType: "fire" }, changes: [] },
+      locale: "zh",
+    }),
+    "防护能量（火焰抗性）",
+  );
+
+  const doc = {
+    system: {
+      activities: {
+        a1: { name: "Cast & Damage", activation: { condition: "on a hit" } },
+      },
+    },
+    effects: [{ name: "Acid Resistance" }, { name: "Bespoke Shadow Mark" }],
+  };
+  localizeDocumentAutomationLabels(doc, { locale: "zh" });
+  assert.equal(doc.system.activities.a1.name, "施法与伤害");
+  assert.equal(doc.system.activities.a1.activation.condition, "命中时");
+  assert.equal(doc.effects[0].name, "强酸抗性");
+  assert.equal(doc.effects[1].name, "Bespoke Shadow Mark");
 });

@@ -7,6 +7,7 @@ import {
   deterministicFoundryId,
   expandDotPathObject,
 } from "../conversion-utils.mjs";
+import { localizeSideDataEffectName } from "../dnd5e/automation-labels.mjs";
 import {
   normalizeActiveEffectChangeKey,
   normalizeDnd5eFormula,
@@ -17,6 +18,7 @@ import { renderEntries } from "../text-renderer.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
 
 export const ALL_ABILITIES = Object.freeze(["str", "dex", "con", "int", "wis", "cha"]);
 export const FOUNDRY_UUID_RE = /^(?:Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.(?:Item|Actor))?\.[A-Za-z0-9]{16}|Item\.[A-Za-z0-9]{16})$/;
@@ -64,7 +66,13 @@ export function sanitizeShortText(rawText) {
  * @param {string} canonicalKey
  * @param {string[]} warnings
  * @param {string} [fallbackImg]
- * @param {{ isSpell?: boolean, isCreature?: boolean }} [options]
+ * @param {{
+ *   isSpell?: boolean,
+ *   isCreature?: boolean,
+ *   locale?: AutomationLabelLocale,
+ *   parentEnglishName?: string | null,
+ *   parentDisplayName?: string | null,
+ * }} [options]
  * @returns {{ effects: Dnd5eActiveEffectData[], idByFoundryId: Map<string, string> }}
  */
 export function convertSideDataEffects(
@@ -74,7 +82,13 @@ export function convertSideDataEffects(
   fallbackImg = DEFAULT_SPELL_IMG,
   options = {},
 ) {
-  const { isSpell = true, isCreature = false } = options;
+  const {
+    isSpell = true,
+    isCreature = false,
+    locale = "en",
+    parentEnglishName = null,
+    parentDisplayName = null,
+  } = options;
   /** @type {Dnd5eActiveEffectData[]} */
   const effects = [];
   /** @type {Map<string, string>} */
@@ -87,12 +101,17 @@ export function convertSideDataEffects(
     const foundryId = typeof raw.foundryId === "string" && raw.foundryId.trim()
       ? raw.foundryId.trim()
       : null;
-    const effectName = typeof raw.name === "string" && raw.name.trim()
+    const rawEffectName = typeof raw.name === "string" && raw.name.trim()
       ? sanitizeShortText(raw.name.trim())
       : "Effect";
+    const effectName = localizeSideDataEffectName(rawEffectName, {
+      locale,
+      parentEnglishName,
+      parentDisplayName,
+    });
     const idSeed = foundryId
       ? `${canonicalKey}|effect|${foundryId}`
-      : `${canonicalKey}|effect|idx:${idx}:${effectName}`;
+      : `${canonicalKey}|effect|idx:${idx}:${rawEffectName}`;
     const _id = deterministicFoundryId(idSeed);
 
     if (foundryId) {
@@ -174,7 +193,7 @@ export function convertSideDataEffects(
         if (typeof td === "string" && td.trim()) turnDeadlines.push(td.trim());
       }
     } else if (!raw.transfer) {
-      const effPlain = `${effectName} ${description}`;
+      const effPlain = `${rawEffectName} ${description}`;
       const enTurn = /\buntil the (start|end) of (your|its|the target'?s) next turn\b/i.exec(effPlain);
       const zhTurn = /直到(你|你的|来源者|它|其|该生物|目标)的?下(?:一)?个?回合(开始|结束)/.exec(effPlain);
       if (enTurn) {

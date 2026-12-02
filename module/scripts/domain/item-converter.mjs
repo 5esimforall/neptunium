@@ -1,6 +1,7 @@
 // @ts-check
 
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   resolveEntityIconWithPrecedence,
   resolveItemDefaultIcon,
@@ -714,6 +715,7 @@ export function convertItemRecord(record, options) {
         activation: { type: "action", value: 1, condition: "" },
         spellSlot: false,
         fallbackEffectImg: img,
+        locale: resolveAutomationLocale(nameMode),
         consumptionTargets: usesMax
           ? [{ type: "itemUses", target: "", value: "1", scaling: { mode: "", formula: "" } }]
           : [],
@@ -796,6 +798,9 @@ export function convertItemRecord(record, options) {
     isSpell: false,
     defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
     resolveSpellUuid: options.resolveSpellUuid,
+    locale: resolveAutomationLocale(nameMode),
+    parentEnglishName: englishName,
+    parentDisplayName: displayName,
   });
 
   system.activities = merged.activities;

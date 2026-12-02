@@ -7,6 +7,14 @@ import {
   createBaseActivity,
   deterministicFoundryId,
 } from "../conversion-utils.mjs";
+import {
+  formatActivationConditionLabel,
+  formatBuffEffectDisplayName,
+  formatConditionLabel,
+  formatDamageTypeLabel,
+  formatOngoingRepeatActivityName,
+  formatVariantFallbackLabel,
+} from "./automation-labels.mjs";
 import { resolveCreatureAttack, resolveSavingThrow } from "./creature-math.mjs";
 import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
 import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
@@ -16,6 +24,7 @@ import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule} Dnd5eUsesRecoveryRule */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').ActivityMappingOptions} ActivityMappingOptions */
+/** @typedef {import('../../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').BuffChangeIr} BuffChangeIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').BuffEffectIr} BuffEffectIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').MappedAutomationResult} MappedAutomationResult */
@@ -31,6 +40,7 @@ import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
  *   canonicalKey: string,
  *   durationSeconds?: number | null,
  *   fallbackImg?: string,
+ *   locale?: AutomationLabelLocale,
  * }} params
  * @returns {Dnd5eActiveEffectData[]}
  */
@@ -39,9 +49,10 @@ export function buildConditionEffects({
   canonicalKey,
   durationSeconds = null,
   fallbackImg = DEFAULT_SPELL_IMG,
+  locale = "en",
 }) {
   return conditions.map((cond, idx) => {
-    const label = `${cond[0].toUpperCase()}${cond.slice(1)}`;
+    const label = formatConditionLabel(cond, locale);
     const icon = STANDARD_DND5E_CONDITIONS.has(cond)
       ? `systems/dnd5e/icons/svg/statuses/${cond}.svg`
       : fallbackImg;
@@ -127,6 +138,7 @@ function mapBuffChangeToFoundryChanges(ch) {
  *   durationSeconds?: number | null,
  *   fallbackImg?: string,
  *   sortOffset?: number,
+ *   locale?: AutomationLabelLocale,
  * }} params
  * @returns {Dnd5eActiveEffectData[]}
  */
@@ -137,6 +149,7 @@ export function buildBuffEffects({
   durationSeconds = null,
   fallbackImg = DEFAULT_SPELL_IMG,
   sortOffset = 0,
+  locale = "en",
 }) {
   /** @type {Dnd5eActiveEffectData[]} */
   const built = [];
@@ -155,10 +168,7 @@ export function buildBuffEffects({
     }
     if (!changes.length) continue;
 
-    const cleanBase = baseName.trim();
-    const effectName = buff.label
-      ? (cleanBase ? `${cleanBase} (${buff.label})` : buff.label)
-      : (cleanBase || "Buff");
+    const effectName = formatBuffEffectDisplayName({ baseName, buff, locale });
 
     built.push({
       _id: deterministicFoundryId(`${canonicalKey}|buff-effect|${buff.slug}`),
@@ -193,17 +203,21 @@ export function buildBuffEffects({
  * Compute an approximate suffix name for forked activities when multiple variants are emitted.
  * @param {ResolvedDamageBlock} block
  * @param {number} idx
+ * @param {AutomationLabelLocale} [locale]
  * @returns {string}
  */
-function formatDamageBlockLabel(block, idx) {
+function formatDamageBlockLabel(block, idx, locale = "en") {
   if (block.label) return block.label;
   const p = block.parts[0];
-  if (!p) return idx > 0 ? `Variant ${idx + 1}` : "";
+  if (!p) return idx > 0 ? formatVariantFallbackLabel(idx, locale) : "";
   const dieText = p.number && p.denomination
     ? `${p.number}d${p.denomination}`
     : (p.custom.enabled ? p.custom.formula : p.bonus);
-  const dmgTypes = p.types.filter(t => STANDARD_DAMAGE_SET.has(t)).join("/");
-  return [dieText, dmgTypes].filter(Boolean).join(" ").trim() || (idx > 0 ? `Variant ${idx + 1}` : "");
+  const dmgTypes = p.types
+    .filter(t => STANDARD_DAMAGE_SET.has(t))
+    .map(t => formatDamageTypeLabel(t, locale))
+    .join("/");
+  return [dieText, dmgTypes].filter(Boolean).join(" ").trim() || (idx > 0 ? formatVariantFallbackLabel(idx, locale) : "");
 }
 
 /**
@@ -524,6 +538,7 @@ export function assignClausesToRoles(blocks, { hasAttack, hasSave }) {
 export function mapSemanticsToActivities(ir, options) {
   const isCreature = Boolean(options.creature);
   const creatureCtx = options.creature ?? null;
+  const locale = options.locale ?? "en";
 
   /** @type {ResolvedCreatureAttack | null} */
   let resolvedAttack = null;
@@ -568,6 +583,7 @@ export function mapSemanticsToActivities(ir, options) {
     canonicalKey: options.canonicalSeed,
     durationSeconds: options.durationSeconds ?? null,
     fallbackImg: options.fallbackEffectImg ?? DEFAULT_SPELL_IMG,
+    locale,
   });
   const buffEffects = buildBuffEffects({
     buffEffects: ir.buffEffects ?? [],
@@ -576,6 +592,7 @@ export function mapSemanticsToActivities(ir, options) {
     durationSeconds: options.durationSeconds ?? null,
     fallbackImg: options.fallbackEffectImg ?? DEFAULT_SPELL_IMG,
     sortOffset: conditionEffects.length * 10,
+    locale,
   });
   const effects = [...conditionEffects, ...buffEffects];
 
@@ -637,7 +654,7 @@ export function mapSemanticsToActivities(ir, options) {
         built.push(buildAttackActivity({
           id: nextId(`attack:${i}`),
           sort: (built.length + 1) * 100000,
-          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
+          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i, locale) : "",
           activation: options.activation,
           spellSlot: options.spellSlot,
           attackTypeValue: resolvedAttack.attackTypeValue,
@@ -659,7 +676,7 @@ export function mapSemanticsToActivities(ir, options) {
   if (hasSaveState && resolvedSave) {
     const isSecondarySave = hasAttackState;
     const saveActivation = isSecondarySave
-      ? { type: "", value: null, condition: ir.hasUnconditionalOnHitSave ? "on a hit" : "", override: true }
+      ? { type: "", value: null, condition: ir.hasUnconditionalOnHitSave ? formatActivationConditionLabel("on a hit", locale) : "", override: true }
       : options.activation;
     const saveSpellSlot = isSecondarySave ? false : options.spellSlot;
     const saveUses = isSecondarySave ? undefined : options.uses;
@@ -688,9 +705,9 @@ export function mapSemanticsToActivities(ir, options) {
         built.push(buildSaveActivity({
           id: nextId(`save:${i}`),
           sort: (built.length + 1) * 100000,
-          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i) : "",
+          name: totalBlockCount > 1 ? formatDamageBlockLabel(blk, i, locale) : "",
           activation: isFollowUpSave
-            ? { type: "", value: null, condition: blk.conditionLabel ?? "", override: true }
+            ? { type: "", value: null, condition: formatActivationConditionLabel(blk.conditionLabel ?? "", locale), override: true }
             : saveActivation,
           spellSlot: isFollowUpSave ? false : saveSpellSlot,
           saveAbility: resolvedSave.ability,
@@ -710,7 +727,7 @@ export function mapSemanticsToActivities(ir, options) {
     built.push(buildHealActivity({
       id: nextId(`heal:${i}`),
       sort: (built.length + 1) * 100000,
-      name: healBlocks.length > 1 ? formatDamageBlockLabel(healBlocks[i], i) : "",
+      name: healBlocks.length > 1 ? formatDamageBlockLabel(healBlocks[i], i, locale) : "",
       activation: options.activation,
       spellSlot: options.spellSlot,
       damageBlock: healBlocks[i],
@@ -741,12 +758,12 @@ export function mapSemanticsToActivities(ir, options) {
     const blk = leftoverDamageBlocks[i];
     const isSecondaryRider = hasPrimaryBeforeLeftover || i > 0;
     const dmgActivation = isSecondaryRider
-      ? { type: "", value: null, condition: blk.conditionLabel ?? "", override: true }
+      ? { type: "", value: null, condition: formatActivationConditionLabel(blk.conditionLabel ?? "", locale), override: true }
       : options.activation;
     built.push(buildDamageActivity({
       id: nextId(`damage:${i}`),
       sort: (built.length + 1) * 100000,
-      name: totalBlockCount > 1 || isSecondaryRider ? formatDamageBlockLabel(blk, i) : "",
+      name: totalBlockCount > 1 || isSecondaryRider ? formatDamageBlockLabel(blk, i, locale) : "",
       activation: dmgActivation,
       spellSlot: isSecondaryRider ? false : options.spellSlot,
       damageBlock: blk,
@@ -787,16 +804,10 @@ export function mapSemanticsToActivities(ir, options) {
       repeatAct._id = nextId("repeat:0");
       repeatAct.sort = (built.length + 1) * 100000;
       const repType = ir.ongoingRepeat.activationType;
-      repeatAct.name = repType === "bonus"
-        ? "Repeat (Bonus Action)"
-        : repType === "action"
-          ? "Repeat (Action)"
-          : repType === "reaction"
-            ? "Repeat (Reaction)"
-            : (primary.type === "save" ? "Repeat Save" : primary.type === "attack" ? "Repeat Attack" : "Ongoing Damage");
+      repeatAct.name = formatOngoingRepeatActivityName(repType, primary.type, locale);
       repeatAct.activation = repType
         ? { type: repType, value: 1, condition: "", override: true }
-        : { type: "", value: null, condition: ir.ongoingRepeat.condition, override: true };
+        : { type: "", value: null, condition: formatActivationConditionLabel(ir.ongoingRepeat.condition, locale), override: true };
       repeatAct.consumption = {
         ...repeatAct.consumption,
         spellSlot: false,

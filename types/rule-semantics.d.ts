@@ -7,6 +7,8 @@ import type {
 
 export type AbilityCode = "str" | "dex" | "con" | "int" | "wis" | "cha";
 
+export type AutomationLabelLocale = "zh" | "en";
+
 export type RuleClauseRole = "attack" | "save" | "heal" | "damage" | null;
 
 export type SaveDamageMode = "none" | "half" | "full";
@@ -156,6 +158,11 @@ export interface BuffChangeIr {
 export interface BuffEffectIr {
   slug: string;
   label: string;
+  labelZh?: string;
+  labelChoice?: {
+    kind: "damage-resist" | "damage-immune";
+    damageType: string;
+  };
   changes: BuffChangeIr[];
 }
 
@@ -252,6 +259,7 @@ export interface ActivityMappingOptions {
   emitUtilityFallback?: boolean;
   isOngoingDuration?: boolean;
   buffEffectBaseName?: string;
+  locale?: AutomationLabelLocale;
 }
 
 export interface MappedAutomationResult {

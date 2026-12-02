@@ -2,6 +2,7 @@
 
 import { createEmptySemantics, extractCreatureFeatureSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   ABILITY_CODE_MAP,
   DEFAULT_FEAT_IMG,
@@ -715,6 +716,7 @@ function convertSingleCreatureFeature({
       consumptionTargets,
       includeTargetOnActivity: !hasEnglishMonster,
       emitUtilityFallback: needsUtil,
+      locale: resolveAutomationLocale(nameMode),
     });
     const resolvedZhAttack = mappedZhOnly.resolvedAttack;
     const activities = mappedZhOnly.activities;
@@ -840,6 +842,7 @@ function convertSingleCreatureFeature({
     consumptionTargets,
     includeTargetOnActivity: true,
     emitUtilityFallback: hasAnyAutomation,
+    locale: resolveAutomationLocale(nameMode),
   });
 
   const resolvedAttack = mapped.resolvedAttack;

@@ -27,6 +27,7 @@ import {
   normalizeDamageTypeToken,
 } from "./dnd5e/dnd5e-rules.mjs";
 import { applyMonsterSideData } from "./side-data.mjs";
+import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
@@ -1084,6 +1085,9 @@ export function convertMonsterRecord(record, options) {
     items: embedded.items,
     warnings,
     rulesEdition: record.identity.rulesEdition,
+    locale: resolveAutomationLocale(nameMode),
+    parentEnglishName: record.identity.englishName,
+    parentDisplayName: displayName,
   });
 
   // Rule 50: Guard against invalid size overrides (e.g. "hu" instead of "huge")

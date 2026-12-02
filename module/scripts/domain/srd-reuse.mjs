@@ -1,6 +1,7 @@
 // @ts-check
 
 import { computeConversionHash } from "./conversion-utils.mjs";
+import { localizeDocumentAutomationLabels, resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   canReuseMechanicsForTier,
   canReuseVisualsForTier,
@@ -656,6 +657,14 @@ export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
     }
   }
 
+  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && (reusedActivities || reuseEffects)) {
+    localizeDocumentAutomationLabels(doc, {
+      locale: "zh",
+      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
+      parentDisplayName: doc.name,
+    });
+  }
+
   if (reusedActivities) {
     doc.flags.neptunium.automationSource = "srd-reuse";
   }
@@ -753,6 +762,14 @@ export function applyGenericSrdReuse(convertedDoc, srdDoc, options = {}) {
       doc.effects = plainEffects;
       reusedEffects = true;
     }
+  }
+
+  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && (reusedActivities || reusedEffects)) {
+    localizeDocumentAutomationLabels(doc, {
+      locale: "zh",
+      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
+      parentDisplayName: doc.name,
+    });
   }
 
   if (reusedActivities || reusedAdvancement || reusedEffects) {
