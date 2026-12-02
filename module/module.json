@@ -2,12 +2,25 @@
   "id": "neptunium",
   "title": "Neptunium",
   "description": "5etools 按需内容桥梁：基于本地不可变双语快照生成标准原生 dnd5e 文档。 On-demand 5etools bridge producing native dnd5e documents from local immutable bilingual snapshots.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "compatibility": {
     "minimum": "13",
     "verified": "13",
     "maximum": "13"
   },
+  "authors": [
+    {
+      "name": "5esimforall",
+      "url": "https://github.com/5esimforall"
+    }
+  ],
+  "url": "https://github.com/5esimforall/neptunium",
+  "license": "https://github.com/5esimforall/neptunium/blob/main/LICENSE",
+  "readme": "https://github.com/5esimforall/neptunium/blob/main/README.md",
+  "bugs": "https://github.com/5esimforall/neptunium/issues",
+  "changelog": "https://github.com/5esimforall/neptunium/releases",
+  "manifest": "https://github.com/5esimforall/neptunium/releases/latest/download/module.json",
+  "download": "https://github.com/5esimforall/neptunium/releases/download/v0.3.2/neptunium-v0.3.2.zip",
   "esmodules": [
     "scripts/main.mjs"
   ],
