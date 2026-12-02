@@ -1,5 +1,7 @@
 // @ts-check
 
+import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
+
 /** @typedef {import('../../../types/babele.d.ts').BabeleGapGenerationResult} BabeleGapGenerationResult */
 /** @typedef {import('../../../types/babele.d.ts').BabelePackManager} BabelePackManager */
 /** @typedef {import('../../../types/babele.d.ts').BabelePackRunOptions} BabelePackRunOptions */
@@ -78,6 +80,12 @@ export function createBabeleTabController(ctx) {
   let working = false;
   let statusInitialized = false;
   let packFilterText = "";
+  let resultsRendered = false;
+  /** @type {BabeleGapGenerationResult | null} */
+  let renderedResultRef = null;
+  let renderedFilterText = "";
+  let savedViewScrollTop = 0;
+  let savedTableScrollTop = 0;
 
   const view = el("section", null, "np-view np-babele-view");
 
@@ -222,7 +230,22 @@ export function createBabeleTabController(ctx) {
     }
   }
 
-  function renderResults() {
+  /**
+   * @param {{ resetScroll?: boolean }} [options]
+   */
+  function renderResults(options = {}) {
+    if (
+      resultsRendered
+      && renderedResultRef === lastResult
+      && renderedFilterText === packFilterText
+      && !options.resetScroll
+    ) {
+      return;
+    }
+
+    const resultChanged = renderedResultRef !== lastResult;
+    const nextScroll = (options.resetScroll || resultChanged) ? 0 : readScrollTop(tableBodyContainer);
+
     summaryPills.replaceChildren();
     tableBodyContainer.replaceChildren();
 
@@ -230,6 +253,11 @@ export function createBabeleTabController(ctx) {
       filterCountSummary.textContent = "";
       tableBodyContainer.append(el("p", t("BabeleTab.EmptyTable"), "np-muted"));
       downloadChecklistBtn.disabled = true;
+      resultsRendered = true;
+      renderedResultRef = lastResult;
+      renderedFilterText = packFilterText;
+      writeScrollTop(tableBodyContainer, 0);
+      savedTableScrollTop = 0;
       return;
     }
 
@@ -297,9 +325,18 @@ export function createBabeleTabController(ctx) {
     }
     table.append(thead, tbody);
     tableBodyContainer.append(table);
+
+    resultsRendered = true;
+    renderedResultRef = lastResult;
+    renderedFilterText = packFilterText;
+    writeScrollTop(tableBodyContainer, nextScroll);
+    if (options.resetScroll || resultChanged) {
+      savedTableScrollTop = 0;
+    }
   }
 
   function render() {
+    const prevViewScroll = readScrollTop(view);
     const outPath = getSettings().babeleOutputPath ?? "translations/neptunium-babele";
     snapshotStatusLine.textContent = resolvedSnapshotId
       ? tf("BabeleTab.StatusSnapshot", { id: resolvedSnapshotId })
@@ -368,6 +405,7 @@ export function createBabeleTabController(ctx) {
 
     renderProgress();
     renderResults();
+    writeScrollTop(view, prevViewScroll);
   }
 
   async function refreshStatus() {
@@ -470,7 +508,7 @@ export function createBabeleTabController(ctx) {
 
   filterSearch.oninput = () => {
     packFilterText = filterSearch.value;
-    renderResults();
+    renderResults({ resetScroll: true });
   };
 
   /** @param {string | null} nextId */
@@ -482,6 +520,14 @@ export function createBabeleTabController(ctx) {
     element: view,
     setSnapshotId,
     onActivate,
+    captureScroll() {
+      savedViewScrollTop = readScrollTop(view);
+      savedTableScrollTop = readScrollTop(tableBodyContainer);
+    },
+    restoreScroll() {
+      writeScrollTop(view, savedViewScrollTop);
+      writeScrollTop(tableBodyContainer, savedTableScrollTop);
+    },
     render,
   };
 }

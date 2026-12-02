@@ -635,5 +635,11 @@ export function createGenericEntityTabController(ctx) {
       syncFacetVisibility();
       shell.render();
     },
+    captureScroll() {
+      shell.captureScroll();
+    },
+    restoreScroll() {
+      shell.restoreScroll();
+    },
   };
 }

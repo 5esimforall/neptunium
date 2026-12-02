@@ -34,3 +34,23 @@ export function normalizeRelDataPath(raw) {
   }
   return cleaned.replace(/^\/+|\/+$/g, "").replace(/\/+/g, "/");
 }
+
+/**
+ * Safely read a scrollable container's `scrollTop`, tolerating minimal test DOM stubs.
+ * @param {HTMLElement | null | undefined} node
+ * @returns {number}
+ */
+export function readScrollTop(node) {
+  if (!node || typeof node.scrollTop !== "number") return 0;
+  return Number.isFinite(node.scrollTop) && node.scrollTop > 0 ? node.scrollTop : 0;
+}
+
+/**
+ * Safely write a scrollable container's `scrollTop`, tolerating minimal test DOM stubs.
+ * @param {HTMLElement | null | undefined} node
+ * @param {number} value
+ */
+export function writeScrollTop(node, value) {
+  if (!node || typeof node.scrollTop !== "number") return;
+  node.scrollTop = Number.isFinite(value) && value > 0 ? value : 0;
+}

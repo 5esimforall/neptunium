@@ -5,6 +5,7 @@ import { DEFAULT_ENGLISH_REPO, DEFAULT_ENGLISH_REV } from "../domain/builder/sou
 import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
+import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 import { createWorldRefreshPanel } from "./world-refresh-panel.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -123,6 +124,12 @@ export function createSnapshotsTabController(ctx) {
     prop: "",
     text: "",
   };
+  /** @type {Set<string>} */
+  const expandedBreakdowns = new Set();
+  /** @type {string | null} */
+  let renderedAuditSig = null;
+  let savedViewScrollTop = 0;
+  let savedAuditScrollTop = 0;
 
   const view = el("section", null, "np-view np-snapshots-view");
 
@@ -425,15 +432,23 @@ export function createSnapshotsTabController(ctx) {
     }
   }
 
-  /** @param {Record<string, SnapshotCounts>} countsByType */
-  function createEntityBreakdown(countsByType) {
+  /**
+   * @param {string} snapshotId
+   * @param {Record<string, SnapshotCounts>} countsByType
+   */
+  function createEntityBreakdown(snapshotId, countsByType) {
     const orderedKeys = [
       ...ALL_ENTITY_TYPES.filter(type => countsByType[type]),
       ...Object.keys(countsByType)
         .filter(type => !ALL_ENTITY_TYPES.includes(/** @type {EntityType} */ (type)))
         .sort(),
     ];
-    const details = el("details", null, "np-entity-breakdown");
+    const details = /** @type {HTMLDetailsElement} */ (el("details", null, "np-entity-breakdown"));
+    details.open = expandedBreakdowns.has(snapshotId);
+    details.ontoggle = () => {
+      if (details.open) expandedBreakdowns.add(snapshotId);
+      else expandedBreakdowns.delete(snapshotId);
+    };
     details.append(el("summary", tf("Snapshot.EntityBreakdownToggle", { count: orderedKeys.length })));
 
     const table = el("table", null, "np-entity-table");
@@ -472,6 +487,7 @@ export function createSnapshotsTabController(ctx) {
   }
 
   function renderSnapshotsList() {
+    const prevViewScroll = readScrollTop(view);
     snapshotsList.replaceChildren();
     const isGM = Boolean(getUser()?.isGM);
 
@@ -487,6 +503,7 @@ export function createSnapshotsTabController(ctx) {
         box.append(el("p", registryState.error, "np-error-inline"));
       }
       snapshotsList.append(box);
+      writeScrollTop(view, prevViewScroll);
       return;
     }
 
@@ -507,6 +524,7 @@ export function createSnapshotsTabController(ctx) {
 
     if (visible.length === 0) {
       snapshotsList.append(el("p", t("Snapshot.None"), "np-muted"));
+      writeScrollTop(view, prevViewScroll);
       return;
     }
 
@@ -672,7 +690,7 @@ export function createSnapshotsTabController(ctx) {
               }),
               "np-snapshot-meta",
             ),
-            createEntityBreakdown(item.countsByType),
+            createEntityBreakdown(item.id, item.countsByType),
           );
         }
       }
@@ -690,11 +708,17 @@ export function createSnapshotsTabController(ctx) {
       );
       snapshotsList.append(card);
     }
+    writeScrollTop(view, prevViewScroll);
   }
 
-  function renderAuditInspector() {
+  /**
+   * @param {{ resetScroll?: boolean }} [options]
+   */
+  function renderAuditInspector(options = {}) {
     if (!auditTargetId) {
       auditPanel.hidden = true;
+      renderedAuditSig = null;
+      savedAuditScrollTop = 0;
       return;
     }
 
@@ -702,16 +726,44 @@ export function createSnapshotsTabController(ctx) {
     auditTitle.textContent = tf("Snapshot.Audit.Title", { id: auditTargetId });
     auditDownloadBtn.disabled = auditLoading || !auditSummary;
 
+    if (!auditLoading && !auditSummary) {
+      auditPanel.hidden = true;
+      renderedAuditSig = null;
+      savedAuditScrollTop = 0;
+      return;
+    }
+
+    const nextSig = [
+      auditTargetId,
+      auditLoading ? "loading" : "ready",
+      auditSummary ? `${auditSummary.snapshotId}:${auditSummary.rows.length}` : "",
+      auditFilter.status,
+      auditFilter.prop,
+      auditFilter.text,
+      String(auditPage),
+    ].join("|");
+
+    if (renderedAuditSig === nextSig && !options.resetScroll) {
+      return;
+    }
+
+    const prevAuditScroll = options.resetScroll ? 0 : readScrollTop(auditBody);
+
     if (auditLoading) {
       auditSummaryPills.replaceChildren();
       auditCountSummary.textContent = "";
       auditPagination.hidden = true;
       auditBody.replaceChildren(el("p", t("Snapshot.Audit.Loading"), "np-muted"));
+      renderedAuditSig = nextSig;
+      writeScrollTop(auditBody, prevAuditScroll);
+      if (options.resetScroll) savedAuditScrollTop = 0;
       return;
     }
 
     if (!auditSummary) {
       auditPanel.hidden = true;
+      renderedAuditSig = null;
+      savedAuditScrollTop = 0;
       return;
     }
 
@@ -763,9 +815,22 @@ export function createSnapshotsTabController(ctx) {
     auditNextBtn.disabled = (auditPage + 1) >= totalPages;
     auditPageLabel.textContent = `${auditPage + 1} / ${totalPages}`;
 
+    const finalSig = [
+      auditTargetId,
+      "ready",
+      `${auditSummary.snapshotId}:${auditSummary.rows.length}`,
+      auditFilter.status,
+      auditFilter.prop,
+      auditFilter.text,
+      String(auditPage),
+    ].join("|");
+
     auditBody.replaceChildren();
     if (filtered.length === 0) {
       auditBody.append(el("p", t("Snapshot.Audit.Empty"), "np-muted"));
+      renderedAuditSig = finalSig;
+      writeScrollTop(auditBody, prevAuditScroll);
+      if (options.resetScroll) savedAuditScrollTop = 0;
       return;
     }
 
@@ -802,6 +867,9 @@ export function createSnapshotsTabController(ctx) {
     }
     table.append(thead, tbody);
     auditBody.append(table);
+    renderedAuditSig = finalSig;
+    writeScrollTop(auditBody, prevAuditScroll);
+    if (options.resetScroll) savedAuditScrollTop = 0;
   }
 
   /** @param {string} snapshotId */
@@ -815,7 +883,7 @@ export function createSnapshotsTabController(ctx) {
     auditFilter.prop = "";
     auditFilter.text = "";
     auditSearch.value = "";
-    renderAuditInspector();
+    renderAuditInspector({ resetScroll: true });
 
     try {
       const summary = await snapshotManager.inspectSnapshotAudit(snapshotId);
@@ -830,7 +898,7 @@ export function createSnapshotsTabController(ctx) {
     } finally {
       if (auditTargetId === snapshotId || auditTargetId === null) {
         auditLoading = false;
-        renderAuditInspector();
+        renderAuditInspector({ resetScroll: true });
       }
     }
   }
@@ -947,27 +1015,27 @@ export function createSnapshotsTabController(ctx) {
   auditSearch.oninput = () => {
     auditFilter.text = auditSearch.value;
     auditPage = 0;
-    renderAuditInspector();
+    renderAuditInspector({ resetScroll: true });
   };
   auditStatusSel.onchange = () => {
     auditFilter.status = auditStatusSel.value;
     auditPage = 0;
-    renderAuditInspector();
+    renderAuditInspector({ resetScroll: true });
   };
   auditPropSel.onchange = () => {
     auditFilter.prop = auditPropSel.value;
     auditPage = 0;
-    renderAuditInspector();
+    renderAuditInspector({ resetScroll: true });
   };
   auditPrevBtn.onclick = () => {
     if (auditPage > 0) {
       auditPage -= 1;
-      renderAuditInspector();
+      renderAuditInspector({ resetScroll: true });
     }
   };
   auditNextBtn.onclick = () => {
     auditPage += 1;
-    renderAuditInspector();
+    renderAuditInspector({ resetScroll: true });
   };
 
   /**
@@ -981,10 +1049,12 @@ export function createSnapshotsTabController(ctx) {
   }
 
   function render() {
+    const prevViewScroll = readScrollTop(view);
     updateBuilderState();
     renderSnapshotsList();
     worldRefreshPanel.render();
     renderAuditInspector();
+    writeScrollTop(view, prevViewScroll);
   }
 
   // Expose store path tooltip/metadata read cleanly if inspected
@@ -993,6 +1063,16 @@ export function createSnapshotsTabController(ctx) {
   return {
     element: view,
     setState,
+    captureScroll() {
+      savedViewScrollTop = readScrollTop(view);
+      savedAuditScrollTop = readScrollTop(auditBody);
+      worldRefreshPanel.captureScroll();
+    },
+    restoreScroll() {
+      writeScrollTop(view, savedViewScrollTop);
+      writeScrollTop(auditBody, savedAuditScrollTop);
+      worldRefreshPanel.restoreScroll();
+    },
     render,
   };
 }

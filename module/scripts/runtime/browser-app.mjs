@@ -461,11 +461,25 @@ export function createNeptuniumBrowserClass(deps) {
         compendiumTabBtn.setAttribute("aria-selected", String(activeTab === "compendium"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
         babeleTabBtn.setAttribute("aria-selected", String(activeTab === "babele"));
-        spellsTab.element.hidden = activeTab !== "spells";
-        monsterTab.element.hidden = activeTab !== "monsters";
-        compendiumTab.element.hidden = activeTab !== "compendium";
-        snapshotsTab.element.hidden = activeTab !== "snapshots";
-        babeleTab.element.hidden = !showBabeleTab || activeTab !== "babele";
+
+        const tabVisibility = [
+          { ctrl: spellsTab, nextVisible: activeTab === "spells" },
+          { ctrl: monsterTab, nextVisible: activeTab === "monsters" },
+          { ctrl: compendiumTab, nextVisible: activeTab === "compendium" },
+          { ctrl: snapshotsTab, nextVisible: activeTab === "snapshots" },
+          { ctrl: babeleTab, nextVisible: showBabeleTab && activeTab === "babele" },
+        ];
+        /** @type {Array<{ restoreScroll?: () => void }>} */
+        const revealedTabs = [];
+        for (const { ctrl, nextVisible } of tabVisibility) {
+          const wasHidden = Boolean(ctrl.element.hidden);
+          if (!wasHidden && !nextVisible) {
+            ctrl.captureScroll?.();
+          } else if (wasHidden && nextVisible) {
+            revealedTabs.push(ctrl);
+          }
+          ctrl.element.hidden = !nextVisible;
+        }
 
         activeBadge.textContent = resolvedSnapshotId
           ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
@@ -495,6 +509,10 @@ export function createNeptuniumBrowserClass(deps) {
         babeleTab.setSnapshotId(resolvedSnapshotId);
         if (showBabeleTab && activeTab === "babele") {
           babeleTab.render();
+        }
+
+        for (const ctrl of revealedTabs) {
+          ctrl.restoreScroll?.();
         }
       };
 

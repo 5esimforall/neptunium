@@ -1,6 +1,7 @@
 // @ts-check
 
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
+import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
@@ -234,6 +235,18 @@ export function createEntityTabShell(config) {
   let previewLoading = false;
   let previewSeq = 0;
   let page = 0;
+  /** @type {Map<string, HTMLElement>} */
+  const renderedRowByKey = new Map();
+  /** @type {TEntry[] | null} */
+  let renderedEntriesRef = null;
+  /** @type {boolean | null} */
+  let renderedSkipRows = null;
+  /** @type {string[] | null} */
+  let renderedSliceKeys = null;
+  /** @type {string | null} */
+  let renderedDetailKey = null;
+  let savedListScrollTop = 0;
+  let savedDetailScrollTop = 0;
 
   const view = el("section", null, `np-view ${viewClass}`);
   const filterBar = el("div", null, "np-filter-bar");
@@ -259,14 +272,27 @@ export function createEntityTabShell(config) {
   view.append(filterBar, splitBody);
 
   /**
+   * Synchronize `aria-pressed` selection state on rendered list rows without recreating DOM nodes.
+   */
+  const syncSelectionState = () => {
+    for (const [key, rowEl] of renderedRowByKey.entries()) {
+      rowEl.setAttribute("aria-pressed", String(key === selectedKey));
+    }
+  };
+
+  /**
    * Fetch and render preview conversion for one selected entity key on demand.
    * @param {string} key
+   * @param {{ resetDetailScroll?: boolean }} [options]
    */
-  const loadPreview = async key => {
+  const loadPreview = async (key, options = {}) => {
+    const shouldReset = Boolean(options.resetDetailScroll) || renderedDetailKey !== key;
+    const targetDetailScroll = shouldReset ? 0 : readScrollTop(detailPane);
+    savedDetailScrollTop = targetDetailScroll;
     const currentSeq = ++previewSeq;
     previewLoading = true;
     previewError = null;
-    renderDetail();
+    renderDetail({ scrollTop: shouldReset ? 0 : undefined });
     try {
       const entry = allEntries.find(e => e.key === key) ?? null;
       const result = await fetchPreview(key, entry);
@@ -279,12 +305,19 @@ export function createEntityTabShell(config) {
     } finally {
       if (currentSeq === previewSeq) {
         previewLoading = false;
-        renderDetail();
+        renderDetail({ scrollTop: targetDetailScroll });
+        savedDetailScrollTop = targetDetailScroll;
       }
     }
   };
 
-  const renderDetail = () => {
+  /**
+   * @param {{ preserveScroll?: boolean, scrollTop?: number }} [options]
+   */
+  const renderDetail = (options = {}) => {
+    const targetScroll = typeof options.scrollTop === "number"
+      ? options.scrollTop
+      : (options.preserveScroll ? readScrollTop(detailPane) : 0);
     detailPane.replaceChildren();
     renderDetailImpl(detailPane, {
       allEntries,
@@ -293,19 +326,36 @@ export function createEntityTabShell(config) {
       previewLoading,
       loadPreview,
     });
+    renderedDetailKey = !previewLoading && !previewError && previewResult
+      ? previewResult.document.flags.neptunium.key
+      : null;
+    writeScrollTop(detailPane, targetScroll);
   };
 
   /**
-   * Select a row key, refresh list pressed states, and start loading its preview.
+   * Select a row key, refresh list pressed states in place, and start loading its preview when needed.
    * @param {string} key
    */
   const selectEntry = key => {
+    const changed = key !== selectedKey;
     selectedKey = key;
-    renderList();
-    void loadPreview(key);
+    if (renderedRowByKey.has(key)) {
+      syncSelectionState();
+    } else {
+      renderList({ preserveScroll: true });
+    }
+    if (
+      changed
+      || (!previewLoading && (!previewResult || Boolean(previewError) || previewResult.document.flags.neptunium.key !== key))
+    ) {
+      void loadPreview(key, { resetDetailScroll: changed });
+    }
   };
 
-  const renderList = () => {
+  /**
+   * @param {{ preserveScroll?: boolean, resetScroll?: boolean }} [options]
+   */
+  const renderList = (options = {}) => {
     filteredEntries = filterEntries(allEntries);
     const totalPages = Math.max(1, Math.ceil(filteredEntries.length / ENTITY_PAGE_SIZE));
     page = Math.max(0, Math.min(page, totalPages - 1));
@@ -318,34 +368,89 @@ export function createEntityTabShell(config) {
     prevBtn.disabled = page <= 0;
     nextBtn.disabled = page + 1 >= totalPages;
 
-    listContainer.replaceChildren();
-    if (shouldSkipListRows?.()) return;
+    const skipRows = Boolean(shouldSkipListRows?.());
+    const slice = skipRows
+      ? []
+      : filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
+    const prevKeys = renderedSliceKeys;
+    const canReuse = !skipRows
+      && slice.length > 0
+      && renderedEntriesRef === allEntries
+      && renderedSkipRows === skipRows
+      && prevKeys !== null
+      && prevKeys.length === slice.length
+      && slice.every((entry, i) => entry.key === prevKeys[i]);
 
-    const slice = filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
+    if (canReuse) {
+      syncSelectionState();
+      if (options.resetScroll) {
+        writeScrollTop(listContainer, 0);
+        savedListScrollTop = 0;
+      }
+      return;
+    }
+
+    const prevScrollTop = options.preserveScroll && !options.resetScroll
+      ? readScrollTop(listContainer)
+      : 0;
+
+    renderedRowByKey.clear();
+    listContainer.replaceChildren();
+
+    if (skipRows) {
+      renderedEntriesRef = allEntries;
+      renderedSkipRows = true;
+      renderedSliceKeys = [];
+      if (options.resetScroll) {
+        writeScrollTop(listContainer, 0);
+        savedListScrollTop = 0;
+      } else if (options.preserveScroll) {
+        writeScrollTop(listContainer, prevScrollTop);
+      }
+      return;
+    }
+
     if (slice.length === 0) {
+      renderedEntriesRef = null;
+      renderedSkipRows = null;
+      renderedSliceKeys = null;
       renderEmptyList(listContainer, { allEntries, filteredEntries });
+      writeScrollTop(listContainer, 0);
+      savedListScrollTop = 0;
       return;
     }
 
     for (const entry of slice) {
-      listContainer.append(renderRow(entry, { selectedKey, selectEntry }));
+      const rowEl = renderRow(entry, { selectedKey, selectEntry });
+      renderedRowByKey.set(entry.key, rowEl);
+      listContainer.append(rowEl);
+    }
+    renderedEntriesRef = allEntries;
+    renderedSkipRows = false;
+    renderedSliceKeys = slice.map(e => e.key);
+
+    if (options.resetScroll) {
+      writeScrollTop(listContainer, 0);
+      savedListScrollTop = 0;
+    } else if (options.preserveScroll) {
+      writeScrollTop(listContainer, prevScrollTop);
     }
   };
 
   prevBtn.onclick = () => {
     if (page > 0) {
       page -= 1;
-      renderList();
+      renderList({ resetScroll: true });
     }
   };
   nextBtn.onclick = () => {
     page += 1;
-    renderList();
+    renderList({ resetScroll: true });
   };
 
   const render = () => {
-    renderList();
-    renderDetail();
+    renderList({ preserveScroll: true });
+    renderDetail({ preserveScroll: true });
   };
 
   return {
@@ -361,8 +466,16 @@ export function createEntityTabShell(config) {
       }
       previewResult = null;
       previewError = null;
+      renderedRowByKey.clear();
+      renderedEntriesRef = null;
+      renderedSkipRows = null;
+      renderedSliceKeys = null;
+      renderedDetailKey = null;
+      savedListScrollTop = 0;
+      savedDetailScrollTop = 0;
       populateFacets(allEntries);
-      render();
+      renderList({ resetScroll: true });
+      renderDetail({ scrollTop: 0 });
     },
     /**
      * Ensure the active tab has a valid preview loaded (either current selection or first row).
@@ -371,14 +484,18 @@ export function createEntityTabShell(config) {
     async onActivate() {
       if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
         if (!previewResult || previewResult.document.flags.neptunium.key !== selectedKey) {
-          await loadPreview(selectedKey);
+          await loadPreview(selectedKey, { resetDetailScroll: true });
         }
         return;
       }
       if (filteredEntries.length > 0) {
         selectedKey = filteredEntries[0].key;
-        renderList();
-        await loadPreview(selectedKey);
+        if (renderedRowByKey.has(selectedKey)) {
+          syncSelectionState();
+        } else {
+          renderList({ preserveScroll: true });
+        }
+        await loadPreview(selectedKey, { resetDetailScroll: true });
       }
     },
     /**
@@ -389,21 +506,36 @@ export function createEntityTabShell(config) {
     async focusKey(key) {
       if (!key || !allEntries.some(e => e.key === key)) return false;
       let currentFiltered = filterEntries(allEntries);
+      let filtersReset = false;
       if (!currentFiltered.some(e => e.key === key)) {
         resetFilters();
+        filtersReset = true;
         currentFiltered = filterEntries(allEntries);
       }
       const idx = currentFiltered.findIndex(e => e.key === key);
       if (idx < 0) return false;
-      page = Math.floor(idx / ENTITY_PAGE_SIZE);
+      const nextPage = Math.floor(idx / ENTITY_PAGE_SIZE);
+      const pageChanged = filtersReset || nextPage !== page;
+      page = nextPage;
       selectedKey = key;
-      render();
-      await loadPreview(key);
+      renderList({ resetScroll: pageChanged, preserveScroll: !pageChanged });
+      renderedRowByKey.get(key)?.scrollIntoView?.({ block: "nearest" });
+      savedListScrollTop = readScrollTop(listContainer);
+      await loadPreview(key, { resetDetailScroll: true });
       return true;
     },
     onFilterChange() {
       page = 0;
-      render();
+      renderList({ resetScroll: true });
+      renderDetail({ preserveScroll: true });
+    },
+    captureScroll() {
+      savedListScrollTop = readScrollTop(listContainer);
+      savedDetailScrollTop = readScrollTop(detailPane);
+    },
+    restoreScroll() {
+      writeScrollTop(listContainer, savedListScrollTop);
+      writeScrollTop(detailPane, savedDetailScrollTop);
     },
     loadPreview,
     render,

@@ -1,16 +1,23 @@
 .neptunium-app .window-content {
   padding: 0.5rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .neptunium-app .np-root {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .neptunium-app .np-header {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -57,6 +64,11 @@
   font-size: 0.85rem;
 }
 
+.neptunium-app .np-status-banner,
+.neptunium-app .np-error-banner {
+  flex: 0 0 auto;
+}
+
 .neptunium-app .np-status-banner {
   background: rgba(45, 130, 89, 0.15);
   border: 1px solid rgba(45, 130, 89, 0.45);
@@ -86,6 +98,7 @@
 }
 
 .neptunium-app .np-filter-bar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -110,9 +123,11 @@
 .neptunium-app .np-split {
   display: grid;
   grid-template-columns: 310px 1fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 0.6rem;
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
 }
 
 .neptunium-app .np-rail {
@@ -120,6 +135,7 @@
   flex-direction: column;
   gap: 0.35rem;
   min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
   padding-right: 0.5rem;
 }
@@ -213,6 +229,7 @@
 }
 
 .neptunium-app .np-pagination {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -592,6 +609,7 @@
 }
 
 .neptunium-app .np-entity-switcher {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

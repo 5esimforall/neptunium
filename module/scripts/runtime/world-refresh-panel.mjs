@@ -1,5 +1,7 @@
 // @ts-check
 
+import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
+
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshApplySummary} WorldRefreshApplySummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDiffStatus} WorldRefreshDiffStatus */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMode} WorldRefreshMode */
@@ -69,6 +71,13 @@ export function createWorldRefreshPanel(ctx) {
   let statusFilter = "changed";
   /** @type {Set<string>} */
   const selectedUuids = new Set();
+  /** @type {Map<string, HTMLInputElement>} */
+  const rowCheckboxes = new Map();
+  let tableRendered = false;
+  /** @type {WorldRefreshScanResult | null} */
+  let renderedScanResult = null;
+  let renderedStatusFilter = "";
+  let savedTableScrollTop = 0;
 
   const card = el("section", null, "np-refresh-card");
   const details = /** @type {HTMLDetailsElement} */ (el("details", null, "np-refresh-details"));
@@ -197,6 +206,29 @@ export function createWorldRefreshPanel(ctx) {
     }
   }
 
+  function syncSelectionControls() {
+    const busy = getBusy() || scanning || applying;
+    const applicableUuids = new Set(
+      (scanResult?.entries ?? []).filter(e => isEntryApplicableForMode(e, selectedMode)).map(e => e.uuid),
+    );
+    for (const uuid of [...selectedUuids]) {
+      if (!applicableUuids.has(uuid)) selectedUuids.delete(uuid);
+    }
+
+    for (const [uuid, cb] of rowCheckboxes.entries()) {
+      const applicable = applicableUuids.has(uuid);
+      cb.disabled = busy || !applicable;
+      cb.checked = applicable && selectedUuids.has(uuid);
+    }
+
+    selectAllBtn.disabled = busy || applicableUuids.size === 0;
+    clearSelBtn.disabled = busy || selectedUuids.size === 0;
+    applyBtn.disabled = busy || selectedUuids.size === 0;
+    applyBtn.textContent = applying
+      ? t("WorldRefresh.Applying")
+      : tf("WorldRefresh.ApplyButtonCount", { count: selectedUuids.size });
+  }
+
   function render() {
     const isGM = Boolean(getUser()?.isGM);
     const available = isGM && Boolean(worldRefreshService);
@@ -213,6 +245,10 @@ export function createWorldRefreshPanel(ctx) {
     if (!scanResult) {
       summaryPills.hidden = true;
       actionBar.hidden = true;
+      tableRendered = false;
+      renderedScanResult = null;
+      rowCheckboxes.clear();
+      savedTableScrollTop = 0;
       renderApplyReport();
       tableContainer.replaceChildren();
       tableContainer.append(
@@ -246,46 +282,51 @@ export function createWorldRefreshPanel(ctx) {
     }
 
     actionBar.hidden = false;
-    fillSelect(
-      statusFilterSel,
-      t("WorldRefresh.Filter.All"),
-      [
-        { value: "changed", label: t("WorldRefresh.Filter.ChangedOnly") },
-        { value: "text-changed", label: `${statusLabel("text-changed")} (${scanResult.counts["text-changed"]})` },
-        { value: "mechanics-changed", label: `${statusLabel("mechanics-changed")} (${scanResult.counts["mechanics-changed"]})` },
-        { value: "both-changed", label: `${statusLabel("both-changed")} (${scanResult.counts["both-changed"]})` },
-        { value: "up-to-date", label: `${statusLabel("up-to-date")} (${scanResult.counts["up-to-date"]})` },
-        { value: "missing-in-snapshot", label: `${statusLabel("missing-in-snapshot")} (${scanResult.counts["missing-in-snapshot"]})` },
-        { value: "ambiguous", label: `${statusLabel("ambiguous")} (${scanResult.counts.ambiguous})` },
-      ],
-      statusFilter,
-    );
+    if (scanResult !== renderedScanResult) {
+      fillSelect(
+        statusFilterSel,
+        t("WorldRefresh.Filter.All"),
+        [
+          { value: "changed", label: t("WorldRefresh.Filter.ChangedOnly") },
+          { value: "text-changed", label: `${statusLabel("text-changed")} (${scanResult.counts["text-changed"]})` },
+          { value: "mechanics-changed", label: `${statusLabel("mechanics-changed")} (${scanResult.counts["mechanics-changed"]})` },
+          { value: "both-changed", label: `${statusLabel("both-changed")} (${scanResult.counts["both-changed"]})` },
+          { value: "up-to-date", label: `${statusLabel("up-to-date")} (${scanResult.counts["up-to-date"]})` },
+          { value: "missing-in-snapshot", label: `${statusLabel("missing-in-snapshot")} (${scanResult.counts["missing-in-snapshot"]})` },
+          { value: "ambiguous", label: `${statusLabel("ambiguous")} (${scanResult.counts.ambiguous})` },
+        ],
+        statusFilter,
+      );
+    } else {
+      statusFilterSel.value = statusFilter;
+    }
 
     modeSelect.value = selectedMode;
     statusFilterSel.disabled = busy;
     modeSelect.disabled = busy;
 
-    // Keep only selections that are applicable to current scan + mode
-    const applicableUuids = new Set(
-      scanResult.entries.filter(e => isEntryApplicableForMode(e, selectedMode)).map(e => e.uuid),
-    );
-    for (const uuid of [...selectedUuids]) {
-      if (!applicableUuids.has(uuid)) selectedUuids.delete(uuid);
-    }
-
-    selectAllBtn.disabled = busy || applicableUuids.size === 0;
-    clearSelBtn.disabled = busy || selectedUuids.size === 0;
-    applyBtn.disabled = busy || selectedUuids.size === 0;
-    applyBtn.textContent = applying
-      ? t("WorldRefresh.Applying")
-      : tf("WorldRefresh.ApplyButtonCount", { count: selectedUuids.size });
-
     renderApplyReport();
 
+    const shouldRebuildTable = !tableRendered
+      || scanResult !== renderedScanResult
+      || statusFilter !== renderedStatusFilter;
+    if (!shouldRebuildTable) {
+      syncSelectionControls();
+      return;
+    }
+
     const filtered = getFilteredEntries();
+    rowCheckboxes.clear();
     tableContainer.replaceChildren();
+    tableRendered = true;
+    renderedScanResult = scanResult;
+    renderedStatusFilter = statusFilter;
+
     if (filtered.length === 0) {
       tableContainer.append(el("p", t("WorldRefresh.NoRowsMatch"), "np-muted"));
+      syncSelectionControls();
+      writeScrollTop(tableContainer, 0);
+      savedTableScrollTop = 0;
       return;
     }
 
@@ -311,14 +352,12 @@ export function createWorldRefreshPanel(ctx) {
       const checkCell = el("td");
       const cb = /** @type {HTMLInputElement} */ (el("input", null, "np-refresh-row-check"));
       cb.type = "checkbox";
-      const applicable = isEntryApplicableForMode(entry, selectedMode);
-      cb.disabled = busy || !applicable;
-      cb.checked = applicable && selectedUuids.has(entry.uuid);
       cb.onchange = () => {
         if (cb.checked) selectedUuids.add(entry.uuid);
         else selectedUuids.delete(entry.uuid);
-        render();
+        syncSelectionControls();
       };
+      rowCheckboxes.set(entry.uuid, cb);
       checkCell.append(cb);
 
       const docCell = el("td");
@@ -367,6 +406,9 @@ export function createWorldRefreshPanel(ctx) {
 
     table.append(thead, tbody);
     tableContainer.append(table);
+    syncSelectionControls();
+    writeScrollTop(tableContainer, 0);
+    savedTableScrollTop = 0;
   }
 
   /**
@@ -473,6 +515,7 @@ export function createWorldRefreshPanel(ctx) {
   modeSelect.onchange = () => {
     const val = modeSelect.value;
     selectedMode = val === "mechanics" || val === "full" ? val : "text";
+    modeSelect.value = selectedMode;
     if (scanResult) {
       selectedUuids.clear();
       for (const entry of scanResult.entries) {
@@ -481,7 +524,7 @@ export function createWorldRefreshPanel(ctx) {
         }
       }
     }
-    render();
+    syncSelectionControls();
   };
 
   selectAllBtn.onclick = () => {
@@ -491,12 +534,12 @@ export function createWorldRefreshPanel(ctx) {
         selectedUuids.add(entry.uuid);
       }
     }
-    render();
+    syncSelectionControls();
   };
 
   clearSelBtn.onclick = () => {
     selectedUuids.clear();
-    render();
+    syncSelectionControls();
   };
 
   applyBtn.onclick = () => {
@@ -513,12 +556,22 @@ export function createWorldRefreshPanel(ctx) {
       scanResult = null;
       lastApplySummary = null;
       selectedUuids.clear();
+      tableRendered = false;
+      renderedScanResult = null;
+      rowCheckboxes.clear();
+      savedTableScrollTop = 0;
     }
   }
 
   return {
     element: card,
     setSnapshotId,
+    captureScroll() {
+      savedTableScrollTop = readScrollTop(tableContainer);
+    },
+    restoreScroll() {
+      writeScrollTop(tableContainer, savedTableScrollTop);
+    },
     render,
   };
 }
