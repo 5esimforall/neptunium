@@ -11,6 +11,7 @@
     "package": "node tools/package.mjs",
     "snapshot": "node tools/snapshot.mjs",
     "lint:corpus": "node tools/lint-corpus.mjs",
+    "audit:spells": "node tools/audit-spells.mjs",
     "verify:foundry": "node tools/verify-foundry.mjs"
   },
   "devDependencies": {

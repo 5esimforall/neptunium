@@ -19,6 +19,7 @@ pnpm test
 pnpm run typecheck
 pnpm run check
 pnpm run lint:corpus -- --help
+pnpm run audit:spells -- --help
 pnpm run verify:foundry -- --help
 pnpm run package
 pnpm run snapshot -- --help
@@ -58,6 +59,13 @@ node tools/snapshot.mjs delete --store "<Data>/neptunium-snapshots" --id "<snaps
 ```bash
 node tools/lint-corpus.mjs --chinese-dir "<5etools-local>" --english-zip "<plutonium.zip>"
 node tools/lint-corpus.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>"
+```
+
+针对全量法术的分层语义准确率与交互安全审计（L0–L3 分级统计、缺陷分桶与分层抽样复核清单）独立运行，也可接入在 Foundry 浏览器控制台用 `tools/probes/export-reference-spells.mjs` 导出的官方参考集做字段差分比对：
+
+```bash
+node tools/audit-spells.mjs --chinese-dir "<5etools-local>" --english-zip "<plutonium.zip>" --report output/spell-audit.json --markdown output/spell-audit.md
+node tools/audit-spells.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>" --reference-json "<foundry-reference-spells.json>"
 ```
 
 验证真实 Foundry V13 + `dnd5e` `5.3.x` 运行行为时，先生成临时实机验收夹具（默认输出到 `output/live-verify-fixture.json`，不写入可发行 `module/` 目录），再通过工作区隔离调试启动器软链本模块并在测试世界浏览器控制台中执行 `tools/probes/live-verification.mjs` 的 `runLiveVerificationSuite(fixture)`，一次性检验 `DataModel` 持久化字段保留、伤害骰/DC/扣费结算与 `AdvancementManager` 1→20→3→20 升降级一致性：
