@@ -206,7 +206,7 @@ function parseSignedBonus(rawBonus) {
  * @param {unknown} rawRarity
  * @returns {string}
  */
-function normalizeItemRarity(rawRarity) {
+export function normalizeItemRarity(rawRarity) {
   if (typeof rawRarity !== "string") return "";
   const trimmed = rawRarity.trim();
   if (!trimmed || trimmed === "none" || trimmed === "unknown" || trimmed === "unknown (magic)") return "";
@@ -221,7 +221,7 @@ function normalizeItemRarity(rawRarity) {
  * @param {string} typeCode
  * @returns {string}
  */
-function inferAmmoSubtype(englishName, chineseName, typeCode) {
+export function inferAmmoSubtype(englishName, chineseName, typeCode) {
   const combined = `${englishName ?? ""} ${chineseName ?? ""}`.toLowerCase();
   if (typeCode === "AF" || /bullet.*firearm|firearm.*bullet|弹丸|枪弹|火器弹药/.test(combined)) {
     return "firearmBullet";

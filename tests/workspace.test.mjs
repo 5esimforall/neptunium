@@ -233,6 +233,22 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.deepEqual(medkitChanges.flags.neptunium, itemDoc.flags.neptunium);
     assert.deepEqual(medkitChanges.flags["chris-premades"], { updated: true });
 
+    const embeddedMonsterItemDoc = {
+      flags: {
+        neptunium: {
+          section: "action",
+          englishName: "Scimitar",
+          chineseName: "弯刀",
+        },
+      },
+    };
+    const embeddedMedkitChanges = { flags: { "chris-premades": { medkit: true } } };
+    for (const fn of hooks.get("preUpdateItem")) {
+      fn(embeddedMonsterItemDoc, embeddedMedkitChanges, { diff: false, recursive: false });
+    }
+    assert.deepEqual(embeddedMedkitChanges.flags.neptunium, embeddedMonsterItemDoc.flags.neptunium);
+    assert.deepEqual(embeddedMedkitChanges.flags["chris-premades"], { medkit: true });
+
     const actorDoc = {
       flags: {
         neptunium: {

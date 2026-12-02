@@ -135,7 +135,7 @@ const SCALE_COLUMN_IDENTIFIER_MAP = Object.freeze({
  * @param {string} rawCode
  * @returns {string}
  */
-function mapOptionalFeatureSubtype(rawCode) {
+export function mapOptionalFeatureSubtype(rawCode) {
   const upper = rawCode.trim().toUpperCase();
   if (!upper) return "";
   const exact = OPTIONAL_FEATURE_SUBTYPE_MAP[/** @type {keyof typeof OPTIONAL_FEATURE_SUBTYPE_MAP} */ (upper)];

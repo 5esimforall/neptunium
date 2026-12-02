@@ -9,7 +9,9 @@ import {
   convertSourceMeta,
   deterministicFoundryId,
   formatDisplayName,
+  resolveToolInfo,
 } from "./conversion-utils.mjs";
+import { mapOptionalFeatureSubtype } from "./class-converter.mjs";
 import {
   resolveSpellDefaultIcon,
   resolveVirtualEntityPreviewMeta,
@@ -18,6 +20,7 @@ import { lookupCuratedCoreIcon } from "./curated-core-icons.mjs";
 import { sanitizeIconPath } from "./dnd5e/dnd5e-rules.mjs";
 import { getEntityDocumentName } from "./entity-index.mjs";
 import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
+import { inferAmmoSubtype, normalizeItemRarity } from "./item-converter.mjs";
 import { buildMonsterIdentifier } from "./monster-converter.mjs";
 import { resolveSourceDisplay } from "./source-catalog.mjs";
 import { buildSpellIdentifier } from "./spell-converter.mjs";
@@ -370,6 +373,130 @@ function inferGenericVirtualMeta(entry) {
   return resolveVirtualEntityPreviewMeta(entry);
 }
 
+const EQUIPMENT_SYSTEM_TYPE_MAP = Object.freeze({
+  LA: "light",
+  MA: "medium",
+  HA: "heavy",
+  S: "shield",
+  RG: "ring",
+  RD: "rod",
+  SCF: "trinket",
+  W: "trinket",
+});
+
+const CONSUMABLE_SYSTEM_TYPE_MAP = Object.freeze({
+  P: "potion",
+  SC: "scroll",
+  WD: "wand",
+  FD: "food",
+  EXP: "trinket",
+});
+
+/**
+ * Build lightweight `dnd5e` Item index metadata for a generic snapshot entry so Truesight can cluster it cleanly.
+ * @param {GenericEntityIndexEntry} entry
+ * @param {string} subType
+ * @param {ReturnType<typeof convertSourceMeta>} source
+ * @param {string} identifier
+ * @returns {Record<string, unknown>}
+ */
+function buildVirtualGenericItemSystem(entry, subType, source, identifier) {
+  /** @type {Record<string, unknown>} */
+  const system = {
+    source,
+    ...(identifier ? { identifier } : {}),
+  };
+
+  const rarity = normalizeItemRarity(entry.rarity);
+  if (rarity) {
+    system.rarity = rarity;
+  }
+
+  const level = typeof entry.level === "number" && Number.isInteger(entry.level) ? entry.level : null;
+  if (entry.prop === "subclass") {
+    const clsId = buildAsciiIdentifier(entry.className);
+    if (clsId) system.classIdentifier = clsId;
+    return system;
+  }
+
+  if (entry.prop === "classFeature") {
+    system.type = { value: "class", subtype: "" };
+    const clsName = typeof entry.className === "string" ? entry.className.trim() : "";
+    if (clsName) {
+      const clsId = buildAsciiIdentifier(clsName);
+      if (clsId) system.classIdentifier = clsId;
+      system.requirements = level !== null ? `${clsName} ${level}` : clsName;
+    }
+    if (level !== null) {
+      system.prerequisites = { level, items: [] };
+    }
+    return system;
+  }
+
+  if (entry.prop === "subclassFeature") {
+    // Omit classIdentifier here: without subclassShortName, Truesight could collapse subclasses into parent class.
+    system.type = { value: "class", subtype: "" };
+    const subName = typeof entry.subclassShortName === "string" ? entry.subclassShortName.trim() : "";
+    if (subName) {
+      system.requirements = level !== null ? `${subName} ${level}` : subName;
+    }
+    if (level !== null) {
+      system.prerequisites = { level, items: [] };
+    }
+    return system;
+  }
+
+  if (entry.prop === "feat") {
+    system.type = { value: "feat", subtype: "" };
+    return system;
+  }
+
+  if (entry.prop === "optionalfeature") {
+    const firstFt = Array.isArray(entry.featureType) && typeof entry.featureType[0] === "string"
+      ? entry.featureType[0]
+      : "";
+    system.type = { value: "class", subtype: firstFt ? mapOptionalFeatureSubtype(firstFt) : "" };
+    return system;
+  }
+
+  if (entry.prop !== "item") {
+    return system;
+  }
+
+  const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
+  if (subType === "equipment") {
+    const eqType = EQUIPMENT_SYSTEM_TYPE_MAP[/** @type {keyof typeof EQUIPMENT_SYSTEM_TYPE_MAP} */ (code)];
+    if (eqType) {
+      system.type = { value: eqType, baseItem: "" };
+    } else if (!code && rarity) {
+      system.type = { value: "trinket", baseItem: "" };
+    }
+  } else if (subType === "consumable") {
+    if (code === "A" || code === "AF") {
+      system.type = {
+        value: "ammo",
+        subtype: inferAmmoSubtype(entry.englishName ?? null, entry.chineseName ?? null, code),
+      };
+    } else {
+      const consType = CONSUMABLE_SYSTEM_TYPE_MAP[/** @type {keyof typeof CONSUMABLE_SYSTEM_TYPE_MAP} */ (code)];
+      if (consType) {
+        system.type = { value: consType, subtype: "" };
+      }
+    }
+  } else if (subType === "tool") {
+    const toolInfo = resolveToolInfo(entry.englishName ?? "");
+    const defaultCat = code === "AT" ? "art" : (code === "INS" ? "music" : (code === "GS" ? "game" : ""));
+    const val = toolInfo?.category || defaultCat;
+    if (val) {
+      system.type = { value: val, baseItem: toolInfo?.id ?? "" };
+    }
+  } else if (subType === "loot") {
+    system.type = { value: "gear", subtype: "" };
+  }
+
+  return system;
+}
+
 /**
  * Reconstruct a lightweight index-level virtual document shape from a `GenericEntityIndexEntry`
  * without loading any shard JSON.
@@ -406,12 +533,7 @@ export function reconstructGenericEntityIndexShape(entry, options = {}) {
 
   /** @type {Record<string, unknown> | undefined} */
   const system = docName === "Item"
-    ? {
-        source,
-        ...(identifier ? { identifier } : {}),
-        ...(entry.rarity ? { rarity: entry.rarity === "very rare" ? "veryRare" : entry.rarity } : {}),
-        ...(entry.className && entry.prop === "subclass" ? { classIdentifier: buildAsciiIdentifier(entry.className) } : {}),
-      }
+    ? buildVirtualGenericItemSystem(entry, subType, source, identifier)
     : undefined;
 
   return {

@@ -7,6 +7,9 @@ import { pathToFileURL } from "node:url";
 
 import { root } from "../tools/workspace.mjs";
 import {
+  NEPTUNIUM_CLASS_PACK_ID,
+  NEPTUNIUM_FEATURE_PACK_ID,
+  NEPTUNIUM_ITEM_PACK_ID,
   NEPTUNIUM_MONSTER_PACK_ID,
   NEPTUNIUM_SPELL_PACK_ID,
   buildNeptuniumDragData,
@@ -16,6 +19,7 @@ import {
   parseGlobalSearchScope,
   parseNeptuniumDropPayload,
   parseVirtualCompendiumUuid,
+  reconstructGenericEntityIndexShape,
   reconstructMonsterIndexShape,
   reconstructSpellIndexShape,
 } from "../module/scripts/domain/ecosystem.mjs";
@@ -374,6 +378,217 @@ test("domain ecosystem helpers construct deterministic virtual IDs, index shapes
   const verPub = pubs.find(p => p.aliases.includes("OursVer"));
   assert.ok(verPub);
   assert.equal(verPub.label, "OursVer");
+
+  // Generic virtual entity metadata reconstruction for Truesight clustering
+  const classFeatureVirt = reconstructGenericEntityIndexShape({
+    key: "classFeature|phb|fighter:phb:2|action surge",
+    prop: "classFeature",
+    bucket: "01",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Action Surge",
+    chineseName: "动作如潮",
+    className: "Fighter",
+    level: 2,
+  });
+  assert.equal(classFeatureVirt.type, "feat");
+  assert.deepEqual(classFeatureVirt.system.type, { value: "class", subtype: "" });
+  assert.equal(classFeatureVirt.system.classIdentifier, "fighter");
+  assert.equal(classFeatureVirt.system.requirements, "Fighter 2");
+  assert.deepEqual(classFeatureVirt.system.prerequisites, { level: 2, items: [] });
+
+  const subclassFeatureVirt = reconstructGenericEntityIndexShape({
+    key: "subclassFeature|phb|fighter:phb:champion:phb:3|improved critical",
+    prop: "subclassFeature",
+    bucket: "02",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Improved Critical",
+    chineseName: "精通重击",
+    className: "Fighter",
+    subclassShortName: "Champion",
+    level: 3,
+  });
+  assert.equal(subclassFeatureVirt.type, "feat");
+  assert.deepEqual(subclassFeatureVirt.system.type, { value: "class", subtype: "" });
+  assert.equal(subclassFeatureVirt.system.classIdentifier, undefined);
+  assert.equal(subclassFeatureVirt.system.requirements, "Champion 3");
+  assert.deepEqual(subclassFeatureVirt.system.prerequisites, { level: 3, items: [] });
+
+  const featVirt = reconstructGenericEntityIndexShape({
+    key: "feat|xphb|alert",
+    prop: "feat",
+    bucket: "03",
+    source: "XPHB",
+    rulesEdition: "2024",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Alert",
+    chineseName: "警觉",
+  });
+  assert.deepEqual(featVirt.system.type, { value: "feat", subtype: "" });
+
+  const optVirt = reconstructGenericEntityIndexShape({
+    key: "optionalfeature|phb|agonizing blast",
+    prop: "optionalfeature",
+    bucket: "04",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Agonizing Blast",
+    chineseName: "苦痛魔爆",
+    featureType: ["EI"],
+  });
+  assert.deepEqual(optVirt.system.type, { value: "class", subtype: "eldritchInvocation" });
+
+  const leatherVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|leather armor",
+    prop: "item",
+    bucket: "05",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Leather Armor",
+    chineseName: "皮甲",
+    itemType: "LA|PHB",
+    rarity: "none",
+  });
+  assert.equal(leatherVirt.type, "equipment");
+  assert.deepEqual(leatherVirt.system.type, { value: "light", baseItem: "" });
+  assert.equal(Object.hasOwn(leatherVirt.system, "rarity"), false);
+
+  const shieldVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|shield",
+    prop: "item",
+    bucket: "06",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Shield",
+    chineseName: "盾牌",
+    itemType: "S",
+  });
+  assert.equal(shieldVirt.type, "equipment");
+  assert.deepEqual(shieldVirt.system.type, { value: "shield", baseItem: "" });
+
+  const cloakVirt = reconstructGenericEntityIndexShape({
+    key: "item|dmg|cloak of invisibility",
+    prop: "item",
+    bucket: "07",
+    source: "DMG",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Cloak of Invisibility",
+    chineseName: "隐形斗篷",
+    itemType: "W",
+    rarity: "legendary",
+  });
+  assert.equal(cloakVirt.type, "equipment");
+  assert.deepEqual(cloakVirt.system.type, { value: "trinket", baseItem: "" });
+  assert.equal(cloakVirt.system.rarity, "legendary");
+
+  const potionVirt = reconstructGenericEntityIndexShape({
+    key: "item|dmg|potion of healing",
+    prop: "item",
+    bucket: "08",
+    source: "DMG",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Potion of Healing",
+    chineseName: "治疗药水",
+    itemType: "P",
+    rarity: "very rare",
+  });
+  assert.equal(potionVirt.type, "consumable");
+  assert.deepEqual(potionVirt.system.type, { value: "potion", subtype: "" });
+  assert.equal(potionVirt.system.rarity, "veryRare");
+
+  const arrowVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|arrow",
+    prop: "item",
+    bucket: "09",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Arrows (20)",
+    chineseName: "箭矢",
+    itemType: "A",
+    rarity: "none",
+  });
+  assert.equal(arrowVirt.type, "consumable");
+  assert.deepEqual(arrowVirt.system.type, { value: "ammo", subtype: "arrow" });
+
+  const smithVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|smiths tools",
+    prop: "item",
+    bucket: "10",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Smith's Tools",
+    chineseName: "铁匠工具",
+    itemType: "AT",
+  });
+  assert.equal(smithVirt.type, "tool");
+  assert.deepEqual(smithVirt.system.type, { value: "art", baseItem: "smith" });
+
+  const thievesVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|thieves tools",
+    prop: "item",
+    bucket: "11",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Thieves' Tools",
+    chineseName: "盗贼工具",
+    itemType: "T",
+  });
+  assert.equal(thievesVirt.type, "tool");
+  assert.equal(Object.hasOwn(thievesVirt.system, "type"), false);
+
+  const lootVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|backpack",
+    prop: "item",
+    bucket: "12",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Rope, Hempen",
+    chineseName: "麻绳",
+    itemType: "G",
+  });
+  assert.equal(lootVirt.type, "loot");
+  assert.deepEqual(lootVirt.system.type, { value: "gear", subtype: "" });
+
+  const swordVirt = reconstructGenericEntityIndexShape({
+    key: "item|phb|longsword",
+    prop: "item",
+    bucket: "13",
+    source: "PHB",
+    rulesEdition: "2014",
+    library: "official",
+    pairingStatus: "bilingual",
+    englishName: "Longsword",
+    chineseName: "长剑",
+    itemType: "M",
+    rarity: "none",
+  });
+  assert.equal(swordVirt.type, "weapon");
+  assert.equal(Object.hasOwn(swordVirt.system, "type"), false);
+  assert.equal(Object.hasOwn(swordVirt.system, "rarity"), false);
 });
 
 test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and keeps zero overhead when disabled", async () => {
@@ -550,6 +765,82 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.equal(disabled.truesightRegistered, false);
   assert.equal(fakeTs.packs.has("neptunium"), false);
   assert.equal(fakeTs.publications.has("neptunium"), false);
+});
+
+test("createNeptuniumEcosystemBridge performs atomic in-place snapshot switch and tears down on fetch failure", async () => {
+  const { spellEntries, monsterEntries, sourceCatalogEntries } = makeFixtureData();
+  const fakeQi = createFakeQuickInsert();
+  const fakeTs = createFakeTruesightApi();
+  let registerPackCalls = 0;
+  let unregisterPackCalls = 0;
+  const origRegister = fakeTs.api.catalog.registerPackProvider;
+  const origUnregister = fakeTs.api.catalog.unregisterPackProvider;
+  fakeTs.api.catalog.registerPackProvider = (id, specs) => {
+    registerPackCalls += 1;
+    return origRegister(id, specs);
+  };
+  fakeTs.api.catalog.unregisterPackProvider = id => {
+    unregisterPackCalls += 1;
+    return origUnregister(id);
+  };
+
+  let activeSnapshotId = "snap-v1";
+  let shouldFailFetch = false;
+  const bridge = createNeptuniumEcosystemBridge({
+    snapshotClient: /** @type {any} */ ({
+      async fetchSpellIndex(_store, id) {
+        if (shouldFailFetch) throw new Error(`fetch failed for ${id}`);
+        return id === "snap-v1" ? [spellEntries[0]] : spellEntries;
+      },
+      async fetchMonsterIndex() { return monsterEntries; },
+      async fetchSourceCatalog() { return sourceCatalogEntries; },
+    }),
+    importer: /** @type {any} */ ({
+      async resolveActiveContext() {
+        return { snapshotId: activeSnapshotId, storePath: "neptunium-snapshots" };
+      },
+    }),
+    getSettings: () => ({
+      activeSnapshotId,
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+      globalSearchEntities: "all",
+      globalSearchLibraries: "all",
+    }),
+    canBrowse: () => true,
+    canCreateWorldActor: () => true,
+    openBrowser: async () => {},
+    localize: key => key,
+    getQuickInsert: () => /** @type {any} */ (fakeQi.api),
+    getTruesightApi: () => fakeTs.api,
+  });
+
+  const first = await bridge.syncEcosystem();
+  assert.equal(first.quickInsertCount, 3);
+  assert.equal(first.truesightRegistered, true);
+  assert.equal(registerPackCalls, 1);
+  assert.equal(unregisterPackCalls, 0);
+
+  // Switch snapshot atomically via invalidateCache + syncEcosystem: no unregisterPackProvider churn!
+  bridge.invalidateCache();
+  activeSnapshotId = "snap-v2";
+  const second = await bridge.syncEcosystem();
+  assert.equal(second.quickInsertCount, 4);
+  assert.equal(second.truesightRegistered, true);
+  assert.equal(registerPackCalls, 2);
+  assert.equal(unregisterPackCalls, 0);
+
+  // Failed sync after invalidation tears down stale provider registrations cleanly
+  bridge.invalidateCache();
+  activeSnapshotId = "snap-broken";
+  shouldFailFetch = true;
+  await assert.rejects(() => bridge.syncEcosystem(), /fetch failed for snap-broken/);
+  assert.equal(unregisterPackCalls, 1);
+  assert.equal(fakeTs.packs.has("neptunium"), false);
+  assert.equal(bridge.getStatusSummary().truesightRegistered, false);
 });
 
 test("drop interceptors handle transient spells, monster world reuse + concurrency dedupe, permissions, and Cold Fish coexistence", async () => {
@@ -1339,6 +1630,376 @@ test(
         system: { identifier: "custom-barbarian-feature" },
       });
       assert.deepEqual(rageAutos, [{ source: "chris-premades", name: "Rage" }]);
+    } finally {
+      dispose?.();
+    }
+  },
+);
+
+test(
+  "Neptunium virtual generic shapes cluster with SRD, fresh provenance resolves before alias rebuilds, and fallback packs stay isolated from names corpus",
+  { skip: !HAS_ALIAS_SIBLINGS },
+  async () => {
+    registerLoader(pathToFileURL(SIBLING_SLOW_INSERT_LOADER).href);
+    const { buildPublicationCatalog } = await import(pathToFileURL(SIBLING_TRUESIGHT_PUBLICATIONS).href);
+    const { calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
+    const { core: namesCore } = await import(pathToFileURL(SIBLING_TRUESIGHT_NAMES_API).href);
+    const { installLookupFallback } = await import(pathToFileURL(SIBLING_ZH_ALIASES_MEDKIT).href);
+
+    // 1. Virtual generic shapes: classFeature, subclassFeature, feat, equipment (LA, S), consumable (P)
+    const fighterVirt = reconstructGenericEntityIndexShape({
+      key: "class|phb|fighter",
+      prop: "class",
+      bucket: "00",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Fighter",
+      chineseName: "战士",
+    });
+    const championSubVirt = reconstructGenericEntityIndexShape({
+      key: "subclass|phb|fighter:phb|champion",
+      prop: "subclass",
+      bucket: "00",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Champion",
+      chineseName: "勇士",
+      className: "Fighter",
+    });
+    const actionSurgeVirt = reconstructGenericEntityIndexShape({
+      key: "classFeature|phb|fighter:phb:2|action surge",
+      prop: "classFeature",
+      bucket: "01",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Action Surge",
+      chineseName: "动作如潮",
+      className: "Fighter",
+      level: 2,
+    });
+    const improvedCriticalVirt = reconstructGenericEntityIndexShape({
+      key: "subclassFeature|phb|fighter:phb:champion:phb:3|improved critical",
+      prop: "subclassFeature",
+      bucket: "02",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Improved Critical",
+      chineseName: "精通重击",
+      className: "Fighter",
+      subclassShortName: "Champion",
+      level: 3,
+    });
+    // Edge case: subclassFeature missing subclassShortName must NOT collapse into parent Fighter class!
+    const opaqueSubclassFeatVirt = reconstructGenericEntityIndexShape({
+      key: "subclassFeature|phb|fighter:phb:battlemaster:phb:3|combat superiority",
+      prop: "subclassFeature",
+      bucket: "02",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Combat Superiority",
+      chineseName: "战斗优势",
+      className: "Fighter",
+      level: 3,
+    });
+    const toughVirt = reconstructGenericEntityIndexShape({
+      key: "feat|phb|tough",
+      prop: "feat",
+      bucket: "03",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Tough",
+      chineseName: "健壮",
+    });
+    const leatherVirt = reconstructGenericEntityIndexShape({
+      key: "item|phb|leather armor",
+      prop: "item",
+      bucket: "04",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Leather Armor",
+      chineseName: "皮甲",
+      itemType: "LA",
+      rarity: "none",
+    });
+    const shieldVirt = reconstructGenericEntityIndexShape({
+      key: "item|phb|shield",
+      prop: "item",
+      bucket: "05",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Shield",
+      chineseName: "盾牌",
+      itemType: "S",
+      rarity: "none",
+    });
+    const potionVirt = reconstructGenericEntityIndexShape({
+      key: "item|dmg|potion of healing",
+      prop: "item",
+      bucket: "06",
+      source: "DMG",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Potion of Healing",
+      chineseName: "治疗药水",
+      itemType: "P",
+      rarity: "common",
+    });
+
+    const fallbackPackMeta = (collection, name) => ({
+      collection,
+      title: name,
+      visible: true,
+      documentName: "Item",
+      metadata: {
+        id: collection,
+        name,
+        label: name,
+        type: "Item",
+        packageType: "module",
+        packageName: "neptunium",
+        flags: { truesight: { delivery: "fallback" } },
+      },
+      async getIndex() {
+        throw new Error(`namesCore.readCorpus should skip fallback pack ${collection}`);
+      },
+    });
+    const packs = new Map([
+      [NEPTUNIUM_CLASS_PACK_ID, fallbackPackMeta(NEPTUNIUM_CLASS_PACK_ID, "classes")],
+      [NEPTUNIUM_FEATURE_PACK_ID, fallbackPackMeta(NEPTUNIUM_FEATURE_PACK_ID, "features")],
+      [NEPTUNIUM_ITEM_PACK_ID, fallbackPackMeta(NEPTUNIUM_ITEM_PACK_ID, "items")],
+      [NEPTUNIUM_SPELL_PACK_ID, fallbackPackMeta(NEPTUNIUM_SPELL_PACK_ID, "spells")],
+      ["dnd5e.classes", {
+        collection: "dnd5e.classes",
+        title: "SRD Classes",
+        visible: true,
+        documentName: "Item",
+        metadata: { id: "dnd5e.classes", name: "classes", label: "SRD Classes", type: "Item", packageType: "system", packageName: "dnd5e", flags: { dnd5e: { sourceBook: "SRD 5.1" } } },
+        async getIndex() { return new Map(); },
+      }],
+      ["dnd5e.classfeatures", {
+        collection: "dnd5e.classfeatures",
+        title: "SRD Class Features",
+        visible: true,
+        documentName: "Item",
+        metadata: { id: "dnd5e.classfeatures", name: "classfeatures", label: "SRD Class Features", type: "Item", packageType: "system", packageName: "dnd5e", flags: { dnd5e: { sourceBook: "SRD 5.1" } } },
+        async getIndex() { return new Map(); },
+      }],
+      ["dnd5e.items", {
+        collection: "dnd5e.items",
+        title: "SRD Items",
+        visible: true,
+        documentName: "Item",
+        metadata: { id: "dnd5e.items", name: "items", label: "SRD Items", type: "Item", packageType: "system", packageName: "dnd5e", flags: { dnd5e: { sourceBook: "SRD 5.1" } } },
+        async getIndex() {
+          return new Map([
+            ["srdShield", {
+              _id: "srdShield",
+              name: "盾牌",
+              type: "equipment",
+              flags: { babele: { originalName: "Shield" } },
+              system: { identifier: "shield", type: { value: "shield", baseItem: "" }, source: { book: "SRD 5.1", rules: "2014" } },
+            }],
+          ]);
+        },
+      }],
+    ]);
+    const env = {
+      system: { id: "dnd5e" },
+      packs,
+      sourceCatalog: buildPublicationCatalog({ system: { id: "dnd5e" }, packs }),
+    };
+
+    const srdFighter = {
+      uuid: "Compendium.dnd5e.classes.Item.srdFighter",
+      name: "Fighter",
+      documentType: "Item",
+      subType: "class",
+      package: "dnd5e.classes",
+      system: { identifier: "fighter", source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdChampion = {
+      uuid: "Compendium.dnd5e.classes.Item.srdChampion",
+      name: "Champion",
+      documentType: "Item",
+      subType: "subclass",
+      package: "dnd5e.classes",
+      system: { identifier: "champion", classIdentifier: "fighter", source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdBattleMaster = {
+      uuid: "Compendium.dnd5e.classes.Item.srdBattleMaster",
+      name: "Battle Master",
+      documentType: "Item",
+      subType: "subclass",
+      package: "dnd5e.classes",
+      system: { identifier: "battle-master", classIdentifier: "fighter", source: { book: "PHB", rules: "2014" } },
+    };
+    const srdActionSurge = {
+      uuid: "Compendium.dnd5e.classfeatures.Item.srdActionSurge",
+      name: "Action Surge",
+      documentType: "Item",
+      subType: "feat",
+      package: "dnd5e.classfeatures",
+      system: { identifier: "action-surge", type: { value: "class", subtype: "" }, classIdentifier: "fighter", requirements: "Fighter 2", prerequisites: { level: 2, items: [] }, source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdImprovedCritical = {
+      uuid: "Compendium.dnd5e.classfeatures.Item.srdImprovedCrit",
+      name: "Improved Critical",
+      documentType: "Item",
+      subType: "feat",
+      package: "dnd5e.classfeatures",
+      system: { identifier: "improved-critical", type: { value: "class", subtype: "" }, requirements: "Champion 3", prerequisites: { level: 3, items: [] }, source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdCombatSuperiority = {
+      uuid: "Compendium.dnd5e.classfeatures.Item.srdCombatSup",
+      name: "Combat Superiority",
+      documentType: "Item",
+      subType: "feat",
+      package: "dnd5e.classfeatures",
+      system: { identifier: "combat-superiority", type: { value: "class", subtype: "" }, classIdentifier: "fighter", requirements: "Battle Master 3", prerequisites: { level: 3, items: [] }, source: { book: "PHB", rules: "2014" } },
+    };
+    const srdTough = {
+      uuid: "Compendium.dnd5e.classfeatures.Item.srdTough",
+      name: "Tough",
+      documentType: "Item",
+      subType: "feat",
+      package: "dnd5e.classfeatures",
+      system: { identifier: "tough", type: { value: "feat", subtype: "" }, source: { book: "PHB", rules: "2014" } },
+    };
+    const srdLeather = {
+      uuid: "Compendium.dnd5e.items.Item.srdLeather",
+      name: "Leather Armor",
+      documentType: "Item",
+      subType: "equipment",
+      package: "dnd5e.items",
+      system: { identifier: "leather-armor", type: { value: "light", baseItem: "" }, source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdShield = {
+      uuid: "Compendium.dnd5e.items.Item.srdShield",
+      name: "Shield",
+      documentType: "Item",
+      subType: "equipment",
+      package: "dnd5e.items",
+      system: { identifier: "shield", type: { value: "shield", baseItem: "" }, source: { book: "SRD 5.1", rules: "2014" } },
+    };
+    const srdPotion = {
+      uuid: "Compendium.dnd5e.items.Item.srdPotion",
+      name: "Potion of Healing",
+      documentType: "Item",
+      subType: "consumable",
+      package: "dnd5e.items",
+      system: { identifier: "potion-of-healing", type: { value: "potion", subtype: "" }, rarity: "common", source: { book: "DMG", rules: "2014" } },
+    };
+
+    const grouping = calculateGrouping([
+      { item: { ...fighterVirt, documentType: "Item", subType: "class", package: NEPTUNIUM_CLASS_PACK_ID } },
+      { item: { ...championSubVirt, documentType: "Item", subType: "subclass", package: NEPTUNIUM_CLASS_PACK_ID } },
+      { item: { ...actionSurgeVirt, documentType: "Item", subType: "feat", package: NEPTUNIUM_FEATURE_PACK_ID } },
+      { item: { ...improvedCriticalVirt, documentType: "Item", subType: "feat", package: NEPTUNIUM_FEATURE_PACK_ID } },
+      { item: { ...opaqueSubclassFeatVirt, documentType: "Item", subType: "feat", package: NEPTUNIUM_FEATURE_PACK_ID } },
+      { item: { ...toughVirt, documentType: "Item", subType: "feat", package: NEPTUNIUM_FEATURE_PACK_ID } },
+      { item: { ...leatherVirt, documentType: "Item", subType: "equipment", package: NEPTUNIUM_ITEM_PACK_ID } },
+      { item: { ...shieldVirt, documentType: "Item", subType: "equipment", package: NEPTUNIUM_ITEM_PACK_ID } },
+      { item: { ...potionVirt, documentType: "Item", subType: "consumable", package: NEPTUNIUM_ITEM_PACK_ID } },
+      { item: srdFighter },
+      { item: srdChampion },
+      { item: srdBattleMaster },
+      { item: srdActionSurge },
+      { item: srdImprovedCritical },
+      { item: srdCombatSuperiority },
+      { item: srdTough },
+      { item: srdLeather },
+      { item: srdShield },
+      { item: srdPotion },
+    ], env);
+
+    for (const [virt, srd] of [
+      [actionSurgeVirt, srdActionSurge],
+      [improvedCriticalVirt, srdImprovedCritical],
+      [toughVirt, srdTough],
+      [leatherVirt, srdLeather],
+      [shieldVirt, srdShield],
+      [potionVirt, srdPotion],
+    ]) {
+      assert.ok(grouping.records[virt.uuid]?.key, `Expected non-null group key for ${virt.name}`);
+      assert.notEqual(grouping.records[virt.uuid]?.reason, "type-context", `Unexpected type-context warning on ${virt.name}`);
+      assert.equal(grouping.records[virt.uuid]?.key, grouping.records[srd.uuid]?.key);
+    }
+    // subclassFeature missing subclassShortName does NOT merge with Battle Master or Fighter classFeature
+    assert.equal(grouping.records[opaqueSubclassFeatVirt.uuid]?.key, null);
+    assert.equal(grouping.records[opaqueSubclassFeatVirt.uuid]?.reason, "owner-context");
+
+    // 2. Fallback packs stay isolated from names corpus; fresh imported & colliding Neptunium items resolve directly via resolveItemAlias
+    const corpus = await namesCore.readCorpus({
+      packs,
+      loadTitleIndex: async () => null,
+      loadGrouping: async () => items => new Map(items.map(it => [it.uuid, { key: null, rules: "2014" }])),
+      localItems: [], // Freshly imported Neptunium items NOT in localItems yet!
+    });
+    assert.equal(corpus.indexes.has(NEPTUNIUM_SPELL_PACK_ID), false);
+    assert.equal(corpus.indexes.has(NEPTUNIUM_ITEM_PACK_ID), false);
+    const nameGroups = namesCore.itemGroups(corpus.indexes, corpus.catalogFor, corpus.localItems);
+    const plan = namesCore.planAliases({
+      pairs: [],
+      lookupNames: new Set(["Shield", "Spell Shield"]),
+      groups: nameGroups,
+    });
+    assert.equal(plan.aliases.get("盾牌"), "Shield");
+
+    const compendiumUtils = {
+      async getAllAutomations(item) {
+        if (item.name === "Spell Shield") return [{ source: "chris-premades", name: "Spell Shield" }];
+        if (item.name === "Shield") return [{ source: "chris-premades", name: "Shield" }];
+        return [];
+      },
+    };
+    const dispose = installLookupFallback({
+      compendiumUtils,
+      source: "chris-premades",
+      getSourceOrder: () => ["chris-premades"],
+      resolve: item => namesCore.resolveItemAlias(plan, item),
+    });
+    try {
+      // Fresh item NOT in localItems / plan.aliases resolves immediately
+      const freshRes = await compendiumUtils.getAllAutomations({
+        name: "法术护盾",
+        type: "spell",
+        flags: { neptunium: { englishName: "Spell Shield" } },
+      });
+      assert.deepEqual(freshRes, [{ source: "chris-premades", name: "Spell Shield" }]);
+
+      // Item whose display name collides with a different plan.aliases target ("盾牌" -> "Shield")
+      // overrides display-name mapping using authoritative flags.neptunium.englishName
+      const collidingSupportedRes = await compendiumUtils.getAllAutomations({
+        name: "盾牌",
+        type: "spell",
+        flags: { neptunium: { englishName: "Spell Shield" } },
+      });
+      assert.deepEqual(collidingSupportedRes, [{ source: "chris-premades", name: "Spell Shield" }]);
+
+      // Unsupported flags.neptunium.englishName fails closed (never falls through to colliding "盾牌" -> "Shield")
+      const unsupportedRes = await compendiumUtils.getAllAutomations({
+        name: "盾牌",
+        type: "spell",
+        flags: { neptunium: { englishName: "Homebrew Spell Shield" } },
+      });
+      assert.deepEqual(unsupportedRes, []);
     } finally {
       dispose?.();
     }

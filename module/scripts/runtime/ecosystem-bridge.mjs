@@ -471,11 +471,22 @@ export function createNeptuniumEcosystemBridge(deps) {
     preparedSourceCatalog = createSourceCatalogLookup([]);
   }
 
+  function invalidateCache() {
+    syncSeq += 1;
+    preparedDatasetKey = "";
+  }
+
   function clearState() {
     syncSeq += 1;
     resetPreparedData();
     qiBridge.clear();
     tsBridge.clear();
+    lastSummary = {
+      ...lastSummary,
+      quickInsertCount: 0,
+      truesightRegistered: false,
+      publicationCount: 0,
+    };
   }
 
   /**
@@ -646,174 +657,179 @@ export function createNeptuniumEcosystemBridge(deps) {
         return summary;
       }
 
-      const ctx = await importer.resolveActiveContext();
-      if (seq !== syncSeq) return lastSummary;
+      try {
+        const ctx = await importer.resolveActiveContext();
+        if (seq !== syncSeq) return lastSummary;
 
-      if (!ctx.snapshotId) {
-        resetPreparedData();
-        qiBridge.clear();
-        const tsRes = applyTruesightSync(false);
-        const summary = {
-          snapshotId: null,
+        if (!ctx.snapshotId) {
+          resetPreparedData();
+          qiBridge.clear();
+          const tsRes = applyTruesightSync(false);
+          const summary = {
+            snapshotId: null,
+            canBrowse: browseAllowed,
+            entitiesMode: scope.entitiesMode,
+            librariesMode: scope.librariesMode,
+            quickInsertCount: 0,
+            truesightRegistered: tsRes.registered,
+            publicationCount: tsRes.publicationCount,
+          };
+          lastSummary = summary;
+          return summary;
+        }
+
+        const snapshotId = ctx.snapshotId;
+        const storePath = ctx.storePath;
+        const lang = getLang();
+        const reuseSrdKey = settings.reuseOfficialSrd === false ? "0" : "1";
+        const reuseInstKey = settings.reuseInstalledPackIcons ? "1" : "0";
+        const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${reuseSrdKey}|${reuseInstKey}`;
+
+        if (preparedDatasetKey !== nextKey) {
+          const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
+          const [spellEntries, monsterEntries, sourceCatalogEntries, ...genericEntryLists] = await Promise.all([
+            scope.includeSpells ? snapshotClient.fetchSpellIndex(storePath, snapshotId) : Promise.resolve([]),
+            scope.includeMonsters ? snapshotClient.fetchMonsterIndex(storePath, snapshotId) : Promise.resolve([]),
+            typeof snapshotClient.fetchSourceCatalog === "function"
+              ? snapshotClient.fetchSourceCatalog(storePath, snapshotId)
+              : Promise.resolve([]),
+            ...(includeGeneric
+              ? BROWSABLE_GENERIC_ENTITY_TYPES.map(prop =>
+                  snapshotClient.fetchEntityIndex?.(storePath, snapshotId, prop).catch(() => []) ?? Promise.resolve([]),
+                )
+              : []),
+          ]);
+          if (seq !== syncSeq) return lastSummary;
+
+          const scopedSpells = spellEntries.filter(entry => scope.libraries.has(entry.library));
+          const scopedMonsters = monsterEntries.filter(entry => scope.libraries.has(entry.library));
+          /** @type {GenericEntityIndexEntry[]} */
+          const scopedGenerics = [];
+          for (const list of genericEntryLists) {
+            for (const entry of list) {
+              if (!scope.libraries.has(entry.library)) continue;
+              const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
+              if (!packMeta || packMeta.docType === "Actor") continue;
+              scopedGenerics.push(entry);
+            }
+          }
+
+          const batchIconMap = typeof importer.resolveBatchIndexIcons === "function"
+            ? await importer.resolveBatchIndexIcons({
+                spells: scopedSpells,
+                monsters: scopedMonsters,
+                generics: scopedGenerics,
+                snapshotId,
+                storePath,
+              })
+            : new Map();
+          if (seq !== syncSeq) return lastSummary;
+
+          const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
+          /** @type {Map<string, { prop: EntityType, key: string }>} */
+          const uuidMap = new Map();
+          /** @type {Map<string, SpellIndexEntry>} */
+          const spellById = new Map();
+          /** @type {Map<string, MonsterIndexEntry>} */
+          const monsterById = new Map();
+          /** @type {Map<string, GenericEntityIndexEntry>} */
+          const genericById = new Map();
+          /** @type {Map<string, VirtualSpellIndexDocument>} */
+          const spellIndexMap = new Map();
+          /** @type {Map<string, VirtualMonsterIndexDocument>} */
+          const monsterIndexMap = new Map();
+          /** @type {Map<string, { packName: string, docType: "Item" | "RollTable" | "JournalEntry", labelKey: string, indexMap: Map<string, VirtualGenericIndexDocument> }>} */
+          const genericPacks = new Map();
+          /** @type {VirtualSearchItemSpec[]} */
+          const quickSpecs = [];
+          /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
+          const usedSources = [];
+
+          for (const entry of scopedSpells) {
+            const shaped = reconstructSpellIndexShape(entry, {
+              nameMode: settings.defaultNameMode,
+              defaultImg: batchIconMap.get(entry.key),
+            });
+            uuidMap.set(shaped.uuid, { prop: "spell", key: entry.key });
+            spellById.set(shaped._id, entry);
+            spellIndexMap.set(shaped._id, shaped);
+            usedSources.push({ source: entry.source, library: entry.library });
+            quickSpecs.push(
+              buildQuickSpec("spell", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+            );
+          }
+
+          for (const entry of scopedMonsters) {
+            const shaped = reconstructMonsterIndexShape(entry, {
+              nameMode: settings.defaultNameMode,
+              defaultImg: batchIconMap.get(entry.key),
+            });
+            uuidMap.set(shaped.uuid, { prop: "monster", key: entry.key });
+            monsterById.set(shaped._id, entry);
+            monsterIndexMap.set(shaped._id, shaped);
+            usedSources.push({ source: entry.source, library: entry.library });
+            quickSpecs.push(
+              buildQuickSpec("monster", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+            );
+          }
+
+          for (const entry of scopedGenerics) {
+            const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
+            if (!packMeta || packMeta.docType === "Actor") continue;
+            const shaped = reconstructGenericEntityIndexShape(entry, {
+              nameMode: settings.defaultNameMode,
+              defaultImg: batchIconMap.get(entry.key),
+            });
+            uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
+            genericById.set(shaped._id, entry);
+            let packBucket = genericPacks.get(packMeta.collection);
+            if (!packBucket) {
+              packBucket = {
+                packName: packMeta.packName,
+                docType: packMeta.docType,
+                labelKey: packMeta.labelKey,
+                indexMap: new Map(),
+              };
+              genericPacks.set(packMeta.collection, packBucket);
+            }
+            packBucket.indexMap.set(shaped._id, shaped);
+            usedSources.push({ source: entry.source, library: entry.library });
+            quickSpecs.push(
+              buildQuickSpec(entry.prop, entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
+            );
+          }
+
+          preparedDatasetKey = nextKey;
+          preparedSnapshotId = snapshotId;
+          preparedUuidMap = uuidMap;
+          preparedSpellById = spellById;
+          preparedMonsterById = monsterById;
+          preparedGenericById = genericById;
+          preparedSpellIndexMap = spellIndexMap;
+          preparedMonsterIndexMap = monsterIndexMap;
+          preparedGenericPacks = genericPacks;
+          preparedQuickSpecs = quickSpecs;
+          preparedUsedSources = usedSources;
+          preparedSourceCatalog = sourceCatalog;
+          preparedLang = lang;
+        }
+
+        const qiCount = qiBridge.syncSpecs(preparedQuickSpecs);
+        const tsRes = applyTruesightSync(true);
+        lastSummary = {
+          snapshotId,
           canBrowse: browseAllowed,
           entitiesMode: scope.entitiesMode,
           librariesMode: scope.librariesMode,
-          quickInsertCount: 0,
+          quickInsertCount: qiCount,
           truesightRegistered: tsRes.registered,
           publicationCount: tsRes.publicationCount,
         };
-        lastSummary = summary;
-        return summary;
+        return lastSummary;
+      } catch (error) {
+        if (seq === syncSeq) clearState();
+        throw error;
       }
-
-      const snapshotId = ctx.snapshotId;
-      const storePath = ctx.storePath;
-      const lang = getLang();
-      const reuseSrdKey = settings.reuseOfficialSrd === false ? "0" : "1";
-      const reuseInstKey = settings.reuseInstalledPackIcons ? "1" : "0";
-      const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${reuseSrdKey}|${reuseInstKey}`;
-
-      if (preparedDatasetKey !== nextKey) {
-        const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
-        const [spellEntries, monsterEntries, sourceCatalogEntries, ...genericEntryLists] = await Promise.all([
-          scope.includeSpells ? snapshotClient.fetchSpellIndex(storePath, snapshotId) : Promise.resolve([]),
-          scope.includeMonsters ? snapshotClient.fetchMonsterIndex(storePath, snapshotId) : Promise.resolve([]),
-          typeof snapshotClient.fetchSourceCatalog === "function"
-            ? snapshotClient.fetchSourceCatalog(storePath, snapshotId)
-            : Promise.resolve([]),
-          ...(includeGeneric
-            ? BROWSABLE_GENERIC_ENTITY_TYPES.map(prop =>
-                snapshotClient.fetchEntityIndex?.(storePath, snapshotId, prop).catch(() => []) ?? Promise.resolve([]),
-              )
-            : []),
-        ]);
-        if (seq !== syncSeq) return lastSummary;
-
-        const scopedSpells = spellEntries.filter(entry => scope.libraries.has(entry.library));
-        const scopedMonsters = monsterEntries.filter(entry => scope.libraries.has(entry.library));
-        /** @type {GenericEntityIndexEntry[]} */
-        const scopedGenerics = [];
-        for (const list of genericEntryLists) {
-          for (const entry of list) {
-            if (!scope.libraries.has(entry.library)) continue;
-            const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
-            if (!packMeta || packMeta.docType === "Actor") continue;
-            scopedGenerics.push(entry);
-          }
-        }
-
-        const batchIconMap = typeof importer.resolveBatchIndexIcons === "function"
-          ? await importer.resolveBatchIndexIcons({
-              spells: scopedSpells,
-              monsters: scopedMonsters,
-              generics: scopedGenerics,
-              snapshotId,
-              storePath,
-            })
-          : new Map();
-        if (seq !== syncSeq) return lastSummary;
-
-        const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
-        /** @type {Map<string, { prop: EntityType, key: string }>} */
-        const uuidMap = new Map();
-        /** @type {Map<string, SpellIndexEntry>} */
-        const spellById = new Map();
-        /** @type {Map<string, MonsterIndexEntry>} */
-        const monsterById = new Map();
-        /** @type {Map<string, GenericEntityIndexEntry>} */
-        const genericById = new Map();
-        /** @type {Map<string, VirtualSpellIndexDocument>} */
-        const spellIndexMap = new Map();
-        /** @type {Map<string, VirtualMonsterIndexDocument>} */
-        const monsterIndexMap = new Map();
-        /** @type {Map<string, { packName: string, docType: "Item" | "RollTable" | "JournalEntry", labelKey: string, indexMap: Map<string, VirtualGenericIndexDocument> }>} */
-        const genericPacks = new Map();
-        /** @type {VirtualSearchItemSpec[]} */
-        const quickSpecs = [];
-        /** @type {Array<{ source: string, library: "official" | "third-party" | "ours" }>} */
-        const usedSources = [];
-
-        for (const entry of scopedSpells) {
-          const shaped = reconstructSpellIndexShape(entry, {
-            nameMode: settings.defaultNameMode,
-            defaultImg: batchIconMap.get(entry.key),
-          });
-          uuidMap.set(shaped.uuid, { prop: "spell", key: entry.key });
-          spellById.set(shaped._id, entry);
-          spellIndexMap.set(shaped._id, shaped);
-          usedSources.push({ source: entry.source, library: entry.library });
-          quickSpecs.push(
-            buildQuickSpec("spell", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
-          );
-        }
-
-        for (const entry of scopedMonsters) {
-          const shaped = reconstructMonsterIndexShape(entry, {
-            nameMode: settings.defaultNameMode,
-            defaultImg: batchIconMap.get(entry.key),
-          });
-          uuidMap.set(shaped.uuid, { prop: "monster", key: entry.key });
-          monsterById.set(shaped._id, entry);
-          monsterIndexMap.set(shaped._id, shaped);
-          usedSources.push({ source: entry.source, library: entry.library });
-          quickSpecs.push(
-            buildQuickSpec("monster", entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
-          );
-        }
-
-        for (const entry of scopedGenerics) {
-          const packMeta = VIRTUAL_PACK_BY_PROP[entry.prop];
-          if (!packMeta || packMeta.docType === "Actor") continue;
-          const shaped = reconstructGenericEntityIndexShape(entry, {
-            nameMode: settings.defaultNameMode,
-            defaultImg: batchIconMap.get(entry.key),
-          });
-          uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
-          genericById.set(shaped._id, entry);
-          let packBucket = genericPacks.get(packMeta.collection);
-          if (!packBucket) {
-            packBucket = {
-              packName: packMeta.packName,
-              docType: packMeta.docType,
-              labelKey: packMeta.labelKey,
-              indexMap: new Map(),
-            };
-            genericPacks.set(packMeta.collection, packBucket);
-          }
-          packBucket.indexMap.set(shaped._id, shaped);
-          usedSources.push({ source: entry.source, library: entry.library });
-          quickSpecs.push(
-            buildQuickSpec(entry.prop, entry, shaped, snapshotId, settings.defaultNameMode, sourceCatalog, lang),
-          );
-        }
-
-        preparedDatasetKey = nextKey;
-        preparedSnapshotId = snapshotId;
-        preparedUuidMap = uuidMap;
-        preparedSpellById = spellById;
-        preparedMonsterById = monsterById;
-        preparedGenericById = genericById;
-        preparedSpellIndexMap = spellIndexMap;
-        preparedMonsterIndexMap = monsterIndexMap;
-        preparedGenericPacks = genericPacks;
-        preparedQuickSpecs = quickSpecs;
-        preparedUsedSources = usedSources;
-        preparedSourceCatalog = sourceCatalog;
-        preparedLang = lang;
-      }
-
-      const qiCount = qiBridge.syncSpecs(preparedQuickSpecs);
-      const tsRes = applyTruesightSync(true);
-      lastSummary = {
-        snapshotId,
-        canBrowse: browseAllowed,
-        entitiesMode: scope.entitiesMode,
-        librariesMode: scope.librariesMode,
-        quickInsertCount: qiCount,
-        truesightRegistered: tsRes.registered,
-        publicationCount: tsRes.publicationCount,
-      };
-      return lastSummary;
     };
 
     const pendingSync = run();
@@ -1008,6 +1024,7 @@ export function createNeptuniumEcosystemBridge(deps) {
     syncEcosystem,
     onQuickInsertIndexCompleted,
     installDropInterceptors,
+    invalidateCache,
     clearState,
     findExistingWorldDocument,
     getStatusSummary: () => ({ ...lastSummary }),

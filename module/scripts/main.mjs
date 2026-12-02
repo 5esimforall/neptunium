@@ -72,6 +72,7 @@ export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
  */
 
 let isReady = false;
+let storeOrSnapshotChangeSeq = 0;
 /** @type {NeptuniumBrowserHandle | null} */
 let browserInstance = null;
 
@@ -295,12 +296,20 @@ export async function activateSnapshot(snapshotId) {
   const { snapshotStorePath } = getRuntimeSettings();
   await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
   snapshotClient.clearCache();
-  ecosystemBridge.clearState();
+  ecosystemBridge.invalidateCache();
   await snapshotManager.syncActiveInRegistry(snapshotId);
+  const seqBefore = storeOrSnapshotChangeSeq;
   if (typeof game !== "undefined") {
     await game.settings?.set(MODULE_ID, SETTING_ACTIVE_SNAPSHOT_ID, snapshotId);
   }
-  Hooks.callAll("neptuniumSnapshotChanged", { snapshotId, storePath: snapshotStorePath });
+  if (storeOrSnapshotChangeSeq === seqBefore) {
+    Hooks.callAll("neptuniumSnapshotChanged", { snapshotId, storePath: snapshotStorePath });
+    if (isReady) {
+      void ecosystemBridge.syncEcosystem().catch(err => {
+        console.warn(`${MODULE_ID} | Ecosystem sync after snapshot activation failed`, err);
+      });
+    }
+  }
 }
 
 /**
@@ -688,8 +697,9 @@ Hooks.once("init", () => {
   };
 
   const onStoreOrSnapshotChange = () => {
+    storeOrSnapshotChangeSeq += 1;
     snapshotClient.clearCache();
-    ecosystemBridge.clearState();
+    ecosystemBridge.invalidateCache();
     Hooks.callAll("neptuniumSnapshotChanged", {
       snapshotId: getRuntimeSettings().activeSnapshotId,
       storePath: getRuntimeSettings().snapshotStorePath,
