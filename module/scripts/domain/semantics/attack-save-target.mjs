@@ -520,19 +520,36 @@ export function extractTargetArea({ entries, isAttack = false, areaTags = null }
     || /(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall)\s+cylinder\s+with\s+a\s+(?<sizeR>\d+)[- ]foot\s+radius/i.exec(strStripped)
     || /(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall),\s*(?<sizeR>\d+)[- ]foot[- ]radius\s+Cylinder/i.exec(strStripped)
     || /(?<sizeR>\d+)[- ]foot[- ]radius,?\s*(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall) Cylinder/i.exec(strStripped)
-    || /半径\s*(?<sizeR>\d+)\s*英?尺[^，,。；]{0,8}高\s*(?<sizeH>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped)
-    || /高\s*(?<sizeH>\d+)\s*英?尺[^，,。；]{0,8}半径\s*(?<sizeR>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped);
+    || /半径\s*(?:为)?\s*(?<sizeR>\d+)\s*英?尺[^。；]{0,12}高(?:度)?(?:为)?\s*(?<sizeH>\d+)\s*英?尺[^。；]{0,16}(?:的)?(?:圆柱|柱状)/.exec(strStripped)
+    || /高\s*(?<sizeH>\d+)\s*英?尺[^，,。；]{0,8}半径\s*(?<sizeR>\d+)\s*英?尺(?:的)?(?:圆柱|柱状)/.exec(strStripped);
   if (mCyl?.groups) {
     template.type = "cylinder";
     template.size = mCyl.groups.sizeR;
     template.height = mCyl.groups.sizeH;
     return { template, affects };
   }
+  if (aoeTagSet.has("Y")) {
+    const mCylRadiusOnly = /spreading to a radius of (?<sizeR>\d+)\s+feet/i.exec(strStripped)
+      || /扩散至半径\s*(?<sizeR>\d+)\s*英?尺/.exec(strStripped);
+    if (mCylRadiusOnly?.groups?.sizeR) {
+      template.type = "cylinder";
+      template.size = mCylRadiusOnly.groups.sizeR;
+      return { template, affects };
+    }
+    const mZhPit = /直径(?:为)?\s*(?<diam>\d+)\s*英?尺[^。；]{0,24}(?:深|延伸)\s*(?<sizeH>\d+)\s*英?尺/.exec(strStripped);
+    if (mZhPit?.groups) {
+      template.type = "cylinder";
+      template.size = String(Number(mZhPit.groups.diam) / 2);
+      template.height = mZhPit.groups.sizeH;
+      return { template, affects };
+    }
+  }
 
   const mCube = /(?<size>\d+)[- ]foot cube/i.exec(strStripped)
-    || /cube(?:[- ]shaped)?[^.!?]{0,30}?(?<size>\d+)\s+feet\s+on\s+a\s+side/i.exec(strStripped)
+    || /cube(?:[- ]shaped)?[^.!?]{0,55}?(?:to as large as\s+|up to\s+)?(?<size>\d+)\s+feet\s+on\s+(?:a|each)\s+side/i.exec(strStripped)
+    || (aoeTagSet.has("C") ? /(?<size>\d+)\s+feet\s+on\s+(?:a|each)\s+side/i.exec(strStripped) : null)
     || /(?<size>\d+)\s*英?尺立方/.exec(strStripped)
-    || /边长(?:至多|可达|不超过)?\s*(?<size>\d+)\s*英?尺(?:的)?立方|立方(?:体)?[^。；]{0,12}边长(?:至多|可达|不超过)?\s*(?<size2>\d+)\s*英?尺/.exec(strStripped);
+    || /边长(?:至多|可达|不超过|为)?\s*(?<size>\d+)\s*英?尺(?:的)?[^。；，,]{0,10}立方|立方(?:体)?[^。；]{0,12}边长(?:至多|可达|不超过|为)?\s*(?<size2>\d+)\s*英?尺/.exec(strStripped);
   if (mCube?.groups) {
     template.type = "cube";
     template.size = mCube.groups.size || mCube.groups.size2 || "";
@@ -566,14 +583,15 @@ export function extractTargetArea({ entries, isAttack = false, areaTags = null }
     return { template, affects };
   }
 
-  const mZhRadius = /半径\s*(?<size>\d+)\s*英?尺(?:范围内|范围|内|区域)/.exec(strStripped);
+  const mZhRadius = /半径(?:为)?\s*(?<size>\d+)\s*英?尺(?:的|、)?[^。；]{0,20}(?:球体|球状|球形|云团|区域|巨坑|范围内|范围|内)/.exec(strStripped);
   if (mZhRadius?.groups) {
     template.type = aoeTagSet.has("S") ? "sphere" : "radius";
     template.size = mZhRadius.groups.size;
     return { template, affects };
   }
 
-  const mSquare = /(?<size>\d+)[- ]foot square/i.exec(strStripped);
+  const mSquare = /(?<size>\d+)[- ]foot square/i.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺见方/.exec(strStripped);
   if (mSquare?.groups) {
     template.type = "square";
     template.size = mSquare.groups.size;
@@ -583,7 +601,8 @@ export function extractTargetArea({ entries, isAttack = false, areaTags = null }
   const mLine = /(?<sizeL>\d+)[- ]foot[- ]long(?:,? (?<sizeW>\d+)[- ]foot[- ]wide)? Line/i.exec(strStripped)
     || /(?<sizeL>\d+)[- ]foot(?:[- ]long)? line(?:,? (?:that is )?(?<sizeW>\d+)[- ](?:foot|feet)[- ]wide)?/i.exec(strStripped)
     || /\bLine\b[^.!?]+?(?<sizeL>\d+)[- ]feet[- ]long(?: and (?<sizeW>\d+)[- ]feet[- ]wide)?/i.exec(strStripped)
-    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?(?:直)?线(?:状|形)/.exec(strStripped)
+    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?(?:直线|线状|线形)/.exec(strStripped)
+    || /长\s*(?<sizeL>\d+)\s*英?尺[、，,\s]*宽\s*(?<sizeW>\d+)\s*英?尺(?:的)?[^。；]{0,8}线/.exec(strStripped)
     || /(?:线状|直线|一列)[^。；]{0,20}(?:最?宽(?:可达)?\s*(?<sizeW>\d+)\s*英?尺[^。；]{0,8})?最?长(?:可达)?\s*(?<sizeL>\d+)\s*英?尺(?:[^。；]{0,14}宽\s*(?<sizeW2>\d+)\s*英?尺)?/.exec(strStripped);
   if (mLine?.groups) {
     template.type = "line";
@@ -593,17 +612,24 @@ export function extractTargetArea({ entries, isAttack = false, areaTags = null }
   }
 
   if (aoeTagSet.has("L")) {
-    const mLineWidthOnly = /(?:该)?直线[^。；]{0,8}宽\s*(?<sizeW>\d+)\s*英?尺/.exec(strStripped);
+    const mLineDims = /(?<sizeL>\d+)\s*英?尺长[、，,\s]*(?<sizeW>\d+)\s*英?尺宽/.exec(strStripped);
+    if (mLineDims?.groups) {
+      template.type = "line";
+      template.size = mLineDims.groups.sizeL;
+      template.width = mLineDims.groups.sizeW;
+      return { template, affects };
+    }
+    const mLineWidthOnly = /(?:该直线|一条|一道)[^。；]{0,8}(?:宽\s*(?<sizeW>\d+)\s*英?尺|(?<sizeW2>\d+)\s*英?尺宽)/.exec(strStripped);
     if (mLineWidthOnly?.groups) {
       template.type = "line";
-      template.width = mLineWidthOnly.groups.sizeW;
+      template.width = (mLineWidthOnly.groups.sizeW || mLineWidthOnly.groups.sizeW2 || "").trim();
       return { template, affects };
     }
   }
 
   if (hasAoeAreaTag) {
-    const mPtRadius = /within\s+(?<size>\d+)\s+feet\s+of\s+(?:a|that|the)\s+point/i.exec(strStripped)
-      || /(?:该点|目标点|中心点|同伴周围|你周围|距你|你)\s*(?<size>\d+)\s*英?尺(?:范围)?内/.exec(strStripped);
+    const mPtRadius = /within\s+(?<size>\d+)\s+feet\s+of\s+(?:a|that|the|it|you|them|one)\b/i.exec(strStripped)
+      || /(?:该点|目标点|中心点|目标|爆炸点|弹药|雪球|同伴周围|你周围|距你|你)\s*(?:周围)?\s*(?<size>\d+)\s*英?尺(?:范围)?内/.exec(strStripped);
     if (mPtRadius?.groups?.size) {
       template.type = aoeTagSet.has("S") ? "sphere" : "radius";
       template.size = mPtRadius.groups.size;
@@ -670,4 +696,52 @@ export function extractStandardConditions(text, conditionInflict = null, options
   }
 
   return [...found];
+}
+
+/**
+ * Detect whether a multi-turn spell's prose describes a recurring non-slot trigger
+ * (bonus action, magic action, reaction, or passive zone/turn/repeat-save trigger).
+ * @param {unknown} entries
+ * @returns {import('../../../../types/rule-semantics.d.ts').OngoingRepeatIr | null}
+ */
+export function extractOngoingRepeatTrigger(entries) {
+  const strs = flattenEntryStrings(entries).map(unwrapFormattingTags);
+  const text = stripTags(strs.join(" ")).replace(/\s+/g, " ").trim();
+  if (!text) return null;
+
+  if (
+    /(?:as a bonus action|with a bonus action|use a bonus action|using a bonus action)\b[^.!?]{0,60}\b(?:on (?:each of )?your (?:later|subsequent) turns|until the spell ends|again|move|direct|cause|repeat|attack|lash|ram)/i.test(text)
+    || /(?:on (?:each of )?your (?:later|subsequent) turns|until the spell ends)[^.!?]{0,50}\b(?:as a bonus action|use a bonus action)/i.test(text)
+    || /(?:此后|后续|随后|持续时间内|法术结束前|每(?:个)?回合)[^。；]{0,24}(?:用|以|作为)(?:一个)?附赠动作/.test(text)
+    || /(?:用|以|作为)(?:一个)?附赠动作[^。；]{0,20}(?:再次|移动|发动|造成|命令|操控|引导)/.test(text)
+  ) {
+    return { activationType: "bonus", condition: "" };
+  }
+
+  if (
+    /(?:on (?:each of )?your (?:later|subsequent )?turns|until the spell ends)[^.!?]{0,50}\b(?:as an? (?:magic )?action|use your (?:magic )?action|take a magic action)/i.test(text)
+    || /(?:as an? (?:magic )?action|use your action)\b[^.!?]{0,50}\b(?:on (?:each of )?your (?:later|subsequent )?turns|again|repeat|attack|direct|move)/i.test(text)
+    || /(?:此后|后续|随后|持续时间内|法术结束前|每(?:个)?回合)[^。；]{0,24}(?:用|以|作为)(?:你的|一个)?(?:魔法)?动作/.test(text)
+    || /(?:用|以|作为)(?:你的|一个)?(?:魔法)?动作[^。；]{0,20}(?:再次|移动|发动|造成|重复|操控|引导)/.test(text)
+  ) {
+    return { activationType: "action", condition: "" };
+  }
+
+  if (
+    /(?:until the spell ends|for the duration)[^.!?]{0,60}\b(?:as a reaction|use your reaction)/i.test(text)
+    || /(?:持续时间内|法术结束前|持续期间)[^。；]{0,24}(?:用|以|作为)(?:你的|一个)?反应/.test(text)
+  ) {
+    return { activationType: "reaction", condition: "" };
+  }
+
+  if (
+    /\b(?:each of your turns|on each of your subsequent turns|starts? its turn|ends? its turn|at the end of each of its turns|at the start of each of its turns|repeat(?:s|ing)? the saving throw)\b/i.test(text)
+    || /\benters?\s+(?:the|this|its|that)\b[^.!?]{0,40}\bfor the first time\b/i.test(text)
+    || /\benters?\s+the\s+(?:area|space|wall|sphere|cube|cylinder|zone|emanation)\b/i.test(text)
+    || /首次进入|第一次进入|每(?:个)?回合(?:开始|结束)|在其回合(?:开始|结束)时|后续(?:的)?回合|重复(?:进行)?(?:此|该|一次)?[^。；，,]{0,8}豁免/.test(text)
+  ) {
+    return { activationType: "", condition: "ongoing turn trigger" };
+  }
+
+  return null;
 }

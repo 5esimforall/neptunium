@@ -239,6 +239,18 @@ export function mapClausesToDamageBlocks(ir, opts) {
         return blocks;
       }
     }
+
+    if (!info.diceFace && info.expBaseCustom) {
+      const flatMatches = blocks.filter(b => {
+        const p0 = b.parts[0];
+        if (!p0) return false;
+        return info.damageTypes.length === 0 || matchesTypes(p0, info.damageTypes);
+      });
+      if (flatMatches.length > 0) {
+        applyScalingTargets(flatMatches);
+        return blocks;
+      }
+    }
   }
 
   const targetBlocks = [...blocks];

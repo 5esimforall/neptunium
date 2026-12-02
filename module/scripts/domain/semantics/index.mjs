@@ -6,6 +6,7 @@ import {
   detectUnconditionalOnHitSave,
   extractAttackHeader,
   extractChineseSpellAttack,
+  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractStandardConditions,
   extractTargetArea,
@@ -35,6 +36,7 @@ export {
   extractAttackHeader,
   extractChineseSpellAttack,
   extractDamageClauses,
+  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractSpellCantripScaling,
   extractSpellUpcastScaling,
@@ -85,6 +87,7 @@ export function createEmptySemantics(sourceKind) {
     conditions: [],
     isSummon: false,
     hasUnconditionalOnHitSave: false,
+    ongoingRepeat: null,
   };
 }
 
@@ -180,6 +183,7 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     conditions,
     isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
     hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
+    ongoingRepeat: level > 0 ? extractOngoingRepeatTrigger(strsMain) : null,
   };
 }
 
@@ -225,6 +229,7 @@ export function extractCreatureFeatureSemantics(entry) {
     conditions,
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
+    ongoingRepeat: null,
   };
 }
 
@@ -269,5 +274,6 @@ export function extractPlayerFeatureSemantics(entry) {
     conditions,
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
+    ongoingRepeat: null,
   };
 }

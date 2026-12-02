@@ -1115,3 +1115,378 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
   assert.equal(thunderclap.document.system.target.template.type, "radius");
   assert.equal(thunderclap.document.system.target.template.size, "5");
 });
+
+test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, scaling patterns, heals, and AoE templates", () => {
+  // 1. Orphaned attack-role rider damage (Divine Favor XPHB style) emits standalone damage activity instead of utility
+  const divineFavor = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Divine Favor",
+    chineseName: "神恩",
+    english: {
+      name: "Divine Favor",
+      source: "XPHB",
+      level: 1,
+      school: "T",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+      damageInflict: ["radiant"],
+      entries: ["Until the spell ends, your attacks with weapons deal an extra {@damage 1d4} Radiant damage on a hit."],
+    },
+  }), { snapshotId: "snap-b2" });
+  const dfActs = Object.values(divineFavor.document.system.activities);
+  assert.equal(dfActs.length, 1);
+  assert.equal(dfActs[0].type, "damage");
+  assert.equal(dfActs[0].damage.parts[0].number, 1);
+  assert.equal(dfActs[0].damage.parts[0].denomination, 4);
+  assert.deepEqual(dfActs[0].damage.parts[0].types, ["radiant"]);
+
+  // 2. Ongoing repeat triggers across bonus, action, and zone/turn saves
+  const vampTouch = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Vampiric Touch",
+    chineseName: "吸血鬼之触",
+    english: {
+      name: "Vampiric Touch",
+      source: "PHB",
+      level: 3,
+      school: "N",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      spellAttack: ["M"],
+      damageInflict: ["necrotic"],
+      entries: [
+        "Make a melee spell attack against a creature within your reach. On a hit, the target takes {@damage 3d6} necrotic damage, and you regain hit points equal to half the amount of necrotic damage dealt. Until the spell ends, you can make the attack again on each of your turns as an action.",
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  const vtActs = Object.values(vampTouch.document.system.activities);
+  assert.equal(vtActs.length, 2);
+  assert.equal(vtActs[0].type, "attack");
+  assert.equal(vtActs[0].consumption.spellSlot, true);
+  assert.equal(vtActs[1].type, "attack");
+  assert.equal(vtActs[1].consumption.spellSlot, false);
+  assert.equal(vtActs[1].activation.type, "action");
+
+  const heatMetal = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Heat Metal",
+    chineseName: "灼热金属",
+    english: {
+      name: "Heat Metal",
+      source: "PHB",
+      level: 2,
+      school: "T",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      damageInflict: ["fire"],
+      savingThrow: ["constitution"],
+      entries: [
+        "Any creature in physical contact with the object takes {@damage 2d8} fire damage when you cast the spell. Until the spell ends, you can use a bonus action on each of your subsequent turns to cause this damage again.",
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  const hmActs = Object.values(heatMetal.document.system.activities);
+  assert.equal(hmActs.length, 2);
+  assert.equal(hmActs[0].consumption.spellSlot, true);
+  assert.equal(hmActs[1].consumption.spellSlot, false);
+  assert.equal(hmActs[1].activation.type, "bonus");
+
+  // 3. Upcast scaling: English {@damage} increase, dual initial+ongoing Chinese phrasing, flat temphp+damage broadcast, and "每比2环高一级"
+  const frostFingers = convertSpellRecord(makeRecord({
+    source: "IDRotF",
+    englishName: "Frost Fingers",
+    chineseName: "霜冻指",
+    english: {
+      name: "Frost Fingers",
+      source: "IDRotF",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "cone", distance: { type: "feet", amount: 15 } },
+      duration: [{ type: "instant" }],
+      savingThrow: ["constitution"],
+      damageInflict: ["cold"],
+      entries: ["Each creature in that area must make a Constitution saving throw, taking {@damage 2d8} cold damage on a failed save, or half as much damage on a successful one."],
+      entriesHigherLevel: [{ type: "entries", name: "At Higher Levels", entries: ["When you cast this spell using a spell slot of 2nd level or higher, the damage increases by {@damage 1d8} for each slot level above 1st."] }],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.deepEqual(
+    Object.values(frostFingers.document.system.activities)[0].damage.parts[0].scaling,
+    { mode: "whole", number: 1, formula: "" },
+  );
+
+  const moonfire = convertSpellRecord(makeRecord({
+    source: "OursWoW",
+    library: "ours",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "月火术",
+    chinese: {
+      name: "月火术",
+      source: "OursWoW",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["dexterity"],
+      damageInflict: ["radiant"],
+      entries: [
+        "一道月光灼烧目标。目标进行一次敏捷豁免检定。豁免失败时，它受到{@damage 2d8}点光耀伤害。",
+        "此外，在目标的每个回合结束时，它必须再进行一次敏捷豁免检定，失败则受到{@damage 2d8}点光耀伤害。",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "升环施法", entries: ["法术位每高于1环，初始伤害和后续伤害均增加{@dice 1d8}。"] },
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  const mfSaveActs = Object.values(moonfire.document.system.activities).filter(a => a.damage?.parts?.length > 0);
+  assert.equal(mfSaveActs.length >= 2, true);
+  assert.equal(mfSaveActs.every(a => a.damage.parts[0].scaling.mode === "whole"), true);
+
+  const armorOfAshes = convertSpellRecord(makeRecord({
+    source: "TEB:SV",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "灰烬护甲",
+    chinese: {
+      name: "灰烬护甲",
+      source: "TEB:SV",
+      level: 1,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 } }],
+      damageInflict: ["fire"],
+      entries: ["你获得5点临时生命值。若一个生物以近战攻击命中你，它受到5点火焰伤害。"],
+      entriesHigherLevel: [
+        { type: "entries", name: "升环施法", entries: ["当你使用2环或更高法术位施放此法术时，你使用的法术位每比1环高一环，临时生命值与火焰伤害就都提高5点。"] },
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  const aoaActs = Object.values(armorOfAshes.document.system.activities);
+  const aoaHeal = aoaActs.find(a => a.type === "heal");
+  const aoaDmg = aoaActs.find(a => a.type === "damage");
+  assert.ok(aoaHeal);
+  assert.ok(aoaDmg);
+  assert.deepEqual(aoaHeal.healing.scaling, { mode: "whole", number: null, formula: "5" });
+  assert.deepEqual(aoaDmg.damage.parts[0].scaling, { mode: "whole", number: null, formula: "5" });
+
+  // 4. Healing & mixed damage+heal extraction (Mass Heal, Raise Dead, Leeching Strike, Feverskin)
+  const massHeal = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Mass Heal",
+    chineseName: "群体医疗术",
+    english: {
+      name: "Mass Heal",
+      source: "PHB",
+      level: 9,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "instant" }],
+      miscTags: ["HL"],
+      entries: ["You restore up to 700 hit points, divided as you choose among any number of creatures that you can see within range."],
+    },
+  }), { snapshotId: "snap-b2" });
+  const mhAct = Object.values(massHeal.document.system.activities)[0];
+  assert.equal(mhAct.type, "heal");
+  assert.equal(mhAct.healing.bonus, "700");
+
+  const raiseDead = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Raise Dead",
+    chineseName: "死者复活",
+    english: {
+      name: "Raise Dead",
+      source: "XPHB",
+      level: 5,
+      school: "N",
+      time: [{ number: 1, unit: "hour" }],
+      range: { type: "point", distance: { type: "touch" } },
+      duration: [{ type: "instant" }],
+      miscTags: ["HL"],
+      entries: ["The creature returns to life with 1 {@variantrule Hit Points|XPHB|Hit Point}."],
+    },
+  }), { snapshotId: "snap-b2" });
+  const rdAct = Object.values(raiseDead.document.system.activities)[0];
+  assert.equal(rdAct.type, "heal");
+  assert.equal(rdAct.healing.bonus, "1");
+
+  const leechingStrike = convertSpellRecord(makeRecord({
+    source: "OursWoW",
+    library: "ours",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "汲取打击",
+    chinese: {
+      name: "汲取打击",
+      source: "OursWoW",
+      level: 3,
+      school: "N",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "instant" }],
+      damageInflict: ["necrotic"],
+      entries: ["被该次打击命中的目标额外受到{@damage 3d8}点来自该攻击的暗蚀伤害，并且你恢复{@dice 3d4}点生命值。"],
+      entriesHigherLevel: [{ type: "entries", name: "升环施法", entries: ["法术位每比3环高一环，伤害增加{@dice 1d8}，你恢复的生命值增加{@dice 1d4}。"] }],
+    },
+  }), { snapshotId: "snap-b2" });
+  const lsActs = Object.values(leechingStrike.document.system.activities);
+  const lsDmgAct = lsActs.find(a => a.type === "damage");
+  const lsHealAct = lsActs.find(a => a.type === "heal");
+  assert.ok(lsDmgAct);
+  assert.ok(lsHealAct);
+  assert.equal(lsDmgAct.damage.parts[0].types.includes("necrotic"), true);
+  assert.equal(lsDmgAct.damage.parts[0].scaling.mode, "whole");
+  assert.equal(lsHealAct.healing.denomination, 4);
+  assert.equal(lsHealAct.healing.scaling.mode, "whole");
+
+  const feverskin = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "热疫肤",
+    chinese: {
+      name: "热疫肤",
+      source: "HB",
+      level: 5,
+      school: "T",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      spellAttack: ["M"],
+      damageInflict: ["fire"],
+      entries: [
+        "你对触及范围内的一个生物进行一次近战法术攻击。命中时，目标受到{@damage 6d6}点火焰伤害。",
+        "持续时间内，且在你的每个回合开始时获得{@damage 2d6}点临时生命值。",
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  const fsActs = Object.values(feverskin.document.system.activities);
+  assert.equal(fsActs.some(a => a.type === "attack" && a.damage.parts[0].types.includes("fire")), true);
+  const fsHeal = fsActs.find(a => a.type === "heal");
+  assert.ok(fsHeal);
+  assert.deepEqual(fsHeal.healing.types, ["temphp"]);
+  assert.equal(fsHeal.healing.denomination, 6);
+
+  // 5. Remaining AoE templates (Ice Knife XPHB, Cloud of Daggers PHB, Forcecage XPHB, Storm of Vengeance XPHB, Eldritch Tentacles)
+  const iceKnifeXphb = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Ice Knife",
+    chineseName: "冰刃术",
+    english: {
+      name: "Ice Knife",
+      source: "XPHB",
+      level: 1,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "instant" }],
+      spellAttack: ["R"],
+      savingThrow: ["dexterity"],
+      damageInflict: ["piercing", "cold"],
+      areaTags: ["S"],
+      entries: ["Make a ranged spell attack. On a hit, the target takes {@damage 1d10} Piercing damage. Hit or miss, the shard then explodes. The target and each creature within 5 feet of it must succeed on a Dexterity saving throw or take {@damage 2d6} Cold damage."],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.equal(iceKnifeXphb.document.system.target.template.type, "sphere");
+  assert.equal(iceKnifeXphb.document.system.target.template.size, "5");
+
+  const cloudOfDaggers = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Cloud of Daggers",
+    chineseName: "匕首之云",
+    english: {
+      name: "Cloud of Daggers",
+      source: "PHB",
+      level: 2,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      damageInflict: ["slashing"],
+      areaTags: ["C"],
+      entries: ["You fill the air with spinning daggers in a cube 5 feet on each side, centered on a point you choose within range. A creature takes {@damage 4d4} slashing damage when it enters the spell's area for the first time on a turn."],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.equal(cloudOfDaggers.document.system.target.template.type, "cube");
+  assert.equal(cloudOfDaggers.document.system.target.template.size, "5");
+  const codActs = Object.values(cloudOfDaggers.document.system.activities);
+  assert.equal(codActs.length, 2);
+  assert.equal(codActs[1].consumption.spellSlot, false);
+
+  const forcecage = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Forcecage",
+    chineseName: "力场槛",
+    english: {
+      name: "Forcecage",
+      source: "XPHB",
+      level: 7,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 100 } },
+      duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }],
+      areaTags: ["C"],
+      entries: [
+        "An immobile, {@condition Invisible|XPHB}, {@variantrule Cube [Area of Effect]|XPHB|Cube}-shaped prison composed of magical force springs into existence around an area you choose within range.",
+        "A prison in the shape of a cage can be up to 20 feet on a side and is made from 1/2-inch diameter bars spaced 1/2 inch apart.",
+      ],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.equal(forcecage.document.system.target.template.type, "cube");
+  assert.equal(forcecage.document.system.target.template.size, "20");
+
+  const stormVengeance = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Storm of Vengeance",
+    chineseName: "复仇风暴",
+    english: {
+      name: "Storm of Vengeance",
+      source: "XPHB",
+      level: 9,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "miles", amount: 1 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["constitution"],
+      areaTags: ["Y"],
+      entries: ["A churning storm cloud forms for the duration, centered on a point within range and spreading to a radius of 300 feet."],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.equal(stormVengeance.document.system.target.template.type, "cylinder");
+  assert.equal(stormVengeance.document.system.target.template.size, "300");
+
+  const eldritchTentacles = convertSpellRecord(makeRecord({
+    source: "llspell",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "异界触须",
+    chinese: {
+      name: "异界触须",
+      source: "llspell",
+      level: 4,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 90 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["dexterity"],
+      areaTags: ["Q"],
+      entries: ["异界触须填满射程内你可见地面上一个20尺见方的区域。"],
+    },
+  }), { snapshotId: "snap-b2" });
+  assert.equal(eldritchTentacles.document.system.target.template.type, "square");
+  assert.equal(eldritchTentacles.document.system.target.template.size, "20");
+});

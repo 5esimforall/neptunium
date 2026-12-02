@@ -127,6 +127,11 @@ export interface TargetAreaIr {
   affects: TargetAffectsIr;
 }
 
+export interface OngoingRepeatIr {
+  activationType: "bonus" | "action" | "reaction" | "";
+  condition: string;
+}
+
 export interface RuleSemanticsIr {
   sourceKind: "spell" | "creature-feature";
   attack: AttackHeaderIr | null;
@@ -141,6 +146,7 @@ export interface RuleSemanticsIr {
   conditions: string[];
   isSummon: boolean;
   hasUnconditionalOnHitSave?: boolean;
+  ongoingRepeat?: OngoingRepeatIr | null;
 }
 
 export interface ResolvedDamageBlock {
@@ -216,6 +222,7 @@ export interface ActivityMappingOptions {
   };
   includeTargetOnActivity?: boolean;
   emitUtilityFallback?: boolean;
+  isOngoingDuration?: boolean;
 }
 
 export interface MappedAutomationResult {

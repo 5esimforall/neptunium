@@ -355,9 +355,15 @@ export function assignClausesToRoles(blocks, { hasAttack, hasSave }) {
     && b.parts.length > 0
     && b.parts.every(p => p.types.length > 0 && p.types.every(t => t === "healing" || t === "temphp"));
   const healBlocks = blocks.filter(isPureHeal);
-  const assignedAttack = blocks.filter(b => b.role === "attack");
-  const assignedSave = blocks.filter(b => b.role === "save");
-  const explicitDamageBlocks = blocks.filter(b => b.role === "damage" || (b.role === "heal" && !isPureHeal(b)));
+  const assignedAttack = hasAttack ? blocks.filter(b => b.role === "attack") : [];
+  const assignedSave = hasSave ? blocks.filter(b => b.role === "save") : [];
+  const orphanedRoleBlocks = blocks.filter(
+    b => (!hasAttack && b.role === "attack") || (!hasSave && b.role === "save"),
+  );
+  const explicitDamageBlocks = [
+    ...blocks.filter(b => b.role === "damage" || (b.role === "heal" && !isPureHeal(b))),
+    ...orphanedRoleBlocks,
+  ];
   const uncategorized = blocks.filter(b => b.role === null);
 
   const damageAcceptingTypes = [];
@@ -637,6 +643,39 @@ export function mapSemanticsToActivities(ir, options) {
       range: activityRange,
       target: activityTarget,
     }));
+  }
+
+  if (
+    ir.sourceKind === "spell"
+    && options.isOngoingDuration === true
+    && ir.ongoingRepeat
+    && built.length > 0
+    && built.some(a => a.type === "attack" || a.type === "save" || a.type === "damage")
+    && built.every(a => a.consumption?.spellSlot === true)
+  ) {
+    const primary = built.find(a => a.type === "save" || a.type === "attack" || a.type === "damage");
+    if (primary) {
+      const repeatAct = structuredClone(primary);
+      repeatAct._id = nextId("repeat:0");
+      repeatAct.sort = (built.length + 1) * 100000;
+      const repType = ir.ongoingRepeat.activationType;
+      repeatAct.name = repType === "bonus"
+        ? "Repeat (Bonus Action)"
+        : repType === "action"
+          ? "Repeat (Action)"
+          : repType === "reaction"
+            ? "Repeat (Reaction)"
+            : (primary.type === "save" ? "Repeat Save" : primary.type === "attack" ? "Repeat Attack" : "Ongoing Damage");
+      repeatAct.activation = repType
+        ? { type: repType, value: 1, condition: "", override: true }
+        : { type: "", value: null, condition: ir.ongoingRepeat.condition, override: true };
+      repeatAct.consumption = {
+        ...repeatAct.consumption,
+        spellSlot: false,
+        targets: [],
+      };
+      built.push(repeatAct);
+    }
   }
 
   /** @type {Record<string, Dnd5eActivity>} */

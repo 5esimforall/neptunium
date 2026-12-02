@@ -674,8 +674,21 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
       entries: ["造成 {@dice 2d6} 点非魔法钝击伤害。"],
     },
   });
+  // Converter now extracts `造成 {@dice 2d6} 点非魔法钝击伤害`, while auditor still flags
+  // L1_ZH_PROSE_DAMAGE_NO_PART when a doc lacks damage parts.
+  const zhDmgConv = convertSpellRecord(zhMissedDmg, { snapshotId: "test-snap" });
+  assert.equal(Object.values(zhDmgConv.document.system.activities)[0].damage.parts[0].denomination, 6);
   assert.equal(
-    convertAndAudit(zhMissedDmg).report.findings.some(f => f.code === "L1_ZH_PROSE_DAMAGE_NO_PART"),
+    auditSingleSpell({ record: zhMissedDmg, document: zhDmgConv.document, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L1_ZH_PROSE_DAMAGE_NO_PART"),
+    false,
+  );
+  const zhDmgBrokenDoc = structuredClone(zhDmgConv.document);
+  const zhDmgActId = Object.keys(zhDmgBrokenDoc.system.activities)[0];
+  zhDmgBrokenDoc.system.activities[zhDmgActId].damage = { parts: [] };
+  assert.equal(
+    auditSingleSpell({ record: zhMissedDmg, document: zhDmgBrokenDoc, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L1_ZH_PROSE_DAMAGE_NO_PART"),
     true,
   );
 
@@ -728,7 +741,8 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
 });
 
 test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff utility no effects", () => {
-  // Ongoing combat spell without free repeat button
+  // Ongoing combat spell: converter now generates a non-slot repeat activity,
+  // while auditor flags synthetic doc whose activities all consume a spell slot
   const moonbeam = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -748,8 +762,23 @@ test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff 
       entries: ["When a creature enters the Cylinder or starts its turn there, it makes a Constitution saving throw, taking {@damage 2d10} radiant damage on a fail."],
     },
   });
+  const mbConv = convertSpellRecord(moonbeam, { snapshotId: "test-snap" });
+  const mbActs = Object.values(mbConv.document.system.activities);
+  assert.equal(mbActs.length, 2);
+  assert.equal(mbActs.some(a => a.consumption?.spellSlot === true), true);
+  assert.equal(mbActs.some(a => a.consumption?.spellSlot === false), true);
   assert.equal(
-    convertAndAudit(moonbeam).report.findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
+    auditSingleSpell({ record: moonbeam, document: mbConv.document, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
+    false,
+  );
+  const mbBrokenDoc = structuredClone(mbConv.document);
+  for (const [actId, act] of Object.entries(mbBrokenDoc.system.activities)) {
+    if (act.consumption?.spellSlot === false) delete mbBrokenDoc.system.activities[actId];
+  }
+  assert.equal(
+    auditSingleSpell({ record: moonbeam, document: mbBrokenDoc, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
     true,
   );
 

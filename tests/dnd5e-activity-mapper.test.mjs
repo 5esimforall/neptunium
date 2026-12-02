@@ -357,6 +357,82 @@ test("mapSemanticsToActivities builds attack+save, multi-variant fork, heal, sum
   assert.equal(split.attackBlocks.length, 1);
   assert.equal(split.saveBlocks.length, 1);
 
+  // Orphaned attack/save clauses route to leftoverDamageBlocks instead of dropping
+  const orphanedSplit = assignClausesToRoles(
+    [
+      { role: "attack", onSave: "none", allowCritical: true, isFlatDamage: false, parts: [] },
+      { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, parts: [] },
+    ],
+    { hasAttack: false, hasSave: false },
+  );
+  assert.equal(orphanedSplit.attackBlocks.length, 0);
+  assert.equal(orphanedSplit.saveBlocks.length, 0);
+  assert.equal(orphanedSplit.leftoverDamageBlocks.length, 2);
+
+  // Ongoing duration spell generates a non-slot repeat activity when all activities consume slots,
+  // and avoids duplicating when duration is instant or a non-slot follow-up already exists.
+  const ongoingMapped = mapSemanticsToActivities(
+    makeIr({
+      sourceKind: "spell",
+      save: { abilities: ["con"], dc: { kind: "spell-save" } },
+      clauses: [
+        { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 2, diceFace: 10, inlineBonus: "", symbolicBonuses: [], types: ["radiant"] }] },
+      ],
+      upcastScaling: [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 10, baseExpr: "2d10", damageTypes: ["radiant"] }],
+      ongoingRepeat: { activationType: "bonus", condition: "" },
+    }),
+    {
+      canonicalSeed: "test|ongoing-repeat",
+      activation: { type: "action", value: 1, condition: "" },
+      spellSlot: true,
+      isOngoingDuration: true,
+    },
+  );
+  const ongoingActs = Object.values(ongoingMapped.activities);
+  assert.equal(ongoingActs.length, 2);
+  assert.equal(ongoingActs[0].consumption?.spellSlot, true);
+  assert.equal(ongoingActs[1].consumption?.spellSlot, false);
+  assert.equal(ongoingActs[1].activation.type, "bonus");
+  assert.equal(ongoingActs[1].damage?.parts?.[0]?.scaling?.mode, "whole");
+
+  const instantMapped = mapSemanticsToActivities(
+    makeIr({
+      sourceKind: "spell",
+      save: { abilities: ["dex"], dc: { kind: "spell-save" } },
+      clauses: [
+        { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 8, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["fire"] }] },
+      ],
+      ongoingRepeat: { activationType: "bonus", condition: "" },
+    }),
+    {
+      canonicalSeed: "test|instant-no-repeat",
+      activation: { type: "action", value: 1, condition: "" },
+      spellSlot: true,
+      isOngoingDuration: false,
+    },
+  );
+  assert.equal(Object.values(instantMapped.activities).length, 1);
+
+  const alreadyHasFreeMapped = mapSemanticsToActivities(
+    makeIr({
+      sourceKind: "spell",
+      attack: { delivery: "ranged", classification: "spell", rangeShort: null, rangeLong: null, rangeUnits: null, hasReach: false, hit: { kind: "spell-attack" }, nameEnchantmentBonus: null },
+      save: { abilities: ["str"], dc: { kind: "spell-save" } },
+      clauses: [
+        { role: "attack", onSave: "none", allowCritical: true, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 4, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["lightning"] }] },
+        { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 2, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["bludgeoning"] }] },
+      ],
+      ongoingRepeat: { activationType: "bonus", condition: "" },
+    }),
+    {
+      canonicalSeed: "test|already-has-free",
+      activation: { type: "action", value: 1, condition: "" },
+      spellSlot: true,
+      isOngoingDuration: true,
+    },
+  );
+  assert.equal(Object.values(alreadyHasFreeMapped.activities).length, 2);
+
   const effs = buildConditionEffects({ conditions: ["blinded"], canonicalKey: "test|eff" });
   assert.equal(effs[0].img, "systems/dnd5e/icons/svg/statuses/blinded.svg");
 

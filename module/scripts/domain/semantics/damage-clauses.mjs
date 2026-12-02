@@ -444,13 +444,15 @@ function extractChineseDamageClausesFromSentence(sentence, onSave, opts = {}) {
     return [];
   }
 
+  const ZH_DMG_MOD = "(?:\\s*点)?(?:的)?(?:(?:非魔法|魔法|额外的?|来自[^，,。；]{1,8}的)\\s*){0,2}";
+  const ZH_MOD_SUFFIX = "\\s*(?:\\+|加上|外加|加)\\s*你的?(?:施法|灵能)?(?:属性|能力)?调整值的?";
   const reZhAtom = new RegExp(
-    `(?:(?<avg1>\\d+)\\s*点?\\s*[（(]\\s*\\{@(?:damage|dice)\\s+(?<expr1>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]\\s*点?(?<type1>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:[（(]?\\s*\\{@(?:damage|dice)\\s+(?<expr2>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]?(?<mod2>\\s*(?:\\+|加上|外加)\\s*你的?施法属性调整值)?\\s*点?(?<type2>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:(?<avg3>\\d+)\\s*点?\\s*[（(]\\s*(?<expr3>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)\\s*[）)]\\s*点?(?<type3>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:(?<![a-zA-Z0-9_{@dD+\\-])(?<expr4>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)(?<mod4>\\s*(?:\\+|加上|外加)\\s*你的?施法属性调整值)?\\s*点?(?<type4>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:(?<![dD+\\-\\d])(?<flat>\\d+)\\s*点(?<type5>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:\\{@damage\\s+(?<expr6>[^|}]+)(?:\\|[^}]+)?\\}\\s*点?伤害)`,
+    `(?:(?<avg1>\\d+)\\s*点?\\s*[（(]\\s*\\{@(?:damage|dice)\\s+(?<expr1>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]${ZH_DMG_MOD}(?<type1>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:[（(]?\\s*\\{@(?:damage|dice)\\s+(?<expr2>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]?(?<mod2>${ZH_MOD_SUFFIX})?${ZH_DMG_MOD}(?<type2>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<avg3>\\d+)\\s*点?\\s*[（(]\\s*(?<expr3>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)\\s*[）)]${ZH_DMG_MOD}(?<type3>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<![a-zA-Z0-9_{@dD+\\-])(?<expr4>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)(?<mod4>${ZH_MOD_SUFFIX})?${ZH_DMG_MOD}(?<type4>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<![dD+\\-\\d])(?<flat>\\d+)\\s*点(?:额外)?(?<type5>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:\\{@damage\\s+(?<expr6>[^|}]+)(?:\\|[^}]+)?\\}\\s*点?(?:额外)?伤害)`,
     "gi",
   );
 
@@ -636,6 +638,27 @@ function findPlayerDamageChunks(str) {
         ixChunkEnd: end,
         isFallbackUntyped: true,
       });
+      coveredRanges.push({ start, end });
+    }
+  }
+
+  const reVerbFlatDamage = new RegExp(
+    `(?<!\\bif\\b[^.!?]{0,24})\\b(?:takes?|deals?|suffers?)\\s+(?:an\\s+extra\\s+)?(?<flatChunk>\\d+\\s+(?:${DAMAGE_TYPE_WORDS})\\s+damage)\\b`,
+    "gi",
+  );
+  for (const m of str.matchAll(reVerbFlatDamage)) {
+    const flatChunk = m.groups?.flatChunk;
+    if (!flatChunk) continue;
+    const start = (m.index ?? 0) + m[0].indexOf(flatChunk);
+    const end = start + flatChunk.length;
+    const isCovered = coveredRanges.some(r => start < r.end && end > r.start);
+    if (!isCovered) {
+      chunks.push({
+        chunk: flatChunk,
+        ixChunkStart: start,
+        ixChunkEnd: end,
+      });
+      coveredRanges.push({ start, end });
     }
   }
 
@@ -774,10 +797,14 @@ function extractFallbackHealClauses(sentence) {
     }];
   }
 
-  const reZhHeal = /(?:恢复|回复|治疗|获得)\s*(?:(?:数量)?等(?:同)?于\s*)?(?:\d+\s*点?\s*[（(]\s*)?(?:\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}|(?<bareExpr>[1-9]\d*[dD][1-9]\d*(?:\s*[+-]\s*\d+)?))\s*[）)]?(?<plusMod>\s*(?:\+|加上|外加)\s*你的?施法属性调整值)?\s*(?:点|的)?(?<tempTag>临时)?(?:生命值|HP)/g;
+  const zhHealText = sentence.replace(
+    /\{@variantrule\s+([^|}]+)(?:\|[^|}]*)?(?:\|([^}]+))?\}/gi,
+    (_, base, disp) => (disp || base).trim(),
+  );
+  const reZhHeal = /(?<!(?:无法|不能|不再)\s*)(?:恢复|回复|治疗|获得)\s*(?:(?:数量|数值|总量)?等(?:同)?于\s*)?(?:\d+\s*点?\s*[（(]\s*)?(?:\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}|(?<bareExpr>[1-9]\d*[dD][1-9]\d*(?:\s*[+-]\s*\d+)?))\s*[）)]?(?<plusMod>\s*(?:\+|加上|外加|加)\s*你的?(?:施法|灵能)?(?:属性|能力)?调整值的?)?\s*(?:点|的)?(?<tempTag>临时)?(?:生命值|HP)/g;
   /** @type {DamageClauseIr[]} */
   const zhOut = [];
-  for (const mZhHeal of sentence.matchAll(reZhHeal)) {
+  for (const mZhHeal of zhHealText.matchAll(reZhHeal)) {
     const exprRaw = (mZhHeal.groups?.expr || mZhHeal.groups?.bareExpr || "").trim();
     if (!exprRaw) continue;
     const healType = mZhHeal.groups?.tempTag ? "temphp" : "healing";
@@ -809,7 +836,7 @@ function extractFallbackHealClauses(sentence) {
     }];
   }
 
-  const flatHeal = /\b(?:regains?|regaining|restores?|restoring) (?<amount>\d+) (?:hit points?|hp)\b/i.exec(sentenceStripped);
+  const flatHeal = /\b(?:regains?|regaining|restores?|restoring)\s+(?:up to\s+)?(?<amount>\d+)\s+(?:hit points?|hp)\b/i.exec(sentenceStripped);
   if (flatHeal?.groups?.amount) {
     return [{
       role: "heal",
@@ -820,15 +847,42 @@ function extractFallbackHealClauses(sentence) {
     }];
   }
 
-  const flatZhHeal = /(?:恢复|回复|治疗|获得)\s*(?<amount>\d+)\s*点?(?<tempTag>临时)?(?:生命值|HP)(?!上限)/.exec(sentenceStripped);
-  if (flatZhHeal?.groups?.amount) {
+  const flatRevive = /\breturns? to life with\s+(?<amount>\d+)\s+(?:hit points?|hp)\b/i.exec(sentenceStripped);
+  if (flatRevive?.groups?.amount) {
+    return [{
+      role: "heal",
+      onSave: "none",
+      allowCritical: false,
+      isFlatDamage: true,
+      terms: [{ kind: "flat", amount: Number(flatRevive.groups.amount), symbolicBonuses: [], types: ["healing"] }],
+    }];
+  }
+
+  const flatTempHp = /(?<!\b(?:has|have|with|lose|loses|takes?)\s+)\bgains?\s+(?<amount>\d+)\s+temporary\s+(?:hit points?|hp)\b/i.exec(sentenceStripped);
+  if (flatTempHp?.groups?.amount) {
+    return [{
+      role: "heal",
+      onSave: "none",
+      allowCritical: false,
+      isFlatDamage: true,
+      terms: [{ kind: "flat", amount: Number(flatTempHp.groups.amount), symbolicBonuses: [], types: ["temphp"] }],
+    }];
+  }
+
+  const flatZhHeal = /(?<!(?:无法|不能|不再)\s*)(?:(?:恢复|回复|治疗|获得)(?:至多|最多|用于施放法术的)?\s*(?<amount>\d+)\s*点?(?<tempTag>临时)?(?:生命值|HP)(?!上限)|以\s*(?<reviveAmount>\d+)\s*点生命值(?:复生|复活))/.exec(sentenceStripped);
+  if (flatZhHeal?.groups && (flatZhHeal.groups.amount || flatZhHeal.groups.reviveAmount)) {
     const healType = flatZhHeal.groups.tempTag ? "temphp" : "healing";
     return [{
       role: "heal",
       onSave: "none",
       allowCritical: false,
       isFlatDamage: true,
-      terms: [{ kind: "flat", amount: Number(flatZhHeal.groups.amount), symbolicBonuses: [], types: [healType] }],
+      terms: [{
+        kind: "flat",
+        amount: Number(flatZhHeal.groups.amount || flatZhHeal.groups.reviveAmount),
+        symbolicBonuses: [],
+        types: [healType],
+      }],
     }];
   }
 
@@ -877,6 +931,16 @@ export function extractDamageClauses({
         continue;
       }
 
+      let foundZhHeal = false;
+      if (/[\u4e00-\u9fff]/.test(sentence) && /(?:生命值|HP)/.test(sentence)) {
+        const zhHeals = extractFallbackHealClauses(sentence);
+        if (zhHeals.length > 0) {
+          clauses.push(...zhHeals);
+          foundZhHeal = true;
+          if (!/伤害/.test(sentence)) continue;
+        }
+      }
+
       const boundaries = getSentenceClauseBoundaries(sentence, isSpell);
       const isAllowCriticalText = /\bcritical hit\b/i.test(sentence);
       const chunkInfos = mode === "nonplayer"
@@ -884,6 +948,7 @@ export function extractDamageClauses({
         : findPlayerDamageChunks(sentence);
 
       let foundInSentence = false;
+      let foundHealInSentence = false;
 
       for (const chunkInfo of chunkInfos) {
         const forceCond = "forceConditionalDamage" in chunkInfo && Boolean(chunkInfo.forceConditionalDamage);
@@ -904,6 +969,7 @@ export function extractDamageClauses({
         const isHealClause = terms.some(t => t.types.includes("healing") || t.types.includes("temphp"));
         if (isHealClause) {
           resolvedRole = "heal";
+          foundHealInSentence = true;
         } else if (resolvedRole === null && mode === "player") {
           if (/\b(?:on (?:a )?hit)\b/i.test(sentence)) resolvedRole = "attack";
           else if (/\b(?:saving throw|save)\b/i.test(sentence)) resolvedRole = "save";
@@ -933,9 +999,9 @@ export function extractDamageClauses({
         });
       }
 
-      if (foundInSentence) continue;
-
-      clauses.push(...extractFallbackHealClauses(sentence));
+      if (!foundHealInSentence && !foundZhHeal && (!foundInSentence || /(?:hit points?|hp|生命值)/i.test(sentence))) {
+        clauses.push(...extractFallbackHealClauses(sentence));
+      }
     }
   }
 

@@ -231,7 +231,7 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
   const areaTags = new Set(Array.isArray(structuralSpell.areaTags) ? structuralSpell.areaTags : []);
   if (!template.type && (areaTags.has("S") || areaTags.has("R")) && (range.units === "ft" || range.units === "mi") && range.value) {
     const plainProse = stripTags(flattenEntryText(structuralSpell.entries));
-    if (/\bwithin range\b|射程内(?:的)?(?:每个|所有)生物/i.test(plainProse)) {
+    if (/\bwithin range\b|(?:射程|范围)内[^。；]{0,6}(?:的)?(?:除你之外)?(?:每个|每名|所有)生物/i.test(plainProse)) {
       template.type = areaTags.has("S") ? "sphere" : "radius";
       template.size = range.value;
       template.units = range.units;
@@ -381,6 +381,7 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   level: number,
  *   activation: { type: string, value: number | null, condition: string },
  *   spellDurationSeconds: number | null,
+ *   isOngoingDuration?: boolean,
  *   canonicalKey: string,
  * }} ctx
  * @returns {{
@@ -397,6 +398,7 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
     spellSlot,
     durationSeconds: ctx.spellDurationSeconds,
     fallbackEffectImg: DEFAULT_SPELL_IMG,
+    ...(ctx.isOngoingDuration ? { isOngoingDuration: true } : {}),
   });
 
   return {
@@ -542,6 +544,7 @@ export function convertSpellRecord(record, options) {
     level,
     activation,
     spellDurationSeconds: seconds,
+    isOngoingDuration: Boolean(duration.units && duration.units !== "inst"),
     canonicalKey: record.identity.key,
   });
 

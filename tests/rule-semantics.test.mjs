@@ -6,6 +6,7 @@ import {
   extractAttackHeader,
   extractCreatureFeatureSemantics,
   extractDamageClauses,
+  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractSpellCantripScaling,
   extractSpellSemantics,
@@ -382,5 +383,78 @@ test("extractAttackHeader, extractSavingThrow, extractTargetArea, and composite 
     inlineBonus: "PB",
     symbolicBonuses: [],
     types: ["healing"],
+  });
+
+  // Ongoing repeat trigger extraction
+  assert.deepEqual(
+    extractOngoingRepeatTrigger(["Until the spell ends, you can use a bonus action on each of your subsequent turns to cause this damage again."]),
+    { activationType: "bonus", condition: "" },
+  );
+  assert.deepEqual(
+    extractOngoingRepeatTrigger(["Until the spell ends, you can make the attack again on each of your turns as an action."]),
+    { activationType: "action", condition: "" },
+  );
+  assert.deepEqual(
+    extractOngoingRepeatTrigger(["For the duration, you can trigger the pulse as a reaction."]),
+    { activationType: "reaction", condition: "" },
+  );
+  assert.deepEqual(
+    extractOngoingRepeatTrigger(["Whenever a creature enters the area for the first time on a turn or starts its turn there, it takes damage."]),
+    { activationType: "", condition: "ongoing turn trigger" },
+  );
+  assert.equal(
+    extractOngoingRepeatTrigger(["Each creature in a 20-foot-radius Sphere makes a Dexterity saving throw."]),
+    null,
+  );
+
+  // Batch 2 upcast & cantrip scaling expressions
+  assert.deepEqual(
+    extractSpellUpcastScaling(["法术位每比3环高一环，伤害便提高{@scaledamage  4d10|3-9|1d10}。"]),
+    [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 10, baseExpr: "4d10", damageTypes: [] }],
+  );
+  assert.deepEqual(
+    extractSpellUpcastScaling(["When you cast this spell using a spell slot of 2nd level or higher, the damage increases by {@damage 1d8} for each slot level above 1st."]),
+    [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 8, baseExpr: "", damageTypes: [] }],
+  );
+  assert.deepEqual(
+    extractSpellUpcastScaling([
+      "当你使用3环或更高法术位施放该法术时，使用的法术位每比2环高一级，伤害就增加{@dice 1d6}。",
+      "如果你使用2环或更高环阶的法术位施放该法术，每比1环高2个环阶，伤害就增加{@dice 1d12}。",
+      "当你使用6环或更高法术位施放该法术时，每比5环高一级，强酸伤害就增加{@dice 1d6}。",
+      "法术位每高于1环，初始伤害和后续伤害均增加{@dice 1d8}。",
+      "法术位每比3环高一环，伤害增加{@dice 1d8}，你恢复的生命值增加{@dice 1d4}。",
+    ]),
+    [
+      { kind: "dice", mode: "whole", diceCount: 1, diceFace: 6, baseExpr: "", damageTypes: [] },
+      { kind: "dice", mode: "half", diceCount: 1, diceFace: 12, baseExpr: "", damageTypes: [] },
+      { kind: "dice", mode: "whole", diceCount: 1, diceFace: 6, baseExpr: "", damageTypes: ["acid"] },
+      { kind: "dice", mode: "whole", diceCount: 1, diceFace: 8, baseExpr: "", damageTypes: [] },
+      { kind: "dice", mode: "whole", diceCount: 1, diceFace: 8, baseExpr: "", damageTypes: [] },
+      { kind: "dice", mode: "whole", diceCount: 1, diceFace: 4, baseExpr: "", damageTypes: [] },
+    ],
+  );
+  assert.deepEqual(
+    extractSpellCantripScaling({
+      strCantripScaling: null,
+      entriesHigherLevel: [{ type: "entries", name: "戏法强化", entries: ["到达 5 级后额外造成等同于武器基础伤害的伤害，在 11 级和 17 级时再各增加 1 颗骰。"] }],
+    }),
+    { mode: "whole", diceDelta: 1 },
+  );
+
+  // Batch 2 AoE template phrasings
+  assert.deepEqual(extractTargetArea({ entries: ["Explodes within 5 feet of it."], areaTags: ["S"] }).template, {
+    type: "sphere", size: "5", width: "", height: "", count: "", contiguous: false, units: "ft",
+  });
+  assert.deepEqual(extractTargetArea({ entries: ["Spreading to a radius of 300 feet."], areaTags: ["Y"] }).template, {
+    type: "cylinder", size: "300", width: "", height: "", count: "", contiguous: false, units: "ft",
+  });
+  assert.deepEqual(extractTargetArea({ entries: ["填满一个20尺见方的区域。"], areaTags: ["Q"] }).template, {
+    type: "square", size: "20", width: "", height: "", count: "", contiguous: false, units: "ft",
+  });
+  assert.deepEqual(extractTargetArea({ entries: ["形成一条 500 尺长、25 尺宽的直线。"], areaTags: ["L"] }).template, {
+    type: "line", size: "500", width: "25", height: "", count: "", contiguous: false, units: "ft",
+  });
+  assert.deepEqual(extractTargetArea({ entries: ["创造出半径20尺的淡蓝色薄雾球体。"], areaTags: ["S"] }).template, {
+    type: "sphere", size: "20", width: "", height: "", count: "", contiguous: false, units: "ft",
   });
 });
