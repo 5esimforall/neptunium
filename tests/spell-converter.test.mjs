@@ -2116,7 +2116,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
   assert.equal(sideZhActs[1].activation.condition, "你的回合开始时");
   assert.equal(sideEnActs[0].name, "Cast & Attack");
   assert.equal(sideZh.effects[0].name, "巫术箭");
-  assert.equal(sideZh.effects[1].name, "效果");
+  assert.equal(sideZh.effects[1].name, "效应");
   assert.equal(sideEn.effects[0].name, "Witch Bolt");
   assert.equal(sideZhActs[0]._id, sideEnActs[0]._id);
   assert.equal(sideZh.effects[0]._id, sideEn.effects[0]._id);

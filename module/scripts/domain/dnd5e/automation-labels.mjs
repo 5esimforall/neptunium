@@ -41,7 +41,7 @@ export const DND5E_DAMAGE_TYPE_ZH = Object.freeze(/** @type {Readonly<Record<str
   slashing: "挥砍",
   thunder: "雷鸣",
   healing: "治疗",
-  temphp: "临时生命",
+  temphp: "临时生命值",
 }));
 
 /** Canonical `dnd5e` 3-letter & full ability keys -> Chinese labels. */
@@ -60,9 +60,9 @@ export const DND5E_ABILITY_ZH = Object.freeze(/** @type {Readonly<Record<string,
   charisma: "魅力",
 }));
 
-/** Standard 5e skills -> Chinese labels. */
+/** Standard 5e skills -> Chinese labels (aligned with `5e_chn` & 5etools PHB/XPHB). */
 export const DND5E_SKILL_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
-  acrobatics: "体操",
+  acrobatics: "特技",
   "animal handling": "驯兽",
   arcana: "奥秘",
   athletics: "运动",
@@ -79,7 +79,56 @@ export const DND5E_SKILL_ZH = Object.freeze(/** @type {Readonly<Record<string, s
   religion: "宗教",
   "sleight of hand": "巧手",
   stealth: "隐匿",
-  survival: "生存",
+  survival: "求生",
+}));
+
+/** Canonical Foundry `dnd5e` movement speed kinds -> Chinese labels. */
+export const DND5E_SPEED_KIND_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
+  fly: "飞行",
+  swim: "游泳",
+  climb: "攀爬",
+  burrow: "掘穴",
+}));
+
+/** Canonical Foundry `dnd5e` native Activity type titles -> Chinese labels (`DND5E.<TYPE>.Title`). */
+export const DND5E_ACTIVITY_TYPE_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
+  attack: "攻击",
+  cast: "施法",
+  check: "检定",
+  damage: "伤害",
+  enchant: "附魔",
+  heal: "治疗",
+  save: "豁免",
+  summon: "召唤",
+  transform: "变形",
+  utility: "效用",
+}));
+
+/** Canonical 5etools rule action names (`data/actions.json` PHB/XPHB) -> Chinese labels. */
+export const DND5E_RULE_ACTION_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
+  attack: "攻击",
+  "cast a spell": "施展法术",
+  utilize: "操作",
+  study: "研究",
+}));
+
+/** Canonical Foundry `dnd5e` core rule/UI terms -> Chinese labels (`5e_chn/cn.json`). */
+export const DND5E_CORE_TERM_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
+  action: "动作",
+  "bonus action": "附赠动作",
+  reaction: "反应",
+  effect: "效应",
+  "hit dice": "生命骰",
+  cone: "锥状",
+  line: "线状",
+  emanation: "光环",
+  advantage: "优势",
+  disadvantage: "劣势",
+  resistance: "抗性",
+  immunity: "免疫",
+  "condition immunity": "状态免疫",
+  feet: "尺",
+  undead: "亡灵",
 }));
 
 const EXTRA_STATUS_WORD_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
@@ -97,28 +146,21 @@ const PROSE_DAMAGE_TYPE_ZH = Object.freeze(/** @type {Readonly<Record<string, st
 }));
 
 const PARENT_SUFFIX_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
-  damage: "伤害",
-  save: "豁免",
-  heal: "治疗",
-  healing: "治疗",
+  damage: DND5E_ACTIVITY_TYPE_ZH.damage,
+  save: DND5E_ACTIVITY_TYPE_ZH.save,
+  heal: DND5E_ACTIVITY_TYPE_ZH.heal,
+  healing: DND5E_DAMAGE_TYPE_ZH.healing,
   benefits: "增益",
   marker: "标记",
-  effect: "效果",
+  effect: DND5E_CORE_TERM_ZH.effect,
   aura: "灵光",
-}));
-
-const SPEED_KIND_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
-  fly: "飞行",
-  swim: "游泳",
-  climb: "攀爬",
-  burrow: "掘穴",
 }));
 
 const ACTIVATION_CONDITION_ZH_MAP = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
   "on a hit": "命中时",
   "ongoing turn trigger": "持续回合触发",
-  "after casting the spell.": "施放法术后",
-  "after casting the spell": "施放法术后",
+  "after casting the spell.": "施展法术后",
+  "after casting the spell": "施展法术后",
   "start of your turn": "你的回合开始时",
   "end of your turn": "你的回合结束时",
   "after the previous attack hits": "前一次攻击命中后",
@@ -134,8 +176,9 @@ const ACTIVATION_CONDITION_ZH_MAP = Object.freeze(/** @type {Readonly<Record<str
 }));
 
 const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
-  "cast spell": "施放法术",
-  cast: "施放",
+  "cast spell": DND5E_RULE_ACTION_ZH["cast a spell"],
+  "cast a spell": DND5E_RULE_ACTION_ZH["cast a spell"],
+  cast: DND5E_ACTIVITY_TYPE_ZH.cast,
   "cast & save": "施法与豁免",
   "cast & attack": "施法与攻击",
   "cast & damage": "施法与伤害",
@@ -143,9 +186,9 @@ const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<st
   "cast & teleport": "施法与传送",
   "cast & reduce damage": "施法与减伤",
   "cast and enchant": "施法与附魔",
-  attack: "攻击",
-  save: "豁免",
-  heal: "治疗",
+  attack: DND5E_ACTIVITY_TYPE_ZH.attack,
+  save: DND5E_ACTIVITY_TYPE_ZH.save,
+  heal: DND5E_ACTIVITY_TYPE_ZH.heal,
   illuminate: "照明",
   light: "照明",
   teleport: "传送",
@@ -154,7 +197,8 @@ const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<st
   explosion: "爆炸",
   throw: "投掷",
   use: "使用",
-  utilize: "使用",
+  utilize: DND5E_RULE_ACTION_ZH.utilize,
+  study: DND5E_RULE_ACTION_ZH.study,
   consume: "消耗",
   "consume & heal": "消耗并治疗",
   drink: "饮用",
@@ -172,11 +216,11 @@ const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<st
   "repeat save": "重复豁免",
   "end of turn save": "回合结束豁免",
   "save: end of turn": "豁免（回合结束）",
-  "emanation save": "光环豁免",
+  "emanation save": `${DND5E_CORE_TERM_ZH.emanation}${DND5E_ACTIVITY_TYPE_ZH.save}`,
   "spellcasting save": "施法豁免",
   "save vs. push": "对抗推离豁免",
   "save: living target": "豁免（活物目标）",
-  "heal: undead target": "治疗（亡灵目标）",
+  "heal: undead target": `治疗（${DND5E_CORE_TERM_ZH.undead}目标）`,
   "bonus action damage": "附赠动作伤害",
   "action damage": "动作伤害",
   "start of turn damage": "回合开始伤害",
@@ -187,7 +231,7 @@ const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<st
   "aoe damage": "区域伤害",
   "touch damage": "触碰伤害",
   "burning damage": "燃烧伤害",
-  "spirit damage": "精魂伤害",
+  "spirit damage": "灵体伤害",
   "hit point loss": "生命值损失",
   "regain hit points": "恢复生命值",
   "restore hit points": "恢复生命值",
@@ -198,47 +242,48 @@ const SIDE_DATA_ACTIVITY_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<st
   "healing pulse": "治疗脉冲",
   "heal other creatures": "治疗其他生物",
   "create aura": "创造灵光",
-  "condition immunity": "状态免疫",
+  "condition immunity": DND5E_CORE_TERM_ZH["condition immunity"],
   "cure disease / poison": "治疗疾病/毒素",
   "purify poison": "净化毒素",
   "surround self": "环绕自身",
   "pull target": "拉近目标",
   "attack and pull": "攻击并拉近",
   "damage and banish": "伤害并放逐",
-  "study illusion": "研判幻象",
+  "study illusion": `${DND5E_RULE_ACTION_ZH.study}幻象`,
   "beast transformation": "野兽变形",
   "restore bardic inspiration": "恢复吟游诗人激励",
   "summon plant": "召唤植物",
   "summon dinosaur": "召唤恐龙",
   "summon warriors": "召唤战士",
   "raise zombie": "唤起丧尸",
-  "repair undead": "修复亡灵",
+  "repair undead": `修复${DND5E_CORE_TERM_ZH.undead}`,
   "ward ally": "庇护盟友",
   "drain life": "吸取生命",
   "initial life drain": "初始吸取生命",
   "healing flames": "治疗烈焰",
   "searing flames": "灼热烈焰",
   "healing presence": "治愈灵光",
-  action: "动作",
-  "bonus action": "附赠动作",
-  reaction: "反应",
-  utility: "效用",
-  damage: "伤害",
-  summon: "召唤",
-  check: "检定",
-  enchant: "附魔",
+  action: DND5E_CORE_TERM_ZH.action,
+  "bonus action": DND5E_CORE_TERM_ZH["bonus action"],
+  reaction: DND5E_CORE_TERM_ZH.reaction,
+  utility: DND5E_ACTIVITY_TYPE_ZH.utility,
+  damage: DND5E_ACTIVITY_TYPE_ZH.damage,
+  summon: DND5E_ACTIVITY_TYPE_ZH.summon,
+  transform: DND5E_ACTIVITY_TYPE_ZH.transform,
+  check: DND5E_ACTIVITY_TYPE_ZH.check,
+  enchant: DND5E_ACTIVITY_TYPE_ZH.enchant,
 }));
 
 const SIDE_DATA_EFFECT_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({
-  effect: "效果",
+  effect: DND5E_CORE_TERM_ZH.effect,
   aura: "灵光",
   "burning damage": "燃烧伤害",
   "natural armor": "天生护甲",
   "hp increase": "生命值提升",
   "movement speed increase": "移动速度提升",
   "spell attack bonus": "法术攻击加值",
-  "condition immunities": "状态免疫",
-  "condition immunity": "状态免疫",
+  "condition immunities": DND5E_CORE_TERM_ZH["condition immunity"],
+  "condition immunity": DND5E_CORE_TERM_ZH["condition immunity"],
   "damage bonuses": "伤害加值",
   "no reactions": "无法使用反应",
   "endless ammunition": "无尽弹药",
@@ -315,7 +360,7 @@ export function formatDamageTraitLabel(damageType, isImmunity, locale = "en") {
   if (!clean) return "";
   if (locale === "zh") {
     const zhType = DND5E_DAMAGE_TYPE_ZH[clean] ?? clean;
-    return `${zhType}${isImmunity ? "免疫" : "抗性"}`;
+    return `${zhType}${isImmunity ? DND5E_CORE_TERM_ZH.immunity : DND5E_CORE_TERM_ZH.resistance}`;
   }
   const enType = `${clean[0].toUpperCase()}${clean.slice(1)}`;
   return `${enType} ${isImmunity ? "Immunity" : "Resistance"}`;
@@ -340,11 +385,11 @@ export function formatVariantFallbackLabel(idx, locale = "en") {
  */
 export function formatOngoingRepeatActivityName(activationType, primaryType, locale = "en") {
   if (locale === "zh") {
-    if (activationType === "bonus") return "重复触发（附赠动作）";
-    if (activationType === "action") return "重复触发（动作）";
-    if (activationType === "reaction") return "重复触发（反应）";
-    if (primaryType === "save") return "重复豁免";
-    if (primaryType === "attack") return "重复攻击";
+    if (activationType === "bonus") return `重复触发（${DND5E_CORE_TERM_ZH["bonus action"]}）`;
+    if (activationType === "action") return `重复触发（${DND5E_CORE_TERM_ZH.action}）`;
+    if (activationType === "reaction") return `重复触发（${DND5E_CORE_TERM_ZH.reaction}）`;
+    if (primaryType === "save") return `重复${DND5E_ACTIVITY_TYPE_ZH.save}`;
+    if (primaryType === "attack") return `重复${DND5E_ACTIVITY_TYPE_ZH.attack}`;
     return "持续伤害";
   }
   if (activationType === "bonus") return "Repeat (Bonus Action)";
@@ -398,7 +443,7 @@ export function formatBuffEffectDisplayName({ baseName = "", buff, locale = "en"
     if (!cleanBase) return optLabel;
     return locale === "zh" ? `${cleanBase}（${optLabel}）` : `${cleanBase} (${optLabel})`;
   }
-  return cleanBase || (locale === "zh" ? "增益效果" : "Buff");
+  return cleanBase || (locale === "zh" ? `增益${DND5E_CORE_TERM_ZH.effect}` : "Buff");
 }
 
 /**
@@ -451,7 +496,9 @@ function matchCompositionalAutomationLabel(raw, kind) {
   if (dmgSuffixMatch) {
     const zhType = PROSE_DAMAGE_TYPE_ZH[dmgSuffixMatch[1].toLowerCase()];
     const suffix = dmgSuffixMatch[2].toLowerCase();
-    const zhSuffix = suffix === "resistance" ? "抗性" : (suffix === "immunity" ? "免疫" : "伤害");
+    const zhSuffix = suffix === "resistance"
+      ? DND5E_CORE_TERM_ZH.resistance
+      : (suffix === "immunity" ? DND5E_CORE_TERM_ZH.immunity : DND5E_ACTIVITY_TYPE_ZH.damage);
     if (zhType) return `${zhType}${zhSuffix}`;
   }
 
@@ -469,11 +516,11 @@ function matchCompositionalAutomationLabel(raw, kind) {
   const speedReducedMatch = /^(?:Reduce\s+)?Speed\s+Reduced\s+(\d+)\s*(?:Ft\.?|Feet)$/i.exec(raw)
     ?? /^Reduce\s+Speed\s*-(\d+)\s*(?:Ft\.?|Feet)$/i.exec(raw);
   if (speedReducedMatch) {
-    return `移动速度 -${speedReducedMatch[1]} 尺`;
+    return `移动速度 -${speedReducedMatch[1]} ${DND5E_CORE_TERM_ZH.feet}`;
   }
   const speedDeltaMatch = /^Speed\s*([+-]?\d+)\s*(?:Ft\.?|Feet)$/i.exec(raw);
   if (speedDeltaMatch) {
-    return `移动速度 ${speedDeltaMatch[1]} 尺`;
+    return `移动速度 ${speedDeltaMatch[1]} ${DND5E_CORE_TERM_ZH.feet}`;
   }
   const prefixSpeedMatch = /^([+-]\d+)\s+Speed$/i.exec(raw);
   if (prefixSpeedMatch) {
@@ -483,9 +530,9 @@ function matchCompositionalAutomationLabel(raw, kind) {
 
   const specialSpeedMatch = /^(Fly|Swim|Climb|Burrow)\s+Speed(?:\s+(\d+)\s*(?:Ft\.?|Feet))?$/i.exec(raw);
   if (specialSpeedMatch) {
-    const zhKind = SPEED_KIND_ZH[specialSpeedMatch[1].toLowerCase()];
+    const zhKind = DND5E_SPEED_KIND_ZH[specialSpeedMatch[1].toLowerCase()];
     if (zhKind) {
-      return specialSpeedMatch[2] ? `${zhKind}速度 ${specialSpeedMatch[2]} 尺` : `${zhKind}速度`;
+      return specialSpeedMatch[2] ? `${zhKind}速度 ${specialSpeedMatch[2]} ${DND5E_CORE_TERM_ZH.feet}` : `${zhKind}速度`;
     }
   }
 
@@ -513,14 +560,14 @@ function matchCompositionalAutomationLabel(raw, kind) {
   }
 
   // 4. Advantage / Disadvantage
-  if (/^Disadv\.\s+D20\s+Tests$/i.test(raw)) return "D20 检定劣势";
-  if (/^Adv\.\s+D20\s+Tests$/i.test(raw)) return "D20 检定优势";
+  if (/^Disadv\.\s+D20\s+Tests$/i.test(raw)) return `D20 检定${DND5E_CORE_TERM_ZH.disadvantage}`;
+  if (/^Adv\.\s+D20\s+Tests$/i.test(raw)) return `D20 检定${DND5E_CORE_TERM_ZH.advantage}`;
 
   const saveAdvMatch = /^(Adv\.|Disadv\.)\s+([A-Za-z]+)\s+Saves?$/i.exec(raw);
   if (saveAdvMatch) {
     const zhAb = DND5E_ABILITY_ZH[saveAdvMatch[2].toLowerCase()];
     if (zhAb) {
-      const advLabel = /^Adv/i.test(saveAdvMatch[1]) ? "优势" : "劣势";
+      const advLabel = /^Adv/i.test(saveAdvMatch[1]) ? DND5E_CORE_TERM_ZH.advantage : DND5E_CORE_TERM_ZH.disadvantage;
       return `${zhAb}豁免${advLabel}`;
     }
   }
@@ -530,7 +577,7 @@ function matchCompositionalAutomationLabel(raw, kind) {
     const key = skillAdvMatch[1].toLowerCase();
     const zhTerm = DND5E_SKILL_ZH[key] ?? DND5E_ABILITY_ZH[key];
     if (zhTerm) {
-      const advLabel = /^Adv/i.test(skillAdvMatch[2]) ? "优势" : "劣势";
+      const advLabel = /^Adv/i.test(skillAdvMatch[2]) ? DND5E_CORE_TERM_ZH.advantage : DND5E_CORE_TERM_ZH.disadvantage;
       return `${zhTerm}${advLabel}`;
     }
   }
@@ -540,7 +587,7 @@ function matchCompositionalAutomationLabel(raw, kind) {
   if (recoverSlotMatch) return `恢复 ${recoverSlotMatch[1]} 环法术位`;
 
   const hitDiceMatch = /^Expend\s+(d\d+)\s+Hit\s+Dice$/i.exec(raw);
-  if (hitDiceMatch) return `消耗 ${hitDiceMatch[1]} 生命骰`;
+  if (hitDiceMatch) return `消耗 ${hitDiceMatch[1]} ${DND5E_CORE_TERM_ZH["hit dice"]}`;
 
   if (kind === "activity") {
     const saveParenMatch = /^Save\s*\(\s*([^)]+)\s*\)$/i.exec(raw);
@@ -548,7 +595,7 @@ function matchCompositionalAutomationLabel(raw, kind) {
 
     const breathMatch = /^Breath\s+Weapon\s*\(\s*(Cone|Line)\s*\)$/i.exec(raw);
     if (breathMatch) {
-      const shape = breathMatch[1].toLowerCase() === "cone" ? "锥状" : "线状";
+      const shape = breathMatch[1].toLowerCase() === "cone" ? DND5E_CORE_TERM_ZH.cone : DND5E_CORE_TERM_ZH.line;
       return `吐息武器（${shape}）`;
     }
   }

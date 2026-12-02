@@ -714,7 +714,7 @@ test("applySrdReuse and applyGenericSrdReuse localize SRD labels when nameMode i
   };
 
   const zhReused = applySrdReuse(spellDoc, srdSpell, { nameMode: "zh" });
-  assert.equal(zhReused.document.system.activities.srdActCast000001.name, "施放法术");
+  assert.equal(zhReused.document.system.activities.srdActCast000001.name, "施展法术");
   assert.equal(zhReused.document.system.activities.srdActCast000001.activation.condition, "命中时");
   assert.equal(zhReused.document.system.activities.srdActBespoke001.name, "Prismatic Arcane Surge");
   assert.equal(zhReused.document.effects[0].name, "强酸抗性");

@@ -56,7 +56,7 @@ export const ZH_CLASS_SLUG_MAP = Object.freeze({
   "奇械师": "artificer",
 });
 
-const ZH_SKILL_TO_CODE = Object.freeze({
+export const ZH_SKILL_TO_CODE = Object.freeze({
   "特技": "acr",
   "体操": "acr",
   "驯兽": "ani",

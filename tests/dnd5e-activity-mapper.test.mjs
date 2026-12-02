@@ -595,7 +595,10 @@ test("automation-labels localizers and locale='zh' mapper outputs are systematic
   assert.equal(localizeSideDataEffectName("Transferred AC Bonus: 2", { locale: "zh" }), "转移 AC 加值：+2");
   assert.equal(localizeSideDataEffectName("-1d6 Damage Penalty", { locale: "zh" }), "-1d6 伤害减值");
   assert.equal(localizeSideDataEffectName("Fly Speed 60 Ft.", { locale: "zh" }), "飞行速度 60 尺");
-  assert.equal(localizeSideDataEffectName("Effect", { locale: "zh" }), "效果");
+  assert.equal(localizeSideDataEffectName("Acrobatics Advantage", { locale: "zh" }), "特技优势");
+  assert.equal(localizeSideDataEffectName("Survival Disadvantage", { locale: "zh" }), "求生劣势");
+  assert.equal(localizeSideDataEffectName("Effect", { locale: "zh" }), "效应");
+  assert.equal(formatDamageTypeLabel("temphp", "zh"), "临时生命值");
   assert.equal(
     localizeSideDataEffectName("Sigil of Flame Marker", {
       locale: "zh",
@@ -607,7 +610,13 @@ test("automation-labels localizers and locale='zh' mapper outputs are systematic
   // Bespoke unknown proper noun remains untouched
   assert.equal(localizeSideDataEffectName("Emberstorm Burning", { locale: "zh" }), "Emberstorm Burning");
 
-  assert.equal(localizeSideDataActivityName("Cast Spell", { locale: "zh" }), "施放法术");
+  assert.equal(localizeSideDataActivityName("Cast Spell", { locale: "zh" }), "施展法术");
+  assert.equal(localizeSideDataActivityName("Cast a Spell", { locale: "zh" }), "施展法术");
+  assert.equal(localizeSideDataActivityName("Cast", { locale: "zh" }), "施法");
+  assert.equal(localizeSideDataActivityName("Utilize", { locale: "zh" }), "操作");
+  assert.equal(localizeSideDataActivityName("Study Illusion", { locale: "zh" }), "研究幻象");
+  assert.equal(localizeSideDataActivityName("Spirit Damage", { locale: "zh" }), "灵体伤害");
+  assert.equal(formatActivationConditionLabel("after casting the spell", "zh"), "施展法术后");
   assert.equal(localizeSideDataActivityName("Cast & Save", { locale: "zh" }), "施法与豁免");
   assert.equal(localizeSideDataActivityName("Recover 2nd-Level Slot", { locale: "zh" }), "恢复 2 环法术位");
   assert.equal(localizeSideDataActivityName("Drink Potion (Recover 1st Level Slot)", { locale: "zh" }), "饮用药水（恢复 1 环法术位）");
@@ -619,6 +628,10 @@ test("automation-labels localizers and locale='zh' mapper outputs are systematic
   // Stage-2 mappers default to "en" when locale is omitted, and localize cleanly when locale="zh"
   assert.equal(buildConditionEffects({ conditions: ["blinded"], canonicalKey: "k" })[0].name, "Blinded");
   assert.equal(buildConditionEffects({ conditions: ["blinded"], canonicalKey: "k", locale: "zh" })[0].name, "目盲");
+  assert.equal(
+    formatBuffEffectDisplayName({ baseName: "", buff: { slug: "b", changes: [] }, locale: "zh" }),
+    "增益效应",
+  );
   assert.equal(
     formatBuffEffectDisplayName({
       baseName: "防护能量",
