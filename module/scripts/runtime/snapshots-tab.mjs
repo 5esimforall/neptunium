@@ -199,7 +199,7 @@ export function createSnapshotsTabController(ctx) {
   const githubHint = el("p", t("Snapshot.Builder.GithubHint"), "np-muted");
   enGithubRow.append(repoLabel, revLabel, githubHint);
 
-  const enOfflineWarn = el("p", t("Snapshot.Builder.OfflineDegradedWarning"), "np-warning-box np-english-offline-warning");
+  const enOfflineWarn = el("p", t("Snapshot.Builder.OfflineNotice"), "np-warning-box np-english-offline-warning");
   enOfflineWarn.hidden = true;
   enField.append(enModeSelect, enZipRow, enGithubRow, enOfflineWarn);
 

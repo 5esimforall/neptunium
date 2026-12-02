@@ -37,8 +37,8 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
 | `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
 | `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
-| `automationSource` | `"srd-reuse" \| "side-data" \| "english-structured" \| "zh-degraded"` | 规则机制来源分级，标明是否复用官方 SRD、声明式侧载、英文结构推导或仅中文保守降级。 |
-| `degraded` | `boolean` | 是否发生保守降级（如缺少英文结构源）。 |
+| `automationSource` | `"srd-reuse" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用官方 SRD、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
+| `degraded` | `boolean` | 是否发生实际结构截断或必要机制缺失（如超九环法术截断，而非仅因缺少英文上游）。 |
 | `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
 | `srdSourceUuid` | `string \| null \| undefined` | 启用官方 SRD 同代际机制复用时记录的权威来源 UUID（仅限真实官方合集 UUID）。 |
 

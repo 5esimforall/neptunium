@@ -31,7 +31,7 @@ export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 
 export type SpellDescriptionLanguage = "zh" | "en" | "bilingual";
 
-export type SpellAutomationSource = "srd-reuse" | "side-data" | "english-structured" | "zh-degraded";
+export type SpellAutomationSource = "srd-reuse" | "side-data" | "english-structured" | "chinese-structured";
 
 export type NeptuniumGlobalSearchEntities = "all" | "spells" | "monsters" | "none";
 

@@ -175,8 +175,7 @@ export function convertTableRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push("missing-english-table-structure");
+  const degraded = false;
 
   const lang = descLang === "en" || (!record.chinese && Boolean(record.english)) ? "en" : "zh";
   const englishName = record.identity.englishName;
@@ -316,7 +315,7 @@ export function convertTableRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: descSelected.usedLanguage,
-        automationSource: degraded ? "zh-degraded" : "english-structured",
+        automationSource: record.english ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -384,8 +383,7 @@ export function convertJournalRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push(`missing-english-${prop}-structure`);
+  const degraded = false;
 
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
@@ -449,7 +447,7 @@ export function convertJournalRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: selected.usedLanguage,
-        automationSource: degraded ? "zh-degraded" : "english-structured",
+        automationSource: record.english ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,
         srdSourceUuid: null,

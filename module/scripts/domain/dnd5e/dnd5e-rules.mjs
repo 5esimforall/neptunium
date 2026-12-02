@@ -277,6 +277,7 @@ export const ZH_CONDITION_MAP = Object.freeze({
   "恐慌": "frightened",
   "恐惧": "frightened",
   "擒抱": "grappled",
+  "受擒": "grappled",
   "失能": "incapacitated",
   "隐形": "invisible",
   "麻痹": "paralyzed",
@@ -297,6 +298,50 @@ export const ZH_ABILITY_MAP = Object.freeze({
   "智力": "int",
   "感知": "wis",
   "魅力": "cha",
+});
+
+/** Chinese sense labels -> `dnd5e` `attributes.senses.ranges` keys. */
+export const ZH_SENSE_MAP = Object.freeze({
+  "盲视": "blindsight",
+  "黑暗视觉": "darkvision",
+  "震颤感知": "tremorsense",
+  "颤动感知": "tremorsense",
+  "真实视觉": "truesight",
+});
+
+/** Chinese language labels -> `dnd5e` `traits.languages` keys. */
+export const ZH_LANGUAGE_MAP = Object.freeze({
+  "通用语": "common",
+  "通用手语": "sign",
+  "龙语": "draconic",
+  "矮人语": "dwarvish",
+  "精灵语": "elvish",
+  "巨人语": "giant",
+  "侏儒语": "gnomish",
+  "地精语": "goblin",
+  "半身人语": "halfling",
+  "兽人语": "orc",
+  "深渊语": "abyssal",
+  "天界语": "celestial",
+  "深潜语": "deep",
+  "炼狱语": "infernal",
+  "原初语": "primordial",
+  "水族语": "aquan",
+  "气族语": "auran",
+  "火族语": "ignan",
+  "土族语": "terran",
+  "木族语": "sylvan",
+  "妖精语": "sylvan",
+  "精类语": "sylvan",
+  "地底通用语": "undercommon",
+  "德鲁伊语": "druidic",
+  "盗贼黑话": "cant",
+  "阿兰寇拉语": "aarakocra",
+  "阿拉科克拉语": "aarakocra",
+  "鹰人语": "aarakocra",
+  "吉斯语": "gith",
+  "鬣狗语": "gnoll",
+  "豺狼人语": "gnoll",
 });
 
 const ROLL_FN_RE = /(?<![A-Za-z_])(?:floor|ceil|round|min|max|abs|trunc|sign)\s*\(/gi;

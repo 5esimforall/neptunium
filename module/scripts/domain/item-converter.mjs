@@ -382,10 +382,7 @@ export function convertItemRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  let degraded = record.pairingStatus === "zh-only" && !enFlat;
-  if (degraded) {
-    degradationReasons.push("missing-english-item-structure");
-  }
+  const degraded = false;
 
   const nameMode = options.nameMode ?? "zh";
   const descriptionLanguage = options.descriptionLanguage ?? "zh";
@@ -824,7 +821,7 @@ export function convertItemRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (enFlat ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {

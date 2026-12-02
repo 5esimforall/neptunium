@@ -1,6 +1,6 @@
 // @ts-check
 
-import { createEmptySemantics, detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
+import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import {
   BOOK_LABEL_MAP,
@@ -23,7 +23,9 @@ import {
 import { mergeSideData } from "./side-data.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
+  VALID_DAMAGE_TYPES,
   applyAttackOtherActivityPolicy,
+  normalizeDamageTypeToken,
   sanitizeInnateSpellActivities,
 } from "./dnd5e/dnd5e-rules.mjs";
 import { renderSpellDescription, stripTags } from "./text-renderer.mjs";
@@ -354,9 +356,8 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
 }
 
 /**
- * Generate default English-structured activities & status ActiveEffects via Stage-2 mapper.
- * Strictly skips rule extraction on `zh-only` spells so Chinese prose is never guessed.
- * @param {RuleSemanticsIr | null} semantics
+ * Generate default structured activities & status ActiveEffects via Stage-2 mapper.
+ * @param {RuleSemanticsIr} semantics
  * @param {{
  *   level: number,
  *   activation: { type: string, value: number | null, condition: string },
@@ -367,32 +368,10 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   activities: Record<string, Dnd5eActivity>,
  *   effects: Dnd5eActiveEffectData[],
  *   warnings: string[],
- *   degraded: boolean,
- *   degradationReasons: string[],
  * }}
  */
 function buildGeneratedSpellAutomation(semantics, ctx) {
-  /** @type {string[]} */
-  const warnings = [];
   const spellSlot = ctx.level > 0 && ctx.activation.type !== "";
-
-  if (!semantics) {
-    warnings.push("Spell is missing English structural source; degraded safely to a utility activity without text rule guessing.");
-    const mapped = mapSemanticsToActivities(createEmptySemantics("spell"), {
-      canonicalSeed: `${ctx.canonicalKey}|zh-degraded`,
-      activation: ctx.activation,
-      spellSlot,
-      fallbackEffectImg: DEFAULT_SPELL_IMG,
-    });
-    return {
-      activities: mapped.activities,
-      effects: mapped.effects,
-      warnings,
-      degraded: true,
-      degradationReasons: ["zh-only-no-english-structure"],
-    };
-  }
-
   const mapped = mapSemanticsToActivities(semantics, {
     canonicalSeed: ctx.canonicalKey,
     activation: ctx.activation,
@@ -404,9 +383,7 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
   return {
     activities: mapped.activities,
     effects: mapped.effects,
-    warnings,
-    degraded: false,
-    degradationReasons: [],
+    warnings: [],
   };
 }
 
@@ -470,9 +447,9 @@ export function convertSpellRecord(record, options) {
     throw new Error(`Spell "${record.identity.key}" produced an empty display name.`);
   }
 
-  const semantics = record.english ? extractSpellSemantics(record.english, { level }) : null;
+  const semantics = extractSpellSemantics(structuralSpell, { level });
   const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
-  const { range, target } = convertRangeAndTarget(structuralSpell, semantics?.target ?? null, warnings);
+  const { range, target } = convertRangeAndTarget(structuralSpell, semantics.target ?? null, warnings);
   const { duration, concentration, seconds } = convertDuration(structuralSpell, warnings);
   const materials = convertMaterials(structuralSpell, record.chinese, descriptionLanguage);
   const sourceMeta = convertSourceMeta(record.identity, structuralSpell);
@@ -499,10 +476,16 @@ export function convertSpellRecord(record, options) {
   });
 
   /** @type {string[]} */
-  const spellDamageTypes = Array.isArray(structuralSpell.damageInflict)
-    ? structuralSpell.damageInflict.filter(d => typeof d === "string")
-    : [];
-  if (semantics?.clauses) {
+  const spellDamageTypes = [];
+  if (Array.isArray(structuralSpell.damageInflict)) {
+    for (const rawDt of structuralSpell.damageInflict) {
+      const mappedDt = normalizeDamageTypeToken(rawDt);
+      if (VALID_DAMAGE_TYPES.has(mappedDt) && !spellDamageTypes.includes(mappedDt)) {
+        spellDamageTypes.push(mappedDt);
+      }
+    }
+  }
+  if (semantics.clauses) {
     for (const cl of semantics.clauses) {
       if (cl.role === "heal") continue;
       for (const term of cl.terms) {
@@ -515,7 +498,7 @@ export function convertSpellRecord(record, options) {
     }
   }
   const spellIsHealing = (Array.isArray(structuralSpell.miscTags) && structuralSpell.miscTags.includes("HL"))
-    || Boolean(semantics?.clauses?.some(cl => cl.role === "heal"));
+    || Boolean(semantics.clauses?.some(cl => cl.role === "heal"));
 
   const enrichedSpellImg = resolveSpellDefaultIcon({
     school: school || rawSchoolCode,
@@ -541,10 +524,6 @@ export function convertSpellRecord(record, options) {
   });
 
   warnings.push(...generated.warnings);
-  if (generated.degraded) {
-    degraded = true;
-    degradationReasons.push(...generated.degradationReasons);
-  }
 
   /** @type {Dnd5eSpellSystemData} */
   const system = {
@@ -599,7 +578,7 @@ export function convertSpellRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (generated.degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Record<string, unknown>} */
   const flags = {

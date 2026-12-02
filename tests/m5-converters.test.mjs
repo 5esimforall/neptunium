@@ -535,3 +535,155 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
   const leakedLint = lintConvertedCorpus([{ document: leakedDoc }]);
   assert.ok(leakedLint.errorCount > 0, "Corpus linter must flag leaked Compendium.neptunium.* virtual UUIDs");
 });
+
+test("zh-only items, races (with Chinese languages), backgrounds, tables, and journals emit chinese-structured without degradation", () => {
+  const zhItem = convertItemRecord(
+    {
+      identity: {
+        key: "item|ours|zh:炎阳剑",
+        prop: "item",
+        subprop: "item",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "炎阳剑",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "炎阳剑",
+        source: "OursTest",
+        type: "M|XPHB",
+        weaponCategory: "martial",
+        dmg1: "1d8",
+        dmgType: "S",
+        rarity: "rare",
+        entries: ["命中时额外造成 1d6 点火焰伤害。"],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-m5" },
+  );
+  assert.equal(zhItem.degraded, false);
+  assert.equal(zhItem.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhItem.document.flags.neptunium.degradationReasons, []);
+
+  const zhRace = convertRaceRecord(
+    {
+      identity: {
+        key: "race|ours|zh:星界精灵",
+        prop: "race",
+        subprop: "race",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "星界精灵",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "星界精灵",
+        source: "OursTest",
+        size: ["M"],
+        speed: 30,
+        languageProficiencies: [{ 通用语: true, 精灵语: true }],
+        entries: ["你来自星海。"],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-m5" },
+  );
+  assert.equal(zhRace.degraded, false);
+  assert.equal(zhRace.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhRace.document.flags.neptunium.degradationReasons, []);
+  const zhLangAdv = zhRace.document.system.advancement.find(a => a.title === "Languages");
+  assert.deepEqual(zhLangAdv.configuration.grants, ["languages:standard:common", "languages:standard:elvish"]);
+
+  const zhBg = convertBackgroundRecord(
+    {
+      identity: {
+        key: "background|ours|zh:星海旅者",
+        prop: "background",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "星海旅者",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "星海旅者",
+        source: "OursTest",
+        skillProficiencies: [{ 奥秘: true, 察觉: true }],
+        entries: ["你游历于位面之间。"],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-m5" },
+  );
+  assert.equal(zhBg.degraded, false);
+  assert.equal(zhBg.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhBg.document.flags.neptunium.degradationReasons, []);
+
+  const zhTable = convertTableRecord(
+    {
+      identity: {
+        key: "table|ours|zh:位面奇遇",
+        prop: "table",
+        source: "OursTest",
+        rulesEdition: "unknown",
+        englishName: null,
+        chineseName: "位面奇遇",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: {
+        name: "位面奇遇",
+        source: "OursTest",
+        colLabels: ["1d4", "事件"],
+        rows: [["1", "遇见星界旅商"], ["2-4", "安全通过"]],
+      },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-m5" },
+  );
+  assert.equal(zhTable.degraded, false);
+  assert.equal(zhTable.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhTable.document.flags.neptunium.degradationReasons, []);
+
+  const zhJournal = convertJournalRecord(
+    {
+      identity: {
+        key: "condition|ours|zh:虚空侵蚀",
+        prop: "condition",
+        subprop: "condition",
+        source: "OursTest",
+        rulesEdition: "unknown",
+        englishName: null,
+        chineseName: "虚空侵蚀",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: { name: "虚空侵蚀", source: "OursTest", entries: ["你在回合结束时受到寒冷。"] },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-m5" },
+  );
+  assert.equal(zhJournal.degraded, false);
+  assert.equal(zhJournal.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhJournal.document.flags.neptunium.degradationReasons, []);
+
+  const lint = lintConvertedCorpus([
+    { document: zhItem.document },
+    { document: zhRace.document },
+    { document: zhBg.document },
+    { document: zhTable.document },
+    { document: zhJournal.document },
+  ]);
+  assert.equal(lint.errorCount, 0);
+});

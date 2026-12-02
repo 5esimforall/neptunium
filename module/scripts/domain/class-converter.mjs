@@ -629,8 +629,7 @@ export function convertClassRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push("missing-english-class-structure");
+  const degraded = false;
 
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
@@ -994,7 +993,7 @@ export function convertClassRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1060,8 +1059,7 @@ export function convertSubclassRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push("missing-english-subclass-structure");
+  const degraded = false;
 
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
@@ -1215,7 +1213,7 @@ export function convertSubclassRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1286,8 +1284,7 @@ export function convertFeatureRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push(`missing-english-${prop}-structure`);
+  const degraded = false;
 
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
@@ -1454,7 +1451,7 @@ export function convertFeatureRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {

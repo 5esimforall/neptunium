@@ -9,6 +9,7 @@ import {
 } from "../conversion-utils.mjs";
 import { ZH_ABILITY_MAP, ZH_CONDITION_MAP } from "../dnd5e/dnd5e-rules.mjs";
 import { stripTags } from "../text-renderer.mjs";
+import { unwrapFormattingTags } from "./prose-sentences.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AbilityCode} AbilityCode */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AttackHeaderIr} AttackHeaderIr */
@@ -180,6 +181,37 @@ export function extractAttackHeader({ entryName = "", entries }) {
 }
 
 /**
+ * Conservatively detect action-anchored Chinese spell attack phrasing when `spell.spellAttack` metadata is absent.
+ * Avoids false positives on passive references (`"若该法术涉及远程法术攻击"`, `"包括近战法术攻击"`).
+ * @param {readonly string[]} strs
+ * @returns {AttackHeaderIr | null}
+ */
+export function extractChineseSpellAttack(strs) {
+  if (!Array.isArray(strs)) return null;
+  const reZhAction = /(?:进行|发动|作出|做出)(?:一次|至多[^。；，,]{0,8}次)?\s*(?<mode>近战或远程|近战|远程)法术攻击/;
+  const reZhLead = /^(?<mode>近战或远程|近战|远程)法术攻击(?:检定)?\s*[：:]/;
+
+  for (const raw of strs) {
+    if (typeof raw !== "string" || !raw) continue;
+    const text = unwrapFormattingTags(raw);
+    const match = reZhAction.exec(text) ?? reZhLead.exec(text.trim());
+    const mode = match?.groups?.mode;
+    if (!mode) continue;
+    return {
+      delivery: mode === "远程" ? "ranged" : "melee",
+      classification: "spell",
+      rangeShort: null,
+      rangeLong: null,
+      rangeUnits: null,
+      hasReach: false,
+      hit: { kind: "spell-attack" },
+      nameEnchantmentBonus: null,
+    };
+  }
+  return null;
+}
+
+/**
  * Extract pure saving throw ability and DC specification from English or Chinese prose (`entries`).
  * @param {{
  *   entries: unknown,
@@ -189,14 +221,17 @@ export function extractAttackHeader({ entryName = "", entries }) {
  * @returns {SavingThrowIr | null}
  */
 export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbilities = null }) {
-  const strs = flattenEntryStrings(entries);
+  const strs = flattenEntryStrings(entries).map(unwrapFormattingTags);
   const reDcActSave = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\}\s*(?:[：:]?\s*)?\{@dc (?<dc>[^|}]+)(?:\|[^}]+)?\}/i;
   const reDcText = new RegExp(`(?:\\{@dc (?<dc>[^|}]+)(?:\\|[^}]+)?\\}|DC\\s*(?<dcAlt>\\d+))\\s*(?:的)?\\s*(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:save|saving throw|豁免)`, "i");
   const reZhAbilFirstDc = new RegExp(`(?<ability>${ABILITY_ZH_PATTERN})豁免(?:检定)?\\s*[（(]?\\s*(?:\\{@dc (?<dc>[^|}]+)(?:\\|[^}]+)?\\}|DC\\s*(?<dcAlt>\\d+))`, "i");
   const reDcActSaveYourDc = /\{@actSave (?<abilityAbv>str|dex|con|int|wis|cha)\}\s*(?:DC equals your spell save DC|DC\s*等于你的法术豁免\s*DC)/i;
   const reDcTextYourDc = new RegExp(`(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:saving throw against your spell save DC|豁免[^。；]{0,12}法术豁免\\s*DC)|对抗你的法术豁免\\s*DC\\s*的?\\s*(?<abilityZh>${ABILITY_ZH_PATTERN})豁免`, "i");
   const reDcYourSpellSave = new RegExp(`\\{@dcYourSpellSave(?:[^}]*)?\\}(?:\\s*|[^.!?。；]{0,40})(?<ability>${ABILITY_OR_CODE_PATTERN})\\s*(?:save|saving throw|豁免)`, "i");
-  const reGenericSpellSave = new RegExp(`(?:makes? a (?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)|进行(?:一次)?(?<abilityZh>${ABILITY_ZH_PATTERN})豁免)`, "i");
+  const reGenericSpellSave = new RegExp(
+    `(?:makes? a (?<ability>${ABILITY_OR_CODE_PATTERN}) (?:save|saving throw)|(?:(?:必须|须|需(?:要)?)(?:成功)?(?:进行|通过|作出|做出)(?:一次)?(?:对抗[^。；，,]{0,18}的)?|(?:进行|通过|作出|做出)(?:一次)?(?:对抗[^。；，,]{0,18}的)?)(?<abilityZh>${ABILITY_ZH_PATTERN})豁免|[（(]\\s*(?<abilityZhParen>${ABILITY_ZH_PATTERN})豁免成功)`,
+    "i",
+  );
 
   /** @type {{ ability: AbilityCode, dc: SaveDcSpecIr } | null} */
   let parsed = null;
@@ -258,7 +293,7 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
     if (isSpell) {
       const mSpell = reGenericSpellSave.exec(str);
       if (mSpell?.groups) {
-        const ability = toAbilityCode(mSpell.groups.ability || mSpell.groups.abilityZh);
+        const ability = toAbilityCode(mSpell.groups.ability || mSpell.groups.abilityZh || mSpell.groups.abilityZhParen);
         if (ability) {
           parsed = { ability, dc: { kind: "spell-save" } };
           break;
@@ -394,7 +429,9 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mCyl = /Cylinder that is (?<sizeH>\d+) feet (?:high|tall) with a (?<sizeR>\d+)[- ]foot radius/i.exec(strStripped)
-    || /(?<sizeR>\d+)[- ]foot[- ]radius,?\s*(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall) Cylinder/i.exec(strStripped);
+    || /(?<sizeR>\d+)[- ]foot[- ]radius,?\s*(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall) Cylinder/i.exec(strStripped)
+    || /半径\s*(?<sizeR>\d+)\s*英?尺[^，,。；]{0,8}高\s*(?<sizeH>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped)
+    || /高\s*(?<sizeH>\d+)\s*英?尺[^，,。；]{0,8}半径\s*(?<sizeR>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped);
   if (mCyl?.groups) {
     template.type = "cylinder";
     template.size = mCyl.groups.sizeR;
@@ -411,7 +448,7 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mCone = /(?<size>\d+)[- ]foot Cone/i.exec(strStripped)
-    || /(?<size>\d+)\s*英?尺锥(?:状|形)/.exec(strStripped);
+    || /(?<size>\d+)\s*英?尺(?:圆)?锥(?:状|形|体)?/.exec(strStripped);
   if (mCone?.groups) {
     template.type = "cone";
     template.size = mCone.groups.size;
@@ -419,7 +456,7 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mSphere = /(?<size>\d+)[- ]foot[- ]radius Sphere/i.exec(strStripped)
-    || /半径\s*(?<size>\d+)\s*英?尺(?:的)?球(?:状|形)/.exec(strStripped);
+    || /半径\s*(?<size>\d+)\s*英?尺(?:的)?球(?:状|形|体)/.exec(strStripped);
   if (mSphere?.groups) {
     template.type = "sphere";
     template.size = mSphere.groups.size;
@@ -444,7 +481,7 @@ export function extractTargetArea({ entries, isAttack = false }) {
   const mLine = /(?<sizeL>\d+)[- ]foot[- ]long(?:,? (?<sizeW>\d+)[- ]foot[- ]wide)? Line/i.exec(strStripped)
     || /(?<sizeL>\d+)[- ]foot(?:[- ]long)? line(?:,? (?:that is )?(?<sizeW>\d+)[- ](?:foot|feet)[- ]wide)?/i.exec(strStripped)
     || /\bLine\b[^.!?]+?(?<sizeL>\d+)[- ]feet[- ]long(?: and (?<sizeW>\d+)[- ]feet[- ]wide)?/i.exec(strStripped)
-    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?线(?:状|形)/.exec(strStripped);
+    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?(?:直)?线(?:状|形)/.exec(strStripped);
   if (mLine?.groups) {
     template.type = "line";
     template.size = mLine.groups.sizeL;

@@ -523,8 +523,8 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
   assert.equal(guardians.effects[0].changes[1].value, '[["1d4","acid"]]');
 });
 
-test("handles tri-state degradation, epic level clamping, validation errors, and deterministic output", () => {
-  // zh-only refuses to parse Chinese prose for damage dice or half-save
+test("handles zh-only structured conversion, epic level clamping, validation errors, and deterministic output", () => {
+  // zh-only parses Chinese 5etools structure & conservative prose without blanket degradation
   const zhOnly = convertSpellRecord(makeRecord({
     source: "OursCotO",
     rulesEdition: "unknown",
@@ -545,17 +545,22 @@ test("handles tri-state degradation, epic level clamping, validation errors, and
     },
   }), { snapshotId: "snap-v1" });
 
-  assert.equal(zhOnly.degraded, true);
-  assert.equal(zhOnly.document.flags.neptunium.automationSource, "zh-degraded");
-  assert.deepEqual(zhOnly.document.flags.neptunium.degradationReasons, ["zh-only-no-english-structure"]);
+  assert.equal(zhOnly.degraded, false);
+  assert.equal(zhOnly.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhOnly.document.flags.neptunium.degradationReasons, []);
   assert.equal(zhOnly.document.system.activation.type, "bonus");
   assert.equal(zhOnly.document.system.duration.units, "day");
   assert.equal(zhOnly.document.system.duration.value, "7");
   assert.equal(zhOnly.document.system.range.units, "spec");
   assert.equal(zhOnly.document.system.source.custom, "OursCotO");
-  assert.equal(Object.values(zhOnly.document.system.activities)[0].type, "utility");
+  const zhAct = Object.values(zhOnly.document.system.activities)[0];
+  assert.equal(zhAct.type, "save");
+  assert.deepEqual(zhAct.save.ability, ["dex"]);
+  assert.equal(zhAct.damage.onSave, "half");
+  assert.equal(zhAct.damage.parts[0].number, 8);
+  assert.equal(zhAct.damage.parts[0].denomination, 6);
 
-  // Epic level > 9 clamped safely with warning and degraded flag
+  // Epic level > 9 still sets degraded flag with epic-level-clamped reason
   const epic = convertSpellRecord(makeRecord({
     source: "EmperrorsNewGroove",
     rulesEdition: "unknown",
@@ -578,7 +583,8 @@ test("handles tri-state degradation, epic level clamping, validation errors, and
   }), { snapshotId: "snap-v1" });
   assert.equal(epic.document.system.level, 9);
   assert.equal(epic.degraded, true);
-  assert.ok(epic.document.flags.neptunium.degradationReasons.includes("epic-level-clamped"));
+  assert.equal(epic.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(epic.document.flags.neptunium.degradationReasons, ["epic-level-clamped"]);
 
   // Deterministic across repeated conversions
   const second = convertSpellRecord(makeRecord({
@@ -619,4 +625,184 @@ test("handles tri-state degradation, epic level clamping, validation errors, and
     english: { name: "Pollute", source: "PHB", level: 1, school: "V", entries: ["Hi"] },
     sideData: { name: "Pollute", source: "PHB", system: { "__proto__.polluted": true } },
   }), { snapshotId: "snap-v1" }), /Unsafe sideData\.system/i);
+});
+
+test("zh-only spell Chinese semantics handle formatted attack/cantrip scaling, bare-dice AoE + embedded upcast, healing, negative guards, and bilingual English invariant", () => {
+  // 1. Formatted Chinese ranged spell attack + cantrip scaling with extra distance inside parens
+  const flash = convertSpellRecord(makeRecord({
+    source: "OursLLTT",
+    library: "ours",
+    rulesEdition: "unknown",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "闪光术",
+    chinese: {
+      name: "闪光术",
+      source: "OursLLTT",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { v: true, s: true },
+      duration: [{ type: "instant" }],
+      entries: [
+        "你向射程内的一个目标发射一道光耀能量脉冲。对目标进行一次{@b 远程法术攻击}。命中时，目标受到{@b {@dice 1d8}}光耀伤害。",
+        "此法术的伤害在5级（{@b {@dice 2d8}, 30尺}）、11级（{@b {@dice 3d8}, 40尺}）和17级（{@b {@dice 4d8}, 50尺}）时提升{@dice 1d8}。",
+      ],
+    },
+  }), { snapshotId: "snap-zh-1" }).document;
+  const flashAct = Object.values(flash.system.activities)[0];
+  assert.equal(flash.flags.neptunium.automationSource, "chinese-structured");
+  assert.equal(flashAct.type, "attack");
+  assert.equal(flashAct.attack.type.value, "ranged");
+  assert.equal(flashAct.attack.type.classification, "spell");
+  assert.equal(flashAct.damage.parts[0].number, 1);
+  assert.equal(flashAct.damage.parts[0].denomination, 8);
+  assert.deepEqual(flashAct.damage.parts[0].types, ["radiant"]);
+  assert.deepEqual(flashAct.damage.parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+
+  // 2. Bare-dice Chinese damage + sphere AoE + embedded 升环施法 block (must NOT duplicate damage clauses)
+  const lungRot = convertSpellRecord(makeRecord({
+    source: "OursCotO",
+    library: "ours",
+    rulesEdition: "unknown",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "肺腐蒸汽",
+    chinese: {
+      name: "肺腐蒸汽",
+      source: "OursCotO",
+      level: 6,
+      school: "N",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 90 } },
+      components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: [
+        "在施法距离内你选定的一点涌出形成半径20尺的球体。区域内生物必须进行一次体质豁免，豁免失败者受到4d8点暗蚀伤害，成功则伤害减半。",
+        {
+          type: "entries",
+          name: "升环施法",
+          entries: ["使用七环或更高环阶法术位施展此法术时，法术位每比六环高一环，伤害就增加1d8。"],
+        },
+      ],
+    },
+  }), { snapshotId: "snap-zh-2" }).document;
+  assert.equal(lungRot.system.target.template.type, "sphere");
+  assert.equal(lungRot.system.target.template.size, "20");
+  const lungActs = Object.values(lungRot.system.activities);
+  assert.equal(lungActs.length, 1);
+  assert.equal(lungActs[0].type, "save");
+  assert.deepEqual(lungActs[0].save.ability, ["con"]);
+  assert.equal(lungActs[0].damage.onSave, "half");
+  assert.equal(lungActs[0].damage.parts.length, 1);
+  assert.equal(lungActs[0].damage.parts[0].number, 4);
+  assert.equal(lungActs[0].damage.parts[0].denomination, 8);
+  assert.deepEqual(lungActs[0].damage.parts[0].types, ["necrotic"]);
+  assert.deepEqual(lungActs[0].damage.parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+
+  // 3. Chinese healing & tempHP + flat upcast scaling
+  const auraHeal = convertSpellRecord(makeRecord({
+    source: "OursHB",
+    library: "ours",
+    rulesEdition: "unknown",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "生命复苏",
+    chinese: {
+      name: "生命复苏",
+      source: "OursHB",
+      level: 2,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "touch" } },
+      components: { v: true },
+      duration: [{ type: "instant" }],
+      entries: [
+        "目标恢复等于{@dice 3d10} + 你的施法属性调整值的生命值，并获得3d10临时生命值。",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "升环施法", entries: ["当你使用 3 环或更高的法术位施展此法术时，每比 2 环高一环，临时生命值增加 3。"] },
+      ],
+    },
+  }), { snapshotId: "snap-zh-3" }).document;
+  const healActs = Object.values(auraHeal.system.activities).filter(a => a.type === "heal");
+  assert.equal(healActs.length, 2);
+  assert.equal(healActs[0].healing.number, 3);
+  assert.equal(healActs[0].healing.denomination, 10);
+  assert.equal(healActs[0].healing.bonus, "@mod");
+  assert.deepEqual(healActs[0].healing.types, ["healing"]);
+  assert.deepEqual(healActs[0].healing.scaling, { mode: "whole", number: null, formula: "3" });
+  assert.deepEqual(healActs[1].healing.types, ["temphp"]);
+
+  // 4. Negative guards: passive attack mention, self save proficiency, distance upcast, and #$prompt_number$#
+  const guarded = convertSpellRecord(makeRecord({
+    source: "OursPsion",
+    library: "ours",
+    rulesEdition: "unknown",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "护盾折射",
+    chinese: {
+      name: "护盾折射",
+      source: "OursPsion",
+      level: 1,
+      school: "A",
+      time: [{ number: 1, unit: "reaction", condition: "当你受到{@damage 1d8}点火焰伤害时" }],
+      range: { type: "point", distance: { type: "self" } },
+      components: { v: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+      entries: [
+        "你在力量和体质豁免检定上具有熟练。若该法术涉及远程法术攻击，你可以将其偏转。",
+        "如果使用灵能点，造成 {@damage 2d4 + (#$prompt_number:min=1,max=16,default=1$#*2)d4} 点力场伤害。",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "升环施法", entries: ["每提升一环，法术距离增加 10 尺。"] },
+      ],
+    },
+  }), { snapshotId: "snap-zh-4" }).document;
+  const guardedActs = Object.values(guarded.system.activities);
+  assert.equal(guardedActs.length, 1);
+  assert.equal(guardedActs[0].type, "utility");
+  assert.equal(JSON.stringify(guarded.system.activities).includes("#$"), false);
+
+  // 5. Bilingual invariant: paired spell always derives mechanics from English structure
+  const bilingual = convertSpellRecord(makeRecord({
+    source: "PHB",
+    library: "official",
+    rulesEdition: "2014",
+    pairingStatus: "bilingual",
+    englishName: "Fire Test",
+    chineseName: "火焰测试",
+    english: {
+      name: "Fire Test",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { v: true },
+      duration: [{ type: "instant" }],
+      savingThrow: ["dexterity"],
+      entries: ["Each creature must make a Dexterity saving throw, taking {@damage 2d6} fire damage on a failed save."],
+    },
+    chinese: {
+      name: "火焰测试",
+      ENG_name: "Fire Test",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      components: { v: true },
+      duration: [{ type: "instant" }],
+      entries: ["目标必须进行体质豁免，豁免失败受到 8d8 点寒冷伤害。"],
+    },
+  }), { snapshotId: "snap-bi" }).document;
+  assert.equal(bilingual.flags.neptunium.automationSource, "english-structured");
+  const biAct = Object.values(bilingual.system.activities)[0];
+  assert.deepEqual(biAct.save.ability, ["dex"]);
+  assert.equal(biAct.damage.parts[0].number, 2);
+  assert.equal(biAct.damage.parts[0].denomination, 6);
+  assert.deepEqual(biAct.damage.parts[0].types, ["fire"]);
 });

@@ -1,9 +1,11 @@
 // @ts-check
 
 import { flattenEntryStrings } from "../conversion-utils.mjs";
+import { VALID_DAMAGE_TYPES, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
 import {
   detectUnconditionalOnHitSave,
   extractAttackHeader,
+  extractChineseSpellAttack,
   extractSavingThrow,
   extractStandardConditions,
   extractTargetArea,
@@ -14,7 +16,13 @@ import {
   isConditionalEnglishRider,
   parseExpressionToTerms,
 } from "./damage-clauses.mjs";
-import { detectSaveDamageMode, groupProseSentences, partitionSpellEntryStrings, splitSentences } from "./prose-sentences.mjs";
+import {
+  detectSaveDamageMode,
+  groupProseSentences,
+  partitionSpellEntryStrings,
+  splitSentences,
+  unwrapFormattingTags,
+} from "./prose-sentences.mjs";
 import { extractSpellCantripScaling, extractSpellUpcastScaling } from "./scaling.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonsterEntry} Raw5etoolsMonsterEntry */
@@ -25,6 +33,7 @@ export {
   detectSaveDamageMode,
   detectUnconditionalOnHitSave,
   extractAttackHeader,
+  extractChineseSpellAttack,
   extractDamageClauses,
   extractSavingThrow,
   extractSpellCantripScaling,
@@ -37,6 +46,7 @@ export {
   parseExpressionToTerms,
   partitionSpellEntryStrings,
   splitSentences,
+  unwrapFormattingTags,
 };
 
 /**
@@ -79,15 +89,20 @@ export function createEmptySemantics(sourceKind) {
 }
 
 /**
- * Extract Stage-1 `RuleSemanticsIr` once from an English 5etools spell object.
- * @param {Raw5etoolsSpell} englishSpell
+ * Extract Stage-1 `RuleSemanticsIr` once from a structural 5etools spell object (English or Chinese).
+ * @param {Raw5etoolsSpell} structuralSpell
  * @param {{ level: number }} opts
  * @returns {RuleSemanticsIr}
  */
-export function extractSpellSemantics(englishSpell, { level }) {
-  const { strsMain, strCantripScaling } = partitionSpellEntryStrings(englishSpell.entries);
-  const entityDamageTypes = Array.isArray(englishSpell.damageInflict)
-    ? englishSpell.damageInflict.filter(t => typeof t === "string" && t.length > 0)
+export function extractSpellSemantics(structuralSpell, { level }) {
+  const { strsMain, strCantripScaling, embeddedHigherEntries } = partitionSpellEntryStrings(
+    structuralSpell.entries,
+    level === 0 ? structuralSpell.entriesHigherLevel : null,
+  );
+  const entityDamageTypes = Array.isArray(structuralSpell.damageInflict)
+    ? structuralSpell.damageInflict
+        .map(t => normalizeDamageTypeToken(t))
+        .filter(t => VALID_DAMAGE_TYPES.has(t))
     : [];
 
   const clauses = extractDamageClauses({
@@ -100,15 +115,24 @@ export function extractSpellSemantics(englishSpell, { level }) {
   const cantripScaling = level === 0
     ? extractSpellCantripScaling({
         strCantripScaling,
-        scalingLevelDice: englishSpell.scalingLevelDice,
+        scalingLevelDice: structuralSpell.scalingLevelDice,
+        entriesHigherLevel: structuralSpell.entriesHigherLevel,
       })
     : null;
 
-  const upcastScaling = level > 0 && englishSpell.entriesHigherLevel
-    ? extractSpellUpcastScaling(englishSpell.entriesHigherLevel)
+  const combinedHigher = level > 0
+    ? [
+        ...(Array.isArray(structuralSpell.entriesHigherLevel)
+          ? structuralSpell.entriesHigherLevel
+          : (structuralSpell.entriesHigherLevel ? [structuralSpell.entriesHigherLevel] : [])),
+        ...embeddedHigherEntries,
+      ]
+    : [];
+  const upcastScaling = combinedHigher.length > 0
+    ? extractSpellUpcastScaling(combinedHigher)
     : [];
 
-  const attackTags = Array.isArray(englishSpell.spellAttack) ? englishSpell.spellAttack : [];
+  const attackTags = Array.isArray(structuralSpell.spellAttack) ? structuralSpell.spellAttack : [];
   const hasAttackTag = attackTags.length > 0;
   const attack = hasAttackTag
     ? {
@@ -121,21 +145,21 @@ export function extractSpellSemantics(englishSpell, { level }) {
         hit: /** @type {const} */ ({ kind: "spell-attack" }),
         nameEnchantmentBonus: null,
       }
-    : null;
+    : extractChineseSpellAttack(strsMain);
 
   const save = extractSavingThrow({
     entries: strsMain,
     isSpell: true,
-    fallbackSaveAbilities: Array.isArray(englishSpell.savingThrow) ? englishSpell.savingThrow : null,
+    fallbackSaveAbilities: Array.isArray(structuralSpell.savingThrow) ? structuralSpell.savingThrow : null,
   });
 
   const target = extractTargetArea({
-    entries: englishSpell.entries,
-    isAttack: hasAttackTag,
+    entries: structuralSpell.entries,
+    isAttack: Boolean(attack),
   });
 
   const joinedMain = strsMain.join(" ");
-  const conditions = extractStandardConditions(joinedMain, englishSpell.conditionInflict);
+  const conditions = extractStandardConditions(joinedMain, structuralSpell.conditionInflict);
 
   return {
     sourceKind: "spell",
@@ -144,13 +168,13 @@ export function extractSpellSemantics(englishSpell, { level }) {
     clauses,
     cantripScaling,
     upcastScaling,
-    allowRelaxedUpcastClause: !englishSpell.miscTags?.includes("HL"),
+    allowRelaxedUpcastClause: !structuralSpell.miscTags?.includes("HL"),
     defaultOnSave: detectSaveDamageMode(joinedMain),
     entityDamageTypes,
     target,
     conditions,
-    isSummon: Boolean(englishSpell.miscTags?.includes("SMN")),
-    hasUnconditionalOnHitSave: hasAttackTag && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
+    isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
+    hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
   };
 }
 

@@ -414,4 +414,79 @@ test("convertClassRecord, convertSubclassRecord, and convertFeatureRecord isolat
     { document: battleMaster },
   ]);
   assert.equal(lintSummary.errorCount, 0);
+
+  // 5. zh-only class, subclass, and feature emit chinese-structured without degradation
+  const zhClass = convertClassRecord(
+    {
+      identity: {
+        key: "class|ours|zh:织法者",
+        prop: "class",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "织法者",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: { name: "织法者", source: "OursTest", hd: { number: 1, faces: 8 }, proficiency: ["int", "wis"] },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-cls" },
+  );
+  assert.equal(zhClass.degraded, false);
+  assert.equal(zhClass.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhClass.document.flags.neptunium.degradationReasons, []);
+
+  const zhSubclass = convertSubclassRecord(
+    {
+      identity: {
+        key: "subclass|ours|zh:织法者:ourstest|星界学派",
+        prop: "subclass",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "星界学派",
+        library: "ours",
+        qualifier: "zh:织法者:ourstest",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: { name: "星界学派", shortName: "星界", source: "OursTest", className: "织法者", classSource: "OursTest" },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-cls" },
+  );
+  assert.equal(zhSubclass.degraded, false);
+  assert.equal(zhSubclass.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhSubclass.document.flags.neptunium.degradationReasons, []);
+
+  const zhFeat = convertFeatureRecord(
+    {
+      identity: {
+        key: "feat|ours|zh:星辰共鸣",
+        prop: "feat",
+        source: "OursTest",
+        rulesEdition: "2024",
+        englishName: null,
+        chineseName: "星辰共鸣",
+        library: "ours",
+      },
+      pairingStatus: "zh-only",
+      english: null,
+      chinese: { name: "星辰共鸣", source: "OursTest", entries: ["你可以进行一次感知豁免。"] },
+      auditNotes: [],
+    },
+    { snapshotId: "snap-zh-cls" },
+  );
+  assert.equal(zhFeat.degraded, false);
+  assert.equal(zhFeat.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhFeat.document.flags.neptunium.degradationReasons, []);
+
+  const zhLint = lintConvertedCorpus([
+    { document: zhClass.document },
+    { document: zhSubclass.document },
+    { document: zhFeat.document },
+  ]);
+  assert.equal(zhLint.errorCount, 0);
 });

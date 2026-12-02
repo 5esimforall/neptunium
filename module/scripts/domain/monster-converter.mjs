@@ -19,7 +19,13 @@ import {
 } from "./conversion-utils.mjs";
 import { buildMonsterEmbeddedItems, extractSpellcastingData } from "./monster-features.mjs";
 import { substituteFoundryTokens } from "./dnd5e/creature-math.mjs";
-import { VALID_ACTOR_SIZES } from "./dnd5e/dnd5e-rules.mjs";
+import {
+  VALID_ACTOR_SIZES,
+  ZH_CONDITION_MAP,
+  ZH_LANGUAGE_MAP,
+  ZH_SENSE_MAP,
+  normalizeDamageTypeToken,
+} from "./dnd5e/dnd5e-rules.mjs";
 import { applyMonsterSideData } from "./side-data.mjs";
 import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
@@ -53,6 +59,17 @@ const CONC_WORD_COUNT = Object.freeze({
   six: 6,
   seven: 7,
   eight: 8,
+});
+
+const CONC_ZH_WORD_COUNT = Object.freeze({
+  两: 2,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
 });
 
 /**
@@ -103,7 +120,7 @@ export function parseChallengeRating(rawCr, warnings = []) {
 
   const trimmed = target.trim();
   const lower = trimmed.toLowerCase();
-  if (!trimmed || trimmed === "—" || trimmed === "-" || lower === "unknown" || lower === "varies") {
+  if (!trimmed || trimmed === "—" || trimmed === "-" || lower === "unknown" || lower === "varies" || trimmed === "未知" || trimmed === "不详") {
     warnings.push(`Unstated challenge rating "${trimmed || "empty"}"; defaulted CR to null (PB 2).`);
     return null;
   }
@@ -305,7 +322,7 @@ function convertArmorClass(monster, rawScores, warnings) {
     if (typeof obj.ac === "number" && Number.isFinite(obj.ac)) {
       const acNum = Math.trunc(obj.ac);
       const fromArr = Array.isArray(obj.from) ? obj.from : [];
-      if (fromArr.some(it => /^natural armor$/i.test(String(it).trim()))) {
+      if (fromArr.some(it => /^(?:natural armor|天生护甲|天生鳞甲)$/i.test(stripTags(String(it)).trim()))) {
         return { calc: "natural", flat: acNum };
       }
       return { calc: "flat", flat: acNum };
@@ -371,7 +388,7 @@ function convertMovement(monster) {
     movement.hover = raw.canHover;
   } else if (raw.fly && typeof raw.fly === "object" && !Array.isArray(raw.fly)) {
     const flyCond = /** @type {Record<string, unknown>} */ (raw.fly).condition;
-    if (typeof flyCond === "string" && /\bhover\b/i.test(flyCond)) {
+    if (typeof flyCond === "string" && (/\bhover\b/i.test(flyCond) || /悬浮|悬停/.test(flyCond))) {
       movement.hover = true;
     }
   }
@@ -427,9 +444,18 @@ function convertSenses(monster) {
       const senseKey = match[1].toLowerCase();
       ranges[senseKey] = Math.max(ranges[senseKey] ?? 0, Number(match[2]));
       if (match[3]) specialParts.push(`${senseKey}: ${match[3].trim()}`);
-    } else {
-      specialParts.push(trimmed);
+      continue;
     }
+    const zhMatch = /^(盲视|黑暗视觉|震颤感知|颤动感知|真实视觉)\s*(\d+)\s*(?:英?尺|ft\.?)(?:\s*[（(]([^）)]+)[）)])?$/i.exec(trimmed);
+    if (zhMatch) {
+      const senseKey = ZH_SENSE_MAP[/** @type {keyof typeof ZH_SENSE_MAP} */ (zhMatch[1])];
+      if (senseKey) {
+        ranges[senseKey] = Math.max(ranges[senseKey] ?? 0, Number(zhMatch[2]));
+        if (zhMatch[3]) specialParts.push(`${senseKey}: ${zhMatch[3].trim()}`);
+        continue;
+      }
+    }
+    specialParts.push(trimmed);
   }
 
   return { ranges, units: "ft", special: specialParts.join("; ") };
@@ -437,15 +463,15 @@ function convertSenses(monster) {
 
 /**
  * Extract creature concentration limit / roll mode from traits (`ImportListCreature`, `Bundle.js:137000..137029`).
- * @param {Raw5etoolsMonster | null} en
+ * @param {Raw5etoolsMonster | null} monster
  * @returns {{ limit?: number, roll?: { mode?: number } } | undefined}
  */
-function convertConcentrationAttributes(en) {
-  if (!en || !Array.isArray(en.trait)) return undefined;
+function convertConcentrationAttributes(monster) {
+  if (!monster || !Array.isArray(monster.trait)) return undefined;
   let concMode = 0;
   let concLimit = 1;
 
-  for (const trait of en.trait) {
+  for (const trait of monster.trait) {
     if (!trait || !Array.isArray(trait.entries)) continue;
     for (const rawEntry of trait.entries) {
       if (typeof rawEntry !== "string") continue;
@@ -454,6 +480,10 @@ function convertConcentrationAttributes(en) {
         const mAdv = /has (?<prefixDis>dis)?advantage on\b[^.!?]*\bconcentration/i.exec(clean);
         if (mAdv) {
           concMode = mAdv.groups?.prefixDis ? -1 : 1;
+        } else if (!/(?:另一个生物|其他生物|该生物|施法者|敌方|敌人|范围内[^。；]{0,12}生物)/.test(clean)) {
+          if (/(?:为|在)[^。；]{0,4}维持[^。；]{0,12}专注[^。；]{0,20}(?:体质)?(?:豁免|检定|掷骰)[^。；]{0,10}(?:具有|处于)优势/.test(clean)) {
+            concMode = 1;
+          }
         }
       }
       if (concLimit === 1) {
@@ -465,6 +495,17 @@ function convertConcentrationAttributes(en) {
             : CONC_WORD_COUNT[/** @type {keyof typeof CONC_WORD_COUNT} */ (rawCnt)];
           if (typeof parsed === "number" && Number.isFinite(parsed) && parsed > 1) {
             concLimit = parsed;
+          }
+        } else {
+          const mZhLim = /同时专注(?:至多)?(?<cnt>[两二三四五六七八]|\d+)\s*个(?:不同的)?(?:法术|效应)/.exec(clean);
+          if (mZhLim?.groups?.cnt) {
+            const rawCnt = mZhLim.groups.cnt;
+            const parsed = /^\d+$/.test(rawCnt)
+              ? Number(rawCnt)
+              : CONC_ZH_WORD_COUNT[/** @type {keyof typeof CONC_ZH_WORD_COUNT} */ (rawCnt)];
+            if (typeof parsed === "number" && Number.isFinite(parsed) && parsed > 1) {
+              concLimit = parsed;
+            }
           }
         }
       }
@@ -494,13 +535,19 @@ function convertDamageTraits(rawList, nestedField) {
   const customParts = [];
   const physSet = new Set(["bludgeoning", "piercing", "slashing"]);
 
+  /** @param {unknown} raw */
+  const toStandardDamage = raw => {
+    const mapped = normalizeDamageTypeToken(raw);
+    return STANDARD_DAMAGE_SET.has(mapped) ? mapped : "";
+  };
+
   /** @param {unknown} item */
   const visit = item => {
     if (!item) return;
     if (typeof item === "string") {
-      const clean = item.trim().toLowerCase();
-      if (STANDARD_DAMAGE_SET.has(clean)) values.add(clean);
-      else if (clean) customParts.push(item.trim());
+      const mapped = toStandardDamage(item);
+      if (mapped) values.add(mapped);
+      else if (item.trim()) customParts.push(item.trim());
       return;
     }
     if (Array.isArray(item)) {
@@ -511,7 +558,15 @@ function convertDamageTraits(rawList, nestedField) {
 
     const obj = /** @type {Record<string, unknown>} */ (item);
     if (typeof obj.special === "string" && obj.special.trim()) {
-      customParts.push(obj.special.trim());
+      const trimmedSpecial = obj.special.trim();
+      if (/^钝击[、，,]\s*穿刺[、，,]\s*挥砍\s*[（(]\s*来自非魔法(?:攻击|武器)\s*[）)]$/.test(trimmedSpecial)) {
+        values.add("bludgeoning");
+        values.add("piercing");
+        values.add("slashing");
+        bypasses.add("mgc");
+        return;
+      }
+      customParts.push(trimmedSpecial);
       return;
     }
 
@@ -519,9 +574,10 @@ function convertDamageTraits(rawList, nestedField) {
     const note = typeof obj.note === "string" ? obj.note.trim() : "";
     const preNote = typeof obj.preNote === "string" ? obj.preNote.trim() : "";
 
+    const normalizedNested = Array.isArray(nested) ? nested.map(toStandardDamage) : [];
     if (
       Array.isArray(nested)
-      && nested.every(x => typeof x === "string" && physSet.has(x.toLowerCase()))
+      && normalizedNested.every(x => physSet.has(x))
       && nested.length === 3
       && note
       && obj.cond
@@ -532,8 +588,22 @@ function convertDamageTraits(rawList, nestedField) {
         const b = (mNote.groups?.bypass ?? "").toLowerCase();
         if (b === "silvered") bypasses.add("sil");
         else if (b === "adamantine") bypasses.add("ada");
-        for (const sub of nested) values.add(String(sub).toLowerCase());
+        for (const sub of normalizedNested) values.add(sub);
         return;
+      }
+      const isRejectedZhNote = /(?:冷铁|寒铁|拜谢克|拜什克|善良|邪恶|金属|石肤术|法术)/.test(note)
+        || /^来自魔法/.test(note);
+      if (!isRejectedZhNote) {
+        const isPureNonmagical = /^(?:来自)?(?:非魔法(?:攻击|武器)(?:的伤害|的)?|寻常攻击|平凡攻击)$/.test(note);
+        const isNonmagicalSilver = /^(?:(?:来自)?非银[质制]武器(?:且|的)?非魔法(?:攻击|武器)的?|(?:来自)?非魔法(?:攻击|武器)(?:且|，)?(?:非(?:由)?|不是用)银[质制]武器(?:造成的)?)$/.test(note);
+        const isNonmagicalAdamantine = /^(?:(?:来自)?非精金武器(?:且|的)?非魔法(?:攻击|武器)的?|(?:来自)?非魔法(?:攻击|武器)(?:且|，)?(?:非(?:由)?|不是用)精金(?:武器)?(?:造成的)?|(?:来自)?非精金的寻常攻击)$/.test(note);
+        if (isPureNonmagical || isNonmagicalSilver || isNonmagicalAdamantine) {
+          bypasses.add("mgc");
+          if (isNonmagicalSilver) bypasses.add("sil");
+          if (isNonmagicalAdamantine) bypasses.add("ada");
+          for (const sub of normalizedNested) values.add(sub);
+          return;
+        }
       }
     }
 
@@ -574,9 +644,12 @@ function convertConditionImmunities(rawList) {
   const visit = (item, conditionalParent) => {
     if (!item) return;
     if (typeof item === "string") {
-      const clean = item.trim().toLowerCase();
+      const trimmed = item.trim();
+      const clean = trimmed.toLowerCase();
+      const zhMapped = ZH_CONDITION_MAP[/** @type {keyof typeof ZH_CONDITION_MAP} */ (trimmed)];
       if (!conditionalParent && STANDARD_DND5E_CONDITIONS.has(clean)) values.add(clean);
-      else if (clean) customParts.push(item.trim());
+      else if (!conditionalParent && zhMapped && STANDARD_DND5E_CONDITIONS.has(zhMapped)) values.add(zhMapped);
+      else if (trimmed) customParts.push(trimmed);
       return;
     }
     if (Array.isArray(item)) {
@@ -627,18 +700,19 @@ function convertLanguages(rawList) {
       const trimmed = rawItem.trim();
       if (!trimmed) continue;
 
-      const mTelepathy = /\btelepathy\s+(\d+)\s*ft/i.exec(trimmed);
+      const mTelepathy = /\btelepathy\s+(\d+)\s*ft/i.exec(trimmed)
+        ?? /心灵感应\s*(\d+)\s*(?:英?尺|ft\.?)/i.exec(trimmed);
       if (mTelepathy) {
         telepathyFt = Math.max(telepathyFt, Number(mTelepathy[1]));
       }
 
       const lower = trimmed.toLowerCase();
-      if (lower === "all") {
+      if (lower === "all" || trimmed === "所有" || trimmed === "全部" || trimmed === "所有语言" || trimmed === "全部语言") {
         for (const langVal of Object.values(LANGUAGE_MAP)) values.add(langVal);
         continue;
       }
 
-      const mapped = LANGUAGE_MAP[lower];
+      const mapped = LANGUAGE_MAP[lower] ?? ZH_LANGUAGE_MAP[/** @type {keyof typeof ZH_LANGUAGE_MAP} */ (trimmed)];
       if (mapped) {
         values.add(mapped);
       } else if (!mTelepathy) {
@@ -845,12 +919,7 @@ export function convertMonsterRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  let degraded = !record.english;
-
-  if (!record.english) {
-    degradationReasons.push("zh-only");
-    warnings.push("Monster lacks an English upstream statblock; combat item rules are parsed conservatively from explicit tags.");
-  }
+  let degraded = false;
 
   const displayName = formatMonsterDisplayName({
     englishName: record.identity.englishName,
@@ -894,7 +963,7 @@ export function convertMonsterRecord(record, options) {
 
   const movement = convertMovement(structuralMonster);
   const senses = convertSenses(structuralMonster);
-  const concentration = convertConcentrationAttributes(record.english);
+  const concentration = convertConcentrationAttributes(structuralMonster);
   const sizeInfo = convertSize(structuralMonster);
   const di = convertDamageTraits(structuralMonster.immune, "immune");
   const dr = convertDamageTraits(structuralMonster.resist, "resist");
@@ -1029,7 +1098,7 @@ export function convertMonsterRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = appliedSideData
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eNpcDocumentData["flags"]} */
   const actorFlags = {

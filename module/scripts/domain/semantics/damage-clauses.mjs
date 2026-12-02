@@ -1,9 +1,9 @@
 // @ts-check
 
 import { DAMAGE_TYPES, getDamageTypesFromText } from "../conversion-utils.mjs";
-import { ZH_DAMAGE_TYPE_MAP, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
+import { VALID_DAMAGE_TYPES, VALID_HEALING_TYPES, ZH_DAMAGE_TYPE_MAP, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
 import { stripTags } from "../text-renderer.mjs";
-import { detectSaveDamageMode, groupProseSentences, splitSentences } from "./prose-sentences.mjs";
+import { detectSaveDamageMode, groupProseSentences, splitSentences, unwrapFormattingTags } from "./prose-sentences.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').DamageClauseIr} DamageClauseIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').DamageTermIr} DamageTermIr */
@@ -193,9 +193,12 @@ function cleanTagExpression(rawExpr) {
  * @returns {DamageTermIr[]}
  */
 export function parseExpressionToTerms(rawExpr, damageTypes, symbolicBonuses = []) {
+  if (typeof rawExpr !== "string" || /#\$|\$#/.test(rawExpr)) return [];
   const cleaned = cleanTagExpression(rawExpr);
   const sym = [...symbolicBonuses];
-  const types = damageTypes.map(t => normalizeDamageTypeToken(t)).filter(Boolean);
+  const types = damageTypes
+    .map(t => normalizeDamageTypeToken(t))
+    .filter(t => VALID_DAMAGE_TYPES.has(t) || VALID_HEALING_TYPES.has(t));
 
   if (!cleaned && !sym.length) return [];
 
@@ -422,21 +425,32 @@ function findNonPlayerDamageChunks(str) {
 
 /**
  * Parse Chinese damage clauses from a sentence using `isConditionalChineseRider` (`plutonium-cn-damage.mjs:38-54`).
+ * Supports tagged and bare dice expressions, explicit spellcasting ability additions, and untyped `{@damage ...}` clauses.
  * Unconditional riders (`外加 / 附加 / 加上 / 加 / 和 / 以及 / 增加`) merge into the primary attack;
  * conditional riders split into standalone `damage` clauses (`role: "damage"`) for manual triggering.
  * @param {string} sentence
  * @param {import('../../../../types/rule-semantics.d.ts').SaveDamageMode} onSave
+ * @param {{
+ *   mode?: "player" | "nonplayer",
+ *   isSpell?: boolean,
+ *   entityDamageTypes?: string[] | null,
+ * }} [opts]
  * @returns {DamageClauseIr[]}
  */
-function extractChineseDamageClausesFromSentence(sentence, onSave) {
-  if (!/(?:强酸|酸蚀|酸|钝击|寒冷|冷冻|冰冷|火焰|火|力场|闪电|暗蚀|黯蚀|死灵|穿刺|毒素|毒药|毒|心灵|精神|光耀|光辉|挥砍|雷鸣)伤害/.test(sentence)) {
+function extractChineseDamageClausesFromSentence(sentence, onSave, opts = {}) {
+  const hasZhTypedDamage = /(?:强酸|酸蚀|酸|钝击|寒冷|冷冻|冰冷|火焰|火|力场|闪电|暗蚀|黯蚀|死灵|穿刺|毒素|毒药|毒|心灵|精神|光耀|光辉|挥砍|雷鸣)伤害/.test(sentence);
+  const hasUntypedDamageTag = /\{@damage\s+[^}]+\}\s*点?伤害/.test(sentence);
+  if (!hasZhTypedDamage && !hasUntypedDamageTag) {
     return [];
   }
 
   const reZhAtom = new RegExp(
-    `(?:(?<avg>\\d+)\\s*点?\\s*[（(]\\s*\\{@(?:damage|dice)\\s+(?<expr1>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]\\s*点?(?<type1>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:[（(]?\\s*\\{@(?:damage|dice)\\s+(?<expr2>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]?\\s*点?(?<type2>${ZH_DAMAGE_TYPE_WORDS})伤害)`
-    + `|(?:(?<![dD+\\-\\d])(?<flat>\\d+)\\s*点(?<type3>${ZH_DAMAGE_TYPE_WORDS})伤害)`,
+    `(?:(?<avg1>\\d+)\\s*点?\\s*[（(]\\s*\\{@(?:damage|dice)\\s+(?<expr1>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]\\s*点?(?<type1>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:[（(]?\\s*\\{@(?:damage|dice)\\s+(?<expr2>[^|}]+)(?:\\|[^}]+)?\\}\\s*[）)]?(?<mod2>\\s*(?:\\+|加上|外加)\\s*你的?施法属性调整值)?\\s*点?(?<type2>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<avg3>\\d+)\\s*点?\\s*[（(]\\s*(?<expr3>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)\\s*[）)]\\s*点?(?<type3>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<![a-zA-Z0-9_{@dD+\\-])(?<expr4>[1-9]\\d*[dD][1-9]\\d*(?:\\s*[+-]\\s*(?:[1-9]\\d*[dD][1-9]\\d*|\\d+))*)(?<mod4>\\s*(?:\\+|加上|外加)\\s*你的?施法属性调整值)?\\s*点?(?<type4>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:(?<![dD+\\-\\d])(?<flat>\\d+)\\s*点(?<type5>${ZH_DAMAGE_TYPE_WORDS})伤害)`
+    + `|(?:\\{@damage\\s+(?<expr6>[^|}]+)(?:\\|[^}]+)?\\}\\s*点?伤害)`,
     "gi",
   );
 
@@ -446,25 +460,35 @@ function extractChineseDamageClausesFromSentence(sentence, onSave) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
     const clauseBefore = sentence.slice(0, start).split(/[，,。；;]/).pop() ?? "";
-    if (/(?:如果|若(?!干))\s*(?:它|其|该生物)?[^，,]{0,12}(?:受到(?:至少)?|承受(?:至少)?)\s*$/.test(clauseBefore) || /通过造成\s*$/.test(clauseBefore)) {
+    const afterMatch = sentence.slice(end);
+    if (
+      /(?:如果|若(?!干))\s*(?:它|其|该生物)?[^，,]{0,12}(?:受到(?:至少)?|承受(?:至少)?)\s*$/.test(clauseBefore)
+      || /通过造成\s*$/.test(clauseBefore)
+      || /每?当[^，,。；]{0,12}(?:受到|承受|即将受到|将要受到)\s*$/.test(clauseBefore)
+      || /(?:减少|抵消|减免|免疫)\s*$/.test(clauseBefore)
+      || (/(?:每?当|如果|若(?!干)|一旦|只要)/.test(clauseBefore) && /^\s*(?:的)?时(?:候)?(?:可用)?(?:\s*[，,。；]|$)/.test(afterMatch))
+    ) {
       continue;
     }
 
     const g = m.groups ?? {};
-    const rawZhType = g.type1 || g.type2 || g.type3 || "";
+    const rawZhType = g.type1 || g.type2 || g.type3 || g.type4 || g.type5 || "";
     const mappedType = normalizeDamageTypeToken(rawZhType);
-    const types = mappedType ? [mappedType] : [];
+    const types = mappedType && VALID_DAMAGE_TYPES.has(mappedType)
+      ? [mappedType]
+      : (g.expr6 && opts.entityDamageTypes?.length ? [...opts.entityDamageTypes] : []);
+    const symbolicBonuses = /** @type {SymbolicBonusRef[]} */ (g.mod2 || g.mod4 ? ["spell-mod"] : []);
 
     if (g.flat != null) {
       atoms.push({
         start,
         end,
         isFlat: true,
-        terms: [{ kind: "flat", amount: Number(g.flat), symbolicBonuses: [], types }],
+        terms: [{ kind: "flat", amount: Number(g.flat), symbolicBonuses, types }],
       });
     } else {
-      const expr = g.expr1 || g.expr2 || "";
-      const parsedTerms = parseExpressionToTerms(expr, types, []);
+      const expr = g.expr1 || g.expr2 || g.expr3 || g.expr4 || g.expr6 || "";
+      const parsedTerms = parseExpressionToTerms(expr, types, symbolicBonuses);
       if (parsedTerms.length > 0) {
         atoms.push({
           start,
@@ -478,8 +502,9 @@ function extractChineseDamageClausesFromSentence(sentence, onSave) {
 
   if (atoms.length === 0) return [];
 
-  const ixAttack = /^(?:\{@atk |\{@atkr |(?:近战|远程)(?:武器|法术)?攻击)|\{@h\}|(?:命中|击中)\s*[：:]/.exec(sentence)?.index ?? null;
-  const ixSave = /(?:\{@dc |DC\s*\d+|\{@actSave\s|豁免)/.exec(sentence)?.index ?? null;
+  const mode = opts.mode ?? "nonplayer";
+  const ixAttack = /^(?:\{@atk |\{@atkr |(?:近战|远程)(?:武器|法术)?攻击)|(?:进行|发动|作出|做出)(?:一次|至多[^。；，,]{0,8}次)?\s*(?:近战或远程|近战|远程)法术攻击|\{@h\}|(?:命中|击中)(?:时|后)?[：:，,]/.exec(sentence)?.index ?? null;
+  const ixSave = /(?:\{@dc |DC\s*\d+|\{@actSave\s|豁免|失败(?:时|则|者))/.exec(sentence)?.index ?? null;
   const isCritText = /重击/.test(sentence);
 
   /**
@@ -539,9 +564,9 @@ function extractChineseDamageClausesFromSentence(sentence, onSave) {
     }
 
     /** @type {RuleClauseRole} */
-    let role = "damage";
+    let role = mode === "nonplayer" ? "damage" : null;
     const beforeText = sentence.slice(0, atom.start);
-    if (ixSave !== null && atom.start > ixSave) {
+    if (ixSave !== null && (atom.start > ixSave || (ixAttack === null && /豁免/.test(sentence)))) {
       role = "save";
     } else if (/(?:^|[。；;])\s*(?:如果|若(?!干)|假如|倘若|当[^，,。；;]*时|直到擒抱结束|每(?:个)?回合(?:开始|结束)时)/.test(beforeText)) {
       role = "damage";
@@ -559,7 +584,7 @@ function extractChineseDamageClausesFromSentence(sentence, onSave) {
 
   return groups.map(grp => ({
     role: grp.role,
-    onSave: grp.role === "save" ? onSave : "none",
+    onSave: grp.role === "save" || grp.role === null ? onSave : "none",
     allowCritical: isCritText || grp.role === "attack",
     isFlatDamage: grp.isFlatDamage,
     ...(grp.conditionLabel ? { conditionLabel: grp.conditionLabel } : {}),
@@ -710,10 +735,11 @@ function parseChunkTerms(chunk, opts) {
 
 /**
  * Fallback verb-gated dice healing and flat Aid/Heal extraction when normal damage chunking yielded nothing.
+ * Returns all matching healing / temp-HP clauses in the sentence (e.g. dual heal + temp-HP sentences).
  * @param {string} sentence
- * @returns {DamageClauseIr | null}
+ * @returns {DamageClauseIr[]}
  */
-function extractFallbackHealClause(sentence) {
+function extractFallbackHealClauses(sentence) {
   const reDiceHeal = /\b(?:regains?|regaining|restores?|restoring|gains?|gaining)\s+(?:a number of hit points equal to |(?:\d+\s*\())?\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}\)?(?:\s*\+\s*your\s+(?:spellcasting ability|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\s+mod(?:ifier)?)?\s*(?<tempTag>temporary\s+)?(?:hit points?|hp|\{@variantrule Hit Points\|XPHB\})?/i;
   const mDiceHeal = reDiceHeal.exec(sentence);
   if (mDiceHeal?.groups?.expr) {
@@ -739,55 +765,74 @@ function extractFallbackHealClause(sentence) {
     } else {
       term = { kind: "formula", formula: expr, symbolicBonuses: [], types: [healType] };
     }
-    return {
+    return [{
       role: "heal",
       onSave: "none",
       allowCritical: false,
       isFlatDamage: false,
       terms: [term],
-    };
+    }];
   }
 
-  const reZhHeal = /(?:恢复|获得)\s*(?:\d+\s*[（(]\s*)?\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}\s*[）)]?\s*点?(?<tempTag>临时)?生命值/;
-  const mZhHeal = reZhHeal.exec(sentence);
-  if (mZhHeal?.groups?.expr) {
-    const healType = mZhHeal.groups.tempTag ? "temphp" : "healing";
-    const terms = parseExpressionToTerms(mZhHeal.groups.expr.trim(), [healType], []);
+  const reZhHeal = /(?:恢复|回复|治疗|获得)\s*(?:(?:数量)?等(?:同)?于\s*)?(?:\d+\s*点?\s*[（(]\s*)?(?:\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}|(?<bareExpr>[1-9]\d*[dD][1-9]\d*(?:\s*[+-]\s*\d+)?))\s*[）)]?(?<plusMod>\s*(?:\+|加上|外加)\s*你的?施法属性调整值)?\s*(?:点|的)?(?<tempTag>临时)?(?:生命值|HP)/g;
+  /** @type {DamageClauseIr[]} */
+  const zhOut = [];
+  for (const mZhHeal of sentence.matchAll(reZhHeal)) {
+    const exprRaw = (mZhHeal.groups?.expr || mZhHeal.groups?.bareExpr || "").trim();
+    if (!exprRaw) continue;
+    const healType = mZhHeal.groups?.tempTag ? "temphp" : "healing";
+    const sym = /** @type {SymbolicBonusRef[]} */ (mZhHeal.groups?.plusMod ? ["spell-mod"] : []);
+    const terms = parseExpressionToTerms(exprRaw, [healType], sym);
     if (terms.length > 0) {
-      return {
+      zhOut.push({
         role: "heal",
         onSave: "none",
         allowCritical: false,
         isFlatDamage: false,
         terms,
-      };
+      });
     }
+  }
+  if (zhOut.length > 0) {
+    return zhOut;
   }
 
   const sentenceStripped = stripTags(sentence);
   const flatAid = /\bcurrent (?:hit points?|hp) increase by (?<amount>\d+)\b/i.exec(sentenceStripped);
   if (flatAid?.groups?.amount) {
-    return {
+    return [{
       role: "heal",
       onSave: "none",
       allowCritical: false,
       isFlatDamage: true,
       terms: [{ kind: "flat", amount: Number(flatAid.groups.amount), symbolicBonuses: [], types: ["healing"] }],
-    };
+    }];
   }
 
   const flatHeal = /\b(?:regains?|regaining|restores?|restoring) (?<amount>\d+) (?:hit points?|hp)\b/i.exec(sentenceStripped);
   if (flatHeal?.groups?.amount) {
-    return {
+    return [{
       role: "heal",
       onSave: "none",
       allowCritical: false,
       isFlatDamage: true,
       terms: [{ kind: "flat", amount: Number(flatHeal.groups.amount), symbolicBonuses: [], types: ["healing"] }],
-    };
+    }];
   }
 
-  return null;
+  const flatZhHeal = /(?:恢复|回复|治疗|获得)\s*(?<amount>\d+)\s*点?(?<tempTag>临时)?(?:生命值|HP)(?!上限)/.exec(sentenceStripped);
+  if (flatZhHeal?.groups?.amount) {
+    const healType = flatZhHeal.groups.tempTag ? "temphp" : "healing";
+    return [{
+      role: "heal",
+      onSave: "none",
+      allowCritical: false,
+      isFlatDamage: true,
+      terms: [{ kind: "flat", amount: Number(flatZhHeal.groups.amount), symbolicBonuses: [], types: [healType] }],
+    }];
+  }
+
+  return [];
 }
 
 /**
@@ -810,17 +855,25 @@ export function extractDamageClauses({
   const clauses = [];
   const overallOnSave = detectSaveDamageMode(strs.join(" "));
 
-  for (const strEntry of strs) {
-    if (typeof strEntry !== "string" || !strEntry.trim()) continue;
+  for (const rawEntry of strs) {
+    if (typeof rawEntry !== "string" || !rawEntry.trim()) continue;
+    const strEntry = unwrapFormattingTags(rawEntry);
     const paraOnSave = detectSaveDamageMode(strEntry);
     const onSave = paraOnSave !== "none" ? paraOnSave : overallOnSave;
     const damageTypesChoice = extractDamageTypeChoices(strEntry);
     const sentences = groupProseSentences(strEntry);
 
     for (const sentence of sentences) {
-      const zhClauses = extractChineseDamageClausesFromSentence(sentence, onSave);
+      const zhClauses = extractChineseDamageClausesFromSentence(sentence, onSave, {
+        mode,
+        isSpell,
+        entityDamageTypes,
+      });
       if (zhClauses.length > 0) {
         clauses.push(...zhClauses);
+        if (!zhClauses.some(c => c.role === "heal") && /(?:生命值|HP)/.test(sentence)) {
+          clauses.push(...extractFallbackHealClauses(sentence));
+        }
         continue;
       }
 
@@ -882,10 +935,7 @@ export function extractDamageClauses({
 
       if (foundInSentence) continue;
 
-      const healClause = extractFallbackHealClause(sentence);
-      if (healClause) {
-        clauses.push(healClause);
-      }
+      clauses.push(...extractFallbackHealClauses(sentence));
     }
   }
 

@@ -270,8 +270,9 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
     auditNotes: [],
   }, { snapshotId: "snap-m4" });
 
-  assert.equal(zhOnly.degraded, true);
-  assert.equal(zhOnly.document.flags.neptunium.automationSource, "zh-degraded");
+  assert.equal(zhOnly.degraded, false);
+  assert.equal(zhOnly.document.flags.neptunium.automationSource, "chinese-structured");
+  assert.deepEqual(zhOnly.document.flags.neptunium.degradationReasons, []);
   assert.equal(zhOnly.document.system.details.cr, null);
   const strike = zhOnly.document.items[0];
   assert.equal(strike.system.uses.max, "2");
@@ -447,4 +448,125 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
   assert.equal(collar.img, "icons/equipment/neck/collar-carved-bone-ring.webp");
   assert.equal(collar.system.equipped, true);
   assert.equal(collar.effects.length, 1);
+});
+
+test("convertMonsterRecord normalizes Chinese senses, languages, natural AC, nonmagical bypasses, conditions, Magic Weapons, and concentration", () => {
+  const zhBoss = convertMonsterRecord({
+    identity: {
+      key: "monster|ours|zh:深渊古龙",
+      prop: "monster",
+      source: "OursTest",
+      rulesEdition: "2024",
+      englishName: null,
+      chineseName: "深渊古龙",
+      library: "ours",
+    },
+    pairingStatus: "zh-only",
+    english: null,
+    chinese: {
+      name: "深渊古龙",
+      source: "OursTest",
+      size: ["H"],
+      type: "dragon",
+      ac: [{ ac: 20, from: ["天生护甲"] }],
+      hp: { average: 250, formula: "20d12 + 120" },
+      str: 24,
+      dex: 12,
+      con: 22,
+      int: 16,
+      wis: 16,
+      cha: 20,
+      cr: "17",
+      senses: ["黑暗视觉 120 尺", "盲视 30 尺（盲视外瞎眼）", "颤动感知 60 尺", "真实视觉 60 尺"],
+      languages: ["通用语", "木族语", "深潜语", "心灵感应 120 尺", "所有"],
+      immune: [
+        "火焰",
+        { immune: ["钝击", "穿刺", "挥砍"], note: "非银质武器且非魔法攻击的", cond: true },
+      ],
+      resist: [
+        { special: "钝击、穿刺、挥砍（来自非魔法攻击）" },
+        { resist: ["钝击", "穿刺", "挥砍"], note: "来自非魔法攻击，且不是用冷铁武器造成的", cond: true },
+        { resist: ["钝击", "穿刺", "挥砍"], note: "来自魔法攻击", cond: true },
+        { resist: ["钝击", "穿刺", "挥砍"], note: "（来自石肤术）", cond: true },
+      ],
+      conditionImmune: ["魅惑", "受擒", "中毒", "晕眩|FleeMortals"],
+      trait: [
+        { name: "魔法武器", entries: ["深渊古龙的武器攻击视为魔法攻击。"] },
+        { name: "专注心智", entries: ["深渊古龙为维持专注而进行的体质豁免具有优势，并且可以同时专注至多两个效应。"] },
+        { name: "干扰灵光", entries: ["当其他生物位于30尺范围内时，该生物在维持专注的体质豁免检定中处于劣势。"] },
+      ],
+      action: [
+        {
+          name: "裂爪",
+          entries: ["{@atk mw} 命中{@hit 13}，触及10尺，单一目标。{@h}18（{@damage 2d10 + 7}）点挥砍伤害。"],
+        },
+      ],
+    },
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-zh-m" }).document;
+
+  assert.equal(zhBoss.flags.neptunium.degraded, false);
+  assert.equal(zhBoss.flags.neptunium.automationSource, "chinese-structured");
+  assert.equal(zhBoss.system.attributes.ac.calc, "natural");
+  assert.equal(zhBoss.system.attributes.ac.flat, 20);
+  assert.deepEqual(zhBoss.system.attributes.senses.ranges, {
+    darkvision: 120,
+    blindsight: 30,
+    tremorsense: 60,
+    truesight: 60,
+  });
+  assert.match(zhBoss.system.attributes.senses.special, /blindsight: 盲视外瞎眼/);
+  assert.ok(zhBoss.system.traits.languages.value.includes("common"));
+  assert.ok(zhBoss.system.traits.languages.value.includes("sylvan"));
+  assert.ok(zhBoss.system.traits.languages.value.includes("deep"));
+  assert.equal(zhBoss.system.traits.languages.communication?.telepathy?.value, 120);
+
+  assert.ok(zhBoss.system.traits.di.value.includes("fire"));
+  assert.ok(zhBoss.system.traits.di.value.includes("bludgeoning"));
+  assert.deepEqual(zhBoss.system.traits.di.bypasses.sort(), ["mgc", "sil"]);
+
+  assert.deepEqual(zhBoss.system.traits.dr.value.sort(), ["bludgeoning", "piercing", "slashing"]);
+  assert.deepEqual(zhBoss.system.traits.dr.bypasses, ["mgc"]);
+  assert.match(zhBoss.system.traits.dr.custom, /冷铁/);
+  assert.match(zhBoss.system.traits.dr.custom, /来自魔法攻击/);
+  assert.match(zhBoss.system.traits.dr.custom, /石肤术/);
+
+  assert.deepEqual(zhBoss.system.traits.ci.value.sort(), ["charmed", "grappled", "poisoned"]);
+  assert.equal(zhBoss.system.traits.ci.custom, "晕眩|FleeMortals");
+
+  assert.deepEqual(zhBoss.system.attributes.concentration, { limit: 2, roll: { mode: 1 } });
+
+  const claw = zhBoss.items.find(i => i.name === "裂爪");
+  assert.ok(claw?.system.properties.includes("mgc"));
+
+  // Ensure enemy-debuff concentration trait alone does NOT set concentration attributes on self
+  const debuffOnly = convertMonsterRecord({
+    identity: {
+      key: "monster|ours|zh:干扰怪",
+      prop: "monster",
+      source: "OursTest",
+      rulesEdition: "2024",
+      englishName: null,
+      chineseName: "干扰怪",
+      library: "ours",
+    },
+    pairingStatus: "zh-only",
+    english: null,
+    chinese: {
+      name: "干扰怪",
+      source: "OursTest",
+      ac: [12],
+      hp: { average: 30 },
+      cr: "1",
+      trait: [
+        { name: "干扰", entries: ["施法者在40尺范围内进行维持专注的体质豁免检定时具有优势或劣势，该生物在维持专注的体质豁免检定中处于劣势。"] },
+      ],
+    },
+    legendaryGroup: null,
+    sideData: null,
+    auditNotes: [],
+  }, { snapshotId: "snap-zh-m" }).document;
+  assert.equal(debuffOnly.system.attributes.concentration, undefined);
 });

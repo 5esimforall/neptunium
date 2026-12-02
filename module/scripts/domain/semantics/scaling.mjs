@@ -1,9 +1,23 @@
 // @ts-check
 
 import { flattenEntryStrings, getDamageTypesFromText } from "../conversion-utils.mjs";
+import { VALID_DAMAGE_TYPES, ZH_DAMAGE_TYPE_MAP, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
+import { unwrapFormattingTags } from "./prose-sentences.mjs";
 
 /** @typedef {import('../../../../types/rule-semantics.d.ts').CantripScalingRuleIr} CantripScalingRuleIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').SpellScalingRuleIr} SpellScalingRuleIr */
+
+const ZH_SCALING_DAMAGE_WORDS = Object.keys(ZH_DAMAGE_TYPE_MAP)
+  .filter(k => !k.includes("生命") && k !== "治疗")
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+const ZH_UPCAST_METRIC = "(?:基础|初始|后续|额外)?(?:伤害|治疗量?|临时生命值|生命值)";
+const ZH_UPCAST_VERB = "(?:便|就|均)?(?:增加|提高|提升|额外(?:造成|受到|恢复|回复|获得)|多(?:造成|恢复|获得))";
+const ZH_UPCAST_DICE = "(?:\\{@(?:damage|dice)\\s+(?<tagDice>[^|}]+)(?:\\|[^}]+)?\\}|(?<bareDice>[1-9]\\d*\\s*[dD]\\s*\\d+))";
+const RE_ZH_UPCAST_METRIC_DICE = new RegExp(`${ZH_UPCAST_METRIC}[^。；]{0,20}${ZH_UPCAST_VERB}(?:至多|最多)?\\s*${ZH_UPCAST_DICE}`, "g");
+const RE_ZH_UPCAST_VERB_DICE_METRIC = new RegExp(`${ZH_UPCAST_VERB}(?:至多|最多)?\\s*${ZH_UPCAST_DICE}\\s*点?(?:的)?${ZH_UPCAST_METRIC}`, "g");
+const RE_ZH_UPCAST_FLAT = new RegExp(`${ZH_UPCAST_METRIC}(?![源头])[^。；]{0,16}${ZH_UPCAST_VERB}\\s*(?<amount>\\d+)\\s*点?(?!\\s*[dD\\d尺英米分小天轮回个名环倍%])`, "g");
+const RE_ZH_UPCAST_TYPE = new RegExp(`(${ZH_SCALING_DAMAGE_WORDS})(?:伤害)?`, "g");
 
 /**
  * Extract pure upcast scaling rules from `entriesHigherLevel` without mutating clauses.
@@ -12,7 +26,7 @@ import { flattenEntryStrings, getDamageTypesFromText } from "../conversion-utils
  */
 export function extractSpellUpcastScaling(entriesHigherLevel) {
   if (!entriesHigherLevel) return [];
-  const strs = flattenEntryStrings(entriesHigherLevel);
+  const strs = flattenEntryStrings(entriesHigherLevel).map(unwrapFormattingTags);
   if (!strs.length) return [];
 
   /** @type {SpellScalingRuleIr[]} */
@@ -25,8 +39,17 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
 
   for (const str of strs) {
     const damageTypes = getDamageTypesFromText(str);
+    for (const zhTypeMatch of str.matchAll(RE_ZH_UPCAST_TYPE)) {
+      const mapped = normalizeDamageTypeToken(zhTypeMatch[1]);
+      if (VALID_DAMAGE_TYPES.has(mapped) && !damageTypes.includes(mapped)) {
+        damageTypes.push(mapped);
+      }
+    }
+
+    let foundTagRuleInStr = false;
     for (const m of str.matchAll(reHigherLevel)) {
       const text = m.groups?.text ?? "";
+      if (/#\$|\$#/.test(text)) continue;
       const [expBase = "", progression = "", addPerProgress = ""] = text.split("|");
       let delta = 1;
       const progNums = [...progression.matchAll(/\d+/g)].map(x => Number(x[0])).sort((a, b) => a - b);
@@ -40,6 +63,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
       const trimmedInc = addPerProgress.trim();
 
       if (trimmedInc && !Number.isNaN(Number(trimmedInc))) {
+        foundTagRuleInStr = true;
         rules.push({
           kind: "flat",
           mode,
@@ -51,6 +75,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
 
       const mDice = /^(\d*)\s*[dD]\s*(\d+)$/.exec(trimmedInc);
       if (mDice) {
+        foundTagRuleInStr = true;
         rules.push({
           kind: "dice",
           mode,
@@ -62,6 +87,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
         continue;
       }
 
+      foundTagRuleInStr = true;
       rules.push({
         kind: "formula",
         mode: "",
@@ -75,6 +101,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
       for (const m of str.matchAll(re)) {
         const addPerLevel = m.groups?.addPerLevel ?? "";
         if (!addPerLevel) continue;
+        foundTagRuleInStr = true;
         rules.push({
           kind: "flat",
           mode: "whole",
@@ -83,39 +110,104 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
         });
       }
     }
+
+    if (!foundTagRuleInStr && !/#\$|\$#/.test(str) && /(?:伤害|治疗量?|生命值|临时生命值)/.test(str)) {
+      const hasHalfCue = /每(?:高出?|提升|升|超出)[^。；，,]{0,8}(?:两|2)\s*(?:个)?环/.test(str);
+      const hasWholeCue = /每(?:使用比[^。；，,]{0,6}高|比[^。；，,]{0,6}高|高出?|提升|升|以高)\s*(?:一|1)?\s*(?:个)?环|每高于\s*[0-9一二三四五六七八九]\s*环/.test(str);
+      if (!hasHalfCue && !hasWholeCue) continue;
+      const mode = hasHalfCue ? "half" : "whole";
+
+      let foundZhDice = false;
+      const pushDiceMatches = (/** @type {RegExp} */ rx) => {
+        rx.lastIndex = 0;
+        for (const m of str.matchAll(rx)) {
+          const rawDice = (m.groups?.tagDice ?? m.groups?.bareDice ?? "").trim();
+          const mDice = /^(\d*)\s*[dD]\s*(\d+)$/.exec(rawDice);
+          if (!mDice) continue;
+          foundZhDice = true;
+          rules.push({
+            kind: "dice",
+            mode,
+            diceCount: Number(mDice[1] || "1"),
+            diceFace: Number(mDice[2]),
+            baseExpr: "",
+            damageTypes,
+          });
+        }
+      };
+
+      pushDiceMatches(RE_ZH_UPCAST_METRIC_DICE);
+      if (!foundZhDice) {
+        pushDiceMatches(RE_ZH_UPCAST_VERB_DICE_METRIC);
+      }
+      if (!foundZhDice) {
+        RE_ZH_UPCAST_FLAT.lastIndex = 0;
+        for (const m of str.matchAll(RE_ZH_UPCAST_FLAT)) {
+          const amount = m.groups?.amount ?? "";
+          if (!amount) continue;
+          rules.push({
+            kind: "flat",
+            mode,
+            amount,
+            damageTypes,
+          });
+        }
+      }
+    }
   }
 
   return rules;
 }
 
 /**
- * Extract pure cantrip scaling delta from cantrip prose or `scalingLevelDice`.
+ * Extract pure cantrip scaling delta from cantrip prose, `entriesHigherLevel`, or `scalingLevelDice`.
  * @param {{
  *   strCantripScaling: string | null,
  *   scalingLevelDice?: unknown,
+ *   entriesHigherLevel?: unknown,
  * }} params
  * @returns {CantripScalingRuleIr | null}
  */
-export function extractSpellCantripScaling({ strCantripScaling, scalingLevelDice }) {
-  if (strCantripScaling) {
+export function extractSpellCantripScaling({ strCantripScaling, scalingLevelDice, entriesHigherLevel }) {
+  let candidateStr = strCantripScaling ? unwrapFormattingTags(strCantripScaling) : null;
+  if (!candidateStr && entriesHigherLevel) {
+    const hiStrs = flattenEntryStrings(entriesHigherLevel).map(unwrapFormattingTags);
+    const hasCantripHeader = Array.isArray(entriesHigherLevel) && entriesHigherLevel.some(
+      e => e && typeof e === "object" && /^(?:戏法强化|Cantrip Upgrade)/i.test(String((/** @type {Record<string, unknown>} */ (e)).name ?? (/** @type {Record<string, unknown>} */ (e)).ENG_name ?? "")),
+    );
+    candidateStr = hiStrs.find(s => /(?:when you reach 5th level|At 5th level,|(?:到达|达到|升至|在)\s*第?\s*5\s*级)/i.test(s))
+      ?? (hasCantripHeader ? hiStrs.join(" ") : null);
+  }
+
+  if (candidateStr && !/#\$|\$#/.test(candidateStr)) {
     /** @type {string[]} */
     const diceTiers = [];
-    strCantripScaling.replace(/\(\{@(?:damage|dice) (?<diceMain>[^|}]+)(?:\|[^}]+)?\}/g, (...args) => {
-      const groups = args[args.length - 1];
-      if (groups?.diceMain) diceTiers.push(groups.diceMain.trim());
-      return "";
-    });
+    const tierRx = /[（(]\s*(?:\{@(?:damage|dice)\s+(?<diceTag>[^|}]+)(?:\|[^}]+)?\}|(?<bareDice>\d+\s*[dD]\s*\d+))[^)）]*[)）]/g;
+    for (const m of candidateStr.matchAll(tierRx)) {
+      const dt = (m.groups?.diceTag ?? m.groups?.bareDice ?? "").trim();
+      if (dt) diceTiers.push(dt);
+    }
 
     if (diceTiers.length === 2) {
-      const mFirst = /(?:^|[^(])\{@(?:damage|dice) (?<dice>[^|}]+)(?:\|[^}]+)?\}(?:[^)]|$)/.exec(strCantripScaling);
+      const mFirst = /(?:^|[^(（])\{@(?:damage|dice) (?<dice>[^|}]+)(?:\|[^}]+)?\}(?:[^)）]|$)/.exec(candidateStr);
       if (mFirst?.groups?.dice) diceTiers.unshift(mFirst.groups.dice.trim());
     }
 
-    if (diceTiers.length === 3) {
-      const mTier2 = /^(\d+)\s*[dD]\s*(\d+)/.exec(diceTiers[1]);
-      const mTier3 = /^(\d+)\s*[dD]\s*(\d+)/.exec(diceTiers[2]);
+    if (diceTiers.length >= 3) {
+      const mTier2 = /^(\d+)\s*[dD]\s*(\d+)/.exec(diceTiers[diceTiers.length - 2]);
+      const mTier3 = /^(\d+)\s*[dD]\s*(\d+)/.exec(diceTiers[diceTiers.length - 1]);
       if (mTier2 && mTier3) {
         const diff = Number(mTier3[1]) - Number(mTier2[1]);
+        if (diff > 0) {
+          return { mode: "whole", diceDelta: diff };
+        }
+      }
+    }
+
+    if (/(?:5\s*级|5th level)/i.test(candidateStr)) {
+      const mZhDelta = /(?:增加|提高|提升)\s*(?:\{@(?:damage|dice)\s+(?<c1>\d+)\s*[dD]\s*\d+(?:\|[^}]+)?\}|(?<c2>\d+)\s*[dD]\s*\d+)/.exec(candidateStr);
+      if (mZhDelta?.groups) {
+        const diff = Number(mZhDelta.groups.c1 || mZhDelta.groups.c2);
         if (diff > 0) {
           return { mode: "whole", diceDelta: diff };
         }

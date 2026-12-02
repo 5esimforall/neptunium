@@ -570,12 +570,17 @@ function pairFeatureLists(enList, zhList) {
 
 /**
  * Determine if the creature possesses the `Magic Weapons` or `Angelic Weapons` trait (`Bundle.js:117840`).
- * @param {Raw5etoolsMonster | null | undefined} en
+ * @param {Raw5etoolsMonster | null | undefined} monster
  * @returns {boolean}
  */
-function detectMagicWeaponsTrait(en) {
-  if (!en || !Array.isArray(en.trait)) return false;
-  return en.trait.some(t => typeof t?.name === "string" && /\b(?:Magic|Angelic) Weapons\b/i.test(t.name));
+function detectMagicWeaponsTrait(monster) {
+  if (!monster || !Array.isArray(monster.trait)) return false;
+  return monster.trait.some(t => {
+    if (typeof t?.name !== "string") return false;
+    const trimmed = t.name.trim();
+    return /\b(?:Magic|Angelic) Weapons\b/i.test(trimmed)
+      || /^(?:魔法武器|天使武器|魔化武器)(?:$|[\s（(与和])/.test(trimmed);
+  });
 }
 
 /**
@@ -659,9 +664,12 @@ function convertSingleCreatureFeature({
 
   if (usesInfo.isFound && activation.type === "") {
     activation.type = "none";
-    const firstStr = enEntry?.entries?.[0];
-    if (typeof firstStr === "string" && /^(?:If |When )/i.test(firstStr.trim())) {
-      activation.condition = stripTags(firstStr.trim());
+    const firstStr = enEntry?.entries?.[0] ?? zhEntry?.entries?.[0];
+    if (typeof firstStr === "string") {
+      const trimmedFirst = firstStr.trim();
+      if (enEntry ? /^(?:If |When )/i.test(trimmedFirst) : /^(?:如果|若(?!干)|当)/.test(trimmedFirst)) {
+        activation.condition = stripTags(trimmedFirst);
+      }
     }
   }
 
@@ -802,7 +810,7 @@ function convertSingleCreatureFeature({
         },
       },
       legendaryResistanceMax: Number.isFinite(zhLegResMax) && zhLegResMax > 0 ? zhLegResMax : 0,
-      usedZhDegraded: true,
+      usedZhDegraded: hasEnglishMonster,
     };
   }
 
@@ -1001,7 +1009,7 @@ export function buildMonsterEmbeddedItems(record, context) {
   const en = record.english;
   const zh = record.chinese;
   const hasEnglishMonster = Boolean(en);
-  const hasMagicWeapons = detectMagicWeaponsTrait(en);
+  const hasMagicWeapons = detectMagicWeaponsTrait(en ?? zh);
   const scData = extractSpellcastingData(en ?? zh);
 
   /** @type {Dnd5eNpcEmbeddedItem[]} */
@@ -1009,7 +1017,7 @@ export function buildMonsterEmbeddedItems(record, context) {
   /** @type {string[]} */
   const warnings = [];
   let legendaryResistanceMax = 0;
-  let degraded = !en;
+  const degraded = false;
 
   /** @type {Array<{ section: "trait" | "action" | "bonus" | "reaction" | "legendary" | "mythic" | "lair", enList?: Raw5etoolsMonsterEntry[], zhList?: Raw5etoolsMonsterEntry[] }>} */
   const sections = [
@@ -1048,9 +1056,6 @@ export function buildMonsterEmbeddedItems(record, context) {
       });
       items.push(converted.item);
       legendaryResistanceMax = Math.max(legendaryResistanceMax, converted.legendaryResistanceMax);
-      if (converted.usedZhDegraded && !hasEnglishMonster) {
-        degraded = true;
-      }
     }
   }
 

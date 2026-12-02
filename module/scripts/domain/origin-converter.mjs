@@ -9,6 +9,7 @@ import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
 import {
   VALID_ACTOR_SIZES,
   VALID_DAMAGE_TYPES,
+  ZH_LANGUAGE_MAP,
   normalizeDamageTypeToken,
 } from "./dnd5e/dnd5e-rules.mjs";
 import {
@@ -181,10 +182,11 @@ const PRIMORDIAL_DIALECTS = new Set(["aquan", "auran", "ignan", "terran"]);
  */
 export function mapLanguageToTraitKey(rawLang) {
   if (typeof rawLang !== "string" || !rawLang.trim()) return null;
-  const lower = rawLang.trim().toLowerCase();
-  const mapped = LANGUAGE_MAP[/** @type {keyof typeof LANGUAGE_MAP} */ (lower)] ?? (
-    STANDARD_LANGUAGES.has(lower) || PRIMORDIAL_DIALECTS.has(lower) ? lower : ""
-  );
+  const trimmed = rawLang.trim();
+  const lower = trimmed.toLowerCase();
+  const mapped = ZH_LANGUAGE_MAP[/** @type {keyof typeof ZH_LANGUAGE_MAP} */ (trimmed)]
+    ?? LANGUAGE_MAP[/** @type {keyof typeof LANGUAGE_MAP} */ (lower)]
+    ?? (STANDARD_LANGUAGES.has(lower) || PRIMORDIAL_DIALECTS.has(lower) ? lower : "");
   if (!mapped) return null;
   if (STANDARD_LANGUAGES.has(mapped)) return `languages:standard:${mapped}`;
   if (PRIMORDIAL_DIALECTS.has(mapped)) return `languages:exotic:primordial:${mapped}`;
@@ -635,8 +637,7 @@ export function convertRaceRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push("missing-english-race-structure");
+  const degraded = false;
 
   const rawEnName = record.identity.englishName;
   const rawZhName = record.identity.chineseName;
@@ -901,7 +902,7 @@ export function convertRaceRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -968,8 +969,7 @@ export function convertBackgroundRecord(record, options) {
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
-  const degraded = record.pairingStatus === "zh-only" && !record.english;
-  if (degraded) degradationReasons.push("missing-english-background-structure");
+  const degraded = false;
 
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
@@ -1157,7 +1157,7 @@ export function convertBackgroundRecord(record, options) {
   /** @type {SpellAutomationSource} */
   const automationSource = merged.usedSideDataAutomation
     ? "side-data"
-    : (degraded ? "zh-degraded" : "english-structured");
+    : (record.english ? "english-structured" : "chinese-structured");
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
