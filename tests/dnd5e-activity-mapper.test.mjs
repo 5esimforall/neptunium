@@ -259,6 +259,32 @@ test("mapClausesToDamageBlocks transforms tokens, rewrites @mod without mutating
   assert.deepEqual(blocks[1].parts[0].scaling, { mode: "whole", number: 1, formula: "" });
   assert.deepEqual(iceKnifeIr, irSnapshot, "Stage-2 mapping must not mutate Stage-1 IR");
 
+  // Multi-variant same-dice blocks (Spirit Guardians style) share single upcast scaling rule unless initialOnly
+  const sgIr = makeIr({
+    sourceKind: "spell",
+    clauses: [
+      { role: null, onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 3, diceFace: 8, inlineBonus: "", symbolicBonuses: [], types: ["radiant"] }] },
+      { role: null, onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 3, diceFace: 8, inlineBonus: "", symbolicBonuses: [], types: ["necrotic"] }] },
+    ],
+    upcastScaling: [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 8, baseExpr: "3d8", damageTypes: [] }],
+  });
+  const sgBlocks = mapClausesToDamageBlocks(sgIr, { mode: "player" });
+  assert.deepEqual(sgBlocks[0].parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+  assert.deepEqual(sgBlocks[1].parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+
+  // initialOnly restricts scaling to the initial matching block (Wall of Fire initial-only phrasing)
+  const initialOnlyIr = makeIr({
+    sourceKind: "spell",
+    clauses: [
+      { role: null, onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 5, diceFace: 8, inlineBonus: "", symbolicBonuses: [], types: ["fire"] }] },
+      { role: null, onSave: "none", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 5, diceFace: 8, inlineBonus: "", symbolicBonuses: [], types: ["fire"] }] },
+    ],
+    upcastScaling: [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 8, baseExpr: "5d8", damageTypes: ["fire"], initialOnly: true }],
+  });
+  const initBlocks = mapClausesToDamageBlocks(initialOnlyIr, { mode: "player" });
+  assert.deepEqual(initBlocks[0].parts[0].scaling, { mode: "whole", number: 1, formula: "" });
+  assert.equal(initBlocks[1].parts[0].scaling.mode, "");
+
   // Relaxed upcast synthesis when no damage blocks were found in main prose
   const relaxedIr = makeIr({
     sourceKind: "spell",

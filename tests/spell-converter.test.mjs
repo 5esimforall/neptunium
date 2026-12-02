@@ -806,3 +806,312 @@ test("zh-only spell Chinese semantics handle formatted attack/cantrip scaling, b
   assert.equal(biAct.damage.parts[0].denomination, 6);
   assert.deepEqual(biAct.damage.parts[0].types, ["fire"]);
 });
+
+test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity scaling, AoE templates, and multi-save", () => {
+  // 1. False condition suppression (English authoritative metadata + zh-only immunity/cure/object)
+  const hastePhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Haste",
+    chineseName: "加速术",
+    english: {
+      name: "Haste",
+      source: "PHB",
+      level: 3,
+      school: "T",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: ["When the spell ends, the target can't move or take actions until after its next turn, and suffers {@condition incapacitated}-like lethargy."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(hastePhb.document.effects.length, 0);
+
+  const sleepPhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Sleep",
+    chineseName: "睡眠术",
+    english: {
+      name: "Sleep",
+      source: "PHB",
+      level: 1,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 90 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+      conditionInflict: ["unconscious"],
+      entries: ["Affected creatures fall {@condition unconscious}. {@condition Charmed}-immune creatures aren't affected."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.deepEqual(sleepPhb.document.effects.flatMap(e => e.statuses), ["unconscious"]);
+
+  const zhProtect = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    rulesEdition: "unknown",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "纯洁灵光",
+    chinese: {
+      name: "纯洁灵光",
+      source: "HB",
+      level: 4,
+      school: "A",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }],
+      entries: ["盟友无法陷入{@condition 魅惑}或{@condition 恐慌}状态，也不会被{@condition 震慑}。被法术附着的物体视作{@condition 隐形}。"],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(zhProtect.document.effects.length, 0);
+
+  // 2. Range unit normalization ("ft", "mile", "plane", embedded "5 feet") without spec fallback warnings
+  const rangeFt = convertSpellRecord(makeRecord({
+    source: "HB",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "简写距离术",
+    chinese: {
+      name: "简写距离术",
+      source: "HB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "ft", amount: 60 } },
+      duration: [{ type: "instant" }],
+      entries: ["闪光。"],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.deepEqual(rangeFt.document.system.range, { value: "60", units: "ft", special: "" });
+  assert.equal(rangeFt.warnings.some(w => w.includes("Unrecognized")), false);
+
+  const rangeMile = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Distant Whisper",
+    chineseName: "千里传音",
+    english: {
+      name: "Distant Whisper",
+      source: "PHB",
+      level: 3,
+      school: "T",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "mile", amount: 5 } },
+      duration: [{ type: "instant" }],
+      entries: ["Send a message."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.deepEqual(rangeMile.document.system.range, { value: "5", units: "mi", special: "" });
+
+  // Also verify standard point distance object with "5 feet" type string
+  const rangeFeetStr = convertSpellRecord(makeRecord({
+    source: "TCE",
+    englishName: "Melee Cantrip",
+    chineseName: "近战戏法",
+    english: {
+      name: "Melee Cantrip",
+      source: "TCE",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "5 feet" } },
+      duration: [{ type: "instant" }],
+      entries: ["Test."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(rangeFeetStr.document.system.range.units, "ft");
+  assert.equal(rangeFeetStr.document.system.range.value, "5");
+
+  const rangePlane = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Planar Message",
+    chineseName: "位面传讯",
+    english: {
+      name: "Planar Message",
+      source: "PHB",
+      level: 3,
+      school: "D",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "plane" } },
+      duration: [{ type: "instant" }],
+      entries: ["Send across planes."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.deepEqual(rangePlane.document.system.range, { value: "", units: "spec", special: "Same plane" });
+  assert.equal(rangePlane.warnings.some(w => w.includes("Unrecognized")), false);
+
+  // 3. L0 fixes: Booming Blade double-level rewrite & PHB Witch Bolt curated sideData fallback
+  const booming = convertSpellRecord(makeRecord({
+    source: "TCE",
+    englishName: "Booming Blade",
+    chineseName: "轰雷剑",
+    english: {
+      name: "Booming Blade",
+      source: "TCE",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      entries: ["Make a melee attack."],
+    },
+    sideData: {
+      name: "Booming Blade",
+      source: "TCE",
+      activities: [
+        {
+          type: "damage",
+          damage: {
+            parts: [
+              { custom: { enabled: true, formula: "(floor(((@details.level + @attributes.spell.level) + 1) / 6))d8" }, types: ["thunder"] },
+            ],
+          },
+        },
+      ],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(
+    JSON.stringify(booming.document.system.activities).includes("@attributes.spell.level"),
+    false,
+  );
+  assert.equal(
+    Object.values(booming.document.system.activities)[0].damage.parts[0].custom.formula,
+    "(floor((@details.level + 1) / 6))d8",
+  );
+
+  const witchBolt = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Witch Bolt",
+    chineseName: "巫术箭",
+    english: {
+      name: "Witch Bolt",
+      source: "PHB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      spellAttack: ["R"],
+      damageInflict: ["lightning"],
+      entries: ["Make a ranged spell attack dealing {@damage 1d12} lightning damage."],
+    },
+    sideData: {
+      name: "Witch Bolt",
+      source: "PHB",
+      activities: [
+        { type: "attack", effects: [{ foundryId: "witchBolt" }] },
+      ],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(witchBolt.warnings.some(w => w.includes("Unresolved sideData effect foundryId")), false);
+  assert.ok(witchBolt.document.effects.some(e => e.name === "Witch Bolt" || e.name === "巫术箭"));
+
+  // 4. Multi-activity scaling (Spirit Guardians scales both; Wall of Fire initial-only stays selective)
+  const sg = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Spirit Guardians",
+    chineseName: "灵体卫士",
+    english: {
+      name: "Spirit Guardians",
+      source: "XPHB",
+      level: 3,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "emanation", distance: { type: "feet", amount: 15 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }],
+      savingThrow: ["wisdom"],
+      damageInflict: ["radiant", "necrotic"],
+      entries: [
+        "Each creature makes a Wisdom saving throw. On a failed save, it takes {@damage 3d8} radiant damage (if you are good or neutral) or {@damage 3d8} necrotic damage (if you are evil), and half as much on a success.",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "Using a Higher-Level Spell Slot", entries: ["The damage increases by {@scaledamage 3d8|3-9|1d8} for each slot level above 3."] },
+      ],
+    },
+  }), { snapshotId: "snap-b1" });
+  const sgActs = Object.values(sg.document.system.activities).filter(a => a.damage?.parts?.length > 0);
+  assert.equal(sgActs.length, 2);
+  assert.equal(sgActs.every(a => a.damage.parts[0].scaling.mode === "whole"), true);
+
+  const wallOfFire = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Wall of Fire",
+    chineseName: "火墙术",
+    english: {
+      name: "Wall of Fire",
+      source: "PHB",
+      level: 4,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 120 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["dexterity"],
+      damageInflict: ["fire"],
+      areaTags: ["W"],
+      entries: [
+        "You create a wall 60 feet long, 20 feet high, and 1 foot thick. Each creature makes a Dexterity saving throw, taking {@damage 5d8} fire damage on a failed save, or half on a success.",
+        "One side deals {@damage 5d8} fire damage to creatures ending their turn near it.",
+      ],
+      entriesHigherLevel: [
+        { type: "entries", name: "At Higher Levels", entries: ["The initial damage increases by {@scaledamage 5d8|4-9|1d8} for each slot level above 4."] },
+      ],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(wallOfFire.document.system.target.template.type, "wall");
+  assert.equal(wallOfFire.document.system.target.template.size, "60");
+  assert.equal(wallOfFire.document.system.target.template.height, "20");
+  const wofParts = Object.values(wallOfFire.document.system.activities).flatMap(a => a.damage?.parts ?? []);
+  assert.equal(wofParts.length, 2);
+  assert.equal(wofParts[0].scaling.mode, "whole");
+  assert.equal(wofParts[1].scaling.mode, "");
+
+  // 5. AoE templates & multi-save (Sleet Storm XPHB, Blade Barrier, Storm Sphere, Thunderclap)
+  const sleetStormXphb = convertSpellRecord(makeRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Sleet Storm",
+    chineseName: "冰风暴",
+    english: {
+      name: "Sleet Storm",
+      source: "XPHB",
+      level: 3,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 150 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["dexterity", "constitution"],
+      areaTags: ["Y"],
+      entries: [
+        "Until the spell ends, freezing rain falls in a 40-foot-tall, 20-foot-radius Cylinder. Each creature makes a Dexterity saving throw or falls prone, and concentration checks trigger a Constitution saving throw.",
+      ],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(sleetStormXphb.document.system.target.template.type, "cylinder");
+  assert.equal(sleetStormXphb.document.system.target.template.size, "20");
+  assert.equal(sleetStormXphb.document.system.target.template.height, "40");
+  assert.deepEqual(
+    Object.values(sleetStormXphb.document.system.activities)[0].save.ability,
+    ["dex", "con"],
+  );
+
+  const thunderclap = convertSpellRecord(makeRecord({
+    source: "XGE",
+    englishName: "Thunderclap",
+    chineseName: "雷鸣掌",
+    english: {
+      name: "Thunderclap",
+      source: "XGE",
+      level: 0,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "emanation", distance: { type: "feet", amount: 5 } },
+      duration: [{ type: "instant" }],
+      savingThrow: ["constitution"],
+      damageInflict: ["thunder"],
+      areaTags: ["R"],
+      entries: ["Each creature within range other than you must succeed on a Constitution saving throw or take {@damage 1d6} thunder damage."],
+    },
+  }), { snapshotId: "snap-b1" });
+  assert.equal(thunderclap.document.system.target.template.type, "radius");
+  assert.equal(thunderclap.document.system.target.template.size, "5");
+});

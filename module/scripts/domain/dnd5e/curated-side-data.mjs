@@ -239,6 +239,24 @@ function makeResourcePoolErrata(source, className, englishName, identifier, uses
  * @type {readonly CuratedSideDataEntry[]}
  */
 export const CURATED_SIDE_DATA = Object.freeze([
+  {
+    prop: "spell",
+    source: "PHB",
+    englishName: "Witch Bolt",
+    priority: "default",
+    sideData: {
+      name: "Witch Bolt",
+      source: "PHB",
+      effects: [
+        {
+          foundryId: "witchBolt",
+          name: "Witch Bolt",
+          duration: { seconds: 60 },
+          transfer: false,
+        },
+      ],
+    },
+  },
   makeTorchErrata("PHB", "", "action"),
   makeTorchErrata("XPHB", "24", "util"),
   makeLayOnHandsErrata("PHB", "Lay on Hands", "lohHeal14", "lohCure14", "Cure Disease / Poison", "action"),

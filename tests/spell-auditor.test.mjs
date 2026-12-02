@@ -116,7 +116,7 @@ test("clean combat spell (Fireball) passes L0–L3 and classifies as simple-comb
 });
 
 test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusion phrases without flagging valid conditions", () => {
-  // 1. English Haste: prose mentions Incapacitated when spell ends, conditionInflict is empty -> error
+  // 1. English Haste: converter no longer invents false condition, while auditor catches synthetic mismatch -> error
   const haste = makeSpellRecord({
     source: "PHB",
     rulesEdition: "2014",
@@ -134,13 +134,17 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
       entries: ["When the spell ends, the target becomes {@condition incapacitated} until after its next turn."],
     },
   });
-  const hasteRep = convertAndAudit(haste).report;
+  assert.equal(convertAndAudit(haste).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"), false);
+  const hasteConverted = convertSpellRecord(haste, { snapshotId: "test-snap" });
+  const hasteBrokenDoc = structuredClone(hasteConverted.document);
+  hasteBrokenDoc.effects = [{ _id: "effhaste00000001", name: "Incapacitated", statuses: ["incapacitated"] }];
+  const hasteRep = auditSingleSpell({ record: haste, document: hasteBrokenDoc, warnings: [], degraded: false });
   const hasteFinding = hasteRep.findings.find(f => f.code === "L2_SUSPECT_FALSE_CONDITION");
   assert.ok(hasteFinding);
   assert.equal(hasteFinding.severity, "error");
   assert.equal(hasteRep.passL2, false);
 
-  // 2. English Protection from Poison: prose mentions {@condition poisoned}, conditionInflict is empty -> error
+  // 2. English Protection from Poison: converter suppresses cure context, while auditor catches synthetic mismatch -> error
   const protPoison = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -158,8 +162,13 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
       entries: ["You neutralize the {@condition poisoned} condition affecting the target."],
     },
   });
+  assert.equal(convertAndAudit(protPoison).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"), false);
+  const protConverted = convertSpellRecord(protPoison, { snapshotId: "test-snap" });
+  const protBrokenDoc = structuredClone(protConverted.document);
+  protBrokenDoc.effects = [{ _id: "effprot000000001", name: "Poisoned", statuses: ["poisoned"] }];
   assert.equal(
-    convertAndAudit(protPoison).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION" && f.severity === "error"),
+    auditSingleSpell({ record: protPoison, document: protBrokenDoc, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION" && f.severity === "error"),
     true,
   );
 
@@ -187,7 +196,7 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
     false,
   );
 
-  // 4. zh-only exclusion phrasing -> warning
+  // 4. zh-only exclusion phrasing: converter suppresses immunity context, while auditor flags synthetic effect -> warning
   const zhImmune = makeSpellRecord({
     source: "HB",
     rulesEdition: "2014",
@@ -206,7 +215,16 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
       entries: ["目标在法术持续期间免疫{@condition 恐慌}状态。"],
     },
   });
-  const zhImmuneFinding = convertAndAudit(zhImmune).report.findings.find(f => f.code === "L2_SUSPECT_FALSE_CONDITION");
+  assert.equal(convertAndAudit(zhImmune).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"), false);
+  const zhImmuneConverted = convertSpellRecord(zhImmune, { snapshotId: "test-snap" });
+  const zhImmuneBrokenDoc = structuredClone(zhImmuneConverted.document);
+  zhImmuneBrokenDoc.effects = [{ _id: "effzhimm00000001", name: "Frightened", statuses: ["frightened"] }];
+  const zhImmuneFinding = auditSingleSpell({
+    record: zhImmune,
+    document: zhImmuneBrokenDoc,
+    warnings: [],
+    degraded: false,
+  }).findings.find(f => f.code === "L2_SUSPECT_FALSE_CONDITION");
   assert.ok(zhImmuneFinding);
   assert.equal(zhImmuneFinding.severity, "warning");
 
@@ -235,10 +253,36 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
     convertAndAudit(zhValidBlind).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"),
     false,
   );
+
+  // 6. zh-only save-success negation text with matching conditionInflict -> clean (no false alarm)
+  const zhProneWithMeta = makeSpellRecord({
+    source: "HB",
+    rulesEdition: "2014",
+    library: "third-party",
+    pairingStatus: "zh-only",
+    englishName: null,
+    chineseName: "震地波",
+    chinese: {
+      name: "震地波",
+      source: "HB",
+      level: 1,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 30 } },
+      duration: [{ type: "instant" }],
+      savingThrow: ["strength"],
+      conditionInflict: ["倒地"],
+      entries: ["目标必须进行力量豁免，失败则陷入{@condition 倒地}状态，成功时不会陷入{@condition 倒地}。"],
+    },
+  });
+  assert.equal(
+    convertAndAudit(zhProneWithMeta).report.findings.some(f => f.code === "L2_SUSPECT_FALSE_CONDITION"),
+    false,
+  );
 });
 
 test("L0 formula checks flag double-level and double-scaling without false positives on Armor of Agathys", () => {
-  // Booming Blade style double level formula
+  // Booming Blade style double level formula: converter sanitizes it, while auditor catches un-normalized doc
   const doubleLevel = makeSpellRecord({
     source: "TCE",
     rulesEdition: "2014",
@@ -272,7 +316,13 @@ test("L0 formula checks flag double-level and double-scaling without false posit
       ],
     },
   });
-  const dlRep = convertAndAudit(doubleLevel).report;
+  assert.equal(convertAndAudit(doubleLevel).report.findings.some(f => f.code === "L0_DOUBLE_LEVEL_FORMULA"), false);
+  const dlConverted = convertSpellRecord(doubleLevel, { snapshotId: "test-snap" });
+  const dlBrokenDoc = structuredClone(dlConverted.document);
+  const firstDlActId = Object.keys(dlBrokenDoc.system.activities)[0];
+  dlBrokenDoc.system.activities[firstDlActId].damage.parts[0].custom.formula =
+    "(floor(((@details.level + @attributes.spell.level) + 1) / 6))d8";
+  const dlRep = auditSingleSpell({ record: doubleLevel, document: dlBrokenDoc, warnings: [], degraded: false });
   assert.equal(dlRep.findings.some(f => f.code === "L0_DOUBLE_LEVEL_FORMULA"), true);
   assert.equal(dlRep.passL0, false);
 
@@ -392,7 +442,8 @@ test("L0 formula checks flag double-level and double-scaling without false posit
 });
 
 test("L1 checks catch blank school, ft range fallback, multi-save truncation, missing templates, scaling issues, and zh-only prose gaps", () => {
-  // Blank school + "ft" range typo + multi-save truncation + wall missing template
+  // Blank school still flagged by converter, while "ft" range, multi-save, and wall template now convert cleanly;
+  // auditor catches synthetic regressions on range fallback, truncated saves, and missing templates.
   const tricky = makeSpellRecord({
     source: "HB",
     rulesEdition: "unknown",
@@ -413,13 +464,40 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
       entries: ["造出一道 60 尺长、20 尺高的灵能之墙。生物须进行敏捷豁免，失败受到 4d8 点心灵伤害，随后须进行体质豁免。"],
     },
   });
-  const trickyCodes = new Set(convertAndAudit(tricky).report.findings.map(f => f.code));
+  const trickyConverted = convertSpellRecord(tricky, { snapshotId: "test-snap" });
+  assert.equal(trickyConverted.document.system.range.units, "ft");
+  assert.equal(trickyConverted.document.system.target.template.type, "wall");
+  assert.deepEqual(
+    Object.values(trickyConverted.document.system.activities)[0].save.ability,
+    ["dex", "con"],
+  );
+  const trickyCodes = new Set(auditSingleSpell({
+    record: tricky,
+    document: trickyConverted.document,
+    warnings: trickyConverted.warnings,
+    degraded: false,
+  }).findings.map(f => f.code));
   assert.equal(trickyCodes.has("L1_BLANK_SCHOOL"), true);
-  assert.equal(trickyCodes.has("L1_RANGE_FALLBACK_SPEC"), true);
-  assert.equal(trickyCodes.has("L1_MULTI_SAVE_TRUNCATED"), true);
-  assert.equal(trickyCodes.has("L1_AOE_META_NO_TEMPLATE"), true);
+  assert.equal(trickyCodes.has("L1_RANGE_FALLBACK_SPEC"), false);
+  assert.equal(trickyCodes.has("L1_MULTI_SAVE_TRUNCATED"), false);
+  assert.equal(trickyCodes.has("L1_AOE_META_NO_TEMPLATE"), false);
 
-  // Attack + AoE missing template (Ice Knife style)
+  const trickyBrokenDoc = structuredClone(trickyConverted.document);
+  trickyBrokenDoc.system.range = { value: null, units: "spec", special: "" };
+  trickyBrokenDoc.system.target.template = { type: "", size: "", width: "", height: "", units: "ft", count: "", contiguous: false };
+  const firstTrickyActId = Object.keys(trickyBrokenDoc.system.activities)[0];
+  trickyBrokenDoc.system.activities[firstTrickyActId].save.ability = ["dex"];
+  const brokenTrickyCodes = new Set(auditSingleSpell({
+    record: tricky,
+    document: trickyBrokenDoc,
+    warnings: ['Unrecognized range distance type "ft"; fell back to "spec".'],
+    degraded: false,
+  }).findings.map(f => f.code));
+  assert.equal(brokenTrickyCodes.has("L1_RANGE_FALLBACK_SPEC"), true);
+  assert.equal(brokenTrickyCodes.has("L1_MULTI_SAVE_TRUNCATED"), true);
+  assert.equal(brokenTrickyCodes.has("L1_AOE_META_NO_TEMPLATE"), true);
+
+  // Attack + AoE (Ice Knife style): converter extracts template, while auditor flags missing template on broken doc
   const iceKnifeLike = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -440,7 +518,17 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
       entries: ["Make a ranged spell attack dealing {@damage 1d10} piercing damage. The shard explodes in a 5-foot radius; each creature makes a Dexterity saving throw or takes {@damage 2d6} cold damage."],
     },
   });
-  const aoeFinding = convertAndAudit(iceKnifeLike).report.findings.find(f => f.code === "L1_AOE_META_NO_TEMPLATE");
+  const iceConv = convertSpellRecord(iceKnifeLike, { snapshotId: "test-snap" });
+  assert.equal(iceConv.document.system.target.template.type, "radius");
+  assert.equal(iceConv.document.system.target.template.size, "5");
+  const iceBrokenDoc = structuredClone(iceConv.document);
+  iceBrokenDoc.system.target.template = { type: "", size: "", width: "", height: "", units: "ft", count: "", contiguous: false };
+  const aoeFinding = auditSingleSpell({
+    record: iceKnifeLike,
+    document: iceBrokenDoc,
+    warnings: [],
+    degraded: false,
+  }).findings.find(f => f.code === "L1_AOE_META_NO_TEMPLATE");
   assert.ok(aoeFinding);
   assert.match(aoeFinding.detail, /attack-with-aoe/);
 
@@ -524,7 +612,8 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
   });
   assert.equal(cantripReport.findings.some(f => f.code === "L1_CANTRIP_SCALE_NO_SCALING"), true);
 
-  // Multi-activity scaling drop (Spirit Guardians style)
+  // Multi-activity scaling drop (Spirit Guardians style): converter scales both variants,
+  // while auditor flags synthetic doc where one damage activity loses scaling
   const spiritGuardians = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -548,8 +637,21 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
       ],
     },
   });
+  const sgConv = convertSpellRecord(spiritGuardians, { snapshotId: "test-snap" });
+  const sgDmgActs = Object.values(sgConv.document.system.activities).filter(a => a.damage?.parts?.length > 0);
+  assert.equal(sgDmgActs.length, 2);
+  assert.equal(sgDmgActs.every(a => a.damage.parts[0].scaling.mode === "whole"), true);
   assert.equal(
-    convertAndAudit(spiritGuardians).report.findings.some(f => f.code === "L1_MULTI_ACTIVITY_SCALING_DROP"),
+    auditSingleSpell({ record: spiritGuardians, document: sgConv.document, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L1_MULTI_ACTIVITY_SCALING_DROP"),
+    false,
+  );
+  const sgBrokenDoc = structuredClone(sgConv.document);
+  const sgBrokenAct = Object.values(sgBrokenDoc.system.activities).filter(a => a.damage?.parts?.length > 0)[1];
+  sgBrokenAct.damage.parts[0].scaling = { mode: "", number: null, formula: "" };
+  assert.equal(
+    auditSingleSpell({ record: spiritGuardians, document: sgBrokenDoc, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L1_MULTI_ACTIVITY_SCALING_DROP"),
     true,
   );
 
@@ -872,27 +974,45 @@ test("runAuditSpellsCli works end-to-end with temp snapshot, reference JSON, fil
         entries: ["20-foot-radius Sphere. Dexterity saving throw. {@damage 8d6} fire damage, or half as much on a success."],
       },
     });
-    const badHaste = makeSpellRecord({
+    const badDoubleScaling = makeSpellRecord({
       source: "PHB",
       rulesEdition: "2014",
-      englishName: "Haste",
-      chineseName: "加速术",
+      englishName: "Broken Frost Armor",
+      chineseName: "破损冰甲",
       english: {
-        name: "Haste",
+        name: "Broken Frost Armor",
         source: "PHB",
-        level: 3,
-        school: "T",
+        level: 1,
+        school: "A",
         time: [{ number: 1, unit: "action" }],
-        range: { type: "point", distance: { type: "feet", amount: 30 } },
-        duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
-        conditionInflict: [],
-        entries: ["When the spell ends, the target is {@condition incapacitated}."],
+        range: { type: "point", distance: { type: "self" } },
+        duration: [{ type: "timed", duration: { type: "hour", amount: 1 } }],
+        entries: ["You gain 5 temporary hit points."],
+      },
+      sideData: {
+        name: "Broken Frost Armor",
+        source: "PHB",
+        activities: [
+          {
+            type: "damage",
+            activation: { type: "action", value: 1 },
+            damage: {
+              parts: [
+                {
+                  custom: { enabled: true, formula: "5 * @item.level" },
+                  types: ["cold"],
+                  scaling: { mode: "whole", formula: "5" },
+                },
+              ],
+            },
+          },
+        ],
       },
     });
 
     await writeFile(
       join(snapDir, "shards", "spell", "00.json"),
-      JSON.stringify({ [fireball.identity.key]: fireball, [badHaste.identity.key]: badHaste }),
+      JSON.stringify({ [fireball.identity.key]: fireball, [badDoubleScaling.identity.key]: badDoubleScaling }),
       "utf8",
     );
 
@@ -947,7 +1067,7 @@ test("runAuditSpellsCli works end-to-end with temp snapshot, reference JSON, fil
 
     const writtenMd = await readFile(mdPath, "utf8");
     assert.match(writtenMd, /外部参考集差分比对/);
-    assert.match(writtenMd, /L2_SUSPECT_FALSE_CONDITION/);
+    assert.match(writtenMd, /L0_DOUBLE_SCALING_FORMULA/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

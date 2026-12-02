@@ -38,6 +38,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
   ];
 
   for (const str of strs) {
+    const initialOnly = /\b(?:initial|first)\s+damage\b|初始伤害|第一阶段/i.test(str);
     const damageTypes = getDamageTypesFromText(str);
     for (const zhTypeMatch of str.matchAll(RE_ZH_UPCAST_TYPE)) {
       const mapped = normalizeDamageTypeToken(zhTypeMatch[1]);
@@ -69,6 +70,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
           mode,
           amount: trimmedInc,
           damageTypes,
+          ...(initialOnly ? { initialOnly: true } : {}),
         });
         continue;
       }
@@ -83,6 +85,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
           diceFace: Number(mDice[2]),
           baseExpr: expBase,
           damageTypes,
+          ...(initialOnly ? { initialOnly: true } : {}),
         });
         continue;
       }
@@ -94,6 +97,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
         formula: trimmedInc,
         baseExpr: expBase,
         damageTypes,
+        ...(initialOnly ? { initialOnly: true } : {}),
       });
     }
 
@@ -107,6 +111,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
           mode: "whole",
           amount: addPerLevel,
           damageTypes,
+          ...(initialOnly ? { initialOnly: true } : {}),
         });
       }
     }
@@ -132,6 +137,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
             diceFace: Number(mDice[2]),
             baseExpr: "",
             damageTypes,
+            ...(initialOnly ? { initialOnly: true } : {}),
           });
         }
       };
@@ -150,6 +156,7 @@ export function extractSpellUpcastScaling(entriesHigherLevel) {
             mode,
             amount,
             damageTypes,
+            ...(initialOnly ? { initialOnly: true } : {}),
           });
         }
       }

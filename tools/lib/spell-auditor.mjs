@@ -839,8 +839,9 @@ export function auditSingleSpell(entry) {
         );
       }
     } else if (
-      (condInflictNorm.size > 0 && extraStatuses.length > 0)
-      || RE_ZH_COND_EXCLUSION.test(prose)
+      condInflictNorm.size > 0
+        ? extraStatuses.length > 0
+        : RE_ZH_COND_EXCLUSION.test(prose)
     ) {
       addFinding(
         findings,

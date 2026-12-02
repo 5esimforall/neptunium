@@ -91,10 +91,10 @@ export function createEmptySemantics(sourceKind) {
 /**
  * Extract Stage-1 `RuleSemanticsIr` once from a structural 5etools spell object (English or Chinese).
  * @param {Raw5etoolsSpell} structuralSpell
- * @param {{ level: number }} opts
+ * @param {{ level: number, isEnglishAuthoritative?: boolean }} opts
  * @returns {RuleSemanticsIr}
  */
-export function extractSpellSemantics(structuralSpell, { level }) {
+export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false }) {
   const { strsMain, strCantripScaling, embeddedHigherEntries } = partitionSpellEntryStrings(
     structuralSpell.entries,
     level === 0 ? structuralSpell.entriesHigherLevel : null,
@@ -156,10 +156,15 @@ export function extractSpellSemantics(structuralSpell, { level }) {
   const target = extractTargetArea({
     entries: structuralSpell.entries,
     isAttack: Boolean(attack),
+    areaTags: Array.isArray(structuralSpell.areaTags) ? structuralSpell.areaTags : null,
   });
 
   const joinedMain = strsMain.join(" ");
-  const conditions = extractStandardConditions(joinedMain, structuralSpell.conditionInflict);
+  const hasAuthoritativeConditionMeta = Boolean(isEnglishAuthoritative)
+    || (Array.isArray(structuralSpell.conditionInflict) && structuralSpell.conditionInflict.length > 0);
+  const conditions = extractStandardConditions(joinedMain, structuralSpell.conditionInflict, {
+    trustConditionInflictOnly: hasAuthoritativeConditionMeta,
+  });
 
   return {
     sourceKind: "spell",

@@ -14,6 +14,7 @@ import {
   computeConversionHash,
   convertSourceMeta,
   deterministicFoundryId,
+  flattenEntryText,
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import {
@@ -172,13 +173,13 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
       range = { value: "", units: "self", special: "" };
       template.type = SELF_AOE_TYPE_MAP[rangeType];
       template.size = amountStr;
-      template.units = distType === "miles" ? "mi" : "ft";
+      template.units = distType === "miles" || distType === "mile" || distType === "mi" ? "mi" : "ft";
     } else if (rangeType === "point") {
-      if (distType === "feet") {
+      if (distType === "feet" || distType === "foot" || distType === "ft") {
         range = { value: amountStr, units: "ft", special: "" };
-      } else if (distType === "miles") {
+      } else if (distType === "miles" || distType === "mile" || distType === "mi") {
         range = { value: amountStr, units: "mi", special: "" };
-      } else if (distType === "yards") {
+      } else if (distType === "yards" || distType === "yard" || distType === "yd" || distType === "yds") {
         range = { value: amountStr ? String(Number(amountStr) * 3) : "", units: "ft", special: "" };
       } else if (distType === "touch") {
         range = { value: "", units: "touch", special: "" };
@@ -190,12 +191,22 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
         range = { value: "", units: "any", special: "" };
       } else if (distType === "unlimited same plane") {
         range = { value: "", units: "spec", special: "Unlimited on the same plane" };
+      } else if (distType === "plane") {
+        range = { value: "", units: "spec", special: "Same plane" };
       } else {
-        const label = amountStr && distTypeRaw ? `${amountStr} ${distTypeRaw}` : (distTypeRaw || "Special");
-        if (distTypeRaw) {
-          warnings.push(`Unrecognized range distance type "${distTypeRaw}"; mapped to special ("${label}").`);
+        const embeddedFt = /^(\d+)\s*(?:feet|foot|ft)$/i.exec(distType);
+        const embeddedMi = /^(\d+)\s*(?:miles?|mi)$/i.exec(distType);
+        if (embeddedFt) {
+          range = { value: embeddedFt[1], units: "ft", special: "" };
+        } else if (embeddedMi) {
+          range = { value: embeddedMi[1], units: "mi", special: "" };
+        } else {
+          const label = amountStr && distTypeRaw ? `${amountStr} ${distTypeRaw}` : (distTypeRaw || "Special");
+          if (distTypeRaw) {
+            warnings.push(`Unrecognized range distance type "${distTypeRaw}"; mapped to special ("${label}").`);
+          }
+          range = { value: "", units: "spec", special: label };
         }
-        range = { value: "", units: "spec", special: label };
       }
     } else {
       warnings.push(`Unrecognized spell range type "${rangeType}"; defaulted to special.`);
@@ -218,6 +229,14 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
   }
 
   const areaTags = new Set(Array.isArray(structuralSpell.areaTags) ? structuralSpell.areaTags : []);
+  if (!template.type && (areaTags.has("S") || areaTags.has("R")) && (range.units === "ft" || range.units === "mi") && range.value) {
+    const plainProse = stripTags(flattenEntryText(structuralSpell.entries));
+    if (/\bwithin range\b|射程内(?:的)?(?:每个|所有)生物/i.test(plainProse)) {
+      template.type = areaTags.has("S") ? "sphere" : "radius";
+      template.size = range.value;
+      template.units = range.units;
+    }
+  }
   const affects = {
     count: approx.affects.count,
     type: approx.affects.type,
@@ -447,7 +466,10 @@ export function convertSpellRecord(record, options) {
     throw new Error(`Spell "${record.identity.key}" produced an empty display name.`);
   }
 
-  const semantics = extractSpellSemantics(structuralSpell, { level });
+  const semantics = extractSpellSemantics(structuralSpell, {
+    level,
+    isEnglishAuthoritative: Boolean(record.english),
+  });
   const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
   const { range, target } = convertRangeAndTarget(structuralSpell, semantics.target ?? null, warnings);
   const { duration, concentration, seconds } = convertDuration(structuralSpell, warnings);

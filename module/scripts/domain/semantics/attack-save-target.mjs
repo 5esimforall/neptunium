@@ -233,6 +233,84 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
     "i",
   );
 
+  if (isSpell) {
+    /** @type {AbilityCode[]} */
+    const collected = [];
+    /** @type {SaveDcSpecIr | null} */
+    let explicitDc = null;
+    /** @param {AbilityCode | null} code */
+    const pushAbility = code => {
+      if (code && !collected.includes(code)) collected.push(code);
+    };
+
+    const reDcActSaveG = new RegExp(reDcActSave.source, "gi");
+    const reDcTextG = new RegExp(reDcText.source, "gi");
+    const reZhAbilFirstDcG = new RegExp(reZhAbilFirstDc.source, "gi");
+    const reDcActSaveYourDcG = new RegExp(reDcActSaveYourDc.source, "gi");
+    const reDcTextYourDcG = new RegExp(reDcTextYourDc.source, "gi");
+    const reDcYourSpellSaveG = new RegExp(reDcYourSpellSave.source, "gi");
+    const reGenericSpellSaveG = new RegExp(reGenericSpellSave.source, "gi");
+
+    for (const str of strs) {
+      for (const m of str.matchAll(reDcActSaveG)) {
+        const ability = toAbilityCode(m.groups?.abilityAbv);
+        const rawDc = (m.groups?.dc ?? "").trim();
+        if (ability) {
+          pushAbility(ability);
+          if (!explicitDc && rawDc) {
+            explicitDc = /^\d+$/.test(rawDc) ? { kind: "numeric", dc: Number(rawDc) } : { kind: "formula", raw: rawDc };
+          }
+        }
+      }
+      for (const m of str.matchAll(reDcTextG)) {
+        const ability = toAbilityCode(m.groups?.ability);
+        const rawDc = (m.groups?.dc || m.groups?.dcAlt || "").trim();
+        if (ability) {
+          pushAbility(ability);
+          if (!explicitDc && rawDc) {
+            explicitDc = /^\d+$/.test(rawDc) ? { kind: "numeric", dc: Number(rawDc) } : { kind: "formula", raw: rawDc };
+          }
+        }
+      }
+      for (const m of str.matchAll(reZhAbilFirstDcG)) {
+        const ability = toAbilityCode(m.groups?.ability);
+        const rawDc = (m.groups?.dc || m.groups?.dcAlt || "").trim();
+        if (ability) {
+          pushAbility(ability);
+          if (!explicitDc && rawDc) {
+            explicitDc = /^\d+$/.test(rawDc) ? { kind: "numeric", dc: Number(rawDc) } : { kind: "formula", raw: rawDc };
+          }
+        }
+      }
+      for (const m of str.matchAll(reDcActSaveYourDcG)) {
+        pushAbility(toAbilityCode(m.groups?.abilityAbv));
+      }
+      for (const m of str.matchAll(reDcTextYourDcG)) {
+        pushAbility(toAbilityCode(m.groups?.ability || m.groups?.abilityZh));
+      }
+      for (const m of str.matchAll(reDcYourSpellSaveG)) {
+        pushAbility(toAbilityCode(m.groups?.ability));
+      }
+      for (const m of str.matchAll(reGenericSpellSaveG)) {
+        pushAbility(toAbilityCode(m.groups?.ability || m.groups?.abilityZh || m.groups?.abilityZhParen));
+      }
+    }
+
+    if (fallbackSaveAbilities?.length) {
+      for (const rawAbility of fallbackSaveAbilities) {
+        pushAbility(toAbilityCode(rawAbility));
+      }
+    }
+
+    if (collected.length > 0) {
+      return {
+        abilities: collected,
+        dc: explicitDc ?? { kind: "spell-save" },
+      };
+    }
+    return null;
+  }
+
   /** @type {{ ability: AbilityCode, dc: SaveDcSpecIr } | null} */
   let parsed = null;
 
@@ -289,17 +367,6 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
         break;
       }
     }
-
-    if (isSpell) {
-      const mSpell = reGenericSpellSave.exec(str);
-      if (mSpell?.groups) {
-        const ability = toAbilityCode(mSpell.groups.ability || mSpell.groups.abilityZh || mSpell.groups.abilityZhParen);
-        if (ability) {
-          parsed = { ability, dc: { kind: "spell-save" } };
-          break;
-        }
-      }
-    }
   }
 
   if (!parsed && fallbackSaveAbilities?.length) {
@@ -312,7 +379,7 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
     if (normalized.length) {
       return {
         abilities: normalized,
-        dc: isSpell ? { kind: "spell-save" } : { kind: "none" },
+        dc: { kind: "none" },
       };
     }
   }
@@ -366,11 +433,14 @@ export function detectUnconditionalOnHitSave(entries) {
  * @param {{
  *   entries: unknown,
  *   isAttack?: boolean,
+ *   areaTags?: string[] | null,
  * }} params
  * @returns {TargetAreaIr}
  */
-export function extractTargetArea({ entries, isAttack = false }) {
+export function extractTargetArea({ entries, isAttack = false, areaTags = null }) {
   const strStripped = stripTags(flattenEntryText(entries));
+  const aoeTagSet = new Set(Array.isArray(areaTags) ? areaTags : []);
+  const hasAoeAreaTag = ["S", "C", "Q", "Y", "L", "R", "W", "H"].some(t => aoeTagSet.has(t));
   const template = {
     type: "",
     size: "",
@@ -424,11 +494,31 @@ export function extractTargetArea({ entries, isAttack = false }) {
     affects.count = "1";
   }
 
-  if (isAttack) {
+  if (isAttack && !hasAoeAreaTag) {
+    return { template, affects };
+  }
+
+  const mWall = /\bwall\b[^.!?]{0,60}?(?:up to\s+)?(?<sizeL>\d+)[- ]feet[- ]long(?:,?\s*(?:up to\s+)?(?<sizeH>\d+)[- ]feet[- ](?:high|tall))?(?:,?\s*(?:and\s+)?(?:up to\s+)?(?<sizeW>\d+)[- ](?:foot|feet)[- ]thick)?/i.exec(strStripped)
+    || /\bwall\b[^.!?]{0,50}?(?<sizeL>\d+)\s+feet\s+long/i.exec(strStripped)
+    || /(?<sizeL>\d+)[- ]foot[- ]by[- ](?<sizeH>\d+)[- ]foot\s+panels?/i.exec(strStripped)
+    || /(?:墙|法墙|墙壁|壁垒)[^。；]{0,24}(?:至多|最长|长不过|长可达|长)\s*(?<sizeL>\d+(?:,\d+)?)\s*(?<unitL>英?尺|英?里)(?:[，,、\s]*(?:至多|最高|高不过|高可达|高)\s*(?<sizeH>\d+(?:,\d+)?)\s*英?尺)?(?:[，,、\s]*(?:至多|最厚|厚不过|厚)\s*(?<sizeW>\d+)\s*英?尺)?/.exec(strStripped)
+    || /(?<sizeL>\d+)\s*英?尺长[，,、\s]*(?<sizeH>\d+)\s*英?尺高(?:[，,、\s]*(?<sizeW>\d+)\s*英?尺厚)?[^。；]{0,12}(?:墙|法墙|壁垒)/.exec(strStripped);
+  if (mWall?.groups) {
+    template.type = "wall";
+    template.size = (mWall.groups.sizeL || "").replace(/,/g, "");
+    if (mWall.groups.sizeW) template.width = mWall.groups.sizeW.replace(/,/g, "");
+    if (mWall.groups.sizeH) template.height = mWall.groups.sizeH.replace(/,/g, "");
+    if (mWall.groups.unitL?.includes("里")) template.units = "mi";
+    return { template, affects };
+  }
+  if (aoeTagSet.has("W")) {
+    template.type = "wall";
     return { template, affects };
   }
 
   const mCyl = /Cylinder that is (?<sizeH>\d+) feet (?:high|tall) with a (?<sizeR>\d+)[- ]foot radius/i.exec(strStripped)
+    || /(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall)\s+cylinder\s+with\s+a\s+(?<sizeR>\d+)[- ]foot\s+radius/i.exec(strStripped)
+    || /(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall),\s*(?<sizeR>\d+)[- ]foot[- ]radius\s+Cylinder/i.exec(strStripped)
     || /(?<sizeR>\d+)[- ]foot[- ]radius,?\s*(?<sizeH>\d+)[- ]foot[- ]?(?:high|tall) Cylinder/i.exec(strStripped)
     || /半径\s*(?<sizeR>\d+)\s*英?尺[^，,。；]{0,8}高\s*(?<sizeH>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped)
     || /高\s*(?<sizeH>\d+)\s*英?尺[^，,。；]{0,8}半径\s*(?<sizeR>\d+)\s*英?尺(?:的)?圆柱(?:状|形|体)?/.exec(strStripped);
@@ -440,10 +530,12 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mCube = /(?<size>\d+)[- ]foot cube/i.exec(strStripped)
-    || /(?<size>\d+)\s*英?尺立方/.exec(strStripped);
+    || /cube(?:[- ]shaped)?[^.!?]{0,30}?(?<size>\d+)\s+feet\s+on\s+a\s+side/i.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺立方/.exec(strStripped)
+    || /边长(?:至多|可达|不超过)?\s*(?<size>\d+)\s*英?尺(?:的)?立方|立方(?:体)?[^。；]{0,12}边长(?:至多|可达|不超过)?\s*(?<size2>\d+)\s*英?尺/.exec(strStripped);
   if (mCube?.groups) {
     template.type = "cube";
-    template.size = mCube.groups.size;
+    template.size = mCube.groups.size || mCube.groups.size2 || "";
     return { template, affects };
   }
 
@@ -456,7 +548,9 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mSphere = /(?<size>\d+)[- ]foot[- ]radius Sphere/i.exec(strStripped)
-    || /半径\s*(?<size>\d+)\s*英?尺(?:的)?球(?:状|形|体)/.exec(strStripped);
+    || /sphere[^.!?]{0,45}radius of (?:up to )?(?<size>\d+)\s+feet/i.exec(strStripped)
+    || /半径\s*(?<size>\d+)\s*英?尺(?:的)?球(?:状|形|体)/.exec(strStripped)
+    || /(?<size>\d+)\s*英?尺半径(?:的)?球(?:状|形|体)?/.exec(strStripped);
   if (mSphere?.groups) {
     template.type = "sphere";
     template.size = mSphere.groups.size;
@@ -464,10 +558,18 @@ export function extractTargetArea({ entries, isAttack = false }) {
   }
 
   const mEman = /(?<size>\d+)[- ]foot (?:Emanation|radius)/i.exec(strStripped)
+    || /(?<size>\d+)[- ]foot[- ]radius\s+(?:circle|area|burst|blast)/i.exec(strStripped)
     || /(?<size>\d+)\s*英?尺(?:光环|半径)/.exec(strStripped);
   if (mEman?.groups) {
     template.type = "radius";
     template.size = mEman.groups.size;
+    return { template, affects };
+  }
+
+  const mZhRadius = /半径\s*(?<size>\d+)\s*英?尺(?:范围内|范围|内|区域)/.exec(strStripped);
+  if (mZhRadius?.groups) {
+    template.type = aoeTagSet.has("S") ? "sphere" : "radius";
+    template.size = mZhRadius.groups.size;
     return { template, affects };
   }
 
@@ -481,25 +583,53 @@ export function extractTargetArea({ entries, isAttack = false }) {
   const mLine = /(?<sizeL>\d+)[- ]foot[- ]long(?:,? (?<sizeW>\d+)[- ]foot[- ]wide)? Line/i.exec(strStripped)
     || /(?<sizeL>\d+)[- ]foot(?:[- ]long)? line(?:,? (?:that is )?(?<sizeW>\d+)[- ](?:foot|feet)[- ]wide)?/i.exec(strStripped)
     || /\bLine\b[^.!?]+?(?<sizeL>\d+)[- ]feet[- ]long(?: and (?<sizeW>\d+)[- ]feet[- ]wide)?/i.exec(strStripped)
-    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?(?:直)?线(?:状|形)/.exec(strStripped);
+    || /(?<sizeL>\d+)\s*英?尺长(?:[、，,\s]*(?<sizeW>\d+)\s*英?尺宽)?(?:的)?(?:直)?线(?:状|形)/.exec(strStripped)
+    || /(?:线状|直线|一列)[^。；]{0,20}(?:最?宽(?:可达)?\s*(?<sizeW>\d+)\s*英?尺[^。；]{0,8})?最?长(?:可达)?\s*(?<sizeL>\d+)\s*英?尺(?:[^。；]{0,14}宽\s*(?<sizeW2>\d+)\s*英?尺)?/.exec(strStripped);
   if (mLine?.groups) {
     template.type = "line";
     template.size = mLine.groups.sizeL;
-    template.width = (mLine.groups.sizeW || "").trim();
+    template.width = (mLine.groups.sizeW || mLine.groups.sizeW2 || "").trim();
     return { template, affects };
+  }
+
+  if (aoeTagSet.has("L")) {
+    const mLineWidthOnly = /(?:该)?直线[^。；]{0,8}宽\s*(?<sizeW>\d+)\s*英?尺/.exec(strStripped);
+    if (mLineWidthOnly?.groups) {
+      template.type = "line";
+      template.width = mLineWidthOnly.groups.sizeW;
+      return { template, affects };
+    }
+  }
+
+  if (hasAoeAreaTag) {
+    const mPtRadius = /within\s+(?<size>\d+)\s+feet\s+of\s+(?:a|that|the)\s+point/i.exec(strStripped)
+      || /(?:该点|目标点|中心点|同伴周围|你周围|距你|你)\s*(?<size>\d+)\s*英?尺(?:范围)?内/.exec(strStripped);
+    if (mPtRadius?.groups?.size) {
+      template.type = aoeTagSet.has("S") ? "sphere" : "radius";
+      template.size = mPtRadius.groups.size;
+      return { template, affects };
+    }
   }
 
   return { template, affects };
 }
 
+const ZH_COND_BEFORE_EXCL_RE = /(?:免疫|解除|移除|终止|结束|消除|抑制|不受|免于|免受|不会|无法(?:被|从)?|不能(?:被|从)?|不再|无视|并非|不是|对抗|若[^。；，,]{0,8}(?:已经)?处于|当[^。；，,]{0,8}(?:已经)?处于|如果[^。；，,]{0,8}(?:已经)?处于|(?:法术|持续时间|效应)结束|(?:物体|物件|武器|防具|装备|墙体|墙壁|屏障|球体|区域|地面)[^。；，,]{0,10}(?:视作|视为|变成|变为|成为|处于|获得)?)[^。；，,]{0,36}$/;
+const ZH_COND_AFTER_EXCL_RE = /^\s*(?:状态)?(?:(?:或|和|及)\s*\{@condition[^}]+\}\s*(?:状态)?)?(?:免疫|具有[^。；，,]{0,12}免疫|的(?:生物)?(?:不受|免疫|具有优势)|状态?中?获益|结束|解除|移除|无效)/;
+const ZH_COND_OBJ_AFTER_RE = /^\s*(?:的)?\s*(?:\d+\s*英?尺[^。；，,]{0,6})?(?:墙|法墙|墙壁|传送门|传感器|感应器|光墙|壁垒|屏障|球体|区域|物体|物件|仆役|手|力场|兵器|武器)/;
+const EN_COND_BEFORE_EXCL_RE = /\b(?:immune to|immunity to|can'?t (?:be|become|gain|benefit from)|cannot (?:be|become|gain|benefit from)|unaffected[^.!?]{0,20}\bif\b|end(?:s|ing)?|remove(?:s|ing)?|suppress(?:es|ing)?|release(?:s|ing)?|cure(?:s|ing)?|neutralize(?:s|ing)?|against being|against the|if (?:it|the target|a creature) (?:is|has)|when (?:the|this) spell ends)\b[^.!?]{0,36}$/i;
+const EN_COND_AFTER_EXCL_RE = /^\s*(?:condition\s+)?(?:wall|sensor|portal|barrier|sphere|cylinder|cube|object|weapon|armor|hand|servant|force|disk|hound|eye|aren'?t affected|are immune|gains? no benefit)\b/i;
+
 /**
  * Extract standard Foundry `dnd5e` conditions from `{@condition ...}` tags and `conditionInflict` metadata.
- * Maps both English condition tags and explicit Chinese `{@condition 中毒}` tags onto canonical English status IDs.
+ * Maps both English condition tags and explicit Chinese `{@condition 中毒}` tags onto canonical English status IDs,
+ * trusting `conditionInflict` exclusively when authoritative and filtering non-infliction prose contexts otherwise.
  * @param {string} text
  * @param {unknown} [conditionInflict]
+ * @param {{ trustConditionInflictOnly?: boolean }} [options]
  * @returns {string[]}
  */
-export function extractStandardConditions(text, conditionInflict = null) {
+export function extractStandardConditions(text, conditionInflict = null, options = {}) {
   /** @type {Set<string>} */
   const found = new Set();
 
@@ -512,8 +642,27 @@ export function extractStandardConditions(text, conditionInflict = null) {
     }
   }
 
+  if (options?.trustConditionInflictOnly === true) {
+    return [...found];
+  }
+
   if (typeof text === "string" && text) {
-    for (const match of text.matchAll(/\{@condition\s+([^|}]+)/gi)) {
+    for (const match of text.matchAll(/\{@condition\s+([^|}]+)(?:\|[^}]+)?\}/gi)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      const before = text.slice(Math.max(0, start - 64), start).split(/[。；;！!？?.\n]/).pop() ?? "";
+      const after = text.slice(end, Math.min(text.length, end + 48)).split(/[。；;！!？?.\n]/)[0] ?? "";
+
+      if (
+        ZH_COND_BEFORE_EXCL_RE.test(before)
+        || ZH_COND_AFTER_EXCL_RE.test(after)
+        || ZH_COND_OBJ_AFTER_RE.test(after)
+        || EN_COND_BEFORE_EXCL_RE.test(before)
+        || EN_COND_AFTER_EXCL_RE.test(after)
+      ) {
+        continue;
+      }
+
       const rawCond = match[1].trim();
       const cond = ZH_CONDITION_MAP[/** @type {keyof typeof ZH_CONDITION_MAP} */ (rawCond)] ?? rawCond.toLowerCase();
       if (STANDARD_DND5E_CONDITIONS.has(cond)) found.add(cond);

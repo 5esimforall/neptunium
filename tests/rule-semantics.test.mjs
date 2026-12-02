@@ -286,6 +286,64 @@ test("extractAttackHeader, extractSavingThrow, extractTargetArea, and composite 
     extractStandardConditions("Target is knocked {@condition prone}.", ["blinded"]),
     ["blinded", "prone"],
   );
+  assert.deepEqual(
+    extractStandardConditions("When the spell ends, the target becomes {@condition incapacitated}.", [], {
+      trustConditionInflictOnly: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    extractStandardConditions(
+      "法术持续期间免疫{@condition 恐慌}，受影响的对象不会陷入{@condition 魅惑}，且{@condition 眩晕}状态结束。",
+      null,
+    ),
+    [],
+  );
+
+  // Spell multi-save collects all abilities (isSpell=true) while non-spell keeps primary save
+  assert.deepEqual(
+    extractSavingThrow({
+      entries: [
+        "Target makes a Dexterity saving throw. Then it must make a Constitution saving throw.",
+      ],
+      fallbackSaveAbilities: ["wisdom"],
+      isSpell: true,
+    }),
+    { abilities: ["dex", "con", "wis"], dc: { kind: "spell-save" } },
+  );
+  assert.deepEqual(
+    extractSavingThrow({
+      entries: ["Target makes a {@dc 15} Dexterity saving throw, then a {@dc 12} Constitution saving throw."],
+      isSpell: false,
+    }),
+    { abilities: ["dex"], dc: { kind: "numeric", dc: 15 } },
+  );
+
+  // Wall, XPHB cylinder, and attack+AoE areaTags template extraction
+  const wallTarget = extractTargetArea({
+    entries: ["You create a wall 60 feet long, 20 feet high, and 1 foot thick."],
+    areaTags: ["W"],
+  });
+  assert.equal(wallTarget.template.type, "wall");
+  assert.equal(wallTarget.template.size, "60");
+  assert.equal(wallTarget.template.height, "20");
+
+  const xphbCyl = extractTargetArea({
+    entries: ["Rain falls in a 40-foot-tall, 20-foot-radius Cylinder centered on a point."],
+    areaTags: ["Y"],
+  });
+  assert.equal(xphbCyl.template.type, "cylinder");
+  assert.equal(xphbCyl.template.size, "20");
+  assert.equal(xphbCyl.template.height, "40");
+
+  const stormSphere = extractTargetArea({
+    entries: [
+      "A 20-foot-radius sphere of whirling air springs into existence. You can make a ranged spell attack against one creature.",
+    ],
+    areaTags: ["S"],
+  });
+  assert.equal(stormSphere.template.type, "sphere");
+  assert.equal(stormSphere.template.size, "20");
 
   const spellIr = extractSpellSemantics({
     name: "Guiding Bolt",

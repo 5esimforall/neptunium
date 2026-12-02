@@ -159,12 +159,14 @@ export function mapClausesToDamageBlocks(ir, opts) {
     return blocks;
   }
 
-  /** @type {Array<{ damageTypes: string[], expBase?: string, expBaseCustom?: string, diceFace?: number, scaling: Dnd5eDamageScaling }>} */
+  /** @type {Array<{ damageTypes: string[], expBase?: string, expBaseCustom?: string, diceFace?: number, initialOnly: boolean, scaling: Dnd5eDamageScaling }>} */
   const scalingInfos = ir.upcastScaling.map(rule => {
+    const initialOnly = Boolean(rule.initialOnly);
     if (rule.kind === "flat") {
       return {
         damageTypes: rule.damageTypes,
         expBaseCustom: rule.amount,
+        initialOnly,
         scaling: { mode: rule.mode, number: null, formula: rule.amount },
       };
     }
@@ -173,15 +175,71 @@ export function mapClausesToDamageBlocks(ir, opts) {
         damageTypes: rule.damageTypes,
         expBase: rule.baseExpr,
         diceFace: rule.diceFace,
+        initialOnly,
         scaling: { mode: rule.mode, number: rule.diceCount, formula: "" },
       };
     }
     return {
       damageTypes: rule.damageTypes,
       expBase: rule.baseExpr,
+      initialOnly,
       scaling: { mode: rule.mode, number: null, formula: rule.formula },
     };
   });
+
+  if (scalingInfos.length === 1 && blocks.length > 1) {
+    const info = scalingInfos[0];
+    /** @param {Dnd5eDamagePart | undefined} part @param {string[]} types */
+    const matchesTypes = (part, types) => types.length === 0 || (part?.types ?? []).some(t => types.includes(t));
+    /** @param {ResolvedDamageBlock[]} candidates */
+    const applyScalingTargets = candidates => {
+      const targets = info.initialOnly ? [candidates[0]] : candidates;
+      for (const blk of targets) {
+        if (blk?.parts[0]) {
+          blk.parts[0].scaling = { ...info.scaling };
+        }
+      }
+    };
+
+    const mBaseDice = /^(\d+)\s*[dD]\s*(\d+)$/.exec((info.expBase ?? "").trim());
+    if (mBaseDice) {
+      const baseCount = Number(mBaseDice[1]);
+      const baseFace = Number(mBaseDice[2]);
+      const countFaceMatches = blocks.filter(
+        b => b.parts[0]?.number === baseCount && b.parts[0]?.denomination === baseFace,
+      );
+      if (countFaceMatches.length > 0) {
+        const typeNarrowed = info.damageTypes.length > 0
+          ? countFaceMatches.filter(b => matchesTypes(b.parts[0], info.damageTypes))
+          : countFaceMatches;
+        applyScalingTargets(typeNarrowed.length > 0 ? typeNarrowed : countFaceMatches);
+        return blocks;
+      }
+    }
+
+    if (info.diceFace) {
+      const healTypes = new Set(["healing", "temphp"]);
+      const hasNonHealDmg = info.damageTypes.some(t => !healTypes.has(t));
+      const onlyHealDmg = info.damageTypes.length > 0 && info.damageTypes.every(t => healTypes.has(t));
+
+      const faceMatches = blocks.filter(b => {
+        const p0 = b.parts[0];
+        if (p0?.denomination !== info.diceFace) return false;
+        const isHealBlock = b.role === "heal"
+          || ((p0?.types?.length ?? 0) > 0 && p0.types.every(t => healTypes.has(t)));
+        if (hasNonHealDmg && isHealBlock) return false;
+        if (onlyHealDmg && !isHealBlock) return false;
+        return true;
+      });
+      if (faceMatches.length > 0) {
+        const typeNarrowed = info.damageTypes.length > 0
+          ? faceMatches.filter(b => matchesTypes(b.parts[0], info.damageTypes))
+          : faceMatches;
+        applyScalingTargets(typeNarrowed.length > 0 ? typeNarrowed : faceMatches);
+        return blocks;
+      }
+    }
+  }
 
   const targetBlocks = [...blocks];
   if (scalingInfos[0].diceFace && targetBlocks.length > 0) {

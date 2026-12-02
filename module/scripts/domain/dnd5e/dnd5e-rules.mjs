@@ -345,6 +345,7 @@ export const ZH_LANGUAGE_MAP = Object.freeze({
 });
 
 const ROLL_FN_RE = /(?<![A-Za-z_])(?:floor|ceil|round|min|max|abs|trunc|sign)\s*\(/gi;
+const DOUBLE_LEVEL_RE = /\(\s*@details\.level\s*\+\s*@attributes\.spell\.level\s*\)|@details\.level\s*\+\s*@attributes\.spell\.level\b/g;
 const UNSUPPORTED_COND_FN_RE = /(?<![A-Za-z_])(?:if|gte|lte|gt|lt|eq|ne)\s*\(/i;
 const ABILITY_SAVE_OBJ_RE = /@abilities\.(str|dex|con|int|wis|cha)\.save(?![.\w])/gi;
 const LEGACY_SENSE_KEY_RE = /^(?:system\.)?attributes\.senses\.(blindsight|darkvision|tremorsense|truesight)$/i;
@@ -480,6 +481,13 @@ export function normalizeDnd5eFormula(rawFormula, options = {}) {
   }
   if (out.includes("@attributes.spellmod")) {
     out = out.replace(/@attributes\.spellmod\b/g, "@attributes.spell.mod");
+  }
+
+  if (DOUBLE_LEVEL_RE.test(out)) {
+    DOUBLE_LEVEL_RE.lastIndex = 0;
+    const levelVar = isCreature ? "@attributes.spell.level" : "@details.level";
+    out = out.replace(DOUBLE_LEVEL_RE, levelVar);
+    warnings?.push(`Rewrote double-counting "@details.level + @attributes.spell.level" to "${levelVar}" in ${contextLabel}.`);
   }
 
   if (ABILITY_SAVE_OBJ_RE.test(out)) {

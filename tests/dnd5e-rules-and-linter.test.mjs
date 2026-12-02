@@ -75,6 +75,24 @@ test("normalizeDnd5eFormula and wrapBareFunctionDice enforce Rules 38, 41, 44, 4
     "@attributes.spell.dc + @abilities.con.save.value + @flags.dnd5e.summon.level + @flags.dnd5e.summon.level",
   );
 
+  // Double-level rewrite for spells vs creatures
+  const doubleLevelWarnings = [];
+  assert.equal(
+    normalizeDnd5eFormula("(floor(((@details.level + @attributes.spell.level) + 1) / 6))d8", {
+      isSpell: true,
+      warnings: doubleLevelWarnings,
+    }),
+    "(floor((@details.level + 1) / 6))d8",
+  );
+  assert.equal(
+    normalizeDnd5eFormula("((@details.level + @attributes.spell.level) + 1)d8", {
+      isSpell: false,
+      isCreature: true,
+    }),
+    "(@attributes.spell.level + 1)d8",
+  );
+  assert.ok(doubleLevelWarnings.some(w => w.includes("double-counting")));
+
   // Agonizing Blast style @srd5e.name.<x>
   assert.equal(
     normalizeDnd5eFormula("(@srd5e.name.eldritchblast * @abilities.cha.mod)", { isSpell: false }),

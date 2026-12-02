@@ -53,12 +53,14 @@ export type SpellScalingRuleIr =
       diceFace: number;
       baseExpr: string;
       damageTypes: string[];
+      initialOnly?: boolean;
     }
   | {
       kind: "flat";
       mode: "whole" | "half";
       amount: string;
       damageTypes: string[];
+      initialOnly?: boolean;
     }
   | {
       kind: "formula";
@@ -66,6 +68,7 @@ export type SpellScalingRuleIr =
       formula: string;
       baseExpr: string;
       damageTypes: string[];
+      initialOnly?: boolean;
     };
 
 export interface CantripScalingRuleIr {
