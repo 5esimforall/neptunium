@@ -1,6 +1,6 @@
 # Neptunium 生态只读协作契约
 
-本文定义 Neptunium（Foundry V13 + `dnd5e` `5.3.x`）向工作区生态模组暴露的稳定契约，涵盖单向证据边界、`flags.neptunium` 文档身份与写保护、虚拟合集与 [Bifrost](../bifrost/README.md) 桥接协议、公开模块 API（`apiVersion: 1`）、生命周期 Hook 与无损退场保证。产品愿景见 [DESIGN.md](DESIGN.md)，阶段基线见 [ROADMAP.md](ROADMAP.md)。
+本文定义 Neptunium（Foundry V13 + `dnd5e` `5.3.x`）向工作区生态模组暴露的稳定契约，涵盖单向证据边界、`flags.neptunium` 文档身份与写保护、虚拟合集与 [Bifrost](../bifrost/README.md) 桥接协议、公开模块 API（`apiVersion: 1`）、生命周期 Hook 与无损退场保证。产品愿景见 [DESIGN.md](DESIGN.md)。
 
 ## 一、协作拓扑与单向证据边界
 
