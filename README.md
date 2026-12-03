@@ -1,6 +1,6 @@
 # Neptunium
 
-面向 Foundry V13 + `dnd5e` `5.3.x` 的 5etools 按需内容桥梁：以本地不可变双语快照为基础，按英文规则结构生成标准原生 `dnd5e` 文档，并按桌面偏好语言呈现展示名称与说明文本。产品目标与跨模组只读协作契约分别见 [DESIGN.md](DESIGN.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
+面向 Foundry V13 + `dnd5e` `5.3.x` 的 5etools 按需内容桥梁：以本地不可变双语快照为基础，按英文规则结构生成标准原生 `dnd5e` 文档，并按桌面偏好语言呈现展示名称与说明文本。产品目标、当前路线与跨模组只读协作契约分别见 [DESIGN.md](DESIGN.md)、[ROADMAP.md](ROADMAP.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ## 目录结构
 
