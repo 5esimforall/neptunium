@@ -17,8 +17,8 @@ import {
   createPairKeySideDataResolver,
   finalizePairedDataset,
   hasPageMismatch,
-  partitionByUniqueKey,
-  partitionChineseRecordsWithDisambiguation,
+  normalizeChineseLibrary,
+  runThreeTrackPairing,
 } from "./pairing-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -105,32 +105,11 @@ export function pairSpellDataset({
     directEnglish.push(rec);
   }
 
-  const { unique: englishUnique, duplicates: englishDuplicates } = partitionByUniqueKey(
-    directEnglish,
-    rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
-  );
-
-  for (const dups of englishDuplicates.values()) {
-    for (const rec of dups) {
-      pushAudit({
-        library: "english",
-        source: rec.raw.source,
-        prop: "spell",
-        chineseName: "",
-        englishName: rec.raw.name,
-        status: "conflict",
-        reason: "english-identity-not-unique",
-      });
-    }
-  }
-
   const chineseByLib = /** @type {Map<LibraryKind, LoadedSpellRecord[]>} */ (createChineseLibraryBuckets());
 
   for (const rec of cnExpandedRes.expanded) {
     const raw = rec.raw;
-    const lib = rec.library === "official" || rec.library === "third-party" || rec.library === "ours"
-      ? rec.library
-      : "third-party";
+    const lib = normalizeChineseLibrary(rec.library);
     if (!raw?.name || !raw?.source) {
       pushAudit({
         library: lib,
@@ -148,10 +127,6 @@ export function pairSpellDataset({
 
   /** @type {Map<string, { index: SpellIndexEntry, record: SpellShardRecord }>} */
   const emitted = new Map();
-  /** @type {Set<string>} */
-  const matchedEnglishKeys = new Set();
-  /** @type {Map<string, string[]>} */
-  const englishAuditNotes = new Map();
 
   /**
    * Store an emitted spell record, checking for cross-library canonical key collisions.
@@ -293,191 +268,75 @@ export function pairSpellDataset({
     return true;
   }
 
-  for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
-    const records = chineseByLib.get(lib) ?? [];
-    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
-      records,
-      library: lib,
-      getPrimaryKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
-      getChineseDisambiguationKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
-      hasEnglishUpstreamMatch: pairKey => englishUnique.has(pairKey) || englishDuplicates.has(pairKey),
-    });
-
-    for (const rec of cnConflicts) {
-      pushAudit({
-        library: lib,
-        source: rec.raw.source,
-        prop: "spell",
-        chineseName: rec.raw.name,
-        englishName: String(rec.raw.ENG_name ?? ""),
-        status: "conflict",
-        reason: "chinese-identity-not-unique",
-      });
-    }
-
-    for (const { primaryKey: pairKey, item: cnRec, disambiguated } of cnResolved) {
+  runThreeTrackPairing({
+    prop: "spell",
+    validEnglish: directEnglish,
+    chineseByLib,
+    getEnglishKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
+    getChinesePrimaryKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.ENG_name || rec.raw.name),
+    getChineseDisambiguationKey: rec => buildLookupPairKey(rec.raw.source, rec.raw.name),
+    getEnglishMeta: rec => ({ source: rec.raw.source, englishName: rec.raw.name }),
+    getChineseMeta: rec => ({
+      source: rec.raw.source,
+      chineseName: rec.raw.name,
+      englishNameFallback: rec.raw.ENG_name?.trim() || "",
+    }),
+    pushAudit,
+    checkConflict: (cnRec, enRec, lib) => {
+      if (cnRec.raw.level !== enRec.raw.level) return "level-mismatch";
+      if (lib === "official" && hasPageMismatch(cnRec.raw, enRec.raw)) return "page-mismatch";
+      return null;
+    },
+    emitZhOnly: ({ library, chineseItem: cnRec, disambiguated, reason }) => {
       const cn = cnRec.raw;
-      const engNameCandidate = cn.ENG_name?.trim() || null;
-
-      if (lib === "ours") {
-        const key = buildSpellCanonicalKey({
+      return emitSpell({
+        key: buildSpellCanonicalKey({
           source: cn.source,
-          englishName: engNameCandidate,
+          englishName: cn.ENG_name?.trim() || null,
           chineseName: cn.name,
           disambiguateWithChinese: disambiguated,
-        });
-        const note = "local-homebrew-no-english-upstream";
-        if (emitSpell({
-          key,
-          library: "ours",
-          pairingStatus: "zh-only",
-          english: null,
-          chinese: cn,
-          sourceMeta: cnRec.sourceMeta ?? null,
-          auditNotes: [note],
-          disambiguated,
-        })) {
-          pushAudit({
-            library: "ours",
-            source: cn.source,
-            prop: "spell",
-            chineseName: cn.name,
-            englishName: engNameCandidate ?? "",
-            status: "zh-only",
-            reason: note,
-          });
-        }
-        continue;
-      }
-
-      if (englishDuplicates.has(pairKey)) {
-        pushAudit({
-          library: lib,
-          source: cn.source,
-          prop: "spell",
-          chineseName: cn.name,
-          englishName: engNameCandidate ?? cn.name,
-          status: "conflict",
-          reason: "english-identity-not-unique",
-        });
-        continue;
-      }
-
-      const enRec = englishUnique.get(pairKey);
-      if (!enRec) {
-        const key = buildSpellCanonicalKey({
-          source: cn.source,
-          englishName: engNameCandidate,
-          chineseName: cn.name,
-          disambiguateWithChinese: disambiguated,
-        });
-        const reason = "no-english-upstream-match";
-        if (emitSpell({
-          key,
-          library: lib,
-          pairingStatus: "zh-only",
-          english: null,
-          chinese: cn,
-          sourceMeta: cnRec.sourceMeta ?? null,
-          auditNotes: [reason],
-          disambiguated,
-        })) {
-          pushAudit({
-            library: lib,
-            source: cn.source,
-            prop: "spell",
-            chineseName: cn.name,
-            englishName: engNameCandidate ?? "",
-            status: "zh-only",
-            reason,
-          });
-        }
-        continue;
-      }
-
-      const en = enRec.raw;
-      if (cn.level !== en.level) {
-        const reason = "level-mismatch";
-        pushAudit({
-          library: lib,
-          source: cn.source,
-          prop: "spell",
-          chineseName: cn.name,
-          englishName: en.name,
-          status: "conflict",
-          reason,
-        });
-        const notes = englishAuditNotes.get(pairKey) ?? [];
-        notes.push(`pairing-conflict:${reason}`);
-        englishAuditNotes.set(pairKey, notes);
-        continue;
-      }
-
-      if (lib === "official" && hasPageMismatch(cn, en)) {
-        const reason = "page-mismatch";
-        pushAudit({
-          library: lib,
-          source: cn.source,
-          prop: "spell",
-          chineseName: cn.name,
-          englishName: en.name,
-          status: "conflict",
-          reason,
-        });
-        const notes = englishAuditNotes.get(pairKey) ?? [];
-        notes.push(`pairing-conflict:${reason}`);
-        englishAuditNotes.set(pairKey, notes);
-        continue;
-      }
-
-      const key = buildSpellCanonicalKey({
-        source: en.source,
-        englishName: en.name,
-        chineseName: cn.name,
+        }),
+        library,
+        pairingStatus: "zh-only",
+        english: null,
+        chinese: cn,
+        sourceMeta: cnRec.sourceMeta ?? null,
+        auditNotes: [reason],
+        disambiguated,
       });
-
-      if (emitSpell({
-        key,
-        library: lib,
+    },
+    emitBilingual: ({ library, englishItem: enRec, chineseItem: cnRec }) => {
+      const en = enRec.raw;
+      const cn = cnRec.raw;
+      return emitSpell({
+        key: buildSpellCanonicalKey({
+          source: en.source,
+          englishName: en.name,
+          chineseName: cn.name,
+        }),
+        library,
         pairingStatus: "bilingual",
         english: en,
         chinese: cn,
         sourceMeta: cnRec.sourceMeta ?? enRec.sourceMeta ?? null,
-      })) {
-        matchedEnglishKeys.add(pairKey);
-      }
-    }
-  }
-
-  for (const [pairKey, enRec] of englishUnique.entries()) {
-    if (matchedEnglishKeys.has(pairKey)) continue;
-    const en = enRec.raw;
-    const key = buildSpellCanonicalKey({
-      source: en.source,
-      englishName: en.name,
-    });
-    const notes = englishAuditNotes.get(pairKey) ?? [];
-    const reason = "no-chinese-match";
-    if (emitSpell({
-      key,
-      library: "official",
-      pairingStatus: "en-only",
-      english: en,
-      chinese: null,
-      sourceMeta: enRec.sourceMeta ?? null,
-      auditNotes: notes.length ? notes : [reason],
-    })) {
-      pushAudit({
-        library: "english",
-        source: en.source,
-        prop: "spell",
-        chineseName: "",
-        englishName: en.name,
-        status: "en-only",
-        reason,
       });
-    }
-  }
+    },
+    emitEnOnly: ({ englishItem: enRec, auditNotes }) => {
+      const en = enRec.raw;
+      return emitSpell({
+        key: buildSpellCanonicalKey({
+          source: en.source,
+          englishName: en.name,
+        }),
+        library: "official",
+        pairingStatus: "en-only",
+        english: en,
+        chinese: null,
+        sourceMeta: enRec.sourceMeta ?? null,
+        auditNotes,
+      });
+    },
+  });
 
   return finalizePairedDataset({
     emitted,

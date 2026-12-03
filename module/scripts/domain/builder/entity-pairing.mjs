@@ -16,8 +16,8 @@ import {
   createAuditCollector,
   createChineseLibraryBuckets,
   finalizePairedDataset,
-  partitionByUniqueKey,
-  partitionChineseRecordsWithDisambiguation,
+  normalizeChineseLibrary,
+  runThreeTrackPairing,
 } from "./pairing-core.mjs";
 import { extractInlineRecipe, extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 
@@ -518,25 +518,6 @@ export function pairGenericEntityDataset({
     validEnglish.push({ rec, source, subprop, lookupKey, qualifier });
   }
 
-  const { unique: englishUnique, duplicates: englishDuplicates } = partitionByUniqueKey(
-    validEnglish,
-    item => item.lookupKey,
-  );
-
-  for (const dups of englishDuplicates.values()) {
-    for (const item of dups) {
-      pushAudit({
-        library: "english",
-        source: item.source,
-        prop,
-        chineseName: "",
-        englishName: String(item.rec.raw?.name ?? ""),
-        status: "conflict",
-        reason: "english-identity-not-unique",
-      });
-    }
-  }
-
   const chineseByLib = /** @type {Map<LibraryKind, Array<{ rec: LoadedEntityRecord, source: string, subprop: string | null, lookupKey: string, qualifier: string | null }>>} */ (
     createChineseLibraryBuckets()
   );
@@ -544,9 +525,7 @@ export function pairGenericEntityDataset({
   for (const rec of cnExpandedRes.expanded) {
     const raw = rec?.raw;
     const subprop = rec?.subprop ?? null;
-    const lib = rec.library === "official" || rec.library === "third-party" || rec.library === "ours"
-      ? rec.library
-      : "third-party";
+    const lib = normalizeChineseLibrary(rec.library);
     const source = extractEntitySource(raw, subprop);
     const chineseName = typeof raw?.name === "string" ? raw.name.trim() : "";
     const englishName = typeof raw?.ENG_name === "string" ? raw.ENG_name.trim() : "";
@@ -578,8 +557,6 @@ export function pairGenericEntityDataset({
 
   /** @type {Map<string, { index: GenericEntityIndexEntry, record: GenericEntityShardRecord }>} */
   const emitted = new Map();
-  /** @type {Set<string>} */
-  const matchedEnglishKeys = new Set();
   /** @type {Array<{ record: GenericEntityShardRecord, sourceMeta: Raw5etoolsSourceMeta | null }>} */
   const emittedBaseItems = [];
   /** @type {Array<{ record: GenericEntityShardRecord, sourceMeta: Raw5etoolsSourceMeta | null }>} */
@@ -769,183 +746,98 @@ export function pairGenericEntityDataset({
     return true;
   }
 
-  for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
-    const records = chineseByLib.get(lib) ?? [];
-    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
-      records,
-      library: lib,
-      getPrimaryKey: item => item.lookupKey,
-      getChineseDisambiguationKey: item => buildQualifierAndLookup(
-        prop,
-        item.rec.raw,
-        item.subprop,
-        item.source,
-        normalizeKeyPart(String(item.rec.raw?.name ?? "")),
-        effectiveLookup,
-      ).lookupKey,
-      hasEnglishUpstreamMatch: lookupKey => englishUnique.has(lookupKey) || englishDuplicates.has(lookupKey),
-    });
-
-    for (const item of cnConflicts) {
-      pushAudit({
-        library: lib,
-        source: item.source,
-        prop,
-        chineseName: String(item.rec.raw?.name ?? ""),
-        englishName: String(item.rec.raw?.ENG_name ?? ""),
-        status: "conflict",
-        reason: "chinese-identity-not-unique",
-      });
-    }
-
-    for (const { primaryKey: lookupKey, item: cnItem, disambiguated } of cnResolved) {
+  runThreeTrackPairing({
+    prop,
+    validEnglish,
+    chineseByLib,
+    getEnglishKey: item => item.lookupKey,
+    getChinesePrimaryKey: item => item.lookupKey,
+    getChineseDisambiguationKey: item => buildQualifierAndLookup(
+      prop,
+      item.rec.raw,
+      item.subprop,
+      item.source,
+      normalizeKeyPart(String(item.rec.raw?.name ?? "")),
+      effectiveLookup,
+    ).lookupKey,
+    getEnglishMeta: item => ({
+      source: item.source,
+      englishName: String(item.rec.raw?.name ?? ""),
+    }),
+    getChineseMeta: item => ({
+      source: item.source,
+      chineseName: String(item.rec.raw?.name ?? ""),
+      englishNameFallback: typeof item.rec.raw?.ENG_name === "string" && item.rec.raw.ENG_name.trim()
+        ? item.rec.raw.ENG_name.trim()
+        : "",
+    }),
+    pushAudit,
+    emitZhOnly: ({ lookupKey, library, chineseItem: cnItem, disambiguated, reason }) => {
       const cn = cnItem.rec.raw;
       const engNameCandidate = typeof cn.ENG_name === "string" && cn.ENG_name.trim() ? cn.ENG_name.trim() : null;
-
-      if (lib === "ours") {
-        const key = buildEntityCanonicalKey(prop, {
+      return emitEntity({
+        key: buildEntityCanonicalKey(prop, {
           source: cnItem.source,
           englishName: engNameCandidate,
           chineseName: String(cn.name),
           qualifier: cnItem.qualifier,
           disambiguateWithChinese: disambiguated,
-        });
-        const note = "local-homebrew-no-english-upstream";
-        if (emitEntity({
-          key,
-          lookupKey,
-          source: cnItem.source,
-          subprop: cnItem.subprop,
-          qualifier: cnItem.qualifier,
-          library: "ours",
-          pairingStatus: "zh-only",
-          english: null,
-          chinese: cn,
-          sourceMeta: cnItem.rec.sourceMeta ?? null,
-          auditNotes: [note],
-          disambiguated,
-        })) {
-          pushAudit({
-            library: "ours",
-            source: cnItem.source,
-            prop,
-            chineseName: String(cn.name),
-            englishName: engNameCandidate ?? "",
-            status: "zh-only",
-            reason: note,
-          });
-        }
-        continue;
-      }
-
-      if (englishDuplicates.has(lookupKey)) {
-        pushAudit({
-          library: lib,
-          source: cnItem.source,
-          prop,
-          chineseName: String(cn.name),
-          englishName: engNameCandidate ?? String(cn.name),
-          status: "conflict",
-          reason: "english-identity-not-unique",
-        });
-        continue;
-      }
-
-      const enItem = englishUnique.get(lookupKey);
-      if (!enItem) {
-        const key = buildEntityCanonicalKey(prop, {
-          source: cnItem.source,
-          englishName: engNameCandidate,
-          chineseName: String(cn.name),
-          qualifier: cnItem.qualifier,
-          disambiguateWithChinese: disambiguated,
-        });
-        const reason = "no-english-upstream-match";
-        if (emitEntity({
-          key,
-          lookupKey,
-          source: cnItem.source,
-          subprop: cnItem.subprop,
-          qualifier: cnItem.qualifier,
-          library: lib,
-          pairingStatus: "zh-only",
-          english: null,
-          chinese: cn,
-          sourceMeta: cnItem.rec.sourceMeta ?? null,
-          auditNotes: [reason],
-          disambiguated,
-        })) {
-          pushAudit({
-            library: lib,
-            source: cnItem.source,
-            prop,
-            chineseName: String(cn.name),
-            englishName: engNameCandidate ?? "",
-            status: "zh-only",
-            reason,
-          });
-        }
-        continue;
-      }
-
-      const en = enItem.rec.raw;
-      const key = buildEntityCanonicalKey(prop, {
-        source: enItem.source,
-        englishName: String(en.name),
-        chineseName: String(cn.name),
-        qualifier: enItem.qualifier ?? cnItem.qualifier,
+        }),
+        lookupKey,
+        source: cnItem.source,
+        subprop: cnItem.subprop,
+        qualifier: cnItem.qualifier,
+        library,
+        pairingStatus: "zh-only",
+        english: null,
+        chinese: cn,
+        sourceMeta: cnItem.rec.sourceMeta ?? null,
+        auditNotes: [reason],
+        disambiguated,
       });
-
-      if (emitEntity({
-        key,
+    },
+    emitBilingual: ({ lookupKey, library, englishItem: enItem, chineseItem: cnItem }) => {
+      const en = enItem.rec.raw;
+      const cn = cnItem.rec.raw;
+      return emitEntity({
+        key: buildEntityCanonicalKey(prop, {
+          source: enItem.source,
+          englishName: String(en.name),
+          chineseName: String(cn.name),
+          qualifier: enItem.qualifier ?? cnItem.qualifier,
+        }),
         lookupKey,
         source: enItem.source,
         subprop: enItem.subprop ?? cnItem.subprop,
         qualifier: enItem.qualifier ?? cnItem.qualifier,
-        library: lib,
+        library,
         pairingStatus: "bilingual",
         english: en,
         chinese: cn,
         sourceMeta: cnItem.rec.sourceMeta ?? enItem.rec.sourceMeta ?? null,
-      })) {
-        matchedEnglishKeys.add(lookupKey);
-      }
-    }
-  }
-
-  for (const [lookupKey, enItem] of englishUnique.entries()) {
-    if (matchedEnglishKeys.has(lookupKey)) continue;
-    const en = enItem.rec.raw;
-    const key = buildEntityCanonicalKey(prop, {
-      source: enItem.source,
-      englishName: String(en.name),
-      qualifier: enItem.qualifier,
-    });
-    const reason = "no-chinese-match";
-    if (emitEntity({
-      key,
-      lookupKey,
-      source: enItem.source,
-      subprop: enItem.subprop,
-      qualifier: enItem.qualifier,
-      library: "official",
-      pairingStatus: "en-only",
-      english: en,
-      chinese: null,
-      sourceMeta: enItem.rec.sourceMeta ?? null,
-      auditNotes: [reason],
-    })) {
-      pushAudit({
-        library: "english",
-        source: enItem.source,
-        prop,
-        chineseName: "",
-        englishName: String(en.name),
-        status: "en-only",
-        reason,
       });
-    }
-  }
+    },
+    emitEnOnly: ({ lookupKey, englishItem: enItem, auditNotes }) => {
+      const en = enItem.rec.raw;
+      return emitEntity({
+        key: buildEntityCanonicalKey(prop, {
+          source: enItem.source,
+          englishName: String(en.name),
+          qualifier: enItem.qualifier,
+        }),
+        lookupKey,
+        source: enItem.source,
+        subprop: enItem.subprop,
+        qualifier: enItem.qualifier,
+        library: "official",
+        pairingStatus: "en-only",
+        english: en,
+        chinese: null,
+        sourceMeta: enItem.rec.sourceMeta ?? null,
+        auditNotes,
+      });
+    },
+  });
 
   if (prop === "item" && expandMagicVariants && emittedBaseItems.length > 0 && emittedMagicVariants.length > 0) {
     for (const { record: varRec, sourceMeta: varSourceMeta } of emittedMagicVariants) {

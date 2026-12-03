@@ -262,6 +262,202 @@ export function createChineseLibraryBuckets() {
 }
 
 /**
+ * Normalize a dataset record's `library` tag into one of the three Chinese pairing tracks (`official`, `third-party`, `ours`).
+ * @param {unknown} rawLibrary
+ * @returns {LibraryKind}
+ */
+export function normalizeChineseLibrary(rawLibrary) {
+  if (rawLibrary === "official" || rawLibrary === "third-party" || rawLibrary === "ours") {
+    return rawLibrary;
+  }
+  if (rawLibrary === "english") {
+    return "official";
+  }
+  return "third-party";
+}
+
+/**
+ * Execute the standardized zero-guess 3-track pairing pipeline (`official` -> `third-party` -> `ours`)
+ * with disambiguated Chinese homebrews, English uniqueness/conflict tracking, and audit emission.
+ * @template TEn, TCn
+ * @param {{
+ *   prop: string,
+ *   validEnglish: readonly TEn[],
+ *   chineseByLib: ReadonlyMap<LibraryKind, readonly TCn[]>,
+ *   getEnglishKey: (item: TEn) => string | null,
+ *   getChinesePrimaryKey: (item: TCn) => string | null,
+ *   getChineseDisambiguationKey: (item: TCn) => string | null,
+ *   getEnglishMeta: (item: TEn) => { source: string, englishName: string },
+ *   getChineseMeta: (item: TCn) => { source: string, chineseName: string, englishNameFallback: string },
+ *   pushAudit: (row: PairingAuditRow) => void,
+ *   checkConflict?: (cnItem: TCn, enItem: TEn, lib: LibraryKind) => string | null,
+ *   emitBilingual: (params: { lookupKey: string, library: LibraryKind, englishItem: TEn, chineseItem: TCn }) => boolean,
+ *   emitZhOnly: (params: { lookupKey: string, library: LibraryKind, chineseItem: TCn, disambiguated: boolean, reason: string }) => boolean,
+ *   emitEnOnly: (params: { lookupKey: string, englishItem: TEn, auditNotes: string[] }) => boolean,
+ *   enOnlyDefaultReason?: string,
+ *   enOnlyAuditLibrary?: LibraryKind | "english",
+ *   enOnlyAuditUsesFirstNote?: boolean,
+ * }} params
+ */
+export function runThreeTrackPairing({
+  prop,
+  validEnglish,
+  chineseByLib,
+  getEnglishKey,
+  getChinesePrimaryKey,
+  getChineseDisambiguationKey,
+  getEnglishMeta,
+  getChineseMeta,
+  pushAudit,
+  checkConflict,
+  emitBilingual,
+  emitZhOnly,
+  emitEnOnly,
+  enOnlyDefaultReason = "no-chinese-match",
+  enOnlyAuditLibrary = "english",
+  enOnlyAuditUsesFirstNote = false,
+}) {
+  const { unique: englishUnique, duplicates: englishDuplicates } = partitionByUniqueKey(
+    validEnglish,
+    getEnglishKey,
+  );
+
+  for (const dups of englishDuplicates.values()) {
+    for (const enItem of dups) {
+      const enMeta = getEnglishMeta(enItem);
+      pushAudit({
+        library: "english",
+        source: enMeta.source,
+        prop,
+        chineseName: "",
+        englishName: enMeta.englishName,
+        status: "conflict",
+        reason: "english-identity-not-unique",
+      });
+    }
+  }
+
+  /** @type {Set<string>} */
+  const matchedEnglishKeys = new Set();
+  /** @type {Map<string, string[]>} */
+  const englishAuditNotes = new Map();
+
+  for (const lib of /** @type {const} */ (["official", "third-party", "ours"])) {
+    const records = chineseByLib.get(lib) ?? [];
+    const { resolved: cnResolved, conflicts: cnConflicts } = partitionChineseRecordsWithDisambiguation({
+      records,
+      library: lib,
+      getPrimaryKey: getChinesePrimaryKey,
+      getChineseDisambiguationKey,
+      hasEnglishUpstreamMatch: lookupKey => englishUnique.has(lookupKey) || englishDuplicates.has(lookupKey),
+    });
+
+    for (const cnItem of cnConflicts) {
+      const cnMeta = getChineseMeta(cnItem);
+      pushAudit({
+        library: lib,
+        source: cnMeta.source,
+        prop,
+        chineseName: cnMeta.chineseName,
+        englishName: cnMeta.englishNameFallback,
+        status: "conflict",
+        reason: "chinese-identity-not-unique",
+      });
+    }
+
+    for (const { primaryKey: lookupKey, item: cnItem, disambiguated } of cnResolved) {
+      const cnMeta = getChineseMeta(cnItem);
+
+      if (lib === "ours") {
+        const reason = "local-homebrew-no-english-upstream";
+        if (emitZhOnly({ lookupKey, library: "ours", chineseItem: cnItem, disambiguated, reason })) {
+          pushAudit({
+            library: "ours",
+            source: cnMeta.source,
+            prop,
+            chineseName: cnMeta.chineseName,
+            englishName: cnMeta.englishNameFallback,
+            status: "zh-only",
+            reason,
+          });
+        }
+        continue;
+      }
+
+      if (englishDuplicates.has(lookupKey)) {
+        pushAudit({
+          library: lib,
+          source: cnMeta.source,
+          prop,
+          chineseName: cnMeta.chineseName,
+          englishName: cnMeta.englishNameFallback || cnMeta.chineseName,
+          status: "conflict",
+          reason: "english-identity-not-unique",
+        });
+        continue;
+      }
+
+      const enItem = englishUnique.get(lookupKey);
+      if (!enItem) {
+        const reason = "no-english-upstream-match";
+        if (emitZhOnly({ lookupKey, library: lib, chineseItem: cnItem, disambiguated, reason })) {
+          pushAudit({
+            library: lib,
+            source: cnMeta.source,
+            prop,
+            chineseName: cnMeta.chineseName,
+            englishName: cnMeta.englishNameFallback,
+            status: "zh-only",
+            reason,
+          });
+        }
+        continue;
+      }
+
+      const conflictReason = checkConflict ? checkConflict(cnItem, enItem, lib) : null;
+      if (conflictReason) {
+        const enMeta = getEnglishMeta(enItem);
+        pushAudit({
+          library: lib,
+          source: cnMeta.source,
+          prop,
+          chineseName: cnMeta.chineseName,
+          englishName: enMeta.englishName,
+          status: "conflict",
+          reason: conflictReason,
+        });
+        const notes = englishAuditNotes.get(lookupKey) ?? [];
+        notes.push(`pairing-conflict:${conflictReason}`);
+        englishAuditNotes.set(lookupKey, notes);
+        continue;
+      }
+
+      if (emitBilingual({ lookupKey, library: lib, englishItem: enItem, chineseItem: cnItem })) {
+        matchedEnglishKeys.add(lookupKey);
+      }
+    }
+  }
+
+  for (const [lookupKey, enItem] of englishUnique.entries()) {
+    if (matchedEnglishKeys.has(lookupKey)) continue;
+    const enMeta = getEnglishMeta(enItem);
+    const notes = englishAuditNotes.get(lookupKey) ?? [];
+    const auditNotes = notes.length > 0 ? notes : [enOnlyDefaultReason];
+    if (emitEnOnly({ lookupKey, englishItem: enItem, auditNotes })) {
+      pushAudit({
+        library: enOnlyAuditLibrary,
+        source: enMeta.source,
+        prop,
+        chineseName: "",
+        englishName: enMeta.englishName,
+        status: "en-only",
+        reason: enOnlyAuditUsesFirstNote ? auditNotes[0] : enOnlyDefaultReason,
+      });
+    }
+  }
+}
+
+/**
  * Assign deterministic shard buckets, build sorted index & shard maps, sort audit rows,
  * and tally pairing counts for any emitted dataset.
  * @template {{ key: string, bucket: string, pairingStatus: PairingStatus, hasSideData?: boolean }} TIndex
