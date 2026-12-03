@@ -290,12 +290,10 @@ function createHarness() {
 
   const importer = {
     async resolveActiveContext() { return { snapshotId: "snap-focus", storePath: "neptunium-snapshots" }; },
-    async findOfficialSrdSpell() { return null; },
     async loadRecordForKey(key) { return { record: { entry: spellByKey.get(key) }, snapshotId: "snap-focus" }; },
     async prepareSpellDocument(record) { return makeSpellDoc(record.entry); },
     listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importSpellData() { return null; },
-    async findOfficialSrdMonster() { return null; },
     async loadMonsterRecordForKey(key) { return { record: { entry: monsterByKey.get(key) }, snapshotId: "snap-focus" }; },
     async prepareMonsterDocument(record) { return makeMonsterDoc(record.entry); },
     listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
@@ -461,12 +459,10 @@ test("NeptuniumBrowserApp emits drag payloads for spells & monsters (with existi
       },
       importer: {
         async resolveActiveContext() { return { snapshotId: "snap-drag", storePath: "neptunium-snapshots" }; },
-        async findOfficialSrdSpell() { return null; },
         async loadRecordForKey(key) { return { record: { entry: spellsList.find(s => s.key === key) }, snapshotId: "snap-drag" }; },
         async prepareSpellDocument(record) { return makeSpellDoc(record.entry); },
         listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
         async importSpellData() { return null; },
-        async findOfficialSrdMonster() { return null; },
         async loadMonsterRecordForKey() { return { record: { entry: monsterEntry }, snapshotId: "snap-drag" }; },
         async prepareMonsterDocument(record) { return makeMonsterDoc(record.entry); },
         listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },

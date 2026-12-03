@@ -483,12 +483,10 @@ test("Babele workbench tab renders for GM, previews/generates/filters/downloads,
       async resolveActiveContext() {
         return { snapshotId: "snap-1", storePath: "neptunium-snapshots" };
       },
-      async findOfficialSrdSpell() { return null; },
       async loadRecordForKey() { return { record: {}, snapshotId: "snap-1" }; },
       async prepareSpellDocument() { throw new Error("unused"); },
       listImportTargets() { return []; },
       async importSpellData() {},
-      async findOfficialSrdMonster() { return null; },
       async loadMonsterRecordForKey() { return { record: {}, snapshotId: "snap-1" }; },
       async prepareMonsterDocument() { throw new Error("unused"); },
       listMonsterImportTargets() { return []; },

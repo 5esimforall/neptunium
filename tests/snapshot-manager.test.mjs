@@ -377,12 +377,10 @@ test("Snapshots workbench UI adapts for GM build/archive/audit vs non-GM player 
         const ctx = env.getSettings();
         return { snapshotId: ctx.activeSnapshotId, storePath: ctx.snapshotStorePath };
       },
-      async findOfficialSrdSpell() { return null; },
       async loadRecordForKey() { return { record: {}, snapshotId: "" }; },
       async prepareSpellDocument() { throw new Error("unused"); },
       listImportTargets() { return []; },
       async importSpellData() {},
-      async findOfficialSrdMonster() { return null; },
       async loadMonsterRecordForKey() { return { record: {}, snapshotId: "" }; },
       async prepareMonsterDocument() { throw new Error("unused"); },
       listMonsterImportTargets() { return []; },

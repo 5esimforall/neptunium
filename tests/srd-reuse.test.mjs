@@ -19,8 +19,6 @@ import {
   isNonSpecificReuseIcon,
   resolvePackEntryOriginalName,
   selectCandidateEntityPackIds,
-  selectCandidateMonsterPackIds,
-  selectCandidatePackIds,
   selectVisualFallbackEntityPackIds,
   shouldAdoptReuseIcon,
 } from "../module/scripts/domain/srd-reuse.mjs";
@@ -35,11 +33,11 @@ test("resolvePackEntryOriginalName reads Babele originalName without depending o
   assert.equal(resolvePackEntryOriginalName(null), "");
 });
 
-test("selectCandidatePackIds strictly isolates 2014 vs 2024 official packs", () => {
+test("selectCandidateEntityPackIds strictly isolates 2014 vs 2024 official spell packs", () => {
   const packs = ["dnd5e.spells", "dnd5e.spells24", "dnd-players-handbook.spells", "custom.pack"];
-  assert.deepEqual(selectCandidatePackIds("2014", packs), ["dnd5e.spells"]);
-  assert.deepEqual(selectCandidatePackIds("2024", packs), ["dnd-players-handbook.spells", "dnd5e.spells24"]);
-  assert.deepEqual(selectCandidatePackIds("unknown", packs), []);
+  assert.deepEqual(selectCandidateEntityPackIds("spell", "2014", packs), ["dnd5e.spells"]);
+  assert.deepEqual(selectCandidateEntityPackIds("spell", "2024", packs), ["dnd-players-handbook.spells", "dnd5e.spells24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("spell", "unknown", packs), []);
 });
 
 test("applySrdReuse adopts SRD icon/activities while preserving Chinese display, source, and identity", () => {
@@ -162,11 +160,11 @@ test("applySrdReuse adopts SRD icon/activities while preserving Chinese display,
   assert.ok(!Object.hasOwn(iconOnly.document.system.activities, "srdAct0000000001"));
 });
 
-test("selectCandidateMonsterPackIds and applyMonsterSrdPortraitReuse enforce edition isolation and preserve converted stats", () => {
+test("selectCandidateEntityPackIds and applyMonsterSrdPortraitReuse enforce edition isolation and preserve converted stats", () => {
   const packs = ["dnd5e.monsters", "dnd5e.actors24", "dnd-monster-manual.actors", "custom.actors"];
-  assert.deepEqual(selectCandidateMonsterPackIds("2014", packs), ["dnd5e.monsters"]);
-  assert.deepEqual(selectCandidateMonsterPackIds("2024", packs), ["dnd-monster-manual.actors", "dnd5e.actors24"]);
-  assert.deepEqual(selectCandidateMonsterPackIds("unknown", packs), []);
+  assert.deepEqual(selectCandidateEntityPackIds("monster", "2014", packs), ["dnd5e.monsters"]);
+  assert.deepEqual(selectCandidateEntityPackIds("monster", "2024", packs), ["dnd-monster-manual.actors", "dnd5e.actors24"]);
+  assert.deepEqual(selectCandidateEntityPackIds("monster", "unknown", packs), []);
 
   const npcDoc = convertMonsterRecord({
     identity: {

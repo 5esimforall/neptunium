@@ -331,7 +331,6 @@ function buildTestBrowser({ sourceCatalogEntries = [], lang = "cn" } = {}) {
     async resolveActiveContext() {
       return { snapshotId: "snap-1", storePath: "neptunium-snapshots" };
     },
-    async findOfficialSrdSpell() { return null; },
     async loadRecordForKey(key) {
       return { record: { key }, snapshotId: "snap-1" };
     },
@@ -370,7 +369,6 @@ function buildTestBrowser({ sourceCatalogEntries = [], lang = "cn" } = {}) {
     },
     listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importSpellData() { return null; },
-    async findOfficialSrdMonster() { return null; },
     async loadMonsterRecordForKey(key) {
       return { record: { key }, snapshotId: "snap-1" };
     },

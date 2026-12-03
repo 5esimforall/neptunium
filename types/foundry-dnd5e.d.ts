@@ -847,7 +847,6 @@ export interface SpellImporter {
     snapshotId: string | null;
     storePath: string;
   }): Promise<Map<string, string>>;
-  findOfficialSrdSpell(record: SpellShardRecord): Promise<SrdSpellLike | null>;
   loadRecordForKey(
     key: string,
     indexEntry?: SpellIndexEntry | null,
@@ -860,7 +859,6 @@ export interface SpellImporter {
     targetId?: string,
     importOptions?: ItemImportOptions,
   ): Promise<unknown>;
-  findOfficialSrdMonster(record: MonsterShardRecord): Promise<SrdSpellLike | null>;
   loadMonsterRecordForKey(
     key: string,
     indexEntry?: MonsterIndexEntry | null,

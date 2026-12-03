@@ -331,7 +331,6 @@ function createBrowserHarness() {
 
   const importer = {
     async resolveActiveContext() { return { snapshotId: "snap-scroll", storePath: "neptunium-snapshots" }; },
-    async findOfficialSrdSpell() { return null; },
     async loadRecordForKey(key) {
       loadRecordCalls += 1;
       return { record: { entry: spellByKey.get(key) }, snapshotId: "snap-scroll" };
@@ -339,7 +338,6 @@ function createBrowserHarness() {
     async prepareSpellDocument(record) { return makeDocEnvelope("spell", record.entry); },
     listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importSpellData() { return null; },
-    async findOfficialSrdMonster() { return null; },
     async loadMonsterRecordForKey(key) { return { record: { entry: monsterByKey.get(key) }, snapshotId: "snap-scroll" }; },
     async prepareMonsterDocument(record) { return makeDocEnvelope("monster", record.entry); },
     listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },

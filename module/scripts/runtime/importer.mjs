@@ -969,41 +969,178 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Find an official SRD compendium spell matching `record` strictly within the same rules edition.
-   * @param {SpellShardRecord} record
-   * @returns {Promise<SrdSpellLike | null>}
+   * Probe Stage 1 same-edition official packs (plus any Truesight explicit peer packs) for mechanical & visual reuse.
+   * @param {{
+   *   entityType: EntityType,
+   *   documentName: "Item" | "Actor" | "RollTable",
+   *   rulesEdition: RulesEdition,
+   *   snapDesc: SnapshotEntryDescriptor,
+   *   packMap: Map<string, FoundryPackLike>,
+   *   explicitPeerUuids: ReadonlySet<string> | null,
+   *   sourceAliasMap: ReadonlySourceAliasLookup,
+   *   searchedPacks?: Set<string>,
+   * }} params
    */
-  async function findOfficialSrdSpell(record) {
-    if (record.identity.rulesEdition === "unknown") return null;
-    const packMap = getPacksByDocumentName("Item");
-    const candidatePackIds = selectCandidateEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
-    if (candidatePackIds.length === 0) return null;
+  async function probeStage1OfficialMatch({
+    entityType,
+    documentName,
+    rulesEdition,
+    snapDesc,
+    packMap,
+    explicitPeerUuids,
+    sourceAliasMap,
+    searchedPacks,
+  }) {
+    const sameEdPacks = selectCandidateEntityPackIds(entityType, rulesEdition, packMap.keys());
+    if (searchedPacks) {
+      for (const pid of sameEdPacks) searchedPacks.add(pid);
+    }
+    const stage1Packs = explicitPeerUuids?.size
+      ? [...new Set([...sameEdPacks, ...packMap.keys()])]
+      : sameEdPacks;
 
-    const hit = await matchPacksByCorrespondence(record, "Item", candidatePackIds, packMap, {
+    const hit = await matchPacksByCorrespondence(snapDesc, documentName, stage1Packs, packMap, {
       allowVisualSibling: false,
-      requireConcreteEdition: true,
+      requireConcreteEdition: !explicitPeerUuids?.size,
+      explicitPeerUuids,
+      sourceAliasMap,
     });
-    if (!hit) return null;
-    return loadMatchedPackDocument(hit, { fullDocumentRequired: true });
+    const doc = hit && hit.canReuseMechanics
+      ? await loadMatchedPackDocument(hit, { fullDocumentRequired: true })
+      : null;
+    return { hit, doc };
   }
 
   /**
-   * Find an official SRD compendium monster matching `record` strictly within the same rules edition.
-   * @param {MonsterShardRecord} record
-   * @returns {Promise<SrdSpellLike | null>}
+   * Execute the standardized 3-stage Official SRD Reuse + Installed Pack Visual Fallback pipeline.
+   * @template TDoc
+   * @param {{
+   *   entityType: EntityType,
+   *   documentName: "Item" | "Actor" | "RollTable",
+   *   rulesEdition: RulesEdition,
+   *   snapDesc: SnapshotEntryDescriptor,
+   *   packMap: Map<string, FoundryPackLike>,
+   *   explicitPeerUuids: ReadonlySet<string> | null,
+   *   sourceAliasMap: ReadonlySourceAliasLookup,
+   *   allowOfficialMechanics: boolean,
+   *   reuseOfficialSrd: boolean,
+   *   reuseInstalledPackIcons: boolean,
+   *   explicitIcon: boolean,
+   *   visualFullDocumentRequired: boolean,
+   *   filterUnusableVisualIcons: boolean,
+   *   precomputedStage1?: { hit: Awaited<ReturnType<typeof matchPacksByCorrespondence>>, doc: SrdSpellLike | null } | null,
+   *   searchedPacks?: Set<string>,
+   *   document: TDoc,
+   *   applyStage1: (
+   *     doc: TDoc,
+   *     srdDoc: SrdSpellLike,
+   *     hit: NonNullable<Awaited<ReturnType<typeof matchPacksByCorrespondence>>>,
+   *   ) => { document: TDoc, reusedMechanics: boolean, reusedVisual: boolean, srdSourceUuid: string | null },
+   *   applyVisual: (doc: TDoc, visDoc: SrdSpellLike) => { document: TDoc, reusedVisual: boolean },
+   * }} params
+   * @returns {Promise<{ document: TDoc, srdReused: boolean, srdSourceUuid: string | null }>}
    */
-  async function findOfficialSrdMonster(record) {
-    if (record.identity.rulesEdition === "unknown") return null;
-    const packMap = getPacksByDocumentName("Actor");
-    const candidatePackIds = selectCandidateEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
-    if (candidatePackIds.length === 0) return null;
+  async function runThreeStageReusePipeline({
+    entityType,
+    documentName,
+    rulesEdition,
+    snapDesc,
+    packMap,
+    explicitPeerUuids,
+    sourceAliasMap,
+    allowOfficialMechanics,
+    reuseOfficialSrd,
+    reuseInstalledPackIcons,
+    explicitIcon,
+    visualFullDocumentRequired,
+    filterUnusableVisualIcons,
+    precomputedStage1 = null,
+    searchedPacks: initialSearchedPacks,
+    document,
+    applyStage1,
+    applyVisual,
+  }) {
+    let currentDoc = document;
+    let srdReused = false;
+    /** @type {string | null} */
+    let srdSourceUuid = null;
+    let visualObtained = explicitIcon;
+    /** @type {Set<string>} */
+    const searchedPacks = initialSearchedPacks ?? new Set();
 
-    const hit = await matchPacksByCorrespondence(record, "Actor", candidatePackIds, packMap, {
-      allowVisualSibling: false,
-      requireConcreteEdition: true,
-    });
-    if (!hit) return null;
-    return loadMatchedPackDocument(hit, { fullDocumentRequired: true });
+    // Stage 1: Same-edition official candidate packs (mechanics + visuals)
+    if (allowOfficialMechanics || precomputedStage1) {
+      const stage1 = precomputedStage1 ?? await probeStage1OfficialMatch({
+        entityType,
+        documentName,
+        rulesEdition,
+        snapDesc,
+        packMap,
+        explicitPeerUuids,
+        sourceAliasMap,
+        searchedPacks,
+      });
+      if (stage1.hit && stage1.doc) {
+        const applied = applyStage1(currentDoc, stage1.doc, stage1.hit);
+        currentDoc = applied.document;
+        srdReused = applied.reusedMechanics || applied.reusedVisual;
+        srdSourceUuid = applied.srdSourceUuid;
+        if (applied.reusedVisual && !isGenericSystemSvgIcon((/** @type {{ img?: unknown }} */ (currentDoc)).img)) {
+          visualObtained = true;
+        }
+      }
+    }
+
+    // Stage 2: Official visual-sibling fallback across both editions (icons/portraits ONLY, never cross-edition mechanics)
+    if (reuseOfficialSrd && !visualObtained) {
+      const visualOfficialPacks = selectVisualFallbackEntityPackIds(entityType, rulesEdition, packMap.keys());
+      for (const pid of visualOfficialPacks) searchedPacks.add(pid);
+      const stage2Hit = await matchPacksByCorrespondence(snapDesc, documentName, visualOfficialPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        ...(filterUnusableVisualIcons ? { filterUnusableIndexIcons: true } : {}),
+        sourceAliasMap,
+      });
+      if (stage2Hit) {
+        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: visualFullDocumentRequired });
+        if (visDoc) {
+          const visRes = applyVisual(currentDoc, visDoc);
+          currentDoc = visRes.document;
+          if (visRes.reusedVisual && !isGenericSystemSvgIcon((/** @type {{ img?: unknown }} */ (currentDoc)).img)) {
+            visualObtained = true;
+          }
+        }
+      }
+    }
+
+    // Stage 3: Optional installed content packs visual fallback + thumbnail rewrite (icons/portraits ONLY)
+    if (reuseInstalledPackIcons && !visualObtained) {
+      const installedPacks = selectInstalledVisualFallbackPackIds(documentName, packMap, searchedPacks);
+      const stage3Hit = await matchPacksByCorrespondence(snapDesc, documentName, installedPacks, packMap, {
+        allowVisualSibling: true,
+        requireConcreteEdition: false,
+        explicitPeerUuids,
+        ...(filterUnusableVisualIcons ? { filterUnusableIndexIcons: true } : {}),
+        sourceAliasMap,
+      });
+      if (stage3Hit) {
+        const instDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: visualFullDocumentRequired });
+        if (instDoc) {
+          const thumbMap = await getThumbLookupMap();
+          const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
+          const instRes = applyVisual(currentDoc, rewritten);
+          currentDoc = instRes.document;
+          if (instRes.reusedVisual) visualObtained = true;
+        }
+      }
+    }
+
+    return {
+      document: currentDoc,
+      srdReused,
+      srdSourceUuid,
+    };
   }
 
   /**
@@ -1342,13 +1479,14 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Load the shard record for `key` from the target or active snapshot on demand.
+   * Shared shard record loader for `spell`, `monster`, and generic entity records.
+   * @param {EntityType} entityType
    * @param {string} key
-   * @param {SpellIndexEntry | null} [indexEntry]
+   * @param {{ bucket?: string } | null} [indexEntry]
    * @param {{ snapshotId?: string | null }} [options]
-   * @returns {Promise<{ record: SpellShardRecord, snapshotId: string }>}
+   * @returns {Promise<{ record: SpellShardRecord | MonsterShardRecord | GenericEntityShardRecord, snapshotId: string }>}
    */
-  async function loadRecordForKey(key, indexEntry = null, options = {}) {
+  async function loadRecordByProp(entityType, key, indexEntry = null, options = {}) {
     const ctx = await resolveActiveContext();
     const snapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
       ? options.snapshotId.trim()
@@ -1356,12 +1494,37 @@ export function createSpellImporter(deps) {
     if (!snapshotId) {
       throw new Error("No active Neptunium snapshot is configured.");
     }
-    const bucket = await resolveEntityBucket("spell", ctx.storePath, snapshotId, key, indexEntry?.bucket);
-    const record = await snapshotClient.fetchSpellRecord(ctx.storePath, snapshotId, key, bucket);
+    if (entityType !== "spell" && entityType !== "monster" && typeof snapshotClient.fetchEntityRecord !== "function") {
+      throw new Error("SnapshotClient does not support generic entity shard loading.");
+    }
+    const bucket = await resolveEntityBucket(entityType, ctx.storePath, snapshotId, key, indexEntry?.bucket);
+    const record = entityType === "spell"
+      ? await snapshotClient.fetchSpellRecord(ctx.storePath, snapshotId, key, bucket)
+      : entityType === "monster"
+        ? await snapshotClient.fetchMonsterRecord(ctx.storePath, snapshotId, key, bucket)
+        : await snapshotClient.fetchEntityRecord?.(ctx.storePath, snapshotId, entityType, key, bucket);
     if (!record) {
-      throw new Error(`Spell "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
+      const label = entityType === "spell"
+        ? `Spell "${key}"`
+        : entityType === "monster"
+          ? `Monster "${key}"`
+          : `Entity "${entityType}" key "${key}"`;
+      throw new Error(`${label} was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
     }
     return { record, snapshotId };
+  }
+
+  /**
+   * Load the shard record for `key` from the target or active snapshot on demand.
+   * @param {string} key
+   * @param {SpellIndexEntry | null} [indexEntry]
+   * @param {{ snapshotId?: string | null }} [options]
+   * @returns {Promise<{ record: SpellShardRecord, snapshotId: string }>}
+   */
+  async function loadRecordForKey(key, indexEntry = null, options = {}) {
+    return /** @type {Promise<{ record: SpellShardRecord, snapshotId: string }>} */ (
+      loadRecordByProp("spell", key, indexEntry, options)
+    );
   }
 
   /**
@@ -1401,105 +1564,58 @@ export function createSpellImporter(deps) {
     const explicitPeerUuids = resolveTruesightFoundryPeersForSnapshot("spell", record.identity.key);
     const explicitIcon = hasExplicitIconOverride(record, overrides);
     const packMap = getPacksByDocumentName("Item");
+    const allowOfficialMechanics = settings.reuseOfficialSrd
+      && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size));
 
-    let currentDoc = converted.document;
-    let srdReused = false;
-    /** @type {string | null} */
-    let srdSourceUuid = null;
-    let visualObtained = explicitIcon;
-    /** @type {Set<string>} */
-    const searchedPacks = new Set();
-
-    // Stage 1: Same-edition official candidate packs (mechanics + visuals)
-    if (settings.reuseOfficialSrd && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size))) {
-      const sameEdPacks = selectCandidateEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
-      for (const pid of sameEdPacks) searchedPacks.add(pid);
-
-      const stage1Packs = explicitPeerUuids?.size
-        ? [...new Set([...sameEdPacks, ...packMap.keys()])]
-        : sameEdPacks;
-
-      const stage1Hit = await matchPacksByCorrespondence(snapDesc, "Item", stage1Packs, packMap, {
-        allowVisualSibling: false,
-        requireConcreteEdition: !explicitPeerUuids?.size,
-        explicitPeerUuids,
-        sourceAliasMap,
-      });
-
-      if (stage1Hit && stage1Hit.canReuseMechanics) {
-        const srdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
-        if (srdDoc) {
-          const skipUpstreamSpellSideData = record.identity.library !== "ours" && !overrides.useUpstreamSpellSideData;
-          const reused = applySrdReuse(currentDoc, srdDoc, {
-            matchTier: stage1Hit.tier,
-            reuseIcon: !explicitIcon,
-            ignoreSrdActivities: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdActivities)),
-            ignoreSrdEffects: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdEffects)),
-            nameMode,
-          });
-          if (reused.reusedActivities) {
-            applyAttackOtherActivityPolicy(reused.document.system.activities);
-          }
-          currentDoc = reused.document;
-          srdReused = reused.reusedActivities || reused.reusedIcon;
-          srdSourceUuid = reused.srdSourceUuid;
-          if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+    const reuseRes = await runThreeStageReusePipeline({
+      entityType: "spell",
+      documentName: "Item",
+      rulesEdition: record.identity.rulesEdition,
+      snapDesc,
+      packMap,
+      explicitPeerUuids,
+      sourceAliasMap,
+      allowOfficialMechanics,
+      reuseOfficialSrd: Boolean(settings.reuseOfficialSrd),
+      reuseInstalledPackIcons: Boolean(settings.reuseInstalledPackIcons),
+      explicitIcon,
+      visualFullDocumentRequired: false,
+      filterUnusableVisualIcons: true,
+      document: converted.document,
+      applyStage1: (doc, srdDoc, hit) => {
+        const skipUpstreamSpellSideData = record.identity.library !== "ours" && !overrides.useUpstreamSpellSideData;
+        const reused = applySrdReuse(doc, srdDoc, {
+          matchTier: hit.tier,
+          reuseIcon: !explicitIcon,
+          ignoreSrdActivities: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdActivities)),
+          ignoreSrdEffects: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdEffects)),
+          nameMode,
+        });
+        if (reused.reusedActivities) {
+          applyAttackOtherActivityPolicy(reused.document.system.activities);
         }
-      }
-    }
-
-    // Stage 2: Official visual-sibling fallback across both editions (icons ONLY, never cross-edition mechanics)
-    if (settings.reuseOfficialSrd && !visualObtained) {
-      const visualOfficialPacks = selectVisualFallbackEntityPackIds("spell", record.identity.rulesEdition, packMap.keys());
-      for (const pid of visualOfficialPacks) searchedPacks.add(pid);
-
-      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Item", visualOfficialPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        filterUnusableIndexIcons: true,
-        sourceAliasMap,
-      });
-
-      if (stage2Hit) {
-        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: false });
-        if (visDoc) {
-          const visReused = applySrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
-          currentDoc = visReused.document;
-          if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-        }
-      }
-    }
-
-    // Stage 3: Optional installed content packs visual fallback + thumbnail rewrite (icons ONLY, never third-party mechanics)
-    if (settings.reuseInstalledPackIcons && !visualObtained) {
-      const installedPacks = selectInstalledVisualFallbackPackIds("Item", packMap, searchedPacks);
-      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Item", installedPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        filterUnusableIndexIcons: true,
-        sourceAliasMap,
-      });
-
-      if (stage3Hit) {
-        const visDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: false });
-        if (visDoc) {
-          const thumbMap = await getThumbLookupMap();
-          const rewritten = rewriteVisualDocWithThumbMap(visDoc, thumbMap);
-          const instReused = applySrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
-          currentDoc = instReused.document;
-          if (instReused.reusedIcon) visualObtained = true;
-        }
-      }
-    }
+        return {
+          document: reused.document,
+          reusedMechanics: reused.reusedActivities,
+          reusedVisual: reused.reusedIcon,
+          srdSourceUuid: reused.srdSourceUuid,
+        };
+      },
+      applyVisual: (doc, visDoc) => {
+        const visReused = applySrdReuse(doc, visDoc, { matchTier: "visual-sibling" });
+        return {
+          document: visReused.document,
+          reusedVisual: visReused.reusedIcon,
+        };
+      },
+    });
 
     return {
-      document: currentDoc,
+      document: reuseRes.document,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused,
-      srdSourceUuid,
+      srdReused: reuseRes.srdReused,
+      srdSourceUuid: reuseRes.srdSourceUuid,
     };
   }
 
@@ -1661,19 +1777,9 @@ export function createSpellImporter(deps) {
    * @returns {Promise<{ record: MonsterShardRecord, snapshotId: string }>}
    */
   async function loadMonsterRecordForKey(key, indexEntry = null, options = {}) {
-    const ctx = await resolveActiveContext();
-    const snapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
-      ? options.snapshotId.trim()
-      : ctx.snapshotId;
-    if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
-    }
-    const bucket = await resolveEntityBucket("monster", ctx.storePath, snapshotId, key, indexEntry?.bucket);
-    const record = await snapshotClient.fetchMonsterRecord(ctx.storePath, snapshotId, key, bucket);
-    if (!record) {
-      throw new Error(`Monster "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
-    }
-    return { record, snapshotId };
+    return /** @type {Promise<{ record: MonsterShardRecord, snapshotId: string }>} */ (
+      loadRecordByProp("monster", key, indexEntry, options)
+    );
   }
 
   /**
@@ -1712,97 +1818,52 @@ export function createSpellImporter(deps) {
     const explicitPeerUuids = resolveTruesightFoundryPeersForSnapshot("monster", record.identity.key);
     const explicitIcon = hasExplicitIconOverride(record, overrides);
     const packMap = getPacksByDocumentName("Actor");
+    const allowOfficialMechanics = settings.reuseOfficialSrd
+      && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size));
 
-    let currentDoc = converted.document;
-    let srdReused = false;
-    /** @type {string | null} */
-    let srdSourceUuid = null;
-    let visualObtained = explicitIcon;
-    /** @type {Set<string>} */
-    const searchedPacks = new Set();
-
-    // Stage 1: Same-edition official monster packs (portrait + token + embedded action icons + SRD provenance)
-    if (settings.reuseOfficialSrd && (record.identity.library === "official" || Boolean(explicitPeerUuids?.size))) {
-      const sameEdPacks = selectCandidateEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
-      for (const pid of sameEdPacks) searchedPacks.add(pid);
-
-      const stage1Packs = explicitPeerUuids?.size
-        ? [...new Set([...sameEdPacks, ...packMap.keys()])]
-        : sameEdPacks;
-
-      const stage1Hit = await matchPacksByCorrespondence(snapDesc, "Actor", stage1Packs, packMap, {
-        allowVisualSibling: false,
-        requireConcreteEdition: !explicitPeerUuids?.size,
-        explicitPeerUuids,
-        sourceAliasMap,
-      });
-
-      if (stage1Hit && stage1Hit.canReuseMechanics) {
-        const srdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
-        if (srdDoc) {
-          const reused = applyMonsterSrdPortraitReuse(currentDoc, srdDoc, {
-            matchTier: stage1Hit.tier,
-            reuseIcon: !explicitIcon,
-          });
-          currentDoc = reused.document;
-          srdReused = reused.reusedPortrait || reused.reusedItemIcons > 0;
-          srdSourceUuid = reused.srdSourceUuid;
-          if (reused.reusedPortrait && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-        }
-      }
-    }
-
-    // Stage 2: Cross-edition official visual-sibling fallback
-    if (settings.reuseOfficialSrd && !visualObtained) {
-      const visualOfficialPacks = selectVisualFallbackEntityPackIds("monster", record.identity.rulesEdition, packMap.keys());
-      for (const pid of visualOfficialPacks) searchedPacks.add(pid);
-
-      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Actor", visualOfficialPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        sourceAliasMap,
-      });
-
-      if (stage2Hit) {
-        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: true });
-        if (visDoc) {
-          const visReused = applyMonsterSrdPortraitReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
-          currentDoc = visReused.document;
-          if (visReused.reusedPortrait && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-        }
-      }
-    }
-
-    // Stage 3: Optional installed Actor packs visual fallback + thumbnail rewrite
-    if (settings.reuseInstalledPackIcons && !visualObtained) {
-      const installedPacks = selectInstalledVisualFallbackPackIds("Actor", packMap, searchedPacks);
-      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Actor", installedPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        sourceAliasMap,
-      });
-
-      if (stage3Hit) {
-        const instDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: true });
-        if (instDoc) {
-          const thumbMap = await getThumbLookupMap();
-          const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
-          const instReused = applyMonsterSrdPortraitReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
-          currentDoc = instReused.document;
-          if (instReused.reusedPortrait) visualObtained = true;
-        }
-      }
-    }
+    const reuseRes = await runThreeStageReusePipeline({
+      entityType: "monster",
+      documentName: "Actor",
+      rulesEdition: record.identity.rulesEdition,
+      snapDesc,
+      packMap,
+      explicitPeerUuids,
+      sourceAliasMap,
+      allowOfficialMechanics,
+      reuseOfficialSrd: Boolean(settings.reuseOfficialSrd),
+      reuseInstalledPackIcons: Boolean(settings.reuseInstalledPackIcons),
+      explicitIcon,
+      visualFullDocumentRequired: true,
+      filterUnusableVisualIcons: false,
+      document: converted.document,
+      applyStage1: (doc, srdDoc, hit) => {
+        const reused = applyMonsterSrdPortraitReuse(doc, srdDoc, {
+          matchTier: hit.tier,
+          reuseIcon: !explicitIcon,
+        });
+        return {
+          document: reused.document,
+          reusedMechanics: reused.reusedPortrait || reused.reusedItemIcons > 0,
+          reusedVisual: reused.reusedPortrait,
+          srdSourceUuid: reused.srdSourceUuid,
+        };
+      },
+      applyVisual: (doc, visDoc) => {
+        const visReused = applyMonsterSrdPortraitReuse(doc, visDoc, { matchTier: "visual-sibling" });
+        return {
+          document: visReused.document,
+          reusedVisual: visReused.reusedPortrait,
+        };
+      },
+    });
 
     return {
-      document: currentDoc,
+      document: reuseRes.document,
       spellReferences: converted.spellReferences,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused,
-      srdSourceUuid,
+      srdReused: reuseRes.srdReused,
+      srdSourceUuid: reuseRes.srdSourceUuid,
     };
   }
 
@@ -2169,22 +2230,9 @@ export function createSpellImporter(deps) {
    * @returns {Promise<{ record: GenericEntityShardRecord, snapshotId: string }>}
    */
   async function loadEntityRecordForKey(entityType, key, indexEntry = null, options = {}) {
-    const ctx = await resolveActiveContext();
-    const snapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
-      ? options.snapshotId.trim()
-      : ctx.snapshotId;
-    if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
-    }
-    if (typeof snapshotClient.fetchEntityRecord !== "function") {
-      throw new Error("SnapshotClient does not support generic entity shard loading.");
-    }
-    const bucket = await resolveEntityBucket(entityType, ctx.storePath, snapshotId, key, indexEntry?.bucket);
-    const record = await snapshotClient.fetchEntityRecord(ctx.storePath, snapshotId, entityType, key, bucket);
-    if (!record) {
-      throw new Error(`Entity "${entityType}" key "${key}" was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
-    }
-    return { record, snapshotId };
+    return /** @type {Promise<{ record: GenericEntityShardRecord, snapshotId: string }>} */ (
+      loadRecordByProp(entityType, key, indexEntry, options)
+    );
   }
 
   /**
@@ -2298,85 +2346,47 @@ export function createSpellImporter(deps) {
 
       const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
       const packMap = getPacksByDocumentName("RollTable");
-      let currentDoc = converted.document;
-      let srdReused = false;
-      /** @type {string | null} */
-      let srdSourceUuid = null;
-      let visualObtained = explicitIcon;
-      /** @type {Set<string>} */
-      const searchedPacks = new Set();
-
-      if (allowOfficialMechanics) {
-        const sameEdPacks = selectCandidateEntityPackIds("table", record.identity.rulesEdition, packMap.keys());
-        for (const pid of sameEdPacks) searchedPacks.add(pid);
-        const stage1Packs = explicitPeerUuids?.size ? [...new Set([...sameEdPacks, ...packMap.keys()])] : sameEdPacks;
-        const hit1 = await matchPacksByCorrespondence(snapDesc, "RollTable", stage1Packs, packMap, {
-          allowVisualSibling: false,
-          requireConcreteEdition: !explicitPeerUuids?.size,
-          explicitPeerUuids,
-          sourceAliasMap,
-        });
-        if (hit1 && hit1.canReuseMechanics) {
-          const srdDoc = await loadMatchedPackDocument(hit1, { fullDocumentRequired: true });
-          if (srdDoc) {
-            const reused = applyTableSrdReuse(currentDoc, srdDoc, { matchTier: hit1.tier, reuseIcon: !explicitIcon });
-            currentDoc = reused.document;
-            srdReused = reused.reusedIcon;
-            srdSourceUuid = reused.srdSourceUuid;
-            if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-          }
-        }
-      }
-
-      if (settings.reuseOfficialSrd && !visualObtained) {
-        const visPacks = selectVisualFallbackEntityPackIds("table", record.identity.rulesEdition, packMap.keys());
-        for (const pid of visPacks) searchedPacks.add(pid);
-        const hit2 = await matchPacksByCorrespondence(snapDesc, "RollTable", visPacks, packMap, {
-          allowVisualSibling: true,
-          requireConcreteEdition: false,
-          explicitPeerUuids,
-          filterUnusableIndexIcons: true,
-          sourceAliasMap,
-        });
-        if (hit2) {
-          const visDoc = await loadMatchedPackDocument(hit2, { fullDocumentRequired: false });
-          if (visDoc) {
-            const visReused = applyTableSrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
-            currentDoc = visReused.document;
-            if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-          }
-        }
-      }
-
-      if (settings.reuseInstalledPackIcons && !visualObtained) {
-        const instPacks = selectInstalledVisualFallbackPackIds("RollTable", packMap, searchedPacks);
-        const hit3 = await matchPacksByCorrespondence(snapDesc, "RollTable", instPacks, packMap, {
-          allowVisualSibling: true,
-          requireConcreteEdition: false,
-          explicitPeerUuids,
-          filterUnusableIndexIcons: true,
-          sourceAliasMap,
-        });
-        if (hit3) {
-          const instDoc = await loadMatchedPackDocument(hit3, { fullDocumentRequired: false });
-          if (instDoc) {
-            const thumbMap = await getThumbLookupMap();
-            const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
-            const instReused = applyTableSrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
-            currentDoc = instReused.document;
-            if (instReused.reusedIcon) visualObtained = true;
-          }
-        }
-      }
+      const reuseRes = await runThreeStageReusePipeline({
+        entityType: "table",
+        documentName: "RollTable",
+        rulesEdition: record.identity.rulesEdition,
+        snapDesc,
+        packMap,
+        explicitPeerUuids,
+        sourceAliasMap,
+        allowOfficialMechanics,
+        reuseOfficialSrd: Boolean(settings.reuseOfficialSrd),
+        reuseInstalledPackIcons: Boolean(settings.reuseInstalledPackIcons),
+        explicitIcon,
+        visualFullDocumentRequired: false,
+        filterUnusableVisualIcons: true,
+        document: converted.document,
+        applyStage1: (doc, srdDoc, hit) => {
+          const reused = applyTableSrdReuse(doc, srdDoc, { matchTier: hit.tier, reuseIcon: !explicitIcon });
+          return {
+            document: reused.document,
+            reusedMechanics: false,
+            reusedVisual: reused.reusedIcon,
+            srdSourceUuid: reused.srdSourceUuid,
+          };
+        },
+        applyVisual: (doc, visDoc) => {
+          const visReused = applyTableSrdReuse(doc, visDoc, { matchTier: "visual-sibling" });
+          return {
+            document: visReused.document,
+            reusedVisual: visReused.reusedIcon,
+          };
+        },
+      });
 
       return {
         prop: "table",
         documentName: "RollTable",
-        document: currentDoc,
+        document: reuseRes.document,
         warnings: converted.warnings,
         degraded: converted.degraded,
-        srdReused,
-        srdSourceUuid,
+        srdReused: reuseRes.srdReused,
+        srdSourceUuid: reuseRes.srdSourceUuid,
       };
     }
 
@@ -2398,27 +2408,20 @@ export function createSpellImporter(deps) {
     /** @type {Set<string>} */
     const searchedPacks = new Set();
 
-    /** @type {Awaited<ReturnType<typeof matchPacksByCorrespondence>>} */
-    let stage1Hit = null;
-    /** @type {SrdSpellLike | null} */
-    let stage1SrdDoc = null;
+    const precomputedStage1 = allowOfficialMechanics
+      ? await probeStage1OfficialMatch({
+          entityType,
+          documentName: "Item",
+          rulesEdition: record.identity.rulesEdition,
+          snapDesc,
+          packMap,
+          explicitPeerUuids,
+          sourceAliasMap,
+          searchedPacks,
+        })
+      : { hit: null, doc: null };
 
-    if (allowOfficialMechanics) {
-      const sameEdPacks = selectCandidateEntityPackIds(entityType, record.identity.rulesEdition, packMap.keys());
-      for (const pid of sameEdPacks) searchedPacks.add(pid);
-      const stage1Packs = explicitPeerUuids?.size ? [...new Set([...sameEdPacks, ...packMap.keys()])] : sameEdPacks;
-      stage1Hit = await matchPacksByCorrespondence(snapDesc, "Item", stage1Packs, packMap, {
-        allowVisualSibling: false,
-        requireConcreteEdition: !explicitPeerUuids?.size,
-        explicitPeerUuids,
-        sourceAliasMap,
-      });
-      if (stage1Hit && stage1Hit.canReuseMechanics) {
-        stage1SrdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
-      }
-    }
-
-    const srdHasAdvancement = hasNonEmptyAdvancement(stage1SrdDoc?.system?.advancement);
+    const srdHasAdvancement = hasNonEmptyAdvancement(precomputedStage1.doc?.system?.advancement);
     const needsDependencies = ["class", "subclass", "background", "race", "item"].includes(entityType);
     const shouldMaterialize = Boolean(overrides.materializeDependencies)
       && !(srdHasAdvancement && ["class", "subclass", "background", "race"].includes(entityType));
@@ -2462,81 +2465,59 @@ export function createSpellImporter(deps) {
               ? convertBackgroundRecord(record, convOpts)
               : convertFeatureRecord(record, convOpts);
 
-    let currentDoc = converted.document;
-    let srdReused = false;
-    /** @type {string | null} */
-    let srdSourceUuid = null;
-    let visualObtained = explicitIcon;
-
-    if (stage1Hit && stage1SrdDoc) {
-      const reused = applyGenericSrdReuse(currentDoc, stage1SrdDoc, {
-        matchTier: stage1Hit.tier,
-        reuseIcon: !explicitIcon,
-        ignoreSrdActivities: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdActivities),
-        ignoreSrdEffects: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdEffects),
-        ignoreSrdAdvancement: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdAdvancement),
-        nameMode,
-      });
-      if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
-        applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));
-      }
-      currentDoc = reused.document;
-      srdReused = reused.reusedActivities || reused.reusedAdvancement || reused.reusedEffects || reused.reusedIcon;
-      srdSourceUuid = reused.srdSourceUuid;
-      if (reused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
-    }
-
-    // Stage 2: Official visual-sibling fallback (cross-edition same-name art OR magic variant -> mundane base weapon/armor art)
-    if (settings.reuseOfficialSrd && !visualObtained) {
-      const visOfficialPacks = selectVisualFallbackEntityPackIds(entityType, record.identity.rulesEdition, packMap.keys());
-      for (const pid of visOfficialPacks) searchedPacks.add(pid);
-      const stage2Hit = await matchPacksByCorrespondence(snapDesc, "Item", visOfficialPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        filterUnusableIndexIcons: true,
-        sourceAliasMap,
-      });
-      if (stage2Hit) {
-        const visDoc = await loadMatchedPackDocument(stage2Hit, { fullDocumentRequired: false });
-        if (visDoc) {
-          const visReused = applyGenericSrdReuse(currentDoc, visDoc, { matchTier: "visual-sibling" });
-          currentDoc = visReused.document;
-          if (visReused.reusedIcon && !isGenericSystemSvgIcon(currentDoc.img)) visualObtained = true;
+    const reuseRes = await runThreeStageReusePipeline({
+      entityType,
+      documentName: "Item",
+      rulesEdition: record.identity.rulesEdition,
+      snapDesc,
+      packMap,
+      explicitPeerUuids,
+      sourceAliasMap,
+      allowOfficialMechanics,
+      reuseOfficialSrd: Boolean(settings.reuseOfficialSrd),
+      reuseInstalledPackIcons: Boolean(settings.reuseInstalledPackIcons),
+      explicitIcon,
+      visualFullDocumentRequired: false,
+      filterUnusableVisualIcons: true,
+      precomputedStage1,
+      searchedPacks,
+      document: converted.document,
+      applyStage1: (doc, srdDoc, hit) => {
+        const reused = applyGenericSrdReuse(doc, srdDoc, {
+          matchTier: hit.tier,
+          reuseIcon: !explicitIcon,
+          ignoreSrdActivities: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdActivities),
+          ignoreSrdEffects: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdEffects),
+          ignoreSrdAdvancement: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdAdvancement),
+          nameMode,
+        });
+        if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
+          applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));
         }
-      }
-    }
-
-    // Stage 3: Optional installed content packs visual fallback + thumbnail rewrite
-    if (settings.reuseInstalledPackIcons && !visualObtained) {
-      const instPacks = selectInstalledVisualFallbackPackIds("Item", packMap, searchedPacks);
-      const stage3Hit = await matchPacksByCorrespondence(snapDesc, "Item", instPacks, packMap, {
-        allowVisualSibling: true,
-        requireConcreteEdition: false,
-        explicitPeerUuids,
-        filterUnusableIndexIcons: true,
-        sourceAliasMap,
-      });
-      if (stage3Hit) {
-        const instDoc = await loadMatchedPackDocument(stage3Hit, { fullDocumentRequired: false });
-        if (instDoc) {
-          const thumbMap = await getThumbLookupMap();
-          const rewritten = rewriteVisualDocWithThumbMap(instDoc, thumbMap);
-          const instReused = applyGenericSrdReuse(currentDoc, rewritten, { matchTier: "visual-sibling" });
-          currentDoc = instReused.document;
-          if (instReused.reusedIcon) visualObtained = true;
-        }
-      }
-    }
+        return {
+          document: reused.document,
+          reusedMechanics: reused.reusedActivities || reused.reusedAdvancement || reused.reusedEffects,
+          reusedVisual: reused.reusedIcon,
+          srdSourceUuid: reused.srdSourceUuid,
+        };
+      },
+      applyVisual: (doc, visDoc) => {
+        const visReused = applyGenericSrdReuse(doc, visDoc, { matchTier: "visual-sibling" });
+        return {
+          document: visReused.document,
+          reusedVisual: visReused.reusedIcon,
+        };
+      },
+    });
 
     return {
       prop: entityType,
       documentName: "Item",
-      document: currentDoc,
+      document: reuseRes.document,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused,
-      srdSourceUuid,
+      srdReused: reuseRes.srdReused,
+      srdSourceUuid: reuseRes.srdSourceUuid,
     };
   }
 
@@ -3171,13 +3152,11 @@ export function createSpellImporter(deps) {
   return {
     resolveActiveContext,
     resolveBatchIndexIcons,
-    findOfficialSrdSpell,
     findOfficialSrdEntityDocument,
     loadRecordForKey,
     prepareSpellDocument,
     listImportTargets,
     importSpellData,
-    findOfficialSrdMonster,
     loadMonsterRecordForKey,
     prepareMonsterDocument,
     listMonsterImportTargets,

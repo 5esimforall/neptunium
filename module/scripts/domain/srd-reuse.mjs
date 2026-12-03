@@ -364,23 +364,26 @@ export function selectVisualFallbackEntityPackIds(entityType, preferredEdition, 
 }
 
 /**
- * Return ordered candidate official compendium spell pack IDs matching a strict rules edition.
- * @param {RulesEdition} rulesEdition
- * @param {Iterable<string>} availablePackIds
- * @returns {string[]}
+ * Resolve tier gating flags and raw SRD UUID for reuse helpers.
+ * @param {SrdSpellLike} srdDoc
+ * @param {{ matchTier?: CorrespondenceTier, reuseIcon?: boolean }} [options]
+ * @returns {{
+ *   allowMechanics: boolean,
+ *   allowVisuals: boolean,
+ *   reuseIcon: boolean,
+ *   srdSourceUuid: string | null,
+ * }}
  */
-export function selectCandidatePackIds(rulesEdition, availablePackIds) {
-  return selectCandidateEntityPackIds("spell", rulesEdition, availablePackIds);
-}
-
-/**
- * Return ordered candidate official compendium monster pack IDs matching a strict rules edition.
- * @param {RulesEdition} rulesEdition
- * @param {Iterable<string>} availablePackIds
- * @returns {string[]}
- */
-export function selectCandidateMonsterPackIds(rulesEdition, availablePackIds) {
-  return selectCandidateEntityPackIds("monster", rulesEdition, availablePackIds);
+function resolveReuseContext(srdDoc, options = {}) {
+  const matchTier = options.matchTier ?? "strict-identity";
+  const allowMechanics = canReuseMechanicsForTier(matchTier);
+  const allowVisuals = canReuseVisualsForTier(matchTier);
+  const reuseIcon = allowVisuals && options.reuseIcon !== false;
+  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
+    ? srdDoc.uuid.trim()
+    : null;
+  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
+  return { allowMechanics, allowVisuals, reuseIcon, srdSourceUuid };
 }
 
 /**
@@ -606,6 +609,129 @@ function unwrapInspectableEmbeddedItems(rawItems) {
 }
 
 /**
+ * Shared Item SRD reuse core used by `applySrdReuse` (`"spell"`) and `applyGenericSrdReuse` (`"generic"`).
+ * Preserves Chinese display text, source metadata, `flags.neptunium`, and mode-specific effects/hash contracts.
+ * @template {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData} TDoc
+ * @param {TDoc} convertedDoc
+ * @param {SrdSpellLike | null | undefined} srdDoc
+ * @param {SrdReuseOptions & { reuseAdvancement?: boolean, ignoreSrdAdvancement?: boolean }} options
+ * @param {"spell" | "generic"} mode
+ * @returns {{
+ *   document: TDoc,
+ *   reusedIcon: boolean,
+ *   reusedActivities: boolean,
+ *   reusedAdvancement: boolean,
+ *   reusedEffects: boolean,
+ *   srdSourceUuid: string | null,
+ * }}
+ */
+function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
+  const doc = structuredClone(convertedDoc);
+  if (!srdDoc || typeof srdDoc !== "object") {
+    return {
+      document: doc,
+      reusedIcon: false,
+      reusedActivities: false,
+      reusedAdvancement: false,
+      reusedEffects: false,
+      srdSourceUuid: null,
+    };
+  }
+
+  const { allowMechanics, reuseIcon, srdSourceUuid } = resolveReuseContext(srdDoc, options);
+  const reuseActivities = allowMechanics && options.reuseActivities !== false && !options.ignoreSrdActivities;
+  const reuseAdvancement = mode === "generic" && allowMechanics && options.reuseAdvancement !== false && !options.ignoreSrdAdvancement;
+  const reuseEffects = mode === "spell"
+    ? (reuseActivities && !options.ignoreSrdEffects)
+    : (allowMechanics && !options.ignoreSrdEffects);
+
+  let reusedIcon = false;
+  let reusedActivities = false;
+  let reusedAdvancement = false;
+  let reusedEffects = false;
+
+  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
+    doc.img = srdDoc.img.trim();
+    reusedIcon = true;
+  }
+
+  if (reuseActivities) {
+    const srdActivities = toPlainActivities(srdDoc.system?.activities);
+    const hasActivitiesField = mode === "spell" || "activities" in doc.system;
+    if (Object.keys(srdActivities).length > 0 && hasActivitiesField) {
+      /** @type {{ activities?: Record<string, Dnd5eActivity> }} */ (doc.system).activities = srdActivities;
+      reusedActivities = true;
+      if (mode === "spell" && reuseEffects && srdDoc.effects != null) {
+        doc.effects = toPlainEffects(srdDoc.effects);
+      }
+    }
+  }
+
+  if (mode === "generic") {
+    if (reuseAdvancement) {
+      const srdAdvancements = toPlainAdvancements(srdDoc.system?.advancement);
+      const docSys = /** @type {{ advancement?: unknown }} */ (doc.system);
+      if (srdAdvancements.length > 0 && Array.isArray(docSys.advancement)) {
+        docSys.advancement = srdAdvancements;
+        reusedAdvancement = true;
+      }
+    }
+
+    if (reuseEffects && srdDoc.effects != null) {
+      const plainEffects = toPlainEffects(srdDoc.effects);
+      if (plainEffects.length > 0 && (reusedActivities || doc.effects.length === 0)) {
+        doc.effects = plainEffects;
+        reusedEffects = true;
+      }
+    }
+  }
+
+  const shouldLocalizeLabels = mode === "spell"
+    ? (reusedActivities || reuseEffects)
+    : (reusedActivities || reusedEffects);
+  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && shouldLocalizeLabels) {
+    localizeDocumentAutomationLabels(doc, {
+      locale: "zh",
+      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
+      parentDisplayName: doc.name,
+    });
+  }
+
+  const reusedMechanics = mode === "spell"
+    ? reusedActivities
+    : (reusedActivities || reusedAdvancement || reusedEffects);
+  if (reusedMechanics) {
+    doc.flags.neptunium.automationSource = "srd-reuse";
+    delete doc.flags.neptunium.recipeId;
+    delete doc.flags.neptunium.recipeOrigin;
+  }
+  if (srdSourceUuid) {
+    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
+  }
+
+  doc.flags.neptunium.conversionHash = computeConversionHash(
+    mode === "spell"
+      ? { name: doc.name, img: doc.img, system: doc.system, effects: doc.effects }
+      : {
+          name: doc.name,
+          type: /** @type {Dnd5eGenericItemDocumentData} */ (doc).type,
+          img: doc.img,
+          system: doc.system,
+          effects: doc.effects,
+        },
+  );
+
+  return {
+    document: doc,
+    reusedIcon,
+    reusedActivities,
+    reusedAdvancement,
+    reusedEffects,
+    srdSourceUuid,
+  };
+}
+
+/**
  * Reuse official SRD icon, native activities, and embedded effects on top of a converted spell
  * while keeping Neptunium's localized name, description, source metadata, and `flags.neptunium`.
  * Respects `options.matchTier`: on `"visual-sibling"`, ONLY non-placeholder, non-generic `img` is borrowed.
@@ -615,77 +741,12 @@ function unwrapInspectableEmbeddedItems(rawItems) {
  * @returns {SrdReuseResult}
  */
 export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
-  const doc = structuredClone(convertedDoc);
-  if (!srdDoc || typeof srdDoc !== "object") {
-    return {
-      document: doc,
-      reusedIcon: false,
-      reusedActivities: false,
-      srdSourceUuid: null,
-    };
-  }
-
-  const matchTier = options.matchTier ?? "strict-identity";
-  const allowMechanics = canReuseMechanicsForTier(matchTier);
-  const allowVisuals = canReuseVisualsForTier(matchTier);
-
-  const reuseIcon = allowVisuals && options.reuseIcon !== false;
-  const reuseActivities = allowMechanics && options.reuseActivities !== false && !options.ignoreSrdActivities;
-  const reuseEffects = reuseActivities && !options.ignoreSrdEffects;
-
-  let reusedIcon = false;
-  let reusedActivities = false;
-  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
-    ? srdDoc.uuid.trim()
-    : null;
-  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
-
-  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
-    doc.img = srdDoc.img.trim();
-    reusedIcon = true;
-  }
-
-  if (reuseActivities) {
-    const srdActivities = toPlainActivities(srdDoc.system?.activities);
-    if (Object.keys(srdActivities).length > 0) {
-      doc.system.activities = srdActivities;
-      reusedActivities = true;
-
-      if (reuseEffects && srdDoc.effects != null) {
-        doc.effects = toPlainEffects(srdDoc.effects);
-      }
-    }
-  }
-
-  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && (reusedActivities || reuseEffects)) {
-    localizeDocumentAutomationLabels(doc, {
-      locale: "zh",
-      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
-      parentDisplayName: doc.name,
-    });
-  }
-
-  if (reusedActivities) {
-    doc.flags.neptunium.automationSource = "srd-reuse";
-    delete doc.flags.neptunium.recipeId;
-    delete doc.flags.neptunium.recipeOrigin;
-  }
-  if (srdSourceUuid) {
-    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
-  }
-
-  doc.flags.neptunium.conversionHash = computeConversionHash({
-    name: doc.name,
-    img: doc.img,
-    system: doc.system,
-    effects: doc.effects,
-  });
-
+  const res = applyItemSrdReuseCore(convertedDoc, srdDoc, options, "spell");
   return {
-    document: doc,
-    reusedIcon,
-    reusedActivities,
-    srdSourceUuid,
+    document: res.document,
+    reusedIcon: res.reusedIcon,
+    reusedActivities: res.reusedActivities,
+    srdSourceUuid: res.srdSourceUuid,
   };
 }
 
@@ -707,98 +768,7 @@ export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
  * }}
  */
 export function applyGenericSrdReuse(convertedDoc, srdDoc, options = {}) {
-  const doc = structuredClone(convertedDoc);
-  if (!srdDoc || typeof srdDoc !== "object") {
-    return {
-      document: doc,
-      reusedIcon: false,
-      reusedActivities: false,
-      reusedAdvancement: false,
-      reusedEffects: false,
-      srdSourceUuid: null,
-    };
-  }
-
-  const matchTier = options.matchTier ?? "strict-identity";
-  const allowMechanics = canReuseMechanicsForTier(matchTier);
-  const allowVisuals = canReuseVisualsForTier(matchTier);
-
-  const reuseIcon = allowVisuals && options.reuseIcon !== false;
-  const reuseActivities = allowMechanics && options.reuseActivities !== false && !options.ignoreSrdActivities;
-  const reuseAdvancement = allowMechanics && options.reuseAdvancement !== false && !options.ignoreSrdAdvancement;
-  const reuseEffects = allowMechanics && !options.ignoreSrdEffects;
-
-  let reusedIcon = false;
-  let reusedActivities = false;
-  let reusedAdvancement = false;
-  let reusedEffects = false;
-  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
-    ? srdDoc.uuid.trim()
-    : null;
-  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
-
-  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
-    doc.img = srdDoc.img.trim();
-    reusedIcon = true;
-  }
-
-  if (reuseActivities) {
-    const srdActivities = toPlainActivities(srdDoc.system?.activities);
-    if (Object.keys(srdActivities).length > 0 && "activities" in doc.system) {
-      doc.system.activities = srdActivities;
-      reusedActivities = true;
-    }
-  }
-
-  if (reuseAdvancement) {
-    const srdAdvancements = toPlainAdvancements(srdDoc.system?.advancement);
-    if (srdAdvancements.length > 0 && Array.isArray(doc.system.advancement)) {
-      doc.system.advancement = srdAdvancements;
-      reusedAdvancement = true;
-    }
-  }
-
-  if (reuseEffects && srdDoc.effects != null) {
-    const plainEffects = toPlainEffects(srdDoc.effects);
-    if (plainEffects.length > 0 && (reusedActivities || doc.effects.length === 0)) {
-      doc.effects = plainEffects;
-      reusedEffects = true;
-    }
-  }
-
-  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && (reusedActivities || reusedEffects)) {
-    localizeDocumentAutomationLabels(doc, {
-      locale: "zh",
-      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
-      parentDisplayName: doc.name,
-    });
-  }
-
-  if (reusedActivities || reusedAdvancement || reusedEffects) {
-    doc.flags.neptunium.automationSource = "srd-reuse";
-    delete doc.flags.neptunium.recipeId;
-    delete doc.flags.neptunium.recipeOrigin;
-  }
-  if (srdSourceUuid) {
-    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
-  }
-
-  doc.flags.neptunium.conversionHash = computeConversionHash({
-    name: doc.name,
-    type: doc.type,
-    img: doc.img,
-    system: doc.system,
-    effects: doc.effects,
-  });
-
-  return {
-    document: doc,
-    reusedIcon,
-    reusedActivities,
-    reusedAdvancement,
-    reusedEffects,
-    srdSourceUuid,
-  };
+  return applyItemSrdReuseCore(convertedDoc, srdDoc, options, "generic");
 }
 
 /**
@@ -814,17 +784,10 @@ export function applyTableSrdReuse(convertedDoc, srdDoc, options = {}) {
     return { document: doc, reusedIcon: false, srdSourceUuid: null };
   }
 
-  const matchTier = options.matchTier ?? "strict-identity";
-  const allowMechanics = canReuseMechanicsForTier(matchTier);
-  const allowVisuals = canReuseVisualsForTier(matchTier) && options.reuseIcon !== false;
-
+  const { reuseIcon, srdSourceUuid } = resolveReuseContext(srdDoc, options);
   let reusedIcon = false;
-  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
-    ? srdDoc.uuid.trim()
-    : null;
-  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
 
-  if (allowVisuals && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
+  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
     doc.img = srdDoc.img.trim();
     reusedIcon = true;
   }
@@ -860,10 +823,8 @@ export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc, options = {})
     };
   }
 
-  const matchTier = options.matchTier ?? "strict-identity";
-  const allowMechanics = canReuseMechanicsForTier(matchTier);
-  const allowTierVisuals = canReuseVisualsForTier(matchTier);
-  const allowTopLevelPortrait = allowTierVisuals && options.reuseIcon !== false;
+  const { allowMechanics, allowVisuals: allowTierVisuals, reuseIcon: allowTopLevelPortrait, srdSourceUuid } =
+    resolveReuseContext(srdDoc, options);
 
   if (!allowTierVisuals && !allowMechanics) {
     return {
@@ -877,10 +838,6 @@ export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc, options = {})
   let reusedImg = false;
   let reusedToken = false;
   let reusedItemIcons = 0;
-  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
-    ? srdDoc.uuid.trim()
-    : null;
-  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
 
   if (allowTopLevelPortrait) {
     if (typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
