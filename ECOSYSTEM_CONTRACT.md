@@ -13,7 +13,7 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 在 Babele 缺口扫描时可选只读读取 Cold Fish 冷库索引并补齐译文，两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
-| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；在 Babele 补缺导出与 M7 可控刷新中显式跳过或保护 CPR / GPS / MISC 合集英文名及其动作、效果与标志，确保自动化提供方持续保持英文查找名。 |
+| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；在 Babele 补缺导出与世界可控刷新中显式跳过或保护 CPR / GPS / MISC 合集英文名及其动作、效果与标志，确保自动化提供方持续保持英文查找名。 |
 
 所有共享的零依赖跨模组适配层（`truesight-pack-bridge.mjs`、`quick-insert-bridge.mjs`、`drop-interceptor.mjs`、`lru-cache.mjs`）均由 [Bifrost](../bifrost/README.md) 统一维护并同步至 `module/scripts/shared/`，消费方只需依赖稳定契约结构而无需硬编码模块内部实现。
 
@@ -21,7 +21,7 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 
 ### 1. 字段结构
 
-Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `JournalEntry`（以及 M7 认领并刷新的既有世界文档）都在 `flags.neptunium` 下写入结构化身份元数据（类型定义见 [types/foundry-dnd5e.d.ts](types/foundry-dnd5e.d.ts) 中的 `NeptuniumFlags`）：
+Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `JournalEntry`（以及经认领并刷新的既有世界文档）都在 `flags.neptunium` 下写入结构化身份元数据（类型定义见 [types/foundry-dnd5e.d.ts](types/foundry-dnd5e.d.ts) 中的 `NeptuniumFlags`）：
 
 | 字段 | 类型 | 语义说明 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 - **拖放与按需物化**：`installDocumentDropInterceptor` 在 `Item`、`Actor`、`RollTable`、`JournalEntry` 的 `fromDropData` 上拦截 Neptunium 拖放载荷，按需拉取分片并转换为原生文档；对 `Actor`、`RollTable`、`JournalEntry` 先按 `flags.neptunium.key` 复用当前快照已存在的世界文档，避免重复创建。
 - **来源指针剥离**：在 `getDocument`、`fromDropData` 与所有 `import*Data` 写入路径之前，均强制执行 `Compendium.neptunium.*` 剥离（清除 `_stats.compendiumSource` 中的虚拟前缀）。
 - **日志链接边界**：Quick Insert 的 `getJournalLink()` 仅在世界内已存在真实持久化文档时返回 `@UUID[<真实UUID>]{<名称>}`；未导入条目仅返回纯文本名称，不向日志正文注入失效虚拟链接。
-- **M6 依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，优先绑定同代际真实官方合集 UUID，否则先在托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。
+- **依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，优先绑定同代际真实官方合集 UUID，否则先在托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。
 
 ## 四、公开模块 API（`apiVersion: 1`）与生命周期 Hook
 
@@ -107,7 +107,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
 | `importSpell` / `importMonster` / `importEntity` / `generateBabeleGapPack` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡，或生成并部署静态 Babele 补缺包。 |
 | `validateRecipe` / `compileRecipe` / `listRecipes` | 只读 / 纯函数 | 校验单条声明式规则配方（`RuleRecipe`）、将其编译为原生 `sideData` 载荷或列举当前已加载配方（`builtin` / `world` / `api`）。 |
-| `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合 M7 刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
+| `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合世界可控刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
 
 ### 2. 生命周期 Hook
 
