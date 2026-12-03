@@ -56,7 +56,7 @@ function resolveDataUrl(relPath) {
 /**
  * Create a lazy, cached HTTP client for immutable local snapshot JSON artifacts.
  * Only `registry.json`, active `manifest.json`, lightweight indexes, and requested shard buckets
- * are ever transferred to the Foundry client; shard maps use bounded LRU caches.
+ * are ever transferred to the Foundry client; all 19 entity types share a single bounded LRU shard cache.
  * @param {{ fetchImpl?: typeof fetch, shardCacheOptions?: Partial<LruCacheOptions> }} [options]
  */
 export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheOptions = {} } = {}) {
@@ -69,25 +69,29 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /** @type {Map<string, SnapshotManifest>} */
   const manifestCache = new Map();
-  /** @type {Map<string, SpellIndexEntry[]>} */
+  /** @type {Map<string, unknown[]>} */
   const indexCache = new Map();
-  const shardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, SpellShardRecord>>} */ (
-    createLruShardCache(resolvedShardOptions)
-  );
-  /** @type {Map<string, MonsterIndexEntry[]>} */
-  const monsterIndexCache = new Map();
-  const monsterShardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, MonsterShardRecord>>} */ (
+  const shardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, unknown>>} */ (
     createLruShardCache(resolvedShardOptions)
   );
   /** @type {Map<string, SourceCatalogEntry[]>} */
   const sourceCatalogCache = new Map();
-  /** @type {Map<string, GenericEntityIndexEntry[]>} */
-  const entityIndexCache = new Map();
-  const entityShardCache = /** @type {import('../../../types/shared/bifrost.d.ts').LruShardCache<Record<string, GenericEntityShardRecord>>} */ (
-    createLruShardCache(resolvedShardOptions)
-  );
   /** @type {Map<string, Promise<unknown>>} */
   const inflight = new Map();
+
+  /**
+   * Validate store base path and snapshot ID once at entry boundaries.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @returns {string}
+   */
+  function validateStoreAndSnapshot(storePath, snapshotId) {
+    const base = normalizeStoreBasePath(storePath);
+    if (!isValidSnapshotId(snapshotId)) {
+      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
+    }
+    return base;
+  }
 
   /**
    * Fetch and decode a snapshot resource once (deduplicating concurrent identical requests).
@@ -149,10 +153,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
     manifestCache.clear();
     indexCache.clear();
     shardCache.clear();
-    monsterIndexCache.clear();
-    monsterShardCache.clear();
-    entityIndexCache.clear();
-    entityShardCache.clear();
     sourceCatalogCache.clear();
     inflight.clear();
   }
@@ -218,10 +218,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<SnapshotManifest>}
    */
   async function fetchManifest(storePath, snapshotId) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
+    const base = validateStoreAndSnapshot(storePath, snapshotId);
     const cacheKey = `${base}|${snapshotId}`;
     const cached = manifestCache.get(cacheKey);
     if (cached) return cached;
@@ -240,22 +237,20 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Fetch lightweight spell index (`index/spell.json`) for a snapshot (cached).
-   * Returns `[]` cleanly when a monster-only or partial snapshot returns HTTP 404.
+   * Shared index fetcher across all 19 `EntityType`s (`[]` on HTTP 404).
    * @param {string} storePath
    * @param {string} snapshotId
-   * @returns {Promise<SpellIndexEntry[]>}
+   * @param {EntityType} entityType
+   * @param {string} errorLabel
+   * @returns {Promise<unknown[]>}
    */
-  async function fetchSpellIndex(storePath, snapshotId) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
-    const cacheKey = `${base}|${snapshotId}`;
+  async function fetchIndexByEntityType(storePath, snapshotId, entityType, errorLabel) {
+    const base = validateStoreAndSnapshot(storePath, snapshotId);
+    const cacheKey = `${base}|${snapshotId}|${entityType}`;
     const cached = indexCache.get(cacheKey);
     if (cached) return cached;
 
-    const res = await getJson(`${base}/${snapshotId}/index/spell.json`, { cache: "default" });
+    const res = await getJson(`${base}/${snapshotId}/index/${entityType}.json`, { cache: "default" });
     if (!res.ok) {
       if (res.status === 404) {
         indexCache.set(cacheKey, []);
@@ -264,15 +259,58 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
       throw new Error(res.error);
     }
     if (!Array.isArray(res.data)) {
-      throw new Error(`Spell index for "${snapshotId}" must be a JSON array.`);
+      throw new Error(`${errorLabel} for "${snapshotId}" must be a JSON array.`);
     }
-    const entries = /** @type {SpellIndexEntry[]} */ (res.data);
+    const entries = /** @type {unknown[]} */ (res.data);
     indexCache.set(cacheKey, entries);
     return entries;
   }
 
   /**
-   * Fetch a single 256-bucket spell shard on demand and return the record matching `key`.
+   * Shared shard bucket fetcher across all 19 `EntityType`s backed by the single LRU shard cache.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {EntityType} entityType
+   * @param {string} key
+   * @param {string} bucket
+   * @returns {Promise<unknown | null>}
+   */
+  async function fetchRecordByEntityType(storePath, snapshotId, entityType, key, bucket) {
+    const base = validateStoreAndSnapshot(storePath, snapshotId);
+    if (!BUCKET_RE.test(bucket)) {
+      throw new Error(`Invalid shard bucket "${bucket}".`);
+    }
+    const shardKey = `${base}|${snapshotId}|${entityType}|${bucket}`;
+    let shardMap = shardCache.get(shardKey);
+    if (!shardMap) {
+      const res = await getJson(`${base}/${snapshotId}/shards/${entityType}/${bucket}.json`, { cache: "default" });
+      if (!res.ok) {
+        throw new Error(res.error);
+      }
+      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
+        throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/${entityType}/${bucket}.json".`);
+      }
+      shardMap = /** @type {Record<string, unknown>} */ (res.data);
+      shardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
+    }
+    return shardMap[key] ?? null;
+  }
+
+  /**
+   * Fetch lightweight spell index (`index/spell.json`) for a snapshot (cached).
+   * Returns `[]` cleanly when a monster-only or partial snapshot returns HTTP 404.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @returns {Promise<SpellIndexEntry[]>}
+   */
+  async function fetchSpellIndex(storePath, snapshotId) {
+    return /** @type {Promise<SpellIndexEntry[]>} */ (
+      fetchIndexByEntityType(storePath, snapshotId, "spell", "Spell index")
+    );
+  }
+
+  /**
+   * Fetch a single spell shard on demand and return the record matching `key`.
    * @param {string} storePath
    * @param {string} snapshotId
    * @param {string} key
@@ -280,27 +318,9 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<SpellShardRecord | null>}
    */
   async function fetchSpellRecord(storePath, snapshotId, key, bucket) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
-    if (!BUCKET_RE.test(bucket)) {
-      throw new Error(`Invalid shard bucket "${bucket}".`);
-    }
-    const shardKey = `${base}|${snapshotId}|${bucket}`;
-    let shardMap = shardCache.get(shardKey);
-    if (!shardMap) {
-      const res = await getJson(`${base}/${snapshotId}/shards/spell/${bucket}.json`, { cache: "default" });
-      if (!res.ok) {
-        throw new Error(res.error);
-      }
-      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
-        throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/spell/${bucket}.json".`);
-      }
-      shardMap = /** @type {Record<string, SpellShardRecord>} */ (res.data);
-      shardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
-    }
-    return shardMap[key] ?? null;
+    return /** @type {Promise<SpellShardRecord | null>} */ (
+      fetchRecordByEntityType(storePath, snapshotId, "spell", key, bucket)
+    );
   }
 
   /**
@@ -311,32 +331,13 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<MonsterIndexEntry[]>}
    */
   async function fetchMonsterIndex(storePath, snapshotId) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
-    const cacheKey = `${base}|${snapshotId}`;
-    const cached = monsterIndexCache.get(cacheKey);
-    if (cached) return cached;
-
-    const res = await getJson(`${base}/${snapshotId}/index/monster.json`, { cache: "default" });
-    if (!res.ok) {
-      if (res.status === 404) {
-        monsterIndexCache.set(cacheKey, []);
-        return [];
-      }
-      throw new Error(res.error);
-    }
-    if (!Array.isArray(res.data)) {
-      throw new Error(`Monster index for "${snapshotId}" must be a JSON array.`);
-    }
-    const entries = /** @type {MonsterIndexEntry[]} */ (res.data);
-    monsterIndexCache.set(cacheKey, entries);
-    return entries;
+    return /** @type {Promise<MonsterIndexEntry[]>} */ (
+      fetchIndexByEntityType(storePath, snapshotId, "monster", "Monster index")
+    );
   }
 
   /**
-   * Fetch a single 256-bucket monster shard on demand and return the record matching `key`.
+   * Fetch a single monster shard on demand and return the record matching `key`.
    * @param {string} storePath
    * @param {string} snapshotId
    * @param {string} key
@@ -344,27 +345,9 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<MonsterShardRecord | null>}
    */
   async function fetchMonsterRecord(storePath, snapshotId, key, bucket) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
-    if (!BUCKET_RE.test(bucket)) {
-      throw new Error(`Invalid shard bucket "${bucket}".`);
-    }
-    const shardKey = `${base}|${snapshotId}|${bucket}`;
-    let shardMap = monsterShardCache.get(shardKey);
-    if (!shardMap) {
-      const res = await getJson(`${base}/${snapshotId}/shards/monster/${bucket}.json`, { cache: "default" });
-      if (!res.ok) {
-        throw new Error(res.error);
-      }
-      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
-        throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/monster/${bucket}.json".`);
-      }
-      shardMap = /** @type {Record<string, MonsterShardRecord>} */ (res.data);
-      monsterShardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
-    }
-    return shardMap[key] ?? null;
+    return /** @type {Promise<MonsterShardRecord | null>} */ (
+      fetchRecordByEntityType(storePath, snapshotId, "monster", key, bucket)
+    );
   }
 
   /**
@@ -375,10 +358,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<SourceCatalogEntry[]>}
    */
   async function fetchSourceCatalog(storePath, snapshotId) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
+    const base = validateStoreAndSnapshot(storePath, snapshotId);
     const cacheKey = `${base}|${snapshotId}`;
     const cached = sourceCatalogCache.get(cacheKey);
     if (cached) return cached;
@@ -408,35 +388,17 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<GenericEntityIndexEntry[]>}
    */
   async function fetchEntityIndex(storePath, snapshotId, entityType) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
     if (!ALL_ENTITY_TYPES.includes(entityType)) {
+      validateStoreAndSnapshot(storePath, snapshotId);
       throw new Error(`Unsupported entity type "${String(entityType)}".`);
     }
-    const cacheKey = `${base}|${snapshotId}|${entityType}`;
-    const cached = entityIndexCache.get(cacheKey);
-    if (cached) return cached;
-
-    const res = await getJson(`${base}/${snapshotId}/index/${entityType}.json`, { cache: "default" });
-    if (!res.ok) {
-      if (res.status === 404) {
-        entityIndexCache.set(cacheKey, []);
-        return [];
-      }
-      throw new Error(res.error);
-    }
-    if (!Array.isArray(res.data)) {
-      throw new Error(`Entity index "${entityType}" for "${snapshotId}" must be a JSON array.`);
-    }
-    const entries = /** @type {GenericEntityIndexEntry[]} */ (res.data);
-    entityIndexCache.set(cacheKey, entries);
-    return entries;
+    return /** @type {Promise<GenericEntityIndexEntry[]>} */ (
+      fetchIndexByEntityType(storePath, snapshotId, entityType, `Entity index "${entityType}"`)
+    );
   }
 
   /**
-   * Fetch a single entity shard on demand via bounded LRU cache and return the record for `key`.
+   * Fetch a single entity shard on demand via shared bounded LRU cache and return the record for `key`.
    * @param {string} storePath
    * @param {string} snapshotId
    * @param {EntityType} entityType
@@ -445,30 +407,13 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<GenericEntityShardRecord | null>}
    */
   async function fetchEntityRecord(storePath, snapshotId, entityType, key, bucket) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
     if (!ALL_ENTITY_TYPES.includes(entityType)) {
+      validateStoreAndSnapshot(storePath, snapshotId);
       throw new Error(`Unsupported entity type "${String(entityType)}".`);
     }
-    if (!BUCKET_RE.test(bucket)) {
-      throw new Error(`Invalid shard bucket "${bucket}".`);
-    }
-    const shardKey = `${base}|${snapshotId}|${entityType}|${bucket}`;
-    let shardMap = entityShardCache.get(shardKey);
-    if (!shardMap) {
-      const res = await getJson(`${base}/${snapshotId}/shards/${entityType}/${bucket}.json`, { cache: "default" });
-      if (!res.ok) {
-        throw new Error(res.error);
-      }
-      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
-        throw new Error(`Invalid shard object at "${base}/${snapshotId}/shards/${entityType}/${bucket}.json".`);
-      }
-      shardMap = /** @type {Record<string, GenericEntityShardRecord>} */ (res.data);
-      entityShardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
-    }
-    return shardMap[key] ?? null;
+    return /** @type {Promise<GenericEntityShardRecord | null>} */ (
+      fetchRecordByEntityType(storePath, snapshotId, entityType, key, bucket)
+    );
   }
 
   /**
@@ -478,10 +423,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    * @returns {Promise<PairingAuditRow[]>}
    */
   async function fetchAuditCsv(storePath, snapshotId) {
-    const base = normalizeStoreBasePath(storePath);
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(`Invalid snapshot ID "${snapshotId}".`);
-    }
+    const base = validateStoreAndSnapshot(storePath, snapshotId);
     const res = await getResource(`${base}/${snapshotId}/audit/skipped.csv`, "text", { cache: "no-store" });
     if (!res.ok) {
       if (res.status === 404) {
@@ -493,15 +435,11 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Return current LRU shard cache telemetry for spell, monster, and generic entity buckets.
-   * @returns {{ spell: LruCacheStats, monster: LruCacheStats, entity: LruCacheStats }}
+   * Return current shared LRU shard cache telemetry across all entity categories.
+   * @returns {LruCacheStats}
    */
   function getShardCacheStats() {
-    return {
-      spell: shardCache.getStats(),
-      monster: monsterShardCache.getStats(),
-      entity: entityShardCache.getStats(),
-    };
+    return shardCache.getStats();
   }
 
   return {

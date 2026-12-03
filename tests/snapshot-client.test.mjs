@@ -182,7 +182,7 @@ test("snapshot-client enforces bounded LRU shard eviction, byte budget, idle TTL
     "/neptunium-snapshots/snap-lru/shards/spell/02.json",
     "/neptunium-snapshots/snap-lru/shards/spell/03.json",
   ]);
-  assert.equal(client.getShardCacheStats().spell.entries, 2);
+  assert.equal(client.getShardCacheStats().entries, 2);
 
   // Reading 01 hits cache (no fetch), reading 02 misses and re-fetches
   await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b01", "01");
@@ -190,9 +190,11 @@ test("snapshot-client enforces bounded LRU shard eviction, byte budget, idle TTL
   await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b02", "02");
   assert.equal(fetchCalls.length, 4);
 
-  // Also test monster cache stats & idle TTL expiry
+  // Shared cross-entity budget: fetching a monster shard evicts oldest spell shard (01), capping total entries at maxEntries=2
   await client.fetchMonsterRecord("neptunium-snapshots", "snap-lru", "monster|phb|b10", "10");
-  assert.equal(client.getShardCacheStats().monster.entries, 1);
+  assert.equal(client.getShardCacheStats().entries, 2);
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-lru", "spell|phb|b01", "01");
+  assert.equal(fetchCalls.filter(u => u.endsWith("/shards/spell/01.json")).length, 2);
 
   clockMs += 6_000;
   await client.fetchMonsterRecord("neptunium-snapshots", "snap-lru", "monster|phb|b10", "10");
@@ -216,7 +218,7 @@ test("snapshot-client enforces bounded LRU shard eviction, byte budget, idle TTL
 
   await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b01", "01");
   await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b02", "02");
-  const byteStats = byteClient.getShardCacheStats().spell;
+  const byteStats = byteClient.getShardCacheStats();
   assert.equal(byteStats.entries, 1);
   assert.ok(byteStats.bytes <= 350);
   await byteClient.fetchSpellRecord("neptunium-snapshots", "snap-b", "spell|phb|b01", "01");

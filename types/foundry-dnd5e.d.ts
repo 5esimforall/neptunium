@@ -819,7 +819,7 @@ export interface SnapshotClient {
     bucket: string,
   ): Promise<GenericEntityShardRecord | null>;
   fetchAuditCsv?(storePath: string, snapshotId: string): Promise<PairingAuditRow[]>;
-  getShardCacheStats?(): { spell: LruCacheStats; monster: LruCacheStats; entity?: LruCacheStats };
+  getShardCacheStats?(): LruCacheStats;
 }
 
 export type GenericEntityDocumentData =

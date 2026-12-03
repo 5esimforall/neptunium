@@ -278,7 +278,7 @@ test("loadChineseDatasetFromFS, buildSnapshotArtifacts, writeSnapshotWithAdapter
     cfIndex[0].bucket,
   );
   assert.equal(cfRecord?.chinese?.name, "动作如潮");
-  assert.equal(client.getShardCacheStats().entity.entries, 1);
+  assert.equal(client.getShardCacheStats().entries, 1);
 
   const missingIndex = await client.fetchEntityIndex("neptunium-snapshots", "snap-all-1", "bastion");
   assert.deepEqual(missingIndex, []);
