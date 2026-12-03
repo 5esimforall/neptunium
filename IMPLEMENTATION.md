@@ -1,0 +1,251 @@
+# Neptunium 实现与管线架构
+
+本文档通过端到端全景图与四个子系统架构图说明 Neptunium 当前的三层代码结构、数据流向、裁决优先级与生态协同边界。产品愿景见 [DESIGN.md](DESIGN.md)，跨模组协议与公开 API 细节见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)，阶段路线见 [ROADMAP.md](ROADMAP.md)，目录与常用命令见 [README.md](README.md)。
+
+## 一、三层实现架构
+
+Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层**三层隔离：纯领域逻辑不接触 Node 内置模块或 Foundry 全局状态，既可直接在浏览器 Worker 中构建快照，也可在 Node 中零模拟运行单元测试与全量语料审计。
+
+| 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
+| --- | --- | --- | --- |
+| **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、双向条目对应、SRD/视觉复用、差异刷新规划、Medkit 版本指纹与 Babele 补缺生成 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs)、[gap-generator.mjs](module/scripts/domain/babele/gap-generator.mjs) |
+| **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、ApplicationV2 浏览窗口、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护、CPR Medkit 桥接与运行期调度 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs)、[babele-pack-manager.mjs](module/scripts/runtime/babele-pack-manager.mjs) |
+
+跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。
+
+---
+
+## 二、全景端到端管线总览
+
+Neptunium 将规则资料流划分为离线不可变快照准备、纯领域按需转换对应，以及运行期四条对外通道（全局检索、按需导入与自动化协同、存量可控刷新、静态 Babele 补缺）。运行期世界定制配方与 API 配方绕过快照构建，直接汇入纯领域裁决链生效。
+
+```mermaid
+flowchart TD
+    subgraph SG_SRC["1. 规则源与扩展输入"]
+        P_EN["英文 5etools 规则源 (Zip / GitHub)"]
+        P_ZH["中文规则源 · 第三方库 · ours 自制"]
+        P_REC_RT["运行期配方: world customRecipesJson / API"]
+    end
+
+    subgraph SG_SNAP["2. 离线构建与不可变快照层"]
+        P_BUILD["双入口构建: GM 工作台或 CLI snapshot.mjs"]
+        P_PAIR["源码展开、ours 配方校验与严格双语配对"]
+        P_STORE[("本地不可变快照库 Data/neptunium-snapshots")]
+        P_AUDIT["审计清单 audit/skipped.csv · 版本切换"]
+    end
+
+    subgraph SG_DOM["3. 纯领域核心引擎 (零 Node/Foundry 依赖)"]
+        P_CLI["按需懒加载索引与 LRU 分片缓存"]
+        P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
+        P_LAYER["配方/侧载裁决 + 官方 SRD 与视觉分层复用"]
+        P_CORR["双向规范对应引擎 entry-correspondence"]
+        P_QA["离线质量防线: corpus linter · spell auditor"]
+    end
+
+    subgraph SG_RT["4. Foundry V13 运行壳层"]
+        P_SEARCH["全局检索与 8 类虚拟合集 (delivery: fallback)"]
+        P_IMP["浏览预览、拖放拦截与按需物化导入"]
+        P_MED["导入优先移交 + CPR Medkit 虚拟提供方"]
+        P_REF["存量世界文档比对与可控刷新"]
+        P_BAB["静态 Babele 补缺包生成与译名净化"]
+    end
+
+    subgraph SG_ECO["5. 世界文档与外部生态"]
+        P_WORLD[("标准原生 dnd5e 世界文档 + flags.neptunium")]
+        P_ECO_FIND["Quick Insert · Truesight · Slow Insert · Cold Fish"]
+        P_ECO_AUTO["fvtt-zh-aliases · CPR / GPS / MISC · Midi-QOL / DAE"]
+        P_ECO_BAB[("Data/translations/neptunium-babele")]
+    end
+
+    P_EN --> P_BUILD
+    P_ZH --> P_BUILD
+    P_BUILD --> P_PAIR
+    P_PAIR --> P_STORE
+    P_PAIR --> P_AUDIT
+    P_STORE -->|"index / shards"| P_CLI
+    P_STORE -.->|"全量扫描 / 审计"| P_QA
+    P_CLI -->|"ShardRecord"| P_CONV
+    P_REC_RT -->|"免重建快照生效"| P_LAYER
+    P_CONV --> P_LAYER
+    P_CORR -->|"同代际机制 / 跨代际视觉"| P_LAYER
+    P_CLI -->|"index/*.json"| P_SEARCH
+    P_SEARCH --> P_ECO_FIND
+    P_ECO_FIND -.->|"Truesight 已审核组"| P_CORR
+    P_LAYER -->|"内存转换产物"| P_IMP
+    P_IMP --> P_WORLD
+    P_IMP -->|"启用优先移交"| P_MED
+    P_WORLD <-->|"Medkit 双向切换与写保护"| P_MED
+    P_MED <--> P_ECO_AUTO
+    P_CORR --> P_REF
+    P_WORLD <-->|"差异扫描与受控更新"| P_REF
+    P_CORR --> P_BAB
+    P_STORE -->|"双语译名索引"| P_BAB
+    P_BAB --> P_ECO_BAB
+```
+
+---
+
+## 三、子系统管线拆解
+
+### 子系统一：离线快照构建与版本生命周期
+
+快照构建同时支持浏览器内 GM 工作台（[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)）与离线 Node CLI（[snapshot.mjs](tools/snapshot.mjs)），两者共用纯领域构建核心 [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)。构建期间保持现役快照不受影响，落盘时严格最后写入 `manifest.json`，最后才原子更新 `registry.json` 并由运行期失效本地缓存、原地替换虚拟合集。
+
+```mermaid
+flowchart TD
+    S1_WEB["GM 浏览器目录/ZIP 读取 (browser-source-reader)"] --> S1_VFS
+    S1_CLI["Node 本地目录/ZIP/镜像读取 (tools/lib/sources)"] --> S1_VFS
+    S1_VFS["统一 VirtualSourceFS + source-loader"] --> S1_EXP
+    S1_VFS --> S1_REC["加载与校验 ours/recipes(.json)"]
+    S1_EXP["展开 _copy 继承链与 magicvariant 魔法变体"] --> S1_PAIR
+    S1_REC --> S1_PAIR
+    S1_PAIR["严格三轨配对 (pairing-core · spell/monster/entity)"] --> S1_AUDIT["生成 audit/skipped.csv (冲突与缺漏)"]
+    S1_PAIR --> S1_PACK["组装 19 类 index/*.json、自适应分片与 index/sources.json"]
+    S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json"]
+    S1_HASH -->|"浏览器: FilePicker.upload"| S1_FSTORE["foundry-file-store (manifest 最后写入)"]
+    S1_HASH -->|"CLI: 原子落盘"| S1_NSTORE["tools/lib/snapshot-store"]
+    S1_FSTORE --> S1_REG[("不可变快照目录 + registry.json (禁止覆写既有 ID)")]
+    S1_NSTORE --> S1_REG
+    S1_REG --> S1_LIFE["生命周期: 显式激活 / 回退 / 逻辑归档 / CLI 物理清理"]
+    S1_LIFE -->|"切换 activeSnapshotId"| S1_CACHE["清空 snapshot-client LRU 缓存并触发 neptuniumSnapshotChanged"]
+    S1_CACHE --> S1_SYNC["ecosystem-bridge 原地原子替换虚拟合集 + Medkit 缓存失效"]
+```
+
+- **预处理与展开**：`_copy` 继承由 [copy-expander.mjs](module/scripts/domain/builder/copy-expander.mjs)、[copy-mod-ops.mjs](module/scripts/domain/builder/copy-mod-ops.mjs) 与 [copy-vars.mjs](module/scripts/domain/builder/copy-vars.mjs) 处理；魔法武器与护甲变体由 [magic-variant-expander.mjs](module/scripts/domain/builder/magic-variant-expander.mjs) 按经典/2024 版本兼容性展开。
+- **零猜测配对**：[pairing-core.mjs](module/scripts/domain/builder/pairing-core.mjs) 与法术/怪物/通用配对器仅按规范 `(source, name)`、母职业上下文及规则代际（`2014` / `2024` / `unknown`）建立 `bilingual` / `en-only` / `zh-only` 三态；同名歧义与异常页码记录写入 `audit/skipped.csv`。
+- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索和过滤所需轻量元数据，完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取。
+
+---
+
+### 子系统二：按需转换、四层自动化与视觉富化
+
+当条目在浏览器被预览、通过虚拟合集拖放或由 API/Medkit 按需请求时，领域转换器从 `ShardRecord` 出发，沿**规则结构轨**、**桌面语言轨**、**配方/侧载裁决链**与**双尺度规范对应复用**生成原生 `dnd5e` `5.3.x` 文档，并在出口统一归一化与剥离虚拟指针。
+
+```mermaid
+flowchart TD
+    S2_REC["按需拉取 ShardRecord (english / chinese / sideData / recipe)"] --> S2_RULE{"规则结构源判定"}
+    S2_RULE -->|"bilingual / en-only"| S2_EN["英文结构源 record.english"]
+    S2_RULE -->|"zh-only"| S2_ZH["中文结构源 record.chinese"]
+    S2_REC --> S2_LANG["语言渲染轨: text-renderer + automation-labels (按 nameMode / descLang)"]
+    S2_EN --> S2_SEM["原生标准层: semantics/ 保守提取单段语义 → activity-mapper"]
+    S2_ZH --> S2_SEM
+    S2_LANG --> S2_MERGE["mergeSideData 合并基础活动/效果与配方/侧载产物"]
+    S2_SEM --> S2_MERGE
+    S2_RES["配方与侧载裁决 resolveEffectiveAutomation (compiler + mergeSideDataDefinitions)"] --> S2_MERGE
+    S2_CORR["双向规范对应 entry-correspondence (显式绑定 / 规则不变量 / Truesight 已审核组)"] --> S2_SRD_Q{"允许 reuseOfficialSrd 且未设 overrideSrd?"}
+    S2_MERGE --> S2_SRD_Q
+    S2_SRD_Q -->|"是 (同代际精确/重印)"| S2_SRD["机制复用轨: applySrdReuse 继承 SRD / 官方合集 Activities·Advancement·Effects"]
+    S2_SRD_Q -->|"否 / 未命中"| S2_SELF["保留 Neptunium 配方或原生标准结构"]
+    S2_SRD --> S2_VIS
+    S2_SELF --> S2_VIS
+    S2_CORR --> S2_VIS["视觉富化轨: 内置图标 → 配方/侧载 img → visual-sibling → 本地合集图标 + 512 缩略图"]
+    S2_VIS --> S2_EXIT["dnd5e-rules 防线归一化 + 真实依赖物化 + 剥离 Compendium.neptunium.*"]
+    S2_EXIT --> S2_OUT["输出标准原生 dnd5e 文档 (写入 flags.neptunium 与 conversionHash)"]
+```
+
+#### 配方与侧载裁决优先级（`resolveEffectiveAutomation`）
+
+[registry.mjs](module/scripts/domain/recipes/registry.mjs) 将十类跨实体声明式模板（`composite`、`patch`、`exclusive-modes`、`zone-hazard`、`phased-state`、`mark-rider`、`smite`、`enchant-item`、`resource-pool`、`ability-cap-asi`，校验见 [validator.mjs](module/scripts/domain/recipes/validator.mjs)，编译见 [compiler.mjs](module/scripts/domain/recipes/compiler.mjs)）与手动 `sideData` 按以下递增顺序合并（后者覆盖前者，`errata` 层优先于 `default` 层）：
+
+| 优先级阶梯 | 来源与适用边界 | 默认 `overrideSrd` |
+| --- | --- | --- |
+| **1. 基础默认配方** | 内置 `builtin (default)` → 快照 `ours (default)` → 调用 `extraRecipes (default)` → 世界 `customRecipesJson (default)` → 运行期 `api (default)` | 内置/本地默认 `false`；世界/API 若显式设为 `default` 时沿用自身配置 |
+| **2. 记录级配对侧载** | 快照 `recordSideData`；**上游非 `ours` 法术默认跳过机制字段仅保留安全 `img`**，`ours` 法术及其他实体完整合并；若包含实质自动化字段则清除配方溯源 | 仅当 `ignoreSrdActivities: true` 时置 `true` |
+| **3. 勘误覆盖配方** | 内置 `builtin (errata)` → 快照 `ours (errata)` | 按配方自身 `overrideSrd` |
+| **4. 内联声明** | 先 `englishRaw` 后 `chineseRaw` 中的内联 `sideData`/`foundry*` 与内联 `neptuniumRecipe` | 按内联字段自身声明 |
+| **5. 调用覆写参数** | 显式传入的 `extraSideData` → `extraRecipes (errata)` | 按参数自身声明 |
+| **6. 运行期最高优先级** | 世界设置 `customRecipesJson` → 公开 API `registerRecipes`（免重建快照即时生效） | **默认 `true`**（显式设为 `false` 可让位给 SRD） |
+
+#### `flags.neptunium.automationSource` 溯源枚举
+
+| 字段值 | 生效条件 | 附带字段 |
+| --- | --- | --- |
+| `"srd-reuse"` | 命中同代际官方 SRD 或已安装官方合集并继承机制，且未被配方 `overrideSrd` 阻断；若桌面 `nameMode` 为中文则同步中文化活动/效果标签 | `srdSourceUuid`（真实官方合集 UUID） |
+| `"recipe"` | 声明式 `RuleRecipe` 编译产物最终主导自动化且未被 SRD 或非配方侧载覆盖 | `recipeId`、`recipeOrigin`（`builtin` / `ours` / `inline` / `world` / `api`） |
+| `"side-data"` | 由非配方的 `recordSideData`、内联 `sideData` 或 `extraSideData` 提供实质自动化 | — |
+| `"english-structured"` | 无外部或配方覆盖，完全由 `record.english` 经语义提取与映射器保守推导 | — |
+| `"chinese-structured"` | 无英文上游的 `zh-only` 条目，依据 `record.chinese` 结构字段与保守中文规则语义直接推导 | — |
+
+---
+
+### 子系统三：文档落盘、外部自动化移交与统一医疗包协同
+
+启用 CPR / GPS / MISC 等重度自动化模组时，Neptunium 通过两条正交路径与外部生态协作，并在所有持久化更新路径上通过 `preUpdate*` 守卫保住 `flags.neptunium`（含怪物内嵌特性节段身份），保证双向切换无损与随时可干净退场。
+
+```mermaid
+flowchart TD
+    S3_ENT["入口: importer.mjs 直接导入 或 拖放触发 createItem"] --> S3_SAVE[("标准原生 dnd5e 文档落盘 (flags.neptunium 就位)")]
+    S3_SAVE --> S3_GUARD["metadata-guard 监听 4 类 preUpdate* Hook 防止全量覆写抹除身份"]
+    S3_SAVE --> S3_HAND{"命中 preferExternalAutomationOnImport 且未在预览取消移交?"}
+    S3_HAND -->|"否"| S3_STAY["保持 Neptunium 配方或原生标准结构"]
+    S3_HAND -->|"是"| S3_SUP["抑制自身候选注入并调用 compendiumUtils.getAllAutomations"]
+    S3_SUP --> S3_ALIAS["fvtt-zh-aliases 共享路由凭 flags.neptunium.englishName 命中 CPR/GPS/MISC"]
+    S3_ALIAS --> S3_PICK{"排除 neptunium 后存在外部候选?"}
+    S3_PICK -->|"是"| S3_APPLY["调用 itemUtils.itemUpdate 原地接管自动化 (保留中文名、正文、立绘与出处)"]
+    S3_PICK -->|"否 / 异常回退"| S3_STAY
+
+    S3_CPR["cprReady → cpr-medkit-bridge 安装虚拟按需提供方 (可 stop() 按链表还原)"] --> S3_WRAP["包装 getAllAutomations · getPreferredAutomation · getAppliedOrPreferredAutomation · isUpToDate"]
+    S3_STAY --> S3_WRAP
+    S3_APPLY --> S3_WRAP
+    S3_WRAP --> S3_SCOPE["抗噪裁剪 (shouldExposeNeptuniumMedkitCandidate): recipes-only 默认仅配方条目亮灯，已接管条目开放切回"]
+    S3_SCOPE --> S3_VER["计算纯机械指纹 {originTag}+{8hex} 驱动 isUpToDate (1 最新 / 0 橙灯可更新 / -1 失配)"]
+    S3_VER --> S3_SW["玩家在统一 Medkit 内双向无损切换: CPR / GPS / MISC ↔ Neptunium 配方 ↔ None (纯原生)"]
+```
+
+> [!NOTE]
+> 上图中 `computeNeptuniumMedkitVersion` 剥离客户端 `nameMode`、`descriptionLanguage`、显示名称与图标路径，仅对机械字段与配方出处计算确定性指纹 `<originTag>+<8hex>`，避免多语言客户端之间出现虚假过时提醒。
+
+- **导入期移交与批量怪物隔离**：`preferExternalAutomationOnImport` 设为 `"player-and-standalone"` 时，仅对独立世界物品及导入到玩家角色卡（`character` 或持有职业项）的条目自动移交，跳过施法 NPC 怪物的逐条法术移交以避免批量延迟；设为 `"all"` 时统一尝试移交，单条失败静默保留原生落盘。合集包（`pack`）目标永不自动移交。
+- **加载顺序对称性**：[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs) 与 `fvtt-zh-aliases` 共享路由（`Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`）互不干扰；前者优先按 `flags.neptunium.key` 或代际隔离的只读对齐函数 `matchWorldDocumentToSnapshot` 匹配当前快照，且在未携带 `flags.neptunium` 的外部世界物品候选文档上不强行认领身份。
+
+---
+
+### 子系统四：生态发现、存量可控刷新与静态 Babele 补缺
+
+除即时导入与战斗自动化协同外，同一套快照索引与规范对应底座还支撑桌边检索聚合、跨快照存量刷新以及静态 Babele 补缺包导出三条独立流水线。
+
+```mermaid
+flowchart TD
+    subgraph SG_FIND["A. 全局检索与按需生态发现 (ecosystem-bridge + shared/)"]
+        S4_IDX["index/*.json + index/sources.json"] --> S4_TR["Bifrost 桥接向 Truesight 注册出版物与 8 类虚拟合集 (delivery: fallback)"]
+        S4_IDX --> S4_QI["Quick Insert 索引回注与轻量虚拟条目视图"]
+        S4_TR --> S4_SL["Truesight / Slow Insert 聚类展示 (热合集与 Cold Fish delivery: cold 优先)"]
+        S4_QI --> S4_DROP["用户预览或拖放 → drop-interceptor 拦截"]
+        S4_DROP --> S4_MAT["按需拉取分片转换并复用当前快照既有世界文档 (Actor/Table/Journal)"]
+    end
+
+    subgraph SG_REF["B. 存量世界文档可控刷新 (world-refresh-service + world-refresh)"]
+        S4_WDOC[("世界目录 / 角色内嵌文档 (含历史无标记条目)")] --> S4_SCAN["只读 scanWorldUpdates 对齐激活快照并分类 6 类差异状态"]
+        S4_SCAN --> S4_PLAN["buildWorldDocumentRefreshPlan: 检测外部接管、定制立绘与角色已选进度"]
+        S4_PLAN --> S4_APPLY["GM 执行 applyWorldUpdates (text / mechanics / full)"]
+        S4_APPLY --> S4_PROT["真实 CPR/GPS/MISC 接管全量保护机械字段仅放行 text · Neptunium Medkit 条目同步指纹"]
+    end
+
+    subgraph SG_BAB["C. 静态 Babele 补缺导出与译名净化 (babele-pack-manager + babele/)"]
+        S4_PACK["本地热合集与 Cold Fish 冷库扫描"] --> S4_SEED["吸收 512-zh-fix 与 library-zh 已校验词库"]
+        S4_SNAP[("快照双语译名索引")] --> S4_MATCH["gap-matcher 对齐缺口 (严守 CPR/GPS/MISC 合集英文原名不翻译)"]
+        S4_SEED --> S4_MATCH
+        S4_MATCH --> S4_GEN["gap-generator 导出 Data/translations/neptunium-babele/"]
+        S4_SAN["name-sanitizer 机械译名净化"] --> S4_GEN
+        S4_SAN --> S4_RT["运行期 Hook: babele.translateDocumentData (512-zh-fix 启用时自动让步)"]
+    end
+
+    S4_SL -.->|"Truesight 已审核同组 UUID"| S4_SCAN
+    S4_MAT --> S4_WDOC
+```
+
+---
+
+## 四、关键运行开关、Hook 与离线质量防线
+
+核心开关由 [main.mjs](module/scripts/main.mjs) 在 `init` 阶段注册，触发状态变更时分别经由缓存失效、生态重建或运行期 Hook 驱动上述子系统：
+
+| 维度 | 核心标识符 | 管线作用 |
+| --- | --- | --- |
+| **快照与检索范围** | `activeSnapshotId`、`snapshotStorePath`、`allowPlayerBrowse`、`globalSearchEntities`、`globalSearchLibraries` | 决定现役不可变快照来源及虚拟合集向 Quick Insert / Truesight 暴露的实体与书库范围 |
+| **语言与多层复用** | `defaultNameMode`、`defaultDescriptionLanguage`、`reuseOfficialSrd`、`reuseInstalledPackIcons` | 控制展示名与正文语言轨、是否启用同代际官方 SRD 机制复用及跨代际/本地合集图标富化 |
+| **配方与外部协同** | `customRecipesJson`、`preferExternalAutomationOnImport`、`medkitProviderScope`、`medkitPriority` | 控制世界级自定义配方注入、导入期 CPR/GPS 优先移交策略及统一 Medkit 的暴露防噪范围与优先级 |
+| **Babele 补缺设置** | `babeleOutputPath`、`enableBabeleNameSanitizer` | 指定静态补缺包输出目录，以及是否在 `512-zh-fix` 未启用时净化外部 Babele 译名 |
+| **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、`preUpdate*`、`QuickInsert:IndexCompleted`、`sidebarLayoutApplied`、`babele.translateDocumentData` | 协调快照/配方变更通知、自动移交、写保护守卫、检索索引回注、侧栏入口同步与译名净化；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |
+| **离线质量防线** | `pnpm test`、`pnpm run check`、`pnpm run check:terminology`、`tools/lint-corpus.mjs`、`tools/audit-spells.mjs`、`tools/verify-foundry.mjs` | 独立于转换器语义提取验证全量 14 类语料结构、L0–L3 分级法术语义准确率与官方参考集差分、官方术语一致性及真实 Foundry `DataModel` / `AdvancementManager` 升降级行为；命令用法见 [README.md](README.md) |

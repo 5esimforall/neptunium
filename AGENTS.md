@@ -5,6 +5,7 @@
 ## 项目入口
 
 - [DESIGN.md](DESIGN.md)：产品愿景、设计边界与成功标准。
+- [IMPLEMENTATION.md](IMPLEMENTATION.md)：三层实现结构、端到端管线架构图与核心模块映射。
 - [ROADMAP.md](ROADMAP.md)：规则自动化精确度治理路线、阶段规划与验收门槛。
 - [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)：跨模组只读协作契约、`flags.neptunium` 身份与写保护约定。
 - [README.md](README.md)：目录布局、开发验证命令与快照存放约定。

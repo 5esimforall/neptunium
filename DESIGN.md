@@ -96,4 +96,4 @@ Neptunium 专注于 **5etools 资料的按需检索、双语规范化转换、�
 
 ## 文档原则
 
-本文描述产品最终形态及其设计理由。内容围绕用户目标、体验关系与成功标准组织，不收录具体排期、内部实现细节或临时方案。
+本文描述产品最终形态及其设计理由。内容围绕用户目标、体验关系与成功标准组织，不收录具体排期、内部实现细节或临时方案。当前实现结构与端到端管线架构图见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，阶段路线见 [ROADMAP.md](ROADMAP.md)，跨模组契约见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
