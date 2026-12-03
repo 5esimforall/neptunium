@@ -167,7 +167,8 @@ function createRecipeFixtureSnapshotClient() {
 test("pure domain cpr-medkit helpers enforce policy matrix, version invariance, and flag distinction", () => {
   assert.equal(normalizePreferExternalMode("player-and-standalone"), "player-and-standalone");
   assert.equal(normalizePreferExternalMode("all"), "all");
-  assert.equal(normalizePreferExternalMode("bogus"), "off");
+  assert.equal(normalizePreferExternalMode("off"), "off");
+  assert.equal(normalizePreferExternalMode("bogus"), "player-and-standalone");
 
   assert.equal(normalizeMedkitProviderScope("all"), "all");
   assert.equal(normalizeMedkitProviderScope("off"), "off");
@@ -685,7 +686,8 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
     async getAllAutomations(item) {
       // Simulate fvtt-zh-aliases Proxy wrapping around item
       const proxy = new Proxy(item, { get: (t, k) => Reflect.get(t, k, t) });
-      if (proxy.flags?.neptunium?.englishName === "Ceremony" || proxy.name === "Ceremony") {
+      const en = proxy.flags?.neptunium?.englishName;
+      if (en === "Ceremony" || en === "Pseudopod" || proxy.name === "Ceremony") {
         return [{ document: externalGpsDoc, priority: 20, source: "gambits-premades", version: "2.1.44" }];
       }
       return [];
@@ -743,11 +745,16 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
       if (ctx.pack) item.pack = ctx.pack;
       return item;
     },
-    createActor: async data => ({
-      id: "npc1",
-      type: "npc",
-      items: data.items.map(makeLiveItem),
-    }),
+    createActor: async data => {
+      const npc = { id: "npc1", type: "npc", flags: structuredClone(data.flags ?? {}), items: [] };
+      npc.items = data.items.map(emb => {
+        const live = makeLiveItem(emb);
+        live.actor = npc;
+        live.parent = npc;
+        return live;
+      });
+      return npc;
+    },
   });
 
   bridge = createCprMedkitBridge({
@@ -791,25 +798,40 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
     assert.equal(hookRes?.applied, true);
     assert.equal(getAppliedMedkitSource(dropped), "gambits-premades");
 
-    // 5. Monster embedded spells skipped in "player-and-standalone", handed over in "all"
+    // 5. Monster embedded spells and monster features are skipped in "player-and-standalone", handed over in "all"
     const monsterDoc = {
       name: "邪教狂信者",
       type: "npc",
       img: "icons/svg/mystery-man.svg",
       prototypeToken: { name: "邪教狂信者", texture: { src: "icons/svg/mystery-man.svg" } },
       system: {},
-      items: [],
+      items: [
+        {
+          _id: "monFeat000000001",
+          name: "伪足",
+          type: "weapon",
+          system: {},
+          flags: {
+            neptunium: {
+              section: "actions",
+              englishName: "Pseudopod",
+              chineseName: "伪足",
+            },
+          },
+        },
+      ],
       effects: [],
       flags: { neptunium: { schemaVersion: 1, key: "monster|mm|cult-fanatic", prop: "monster", source: "MM", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Cult Fanatic", chineseName: "邪教狂信者", conversionHash: "h1", textLanguage: "zh", automationSource: "english-structured", degraded: false, degradationReasons: [] } },
     };
     const countBefore = updatedByMedkit.length;
     await importer.importMonsterData(monsterDoc, "world", [{ englishName: "Ceremony", source: "XGE", method: "spell", prepared: 1 }]);
-    assert.equal(updatedByMedkit.length, countBefore, "player-and-standalone must skip bulk NPC embedded spells");
+    assert.equal(updatedByMedkit.length, countBefore, "player-and-standalone must skip bulk NPC embedded items");
 
     settings.preferExternalAutomationOnImport = "all";
     const npcActor = await importer.importMonsterData(monsterDoc, "world", [{ englishName: "Ceremony", source: "XGE", method: "spell", prepared: 1 }]);
-    assert.equal(updatedByMedkit.length, countBefore + 1, "mode 'all' hands over NPC embedded spells");
+    assert.equal(updatedByMedkit.length, countBefore + 2, "mode 'all' hands over both NPC embedded spells and monster features");
     assert.equal(getAppliedMedkitSource(npcActor.items.find(i => i.type === "spell")), "gambits-premades");
+    assert.equal(getAppliedMedkitSource(npcActor.items.find(i => i.flags?.neptunium?.section === "actions")), "gambits-premades");
 
     // 6. Browser preview UI shows external pill and opt-out toggle when enabled
     class StubEl {
@@ -1626,4 +1648,511 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
   assert.equal(depCall.ctx.neptuniumSkipExternalHandover, true);
   assert.equal(mainCall.ctx.neptuniumSkipExternalHandover, true);
   assert.equal(handoverCalls, 1, "Only top-level background invokes explicit handover, not managed dependencies");
+});
+
+test("resolveNeptuniumCandidate attaches ActorMedkit pack/info metadata, falls back to parent actor edition on handover, and excludes NPC monster features", async () => {
+  clearRuntimeRecipes();
+  setWorldCustomRecipes("");
+  registerRuntimeRecipes("test.synthetic.ceremony", [{
+    id: "test.ceremony.synthetic",
+    match: { prop: "spell", source: "XGE", englishName: "Ceremony" },
+    template: "save-damage",
+    params: { ability: "con", damage: [{ formula: "1d8", type: "radiant" }] },
+  }]);
+
+  const settings = {
+    activeSnapshotId: "snap-synth",
+    snapshotStorePath: "neptunium-snapshots",
+    defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh",
+    reuseOfficialSrd: false,
+    reuseInstalledPackIcons: false,
+    preferExternalAutomationOnImport: "all",
+    medkitProviderScope: "all",
+    medkitPriority: 100,
+  };
+
+  /** @type {Array<{ name: string, rules: unknown }>} */
+  const seenAutomationQueries = [];
+  const fakeCpr = {
+    utils: {
+      compendiumUtils: {
+        getAllAutomations: async (item, opts = {}) => {
+          seenAutomationQueries.push({ name: item?.name, rules: opts?.rules });
+          return item?.flags?.neptunium?.section === "actions"
+            ? [{ source: "chris-premades", priority: 0, document: { uuid: "Compendium.cpr.mimic.pseudopod" } }]
+            : [];
+        },
+        getPreferredAutomation: async () => undefined,
+        getAppliedOrPreferredAutomation: async () => undefined,
+      },
+      itemUtils: {
+        isUpToDate: async () => -1,
+        itemUpdate: async () => {},
+      },
+    },
+  };
+
+  const importer = createSpellImporter({
+    snapshotClient: createRecipeFixtureSnapshotClient(),
+    getSettings: () => settings,
+  });
+  const bridge = createCprMedkitBridge({
+    importer,
+    getSettings: () => settings,
+    getCprGlobal: () => fakeCpr,
+    isCprModuleActive: () => true,
+    isSelfModuleActive: () => true,
+  });
+  bridge.install();
+
+  try {
+    const pcActor = { type: "character", items: [{ type: "class" }] };
+    const npcActor = {
+      type: "npc",
+      prototypeToken: { name: "拟身怪" },
+      flags: { neptunium: { schemaVersion: 1, prop: "monster", rulesEdition: "2024", englishName: "Mimic" } },
+      items: [],
+    };
+    const ceremonyRec = (await importer.loadRecordForKey("spell|xge|ceremony")).record;
+    const prepared = await importer.prepareSpellDocument(ceremonyRec);
+    const verExpected = computeNeptuniumMedkitVersion(prepared.document);
+
+    // 1. PC spell / NPC spell resolves candidate carrying pack="neptunium" and flags.chris-premades.info
+    const pcSpell = { ...structuredClone(prepared.document), actor: pcActor, parent: pcActor };
+    const npcSpell = { ...structuredClone(prepared.document), actor: npcActor, parent: npcActor };
+    for (const targetSpell of [pcSpell, npcSpell]) {
+      const cand = await bridge.resolveNeptuniumCandidate(targetSpell, { rules: "legacy" });
+      assert.ok(cand, "Spell candidate must resolve");
+      assert.equal(cand.version, verExpected);
+      assert.equal(cand.document.pack, NEPTUNIUM_MEDKIT_SOURCE);
+      assert.equal(cand.document.flags?.["chris-premades"]?.info?.source, NEPTUNIUM_MEDKIT_SOURCE);
+      assert.equal(cand.document.flags?.["chris-premades"]?.info?.version, verExpected);
+    }
+
+    // Standalone unapplied getAppliedOrPreferredAutomation still reaches Neptunium candidate (without fvtt-zh-aliases)
+    const standaloneDoc = await fakeCpr.utils.compendiumUtils.getAppliedOrPreferredAutomation(pcSpell, { rules: "legacy" });
+    assert.ok(standaloneDoc, "getAppliedOrPreferredAutomation must reach Neptunium recipe for unapplied items without aliases");
+    assert.equal(standaloneDoc.pack, NEPTUNIUM_MEDKIT_SOURCE);
+    assert.equal(standaloneDoc.flags?.["chris-premades"]?.info?.source, NEPTUNIUM_MEDKIT_SOURCE);
+
+    // 2. Non-spell NPC monster feature is excluded from unforced Neptunium Medkit candidates
+    const monsterWeapon = {
+      id: "monWep01",
+      name: "伪足",
+      type: "weapon",
+      documentName: "Item",
+      actor: npcActor,
+      parent: npcActor,
+      system: {},
+      flags: {
+        neptunium: {
+          section: "actions",
+          englishName: "Pseudopod",
+          chineseName: "伪足",
+        },
+      },
+    };
+    const genericNpcFeat = {
+      id: "monFeat02",
+      name: "仪式术",
+      type: "feat",
+      documentName: "Item",
+      actor: npcActor,
+      parent: npcActor,
+      system: { source: { rules: "2024" } },
+      flags: {},
+    };
+    assert.equal(await bridge.resolveNeptuniumCandidate(monsterWeapon, { rules: "modern" }), null);
+    assert.equal(await bridge.resolveNeptuniumCandidate(genericNpcFeat, { rules: "modern" }), null);
+
+    // 3. Handover falls back to parent actor's flags.neptunium.rulesEdition when monster feature lacks rulesEdition
+    const handover = await bridge.applyPreferredExternalAutomation(monsterWeapon, {
+      targetKind: "npc-embedded",
+      actorType: "npc",
+      hasClassItem: false,
+    });
+    assert.equal(seenAutomationQueries.at(-1)?.rules, "modern");
+    assert.equal(handover.reason, "applied");
+  } finally {
+    clearRuntimeRecipes();
+    setWorldCustomRecipes("");
+    bridge.stop();
+  }
+});
+
+test("installed CPR ActorMedkit real source replay resolves Chinese Mimic monster features via aliases alongside Neptunium Recipe spells cleanly", {
+  skip: !CPR_MODULES_DIR && "CPR_MODULES_DIR not set",
+}, async () => {
+  const cprCtrlPath = join(root, "../fvtt-zh-aliases/modules/cpr-zh-aliases/scripts/runtime.mjs");
+  const truesightApiPath = join(root, "../truesight/module/scripts/names/api.mjs");
+  const truesightTranslationsPath = join(root, "../truesight/module/scripts/names/translations.mjs");
+  assert.ok(existsSync(cprCtrlPath), "Expected sibling fvtt-zh-aliases cpr controller");
+  assert.ok(existsSync(truesightApiPath), "Expected sibling truesight core names api");
+  assert.ok(existsSync(truesightTranslationsPath), "Expected sibling truesight translations module");
+
+  const [{ createController }, { core }, { BASE_ITEM_PACKS }] = await Promise.all([
+    import(pathToFileURL(cprCtrlPath).href),
+    import(pathToFileURL(truesightApiPath).href),
+    import(pathToFileURL(truesightTranslationsPath).href),
+  ]);
+
+  clearRuntimeRecipes();
+  setWorldCustomRecipes("");
+  registerRuntimeRecipes("test.replay.actormedkit", [{
+    id: "api.xge.ceremony.actormedkit",
+    match: { prop: "spell", source: "XGE", englishName: "Ceremony" },
+    template: "save-damage",
+    params: { ability: "wis", damage: [{ formula: "2d8", type: "radiant" }] },
+  }]);
+
+  const mapRaw = await readFile(join(CPR_MODULES_DIR, "chris-premades/dist/main.js.map"), "utf8");
+  const sourceMap = JSON.parse(mapRaw);
+  const readCprSource = suffix => {
+    const idx = sourceMap.sources.findIndex(s => String(s).endsWith(suffix));
+    assert.ok(idx >= 0, `CPR source ${suffix} not found`);
+    return sourceMap.sourcesContent[idx];
+  };
+  const cuSrc = readCprSource("/compendiumUtils.js");
+  const iuSrc = readCprSource("/itemUtils.js");
+  const guSrc = readCprSource("/genericUtils.js");
+  const customSrc = readCprSource("/events/custom.js");
+  const miSrc = readCprSource("/medkit-item.js");
+  const maSrc = readCprSource("/medkit-actor.js");
+
+  const extractClassOrFn = (code, regex) => {
+    const match = code.match(regex);
+    assert.ok(match, `Unable to match ${regex} in installed CPR source`);
+    return match[0];
+  };
+
+  const cprPseudopodData = {
+    _id: "cprPseudo01",
+    uuid: "Compendium.chris-premades.CPRMonsterFeatures.Item.cprPseudo01",
+    pack: "chris-premades.CPRMonsterFeatures",
+    folder: "mimic-folder-14",
+    name: "Pseudopod",
+    type: "weapon",
+    img: "icons/creatures/abilities/tentacles-suction-purple.webp",
+    system: {
+      source: { rules: "2014", custom: "" },
+      description: { value: "<p>CPR Pseudopod</p>", chat: "" },
+      activities: {
+        actPseudo01: {
+          _id: "actPseudo01",
+          type: "attack",
+          img: "icons/creatures/abilities/tentacles-suction-purple.webp",
+        },
+      },
+    },
+    effects: [{ _id: "effPseudo01", name: "Grappled", img: "icons/svg/net.svg" }],
+    flags: {
+      "chris-premades": {
+        info: { identifier: "mimicPseudopod", source: "chris-premades", version: "1.5.53", rules: "legacy" },
+      },
+    },
+  };
+  const cprPseudopodDoc = Object.freeze({
+    ...cprPseudopodData,
+    toObject: () => structuredClone(cprPseudopodData),
+  });
+
+  const makeCollection = entries => {
+    const map = new Map(entries.map(e => [e._id ?? e.id, e]));
+    return Object.assign(map, {
+      contents: [...map.values()],
+      find: fn => [...map.values()].find(fn),
+      filter: fn => [...map.values()].filter(fn),
+      map: fn => [...map.values()].map(fn),
+    });
+  };
+  const mimicFolders = makeCollection([{ id: "mimic-folder-14", name: "Mimic" }]);
+  const monsterPackRows = makeCollection([cprPseudopodDoc]);
+  const packs = new Map([
+    ["chris-premades.CPRMonsterFeatures", {
+      visible: true,
+      documentName: "Item",
+      metadata: { label: "CPR Monster Features" },
+      folders: mimicFolders,
+      getIndex: async () => monsterPackRows,
+      getDocument: async id => (id === cprPseudopodDoc._id ? cprPseudopodDoc : undefined),
+    }],
+  ]);
+
+  const docs = new Map([[cprPseudopodDoc.uuid, cprPseudopodDoc]]);
+  const renamedItems = {};
+  const legacyMacros = { mimicPseudopod: { name: "Pseudopod", version: "1.5.53" } };
+  const settingsMap = {
+    additionalCompendiums: { "chris-premades": 0 },
+    thirdParty: false,
+    gambitPremades: 0,
+    miscPremades: 0,
+    devTools: false,
+  };
+  const custom = { getMacro: (id, r) => (r === "legacy" ? legacyMacros[id] : undefined) };
+  const genericUtils = {
+    getCPRSetting: key => settingsMap[key],
+    getRules: item => (item?.system?.source?.rules === "2024" ? "modern" : "legacy"),
+    duplicate: v => structuredClone(v),
+    deepClone: v => structuredClone(v),
+    sleep: () => Promise.resolve(),
+    getProperty: (obj, path) => String(path).split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), obj),
+    setProperty: (obj, path, val) => {
+      const parts = String(path).split(".");
+      let cur = obj;
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        const part = parts[i];
+        if (!cur[part] || typeof cur[part] !== "object") cur[part] = {};
+        cur = cur[part];
+      }
+      cur[parts[parts.length - 1]] = val;
+    },
+    translate: key => key,
+    notify: msg => { throw new Error(`Unexpected ActorMedkit notify: ${msg}`); },
+    isNewerVersion: (a, b) => String(a) !== String(b),
+    checkMedkitPermission: () => true,
+    log: () => {},
+  };
+  const constants = {
+    packs: { monsterFeatures: "chris-premades.CPRMonsterFeatures" },
+    modernPacks: {},
+    itemTypes: ["weapon", "equipment", "consumable", "tool", "backpack", "loot"],
+    sources: ["chris-premades", "gambits-premades", "midi-item-showcase-community"],
+  };
+  const itemEvent = { executeMacroPass: () => {}, actorMedkit: () => {} };
+  const itemExt = { fixCastActivities: async () => {} };
+  const itemsHelper = { fixCastActivities: async () => {} };
+  const errors = { missingPack: () => {}, missingPackItem: () => {} };
+
+  const ctx = vm.createContext({
+    CONFIG: {
+      chrisPremades: { renamedItems },
+      DND5E: { defaultArtwork: { Item: { spell: "icons/svg/book.svg", weapon: "icons/svg/sword.svg" } } },
+    },
+    foundry: { utils: { mergeObject: (t, s) => Object.assign(t, s) } },
+    game: { packs, settings: { get: () => false }, modules: { get: () => ({ active: false }) }, userId: "gm1" },
+    legacyMacros,
+    modernMacros: {},
+    customMacroList: [],
+    registeredMacroList: [],
+    macros: {},
+    custom,
+    genericUtils,
+    constants,
+    errors,
+    itemEvent,
+    itemExt,
+    items: itemsHelper,
+    gambitPremades: { gambitItems: [], gambitMonsters: [] },
+    miscPremades: { miscItems: [], miscMonsters: [] },
+    acc: { accItems: [] },
+    getACCAutomation: async () => undefined,
+    fromUuid: async uuid => docs.get(uuid),
+    HandlebarsApplicationMixin: Base => Base,
+    canvas: { screenDimensions: [1920, 1080] },
+    ApplicationV2: class {
+      constructor(opts) {
+        this.opts = opts;
+        this.position = {};
+      }
+      setPosition(pos) { Object.assign(this.position, pos); }
+      async render() {}
+    },
+  });
+
+  vm.runInContext(
+    [
+      extractClassOrFn(guSrc, /^function getIdentifier\b[\s\S]*?^\}/m),
+      extractClassOrFn(guSrc, /^function getCPRIdentifiers\b[\s\S]*?^\}/m),
+      "genericUtils.getIdentifier = getIdentifier; genericUtils.getCPRIdentifiers = getCPRIdentifiers;",
+      extractClassOrFn(cuSrc, /^async function getItemFromCompendium\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getCPRAutomation\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getGPSAutomation\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getMISCAutomation\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getAllAutomations\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getPreferredAutomation\b[\s\S]*?^\}/m),
+      extractClassOrFn(cuSrc, /^async function getAppliedOrPreferredAutomation\b[\s\S]*?^\}/m),
+      "const compendiumUtils = { getAllAutomations, getPreferredAutomation, getAppliedOrPreferredAutomation };",
+      extractClassOrFn(iuSrc, /^function getSource\b[\s\S]*?^\}/m),
+      extractClassOrFn(iuSrc, /^function getVersion\b[\s\S]*?^\}/m),
+      extractClassOrFn(iuSrc, /^async function isUpToDate\b[\s\S]*?^\}/m),
+      extractClassOrFn(iuSrc, /^async function itemUpdate\b[\s\S]*?^\}/m),
+      "const itemUtils = { getSource, getVersion, isUpToDate, itemUpdate };",
+      extractClassOrFn(miSrc, /^export class ItemMedkit[\s\S]*$/m).replace(/^export /, ""),
+      extractClassOrFn(maSrc, /^export class ActorMedkit[\s\S]*$/m).replace(/^export /, ""),
+      "this.ItemMedkit = ItemMedkit; this.ActorMedkit = ActorMedkit; this.compendiumUtils = compendiumUtils; this.itemUtils = itemUtils;",
+    ].join("\n"),
+    ctx,
+  );
+
+  // Install cpr-zh-aliases controller + Neptunium cpr-medkit-bridge
+  const cprZhCtrl = createController({
+    core,
+    cpr: {
+      macros: {},
+      legacyMacros,
+      utils: {
+        constants,
+        genericUtils: ctx.genericUtils,
+        itemUtils: ctx.itemUtils,
+        compendiumUtils: ctx.compendiumUtils,
+      },
+    },
+    renamedItems,
+    packs,
+    loadCorpus: opts => core.readCorpus({
+      ...opts,
+      packs,
+      localItems: [],
+      loadTitleIndex: async () => Object.fromEntries(
+        [...BASE_ITEM_PACKS, "chris-premades.CPRActions", "chris-premades.CPRActions2024"].map(id => [id, { titles: {} }]),
+      ),
+      loadGrouping: () => items => new Map(items.map(i => [i.uuid, { key: null }])),
+    }),
+  });
+  await cprZhCtrl.refresh();
+  assert.equal(cprZhCtrl.report.status, "ready", JSON.stringify(cprZhCtrl.report));
+
+  const settings = {
+    activeSnapshotId: "snap-actor-replay",
+    snapshotStorePath: "neptunium-snapshots",
+    defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh",
+    reuseOfficialSrd: false,
+    reuseInstalledPackIcons: false,
+    preferExternalAutomationOnImport: "player-and-standalone",
+    medkitProviderScope: "recipes-only",
+    medkitPriority: 100,
+  };
+
+  const makeLiveActorItem = (data, id, actorObj) => {
+    const state = structuredClone(data);
+    const live = {
+      id,
+      _id: id,
+      uuid: `Actor.mimic01.Item.${id}`,
+      documentName: "Item",
+      actor: actorObj,
+      parent: actorObj,
+      get name() { return state.name; },
+      get type() { return state.type; },
+      get img() { return state.img; },
+      get system() { return state.system; },
+      get effects() {
+        return {
+          size: (state.effects ?? []).length,
+          map: fn => (state.effects ?? []).map(e => fn({ ...e, id: e.id ?? e._id })),
+        };
+      },
+      get flags() { return state.flags; },
+      getFlag: (ns, key) => genericUtils.getProperty(state.flags?.[ns], key),
+      toObject: () => structuredClone({
+        _id: id,
+        name: state.name,
+        type: state.type,
+        img: state.img,
+        system: state.system,
+        effects: state.effects,
+        flags: state.flags,
+      }),
+      deleteEmbeddedDocuments: async (_emb, ids) => {
+        const del = new Set(ids);
+        state.effects = (state.effects ?? []).filter(e => !del.has(e._id));
+      },
+      update: async (patch = {}, opts = {}) => {
+        const clonedPatch = structuredClone(patch);
+        preserveNeptuniumFlagsOnUpdate(state.flags?.neptunium, clonedPatch, opts);
+        if (opts.recursive === false && clonedPatch.flags) {
+          state.name = clonedPatch.name ?? state.name;
+          state.img = clonedPatch.img ?? state.img;
+          if (clonedPatch.system) state.system = clonedPatch.system;
+          if (Array.isArray(clonedPatch.effects)) state.effects = clonedPatch.effects;
+          state.flags = clonedPatch.flags;
+        }
+        return live;
+      },
+    };
+    return live;
+  };
+
+  const importer = createSpellImporter({
+    snapshotClient: createRecipeFixtureSnapshotClient(),
+    getSettings: () => settings,
+    getPacks: () => new Map(),
+  });
+  const bridge = createCprMedkitBridge({
+    importer,
+    getSettings: () => settings,
+    getCprGlobal: () => ({ utils: { compendiumUtils: ctx.compendiumUtils, itemUtils: ctx.itemUtils } }),
+    isCprModuleActive: () => true,
+    isSelfModuleActive: () => true,
+  });
+  bridge.install();
+
+  try {
+    const mimicActor = {
+      id: "mimic01",
+      name: "拟身怪",
+      type: "npc",
+      prototypeToken: { name: "拟身怪" },
+      flags: {
+        neptunium: {
+          schemaVersion: 1,
+          key: "monster|mm|mimic",
+          prop: "monster",
+          source: "MM",
+          rulesEdition: "2014",
+          englishName: "Mimic",
+          chineseName: "拟身怪",
+        },
+      },
+      items: [],
+    };
+    const ceremonyRec = (await importer.loadRecordForKey("spell|xge|ceremony")).record;
+    const preparedCeremony = await importer.prepareSpellDocument(ceremonyRec);
+    const ceremonyEmb = makeLiveActorItem(preparedCeremony.document, "embSpell01", mimicActor);
+    const pseudopodEmb = makeLiveActorItem({
+      name: "伪足",
+      type: "weapon",
+      img: "icons/svg/sword.svg",
+      system: { description: { value: "<p>中文伪足说明</p>" }, source: { rules: "2014" } },
+      effects: [],
+      flags: {
+        neptunium: {
+          section: "actions",
+          englishName: "Pseudopod",
+          chineseName: "伪足",
+        },
+      },
+    }, "embWep01", mimicActor);
+    mimicActor.items = makeCollection([pseudopodEmb, ceremonyEmb]);
+
+    // 1. ActorMedkit.readyData handles both Chinese Mimic Pseudopod (CPR) and Neptunium Ceremony (neptunium) without crashing
+    const medkit = new ctx.ActorMedkit(mimicActor);
+    await medkit.readyData();
+    assert.equal(medkit.amounts.available.value, 2);
+    assert.equal(medkit.amounts.available.sources["chris-premades"], 1);
+    assert.equal(medkit.amounts.available.sources.additionalCompendiums, 1);
+
+    // 2. ActorMedkit._update applies CPR Pseudopod + Neptunium Recipe Ceremony while preserving Chinese names & flags.neptunium
+    await ctx.ActorMedkit._update.call(medkit);
+    assert.equal(ctx.itemUtils.getSource(pseudopodEmb), "chris-premades");
+    assert.equal(pseudopodEmb.name, "伪足");
+    assert.equal(pseudopodEmb.flags.neptunium.englishName, "Pseudopod");
+    assert.equal(ctx.itemUtils.getSource(ceremonyEmb), "neptunium");
+    assert.equal(ceremonyEmb.name, "仪式术");
+    assert.equal(ceremonyEmb.flags.neptunium.key, "spell|xge|ceremony");
+
+    // 3. Re-evaluating ActorMedkit marks both items Up to Date
+    const verifyMedkit = new ctx.ActorMedkit(mimicActor);
+    await verifyMedkit.readyData();
+    assert.equal(verifyMedkit.amounts.upToDate.value, 2);
+    assert.equal(verifyMedkit.amounts.available.value, 0);
+    assert.equal(verifyMedkit.amounts.outOfDate.value, 0);
+  } finally {
+    clearRuntimeRecipes();
+    setWorldCustomRecipes("");
+    bridge.stop();
+    cprZhCtrl.stop();
+  }
 });

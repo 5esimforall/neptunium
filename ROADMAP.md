@@ -49,9 +49,9 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 1. **世界设置与作用范围**
    - 新增世界设置 `preferExternalAutomationOnImport`，可选值：
-     - `"off"`（默认关闭，保持向后兼容与零意外外部写入；当世界检测到已启用 CPR 时，可在模块设置说明与导入预览提示中引导开启）
-     - `"player-and-standalone"`（对法术、特性、物品等独立条目及导入至玩家角色卡的条目启用自动优先移交；批量生成施法 NPC 怪物时默认跳过其逐条法术移交，避免批量导入延时抖动与单条失败放大）
-     - `"all"`（包含施法 NPC 内嵌法术在内统一尝试移交，单条失败仅记录告警且保留原生落盘）
+     - `"off"`（显式关闭，保持全量 Neptunium 原生转换）
+     - `"player-and-standalone"`（**默认开启**：当世界未启用 CPR 时无开销空操作；启用 CPR 时，对法术、特性、物品等独立条目及导入至玩家角色卡的条目自动启用优先移交；批量生成 NPC 怪物时默认跳过内嵌条目的逐条移交，避免批量导入延时抖动）
+     - `"all"`（包含 NPC 内嵌法术与怪物特性在内统一尝试移交，单条失败静默保留原生落盘）
 2. **导入后无缝交接管线**
    - `importer.mjs` 先按既有转换器完成标准原生文档创建与落盘（确保 `name`、`system.description.value`、`img`、`system.identifier`、`system.source.rules` 与 `flags.neptunium` 完整就位）。
    - 若命中开启范围且世界已加载可用的 `chrisPremades.utils.compendiumUtils` 与 `chrisPremades.utils.itemUtils`：

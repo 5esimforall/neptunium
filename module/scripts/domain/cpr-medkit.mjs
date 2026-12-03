@@ -10,6 +10,7 @@ import { computeConversionHash } from "./conversion-utils.mjs";
 
 export const NEPTUNIUM_MEDKIT_SOURCE = "neptunium";
 export const DEFAULT_MEDKIT_PRIORITY = 100;
+export const DEFAULT_PREFER_EXTERNAL_MODE = /** @type {PreferExternalAutomationMode} */ ("player-and-standalone");
 
 export const PREFER_EXTERNAL_MODES = /** @type {readonly PreferExternalAutomationMode[]} */ (
   Object.freeze(["off", "player-and-standalone", "all"])
@@ -69,7 +70,7 @@ function hasActiveModulePayload(payload) {
  */
 export function normalizePreferExternalMode(raw) {
   if (raw === "player-and-standalone" || raw === "all" || raw === "off") return raw;
-  return "off";
+  return DEFAULT_PREFER_EXTERNAL_MODE;
 }
 
 /**

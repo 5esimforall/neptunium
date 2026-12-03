@@ -3,6 +3,7 @@
 import { applyNameFixesToBabeleContext } from "./domain/babele/name-sanitizer.mjs";
 import {
   DEFAULT_MEDKIT_PRIORITY,
+  DEFAULT_PREFER_EXTERNAL_MODE,
   normalizeMedkitPriority,
   normalizeMedkitProviderScope,
   normalizePreferExternalMode,
@@ -227,7 +228,7 @@ function getRuntimeSettings() {
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
     preferExternalAutomationOnImport: normalizePreferExternalMode(
-      readStringSetting(SETTING_PREFER_EXTERNAL_AUTOMATION, "off"),
+      readStringSetting(SETTING_PREFER_EXTERNAL_AUTOMATION, DEFAULT_PREFER_EXTERNAL_MODE),
     ),
     medkitProviderScope: normalizeMedkitProviderScope(
       readStringSetting(SETTING_MEDKIT_PROVIDER_SCOPE, "recipes-only"),
@@ -337,7 +338,7 @@ export function getCprMedkitStatus() {
   return cprMedkitBridge?.getStatus() ?? {
     installed: false,
     cprActive: false,
-    preferExternalAutomationOnImport: "off",
+    preferExternalAutomationOnImport: DEFAULT_PREFER_EXTERNAL_MODE,
     medkitProviderScope: "recipes-only",
     medkitPriority: DEFAULT_MEDKIT_PRIORITY,
     lastError: null,
@@ -1021,7 +1022,7 @@ Hooks.once("init", () => {
       "player-and-standalone": "NEPTUNIUM.Settings.PreferExternalAutomation.PlayerAndStandalone",
       all: "NEPTUNIUM.Settings.PreferExternalAutomation.All",
     },
-    default: "off",
+    default: DEFAULT_PREFER_EXTERNAL_MODE,
   });
 
   game.settings?.register(MODULE_ID, SETTING_MEDKIT_PROVIDER_SCOPE, {

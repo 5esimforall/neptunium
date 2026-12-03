@@ -188,7 +188,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.deepEqual(modRecord.api.getCprMedkitStatus(), {
       installed: false,
       cprActive: false,
-      preferExternalAutomationOnImport: "off",
+      preferExternalAutomationOnImport: "player-and-standalone",
       medkitProviderScope: "recipes-only",
       medkitPriority: 100,
       lastError: null,

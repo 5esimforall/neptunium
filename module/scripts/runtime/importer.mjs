@@ -2843,8 +2843,12 @@ export function createSpellImporter(deps) {
         })) {
           const actorObj = /** @type {{ items?: unknown }} */ (createdActor);
           for (const embItem of collectionValues(actorObj.items)) {
-            const embObj = /** @type {{ type?: string, flags?: { neptunium?: { schemaVersion?: unknown } } } | null | undefined} */ (embItem);
-            if (!embObj || embObj.type !== "spell" || embObj.flags?.neptunium?.schemaVersion !== 1) continue;
+            const embObj = /** @type {{ type?: string, flags?: { neptunium?: { schemaVersion?: unknown, section?: unknown } } } | null | undefined} */ (embItem);
+            if (!embObj) continue;
+            const npFlags = embObj.flags?.neptunium;
+            const isEmbeddedSpell = embObj.type === "spell" && npFlags?.schemaVersion === 1;
+            const isEmbeddedMonsterFeature = typeof npFlags?.section === "string" && npFlags.section.trim().length > 0;
+            if (!isEmbeddedSpell && !isEmbeddedMonsterFeature) continue;
             await bridge.applyPreferredExternalAutomation(embObj, {
               targetKind: "npc-embedded",
               actorType: "npc",

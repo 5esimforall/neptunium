@@ -52,7 +52,7 @@
   "NEPTUNIUM.Settings.PreferExternalAutomation.Hint": "当世界启用了 CPR / GPS 时，在导入或拖放物化后自动将其支持的物品移交外部重度自动化，同时完整保留 Neptunium 的中文名称、说明文本、立绘与出处身份；未覆盖条目无缝回退至 Neptunium 配方或原生结构。",
   "NEPTUNIUM.Settings.PreferExternalAutomation.Off": "关闭（保持 Neptunium 原生转换）",
   "NEPTUNIUM.Settings.PreferExternalAutomation.PlayerAndStandalone": "独立物品与玩家角色卡（不含批量 NPC）",
-  "NEPTUNIUM.Settings.PreferExternalAutomation.All": "全部导入条目（含怪物内嵌法术）",
+  "NEPTUNIUM.Settings.PreferExternalAutomation.All": "全部导入条目（含怪物内嵌法术与特性）",
   "NEPTUNIUM.Settings.MedkitProviderScope.Name": "CPR 医疗箱 Neptunium 候选暴露范围",
   "NEPTUNIUM.Settings.MedkitProviderScope.Hint": "控制 Neptunium 在 CPR 医疗箱中的可见范围。默认仅对命中声明式配方的未接管条目亮灯（避免普通条目满屏黄灯噪音），并允许已被 CPR / GPS / MISC 接管的条目一键切回 Neptunium。",
   "NEPTUNIUM.Settings.MedkitProviderScope.RecipesOnly": "仅配方与外部接管切回候选（推荐）",

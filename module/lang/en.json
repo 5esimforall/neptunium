@@ -52,7 +52,7 @@
   "NEPTUNIUM.Settings.PreferExternalAutomation.Hint": "When CPR / GPS is active, automatically hand over supported Item mechanics after import while keeping Neptunium display names, text, art, and source identity. Uncovered items fall back to Neptunium recipes or native structures.",
   "NEPTUNIUM.Settings.PreferExternalAutomation.Off": "Disabled (Keep Neptunium Native)",
   "NEPTUNIUM.Settings.PreferExternalAutomation.PlayerAndStandalone": "Standalone Items & Player Characters",
-  "NEPTUNIUM.Settings.PreferExternalAutomation.All": "All Imports (Including NPC Spells)",
+  "NEPTUNIUM.Settings.PreferExternalAutomation.All": "All Imports (Including NPC Spells & Monster Features)",
   "NEPTUNIUM.Settings.MedkitProviderScope.Name": "CPR Medkit Neptunium Exposure",
   "NEPTUNIUM.Settings.MedkitProviderScope.Hint": "Control when Neptunium appears in CPR Medkit. Default exposes recipes on unautomated items (avoiding yellow-icon noise) plus switchable fallback candidates on externally automated items.",
   "NEPTUNIUM.Settings.MedkitProviderScope.RecipesOnly": "Recipes & External Switchback Only (Recommended)",

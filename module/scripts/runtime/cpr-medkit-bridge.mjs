@@ -188,6 +188,32 @@ function toPlainItemForMatch(item, requestedEdition) {
 }
 
 /**
+ * Exclude embedded NPC monster features (non-spell items on NPCs without class levels)
+ * from automatic PC/recipe matching unless explicitly applied under `"neptunium"`.
+ * @param {Record<string, unknown>} itemRec
+ * @param {Record<string, unknown> | null} existingNp
+ * @returns {boolean}
+ */
+function isNpcNonSpellFeature(itemRec, existingNp) {
+  if (existingNp && typeof existingNp.section === "string" && existingNp.section.trim().length > 0) {
+    return true;
+  }
+  if (itemRec.type === "spell") return false;
+  const rawActor = itemRec.actor ?? itemRec.parent;
+  if (!rawActor || typeof rawActor !== "object") return false;
+  const actorObj = /** @type {{ type?: unknown, items?: unknown }} */ (rawActor);
+  if (actorObj.type !== "npc") return false;
+  const items = actorObj.items;
+  if (items && typeof (/** @type {{ find?: unknown }} */ (items)).find === "function") {
+    const hasClass = (/** @type {{ find: (fn: (entry: unknown) => boolean) => unknown }} */ (items)).find(
+      entry => Boolean(entry && typeof entry === "object" && (/** @type {{ type?: unknown }} */ (entry)).type === "class"),
+    );
+    if (hasClass) return false;
+  }
+  return true;
+}
+
+/**
  * Default synthetic Item factory producing a Foundry `Item5e` when available or a compatible shim otherwise.
  * @param {Record<string, unknown>} itemData
  * @returns {unknown}
@@ -195,6 +221,7 @@ function toPlainItemForMatch(item, requestedEdition) {
 function defaultCreateSyntheticItem(itemData) {
   const payload = structuredClone(itemData);
   const stableId = deterministicFoundryId(`np-medkit-doc|${String(payload.type ?? "item")}|${String(payload.name ?? "")}`);
+  const packId = typeof payload.pack === "string" && payload.pack ? payload.pack : NEPTUNIUM_MEDKIT_SOURCE;
   const DocClass = typeof CONFIG !== "undefined" && typeof CONFIG?.Item?.documentClass === "function"
     ? CONFIG.Item.documentClass
     : (typeof Item === "function" ? Item : null);
@@ -209,6 +236,13 @@ function defaultCreateSyntheticItem(itemData) {
           // Ignore non-configurable uuid properties on live Documents
         }
       }
+      if (!anyDoc.pack) {
+        try {
+          Object.defineProperty(doc, "pack", { value: packId, configurable: true });
+        } catch {
+          // Ignore non-configurable pack properties on live Documents
+        }
+      }
       return doc;
     } catch {
       // Fall through to plain-object shim when Foundry DataModel globals are only partial stubs
@@ -216,6 +250,7 @@ function defaultCreateSyntheticItem(itemData) {
   }
   return {
     ...payload,
+    pack: packId,
     uuid: typeof payload.uuid === "string" && payload.uuid ? payload.uuid : `Item.${stableId}`,
     documentName: "Item",
     toObject: () => structuredClone(payload),
@@ -497,6 +532,9 @@ export function createCprMedkitBridge(deps) {
       && typeof existingNp.prop === "string"
       && existingNp.prop.trim(),
     );
+    if (!force && isNpcNonSpellFeature(itemRec, existingNp)) {
+      return null;
+    }
 
     const appliedSource = getAppliedMedkitSource(itemFlags);
     const hasExternalTakeover = hasExternalAutomationFlags(itemFlags);
@@ -722,7 +760,35 @@ export function createCprMedkitBridge(deps) {
       return null;
     }
 
-    const docInstance = createSyntheticItem(structuredClone(cached.payload));
+    const syntheticPayload = structuredClone(cached.payload);
+    const existingFlags = syntheticPayload.flags && typeof syntheticPayload.flags === "object" && !Array.isArray(syntheticPayload.flags)
+      ? /** @type {Record<string, unknown>} */ (syntheticPayload.flags)
+      : (syntheticPayload.flags = {});
+    const existingCpr = existingFlags["chris-premades"] && typeof existingFlags["chris-premades"] === "object" && !Array.isArray(existingFlags["chris-premades"])
+      ? /** @type {Record<string, unknown>} */ (existingFlags["chris-premades"])
+      : (existingFlags["chris-premades"] = {});
+    const existingCprInfo = existingCpr.info && typeof existingCpr.info === "object" && !Array.isArray(existingCpr.info)
+      ? /** @type {Record<string, unknown>} */ (existingCpr.info)
+      : {};
+    const npCachedFlags = existingFlags.neptunium && typeof existingFlags.neptunium === "object" && !Array.isArray(existingFlags.neptunium)
+      ? /** @type {Record<string, unknown>} */ (existingFlags.neptunium)
+      : null;
+    const payloadSys = syntheticPayload.system && typeof syntheticPayload.system === "object" && !Array.isArray(syntheticPayload.system)
+      ? /** @type {Record<string, unknown>} */ (syntheticPayload.system)
+      : null;
+    const payloadSrc = payloadSys?.source && typeof payloadSys.source === "object" && !Array.isArray(payloadSys.source)
+      ? /** @type {Record<string, unknown>} */ (payloadSys.source)
+      : null;
+    const cprRules = editionToCprRules(npCachedFlags?.rulesEdition ?? payloadSrc?.rules ?? requestedEdition);
+    existingCpr.info = {
+      ...existingCprInfo,
+      source: NEPTUNIUM_MEDKIT_SOURCE,
+      version: cached.version,
+      ...(cprRules ? { rules: cprRules } : {}),
+    };
+    syntheticPayload.pack = NEPTUNIUM_MEDKIT_SOURCE;
+
+    const docInstance = createSyntheticItem(syntheticPayload);
     return {
       document: docInstance,
       priority: settings.medkitPriority,
@@ -853,9 +919,18 @@ export function createCprMedkitBridge(deps) {
     }
 
     const np = flags && typeof flags === "object" ? (/** @type {Record<string, unknown>} */ (flags)).neptunium : null;
+    const rawParent = itemObj.actor ?? itemObj.parent;
+    const parentFlags = rawParent && typeof rawParent === "object"
+      ? (/** @type {{ flags?: unknown }} */ (rawParent)).flags
+      : null;
+    const parentNp = parentFlags && typeof parentFlags === "object"
+      ? (/** @type {Record<string, unknown>} */ (parentFlags)).neptunium
+      : null;
     const sys = itemObj.system && typeof itemObj.system === "object" ? /** @type {Record<string, unknown>} */ (itemObj.system) : null;
     const src = sys?.source && typeof sys.source === "object" ? /** @type {Record<string, unknown>} */ (sys.source) : null;
-    const rawEd = (np && typeof np === "object" ? (/** @type {Record<string, unknown>} */ (np)).rulesEdition : undefined) ?? src?.rules;
+    const rawEd = (np && typeof np === "object" ? (/** @type {Record<string, unknown>} */ (np)).rulesEdition : undefined)
+      ?? src?.rules
+      ?? (parentNp && typeof parentNp === "object" ? (/** @type {Record<string, unknown>} */ (parentNp)).rulesEdition : undefined);
     const rules = editionToCprRules(rawEd);
 
     try {
@@ -1020,7 +1095,19 @@ export function createCprMedkitBridge(deps) {
       const prev = /** @type {(item: unknown, opts?: Record<string, unknown>) => Promise<unknown>} */ (
         originals.getAppliedOrPreferredAutomation
       );
-      if (!isBridgeActive() || isItemSuppressed(item) || getAppliedMedkitSource(item) !== NEPTUNIUM_MEDKIT_SOURCE) {
+      if (!isBridgeActive() || isItemSuppressed(item)) {
+        return prev?.call(this, item, { ...opts });
+      }
+      const appliedSource = getAppliedMedkitSource(item);
+      if (!appliedSource) {
+        if (typeof compendiumUtils?.getPreferredAutomation === "function") {
+          return /** @type {(item: unknown, opts?: Record<string, unknown>) => Promise<unknown>} */ (
+            compendiumUtils.getPreferredAutomation
+          ).call(this, item, { ...opts });
+        }
+        return prev?.call(this, item, { ...opts });
+      }
+      if (appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {
         return prev?.call(this, item, { ...opts });
       }
       try {
