@@ -1270,4 +1270,22 @@ test("supports Bastion Item:feat correspondence, unknown-edition visual-sibling 
     type: "equipment",
   });
   assert.equal(deadfallDesc.rulesEdition, "2024");
+
+  // 5. Book source abbreviations propagate unified 2024 / 2014 editions cleanly
+  for (const book of ["RHW", "AUD", "DrDe-DaS", "HotB", "NF", "XScreenRHW"]) {
+    const desc = describeFoundryEntry({
+      _id: `bk${book}00000001`,
+      name: "Test Entry",
+      type: "feat",
+      system: { source: { book } },
+    });
+    assert.equal(desc.rulesEdition, "2024", `${book} must infer 2024`);
+  }
+  const xmtsDesc = describeFoundryEntry({
+    _id: "bkXMtS0000000001",
+    name: "Old Entry",
+    type: "feat",
+    system: { source: { book: "XMtS" } },
+  });
+  assert.equal(xmtsDesc.rulesEdition, "2014");
 });

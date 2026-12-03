@@ -839,6 +839,7 @@ Hooks.once("init", () => {
   const onStoreOrSnapshotChange = () => {
     storeOrSnapshotChangeSeq += 1;
     snapshotClient.clearCache();
+    importer.invalidateCache?.({ snapshots: true });
     ecosystemBridge.invalidateCache();
     cprMedkitBridge?.invalidateCache();
     Hooks.callAll("neptuniumSnapshotChanged", {
@@ -1207,13 +1208,49 @@ Hooks.on("preUpdateJournalEntry", (doc, changes, options) => {
   guardNeptuniumFlags(doc, changes, options);
 });
 
+/**
+ * Invalidate cached compendium correspondence descriptors when a document inside a compendium pack changes.
+ * @param {unknown} doc
+ */
+function invalidatePackCacheForDoc(doc) {
+  const packId = doc && typeof doc === "object" && typeof (/** @type {{ pack?: unknown }} */ (doc)).pack === "string"
+    ? String((/** @type {{ pack?: unknown }} */ (doc)).pack).trim()
+    : "";
+  if (packId) {
+    importer.invalidateCache?.({ packId });
+  }
+}
+
 Hooks.on("createItem", (doc, options, userId) => {
+  invalidatePackCacheForDoc(doc);
   void cprMedkitBridge?.handleCreateItemHook(
     doc,
     /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (options ?? {})),
     userId,
   );
 });
+
+for (const packHook of [
+  "updateItem",
+  "deleteItem",
+  "createActor",
+  "updateActor",
+  "deleteActor",
+  "createRollTable",
+  "updateRollTable",
+  "deleteRollTable",
+]) {
+  Hooks.on(/** @type {"updateItem"} */ (packHook), doc => {
+    invalidatePackCacheForDoc(doc);
+  });
+}
+
+for (const babeleEvent of ["babele.ready", "babele.dataLoaded", "babele.reinitialized"]) {
+  Hooks.on(/** @type {"babele.ready"} */ (babeleEvent), () => {
+    importer.invalidateCache?.({ packs: true });
+    cprMedkitBridge?.invalidateCache();
+  });
+}
 
 Hooks.on("babele.translateDocumentData", context => {
   if (!getRuntimeSettings().enableBabeleNameSanitizer) return;

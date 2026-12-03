@@ -1,5 +1,8 @@
 // @ts-check
 
+import { isKnown2024Source, normalizeKeyPart } from "./identity.mjs";
+
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 
 /**
@@ -192,3 +195,26 @@ export const OFFICIAL_SOURCE_ENTRIES = Object.freeze([
   Object.freeze({"source": "XScreen", "abbreviation": "Scr'24", "chineseName": "地下城主屏幕（2024）", "englishName": "Dungeon Master's Screen (2024)", "library": "official"}),
   Object.freeze({"source": "XScreenRHW", "abbreviation": "ScrRHW", "chineseName": "地下城主帷幕；鸦阁魔域：内在恐怖", "englishName": "Dungeon Master's Screen; Ravenloft: The Horrors Within", "library": "official"}),
 ]);
+
+/** @type {ReadonlySet<string>} */
+export const OFFICIAL_SOURCE_CODE_SET = Object.freeze(
+  new Set(OFFICIAL_SOURCE_ENTRIES.map(entry => normalizeKeyPart(entry.source)).filter(Boolean)),
+);
+
+/** @type {ReadonlySet<string>} */
+export const KNOWN_2014_OFFICIAL_SOURCES = Object.freeze(
+  new Set([...OFFICIAL_SOURCE_CODE_SET].filter(code => !isKnown2024Source(code))),
+);
+
+/**
+ * Determine whether a source abbreviation belongs to the authoritative 2024 or 2014 official edition set.
+ * @param {unknown} rawSource
+ * @returns {RulesEdition}
+ */
+export function inferOfficialSourceEdition(rawSource) {
+  const norm = normalizeKeyPart(rawSource);
+  if (!norm) return "unknown";
+  if (isKnown2024Source(norm)) return "2024";
+  if (KNOWN_2014_OFFICIAL_SOURCES.has(norm)) return "2014";
+  return "unknown";
+}

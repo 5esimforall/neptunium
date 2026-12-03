@@ -6,10 +6,12 @@ import {
   buildMonsterCanonicalKey,
   buildSpellCanonicalKey,
   fnv1a32,
+  isKnown2024Source,
   normalizeKeyPart,
   resolveRulesEdition,
   shardBucket,
 } from "../module/scripts/domain/identity.mjs";
+import { inferOfficialSourceEdition } from "../module/scripts/domain/official-sources.mjs";
 import {
   SNAPSHOT_SCHEMA_VERSION,
   isValidSnapshotId,
@@ -38,6 +40,14 @@ test("resolveRulesEdition distinguishes 2014 vs 2024 without guessing from names
   assert.equal(resolveRulesEdition({ entry: { source: "Homebrew" }, sourceMeta: { edition: "classic" } }), "2014");
   assert.equal(resolveRulesEdition({ entry: { source: "Homebrew" }, sourceMeta: { edition: "one" } }), "2024");
   assert.equal(resolveRulesEdition({ entry: { source: "FRHoF" } }), "2024");
+  for (const src2024 of ["RHW", "AUD", "DrDe", "DrDe-ACfaS", "HotB", "NF", "XScreen", "XSAC", "XScreenRHW"]) {
+    assert.equal(isKnown2024Source(src2024), true, `${src2024} must be recognized as 2024`);
+    assert.equal(resolveRulesEdition({ entry: { source: src2024 } }), "2024");
+    assert.equal(inferOfficialSourceEdition(src2024), "2024");
+  }
+  assert.equal(isKnown2024Source("XMtS"), false);
+  assert.equal(inferOfficialSourceEdition("XMtS"), "2014");
+  assert.notEqual(resolveRulesEdition({ entry: { source: "XMtS" } }), "2024");
 
   assert.equal(
     resolveRulesEdition({ entry: { source: "PHB" }, bookMeta: { source: "PHB", published: "2014-08-19" } }),
@@ -131,6 +141,10 @@ test("snapshot id validation and manifest contract check reject invalid or forge
     },
   };
   assert.deepEqual(validateSnapshotManifest(valid), { ok: true, errors: [] });
+
+  assert.deepEqual(validateSnapshotManifest({ ...valid, recipeIndexCount: 0 }), { ok: true, errors: [] });
+  assert.deepEqual(validateSnapshotManifest({ ...valid, recipeIndexCount: 12 }), { ok: true, errors: [] });
+  assert.equal(validateSnapshotManifest({ ...valid, recipeIndexCount: -1 }).ok, false);
 
   const invalid = {
     ...valid,

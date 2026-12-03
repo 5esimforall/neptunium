@@ -1,8 +1,8 @@
 // @ts-check
 
 import { buildAsciiIdentifier } from "./conversion-utils.mjs";
-import { KNOWN_2024_SOURCES, normalizeKeyPart } from "./identity.mjs";
-import { OFFICIAL_SOURCE_ENTRIES } from "./official-sources.mjs";
+import { normalizeKeyPart } from "./identity.mjs";
+import { OFFICIAL_SOURCE_ENTRIES, inferOfficialSourceEdition } from "./official-sources.mjs";
 
 /** @typedef {import('../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
 /** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceCategoryBucket} CorrespondenceCategoryBucket */
@@ -189,14 +189,6 @@ export const BUILTIN_BOOK_SOURCE_ALIASES = Object.freeze({
   au: Object.freeze(["au"]),
   "arcana unleashed": Object.freeze(["au"]),
 });
-
-const OFFICIAL_SOURCE_CODE_SET = new Set(
-  OFFICIAL_SOURCE_ENTRIES.map(entry => normalizeKeyPart(entry.source)).filter(Boolean),
-);
-
-const KNOWN_2014_OFFICIAL_SOURCES = new Set(
-  [...OFFICIAL_SOURCE_CODE_SET].filter(code => !KNOWN_2024_SOURCES.has(code)),
-);
 
 /** @type {Readonly<Record<string, { edition: "2014" | "2024", sourceCode?: string }>>} */
 const KNOWN_PACK_PACKAGE_METADATA = Object.freeze({
@@ -784,9 +776,10 @@ function inferEditionFromSourceCodes(sourceCodes) {
   let saw2014 = false;
   let saw2024 = false;
   for (const code of sourceCodes) {
-    if (KNOWN_2024_SOURCES.has(code)) {
+    const ed = inferOfficialSourceEdition(code);
+    if (ed === "2024") {
       saw2024 = true;
-    } else if (KNOWN_2014_OFFICIAL_SOURCES.has(code)) {
+    } else if (ed === "2014") {
       saw2014 = true;
     } else {
       return "unknown";

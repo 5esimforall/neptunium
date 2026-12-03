@@ -133,5 +133,9 @@ export function validateSnapshotManifest(raw) {
     }
   }
 
+  if (manifest.recipeIndexCount !== undefined && !isNonNegativeInt(manifest.recipeIndexCount)) {
+    errors.push("Manifest recipeIndexCount must be a non-negative integer when present.");
+  }
+
   return { ok: errors.length === 0, errors };
 }

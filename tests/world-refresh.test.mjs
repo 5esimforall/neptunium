@@ -1814,3 +1814,87 @@ test("Stage 3 domain refresh protects top-level system mechanics under CPR/GPS t
   assert.deepEqual(npMechPlan.documentUpdate["system.range"], { value: "30", units: "ft", special: "" });
   assert.equal(npMechPlan.documentUpdate["flags.chris-premades.info.version"], computeNeptuniumMedkitVersion(npTarget));
 });
+
+test("world refresh service passes neptuniumSkipExternalHandover when creating embedded Actor items", async () => {
+  const existingActorDoc = {
+    id: "act0000000000001",
+    uuid: "Actor.act0000000000001",
+    documentName: "Actor",
+    name: "邪教徒",
+    type: "npc",
+    img: "icons/svg/mystery-man.svg",
+    prototypeToken: { name: "邪教徒", texture: { src: "icons/svg/mystery-man.svg" } },
+    system: { details: { biography: { value: "" } }, attributes: { hp: { value: 9, max: 9 } }, resources: {} },
+    items: [],
+    effects: [],
+    flags: {
+      neptunium: {
+        schemaVersion: 1,
+        snapshotId: "2026-04",
+        key: "monster|mm|cultist",
+        prop: "monster",
+        source: "MM",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "bilingual",
+        englishName: "Cultist",
+        chineseName: "邪教徒",
+        conversionHash: "old-hash",
+        textLanguage: "zh",
+        automationSource: "english-structured",
+        degraded: false,
+        degradationReasons: [],
+      },
+    },
+  };
+
+  /** @type {Array<{ embeddedName: string, ctx: Record<string, unknown> }>} */
+  const embeddedCreateCalls = [];
+  const liveActor = {
+    ...existingActorDoc,
+    toObject: () => structuredClone(existingActorDoc),
+    async update() {},
+    async createEmbeddedDocuments(embeddedName, _data, ctx = {}) {
+      embeddedCreateCalls.push({ embeddedName, ctx });
+      return [];
+    },
+  };
+
+  const service = createWorldRefreshService({
+    snapshotClient: /** @type {any} */ ({
+      async fetchMonsterIndex() {
+        return [{ key: "monster|mm|cultist", source: "MM", rulesEdition: "2014" }];
+      },
+    }),
+    importer: /** @type {any} */ ({
+      async resolveActiveContext() {
+        return { snapshotId: "2026-05", storePath: "neptunium/snapshots" };
+      },
+      async loadMonsterRecordForKey() {
+        return { record: { identity: { key: "monster|mm|cultist" } }, snapshotId: "2026-05" };
+      },
+      async prepareMonsterDocument() {
+        const doc = structuredClone(existingActorDoc);
+        doc.flags.neptunium.snapshotId = "2026-05";
+        doc.flags.neptunium.conversionHash = "new-hash";
+        doc.items = [{ _id: "scimitar00000001", name: "弯刀", type: "weapon", system: {}, effects: [], flags: {} }];
+        return { document: doc, spellReferences: [] };
+      },
+    }),
+    getSettings: () => ({
+      activeSnapshotId: "2026-05",
+      snapshotStorePath: "neptunium/snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+    }),
+    getUser: () => ({ isGM: true }),
+    getWorldCollections: () => ({ items: [], actors: [liveActor], tables: [], journal: [] }),
+  });
+
+  const summary = await service.applyWorldUpdates({ uuids: ["Actor.act0000000000001"], mode: "mechanics" });
+  assert.equal(summary.updated.length, 1);
+  const itemCreateCall = embeddedCreateCalls.find(c => c.embeddedName === "Item");
+  assert.ok(itemCreateCall);
+  assert.equal(itemCreateCall.ctx.keepId, true);
+  assert.equal(itemCreateCall.ctx.neptuniumSkipExternalHandover, true);
+});

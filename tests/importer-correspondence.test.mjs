@@ -1455,3 +1455,135 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     "icons/svg/mystery-man.svg",
   );
 });
+
+test("importer.invalidateCache refreshes pack descriptors and snapshot source/entity caches on demand", async () => {
+  let packVersion = 1;
+  let snapshotSourceVersion = 1;
+  let packIndexCalls = 0;
+  let sourceCatalogCalls = 0;
+
+  const packV1 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v1.webp", system: { level: 3 } }];
+  const packV2 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v2.webp", system: { level: 3 } }];
+  const fakePack = {
+    collection: "world.custom-spells",
+    documentName: "Item",
+    metadata: { label: "Custom Spells", packageName: "world" },
+    async getIndex() {
+      packIndexCalls += 1;
+      const rows = packVersion === 1 ? packV1 : packV2;
+      return new Map(rows.map(r => [r._id, r]));
+    },
+    async getDocument(id) {
+      const rows = packVersion === 1 ? packV1 : packV2;
+      return rows.find(r => r._id === id) ?? null;
+    },
+  };
+
+  const spellRecord = {
+    identity: {
+      key: "spell|phb|fireball",
+      prop: "spell",
+      source: "PHB",
+      rulesEdition: "2014",
+      englishName: "Fireball",
+      chineseName: "火球术",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: {
+      name: "Fireball",
+      source: "PHB",
+      level: 3,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 150 } },
+      duration: [{ type: "instant" }],
+      entries: ["Deals {@damage 8d6} fire damage."],
+      savingThrow: ["dexterity"],
+    },
+    chinese: { name: "火球术", source: "PHB", level: 3, school: "V", entries: ["造成8d6火焰伤害。"] },
+  };
+
+  const importer = createSpellImporter({
+    snapshotClient: {
+      clearCache() {},
+      async fetchRegistry() { return { ok: true, registry: { activeSnapshotId: "snap-inv", snapshots: [] } }; },
+      async fetchManifest() {
+        return {
+          schemaVersion: 1,
+          id: "snap-inv",
+          createdAt: "2026-12-03T00:00:00.000Z",
+          entityTypes: ["spell"],
+          contentHash: "c".repeat(64),
+          sources: { english: { kind: "none" }, chinese: { kind: "local" } },
+          counts: { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+          recipeIndexCount: 0,
+        };
+      },
+      async fetchSourceCatalog() {
+        sourceCatalogCalls += 1;
+        return snapshotSourceVersion === 1
+          ? [{ source: "PHB", abbreviation: "PHB", chineseName: "PHB", englishName: "Player's Handbook", library: "official" }]
+          : [{ source: "PHB", abbreviation: "PHB", chineseName: "玩家手册", englishName: "Player's Handbook", library: "official" }];
+      },
+      async fetchSpellIndex() {
+        return [{
+          key: spellRecord.identity.key,
+          bucket: "00",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "bilingual",
+          englishName: "Fireball",
+          chineseName: "火球术",
+          level: 3,
+          school: "V",
+          ritual: false,
+          concentration: false,
+          hasSideData: false,
+        }];
+      },
+      async fetchSpellRecord() {
+        return spellRecord;
+      },
+      async fetchMonsterIndex() { return []; },
+    },
+    getSettings: () => ({
+      activeSnapshotId: "snap-inv",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: false,
+      reuseInstalledPackIcons: true,
+      allowPlayerBrowse: true,
+      globalSearchEntities: "all",
+      globalSearchLibraries: "all",
+    }),
+    getPacks: () => new Map([[fakePack.collection, fakePack]]),
+  });
+
+  const first = await importer.prepareSpellDocument(spellRecord);
+  assert.equal(first.document.img, "icons/v1.webp");
+  assert.equal(packIndexCalls, 1);
+  assert.equal(sourceCatalogCalls, 1);
+
+  // Cached hit keeps v1 even after pack/snapshot source updates
+  packVersion = 2;
+  snapshotSourceVersion = 2;
+  const cachedRes = await importer.prepareSpellDocument(spellRecord);
+  assert.equal(cachedRes.document.img, "icons/v1.webp");
+  assert.equal(packIndexCalls, 1);
+  assert.equal(sourceCatalogCalls, 1);
+
+  // Targeted packId invalidation refreshes pack descriptors without clearing snapshot caches
+  importer.invalidateCache({ packId: "world.custom-spells" });
+  const afterPackInv = await importer.prepareSpellDocument(spellRecord);
+  assert.equal(afterPackInv.document.img, "icons/v2.webp");
+  assert.equal(packIndexCalls, 2);
+  assert.equal(sourceCatalogCalls, 1);
+
+  // Snapshot invalidation clears cached source catalog cleanly
+  importer.invalidateCache({ snapshots: true });
+  await importer.prepareSpellDocument(spellRecord);
+  assert.equal(sourceCatalogCalls, 2);
+});

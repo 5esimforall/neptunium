@@ -913,6 +913,21 @@ export interface SpellImporter {
     worldDoc: unknown,
     options?: WorldDocumentSnapshotMatchOptions,
   ): Promise<WorldDocumentSnapshotMatchResult>;
+  inspectSnapshotRecipeHint?(options?: {
+    prop?: EntityType | null;
+    key?: string | null;
+    snapshotId?: string | null;
+  }): Promise<{
+    indexTracksRecipes: boolean;
+    snapshotHasAnyRecipes: boolean;
+    indexEntry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null;
+  }>;
+  invalidateCache?(options?: {
+    snapshots?: boolean;
+    packs?: boolean;
+    packId?: string | null;
+    thumbs?: boolean;
+  }): void;
 }
 
 export interface NeptuniumStatus {

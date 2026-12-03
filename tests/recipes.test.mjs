@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
 
-import { KNOWN_2024_SOURCES, normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
+import { isKnown2024Source, normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import {
   BUILTIN_RECIPES,
   clearRuntimeRecipes,
@@ -37,7 +37,7 @@ function makeSpellRecord(overrides = {}) {
       key: `spell|${normalizeKeyPart(source)}|${englishName ? norm : `zh:${norm}`}`,
       prop: "spell",
       source,
-      rulesEdition: overrides.rulesEdition ?? (KNOWN_2024_SOURCES.has(normalizeKeyPart(source)) ? "2024" : "2014"),
+      rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
       englishName,
       chineseName,
       library: overrides.library ?? "official",
@@ -61,7 +61,7 @@ function makeGenericRecord(prop, overrides = {}) {
       key: `${prop}|${normalizeKeyPart(source)}|${norm}`,
       prop,
       source,
-      rulesEdition: overrides.rulesEdition ?? (KNOWN_2024_SOURCES.has(normalizeKeyPart(source)) ? "2024" : "2014"),
+      rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
       englishName,
       chineseName,
       library: overrides.library ?? "official",
@@ -238,8 +238,8 @@ test("BUILTIN_RECIPES are pure JSON-compatible data, bilingual-complete, edition
     seenIds.add(rid);
 
     if (Array.isArray(recipe.match.sources)) {
-      const has2024 = recipe.match.sources.some(s => KNOWN_2024_SOURCES.has(normalizeKeyPart(s)));
-      const has2014 = recipe.match.sources.some(s => !KNOWN_2024_SOURCES.has(normalizeKeyPart(s)));
+      const has2024 = recipe.match.sources.some(s => isKnown2024Source(s));
+      const has2014 = recipe.match.sources.some(s => !isKnown2024Source(s));
       assert.equal(has2024 && has2014, false, `Recipe "${rid}" mixes 2014 & 2024 sources`);
     }
   }
@@ -1234,4 +1234,22 @@ test("Stage 3 symmetry: compiler preserves midiProperties and origin/monster con
   });
   assert.equal(monsterConverted.document.flags.neptunium.automationSource, "recipe");
   assert.deepEqual(monsterConverted.document.flags["monster-flag"], { devilSight: true });
+});
+
+test("validateRecipe aligns multi-source edition check with unified 2024 / 2014 official sets", () => {
+  assert.equal(
+    validateRecipe({
+      match: { prop: "spell", sources: ["XPHB", "RHW", "DrDe-DaS"], englishName: "Unified Test" },
+      template: "patch",
+      params: { identifier: "unified-test" },
+    }).valid,
+    true,
+  );
+  const mixedWithXmts = validateRecipe({
+    match: { prop: "spell", sources: ["XPHB", "XMtS"], englishName: "Mixed Test" },
+    template: "patch",
+    params: { identifier: "mixed-test" },
+  });
+  assert.equal(mixedWithXmts.valid, false);
+  assert.ok(mixedWithXmts.issues.some(i => i.path === "match.sources"));
 });

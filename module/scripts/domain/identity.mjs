@@ -50,17 +50,45 @@ export const GENERIC_ENTITY_TYPES = Object.freeze([
   "table",
 ]);
 
-export const KNOWN_2024_SOURCES = new Set([
+/** @type {ReadonlySet<string>} */
+export const KNOWN_2024_SOURCES = Object.freeze(new Set([
   "xphb",
   "xdmg",
   "xmm",
+  "xsac",
+  "xscreen",
   "efa",
   "frhof",
   "fraif",
   "au",
+  "aud",
   "abh",
   "lfl",
-]);
+  "rhw",
+  "xscreenrhw",
+  "nf",
+  "hotb",
+  "drde",
+  "uthftlh",
+  "hfdomm",
+  "scoee",
+  "hbtd",
+  "bqgt",
+  "wtthc",
+  "ffotr",
+  "cabomp",
+  "bqdd",
+]));
+
+/**
+ * Determine whether `rawSource` belongs to the authoritative 2024 5e source set (including `DrDe-*` chapters).
+ * @param {unknown} rawSource
+ * @returns {boolean}
+ */
+export function isKnown2024Source(rawSource) {
+  const norm = normalizeKeyPart(rawSource);
+  return Boolean(norm && (KNOWN_2024_SOURCES.has(norm) || norm.startsWith("drde-")));
+}
 
 const EDITION_2024_CUTOFF = "2024-09-17";
 const FNV1A_OFFSET_BASIS = 2166136261;
@@ -185,7 +213,7 @@ export function resolveRulesEdition({ entry = null, sourceMeta = null, bookMeta 
   if (sourceEdition === "classic" || sourceEdition === "2014") return "2014";
 
   const sourceNorm = normalizeKeyPart(entry?.source ?? sourceMeta?.json ?? bookMeta?.source);
-  if (KNOWN_2024_SOURCES.has(sourceNorm)) {
+  if (isKnown2024Source(sourceNorm)) {
     return "2024";
   }
 

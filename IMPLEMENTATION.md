@@ -101,20 +101,20 @@ flowchart TD
     S1_EXP["展开 _copy 继承链与 magicvariant 魔法变体"] --> S1_PAIR
     S1_REC --> S1_PAIR
     S1_PAIR["严格三轨配对 (pairing-core · spell/monster/entity)"] --> S1_AUDIT["生成 audit/skipped.csv (冲突与缺漏)"]
-    S1_PAIR --> S1_PACK["组装 19 类 index/*.json、自适应分片与 index/sources.json"]
-    S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json"]
+    S1_PAIR --> S1_PACK["组装 19 类 index/*.json (含 hasRecipe 标记)、自适应分片与 index/sources.json"]
+    S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json (含 recipeIndexCount)"]
     S1_HASH -->|"浏览器: FilePicker.upload"| S1_FSTORE["foundry-file-store (manifest 最后写入)"]
     S1_HASH -->|"CLI: 原子落盘"| S1_NSTORE["tools/lib/snapshot-store"]
     S1_FSTORE --> S1_REG[("不可变快照目录 + registry.json (禁止覆写既有 ID)")]
     S1_NSTORE --> S1_REG
     S1_REG --> S1_LIFE["生命周期: 显式激活 / 回退 / 逻辑归档 / CLI 物理清理"]
-    S1_LIFE -->|"切换 activeSnapshotId"| S1_CACHE["清空 snapshot-client LRU 缓存并触发 neptuniumSnapshotChanged"]
+    S1_LIFE -->|"切换 activeSnapshotId"| S1_CACHE["清空 snapshot-client · importer 快照缓存并触发 neptuniumSnapshotChanged"]
     S1_CACHE --> S1_SYNC["ecosystem-bridge 原地原子替换虚拟合集 + Medkit 缓存失效"]
 ```
 
 - **预处理与展开**：`_copy` 继承由 [copy-expander.mjs](module/scripts/domain/builder/copy-expander.mjs)、[copy-mod-ops.mjs](module/scripts/domain/builder/copy-mod-ops.mjs) 与 [copy-vars.mjs](module/scripts/domain/builder/copy-vars.mjs) 处理；魔法武器与护甲变体由 [magic-variant-expander.mjs](module/scripts/domain/builder/magic-variant-expander.mjs) 按经典/2024 版本兼容性展开。
 - **零猜测配对**：[pairing-core.mjs](module/scripts/domain/builder/pairing-core.mjs) 与法术/怪物/通用配对器仅按规范 `(source, name)`、母职业上下文及规则代际（`2014` / `2024` / `unknown`）建立 `bilingual` / `en-only` / `zh-only` 三态；同名歧义与异常页码记录写入 `audit/skipped.csv`。
-- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索和过滤所需轻量元数据，完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取。
+- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索和过滤所需轻量元数据（含配对/内联配方的 `hasRecipe: true` 标记，由 `manifest.recipeIndexCount` 汇总），完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；`importer` 的快照与合集描述符缓存通过 `invalidateCache` 在切换快照或合集变动时同步失效。
 
 ---
 
@@ -188,7 +188,7 @@ flowchart TD
     S3_CPR["cprReady → cpr-medkit-bridge 安装虚拟按需提供方 (可 stop() 按链表还原)"] --> S3_WRAP["包装 getAllAutomations · getPreferredAutomation · getAppliedOrPreferredAutomation · isUpToDate"]
     S3_STAY --> S3_WRAP
     S3_APPLY --> S3_WRAP
-    S3_WRAP --> S3_SCOPE["抗噪裁剪 (shouldExposeNeptuniumMedkitCandidate): recipes-only 默认仅配方条目亮灯，已接管条目开放切回"]
+    S3_WRAP --> S3_SCOPE["recipes-only 分级短路 (未认领类型 / 索引提示 / 记录预检) + 独立负缓存与 LRU"]
     S3_SCOPE --> S3_VER["计算纯机械指纹 {originTag}+{8hex} 驱动 isUpToDate (1 最新 / 0 橙灯可更新 / -1 失配)"]
     S3_VER --> S3_SW["玩家在统一 Medkit 内双向无损切换: CPR / GPS / MISC ↔ Neptunium 配方 ↔ None (纯原生)"]
 ```
@@ -196,8 +196,8 @@ flowchart TD
 > [!NOTE]
 > 上图中 `computeNeptuniumMedkitVersion` 剥离客户端 `nameMode`、`descriptionLanguage`、显示名称与图标路径，仅对机械字段与配方出处计算确定性指纹 `<originTag>+<8hex>`，避免多语言客户端之间出现虚假过时提醒。
 
-- **导入期移交与批量怪物隔离**：`preferExternalAutomationOnImport` 设为 `"player-and-standalone"` 时，仅对独立世界物品及导入到玩家角色卡（`character` 或持有职业项）的条目自动移交，跳过施法 NPC 怪物的逐条法术移交以避免批量延迟；设为 `"all"` 时统一尝试移交，单条失败静默保留原生落盘。合集包（`pack`）目标永不自动移交。
-- **加载顺序对称性**：[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs) 与 `fvtt-zh-aliases` 共享路由（`Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`）互不干扰；前者优先按 `flags.neptunium.key` 或代际隔离的只读对齐函数 `matchWorldDocumentToSnapshot` 匹配当前快照，且在未携带 `flags.neptunium` 的外部世界物品候选文档上不强行认领身份。
+- **导入期移交与依赖抑制**：`preferExternalAutomationOnImport` 设为 `"player-and-standalone"` 时，仅对独立世界物品及导入到玩家角色卡（`character` 或持有职业项）的条目自动移交，跳过施法 NPC 怪物的逐条法术移交以避免批量延迟；设为 `"all"` 时统一尝试移交，单条失败静默保留原生落盘。合集包（`pack`）目标、托管依赖物化（[importer.mjs](module/scripts/runtime/importer.mjs) `resolveEntityDependencies`）及世界刷新内嵌物品创建（[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs)）均显式携带 `neptuniumSkipExternalHandover: true`，并通过按 `key` 作用域隔离的 `withSuppressedCreateHook` 抑制重复 `createItem` 触发。
+- **抗噪短路与加载顺序对称性**：[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs) 在默认 `recipes-only` 且无外部接管时先查快照索引 `recipeIndexCount`/`hasRecipe` 与注册配方表（并在旧快照加载分片后通过 `hasPotentialRecipeForRecord` 二次预检），直接短路非配方常规物品而不进入转换；命中与未命中分别存入 256 槽 LRU 与 2048 槽负缓存。与 `fvtt-zh-aliases` 共享路由（`Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`）互不干扰；前者优先按 `flags.neptunium.key` 或代际隔离的只读对齐函数 `matchWorldDocumentToSnapshot` 匹配当前快照，且在未携带 `flags.neptunium` 的外部世界物品候选文档上不强行认领身份。
 
 ---
 
@@ -247,5 +247,5 @@ flowchart TD
 | **语言与多层复用** | `defaultNameMode`、`defaultDescriptionLanguage`、`reuseOfficialSrd`、`reuseInstalledPackIcons` | 控制展示名与正文语言轨、是否启用同代际官方 SRD 机制复用及跨代际/本地合集图标富化 |
 | **配方与外部协同** | `customRecipesJson`、`preferExternalAutomationOnImport`、`medkitProviderScope`、`medkitPriority` | 控制世界级自定义配方注入、导入期 CPR/GPS 优先移交策略及统一 Medkit 的暴露防噪范围与优先级 |
 | **Babele 补缺设置** | `babeleOutputPath`、`enableBabeleNameSanitizer` | 指定静态补缺包输出目录，以及是否在 `512-zh-fix` 未启用时净化外部 Babele 译名 |
-| **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、`preUpdate*`、`QuickInsert:IndexCompleted`、`sidebarLayoutApplied`、`babele.translateDocumentData` | 协调快照/配方变更通知、自动移交、写保护守卫、检索索引回注、侧栏入口同步与译名净化；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |
+| **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、合集文档 `create*/update*/delete*`、`preUpdate*`、`QuickInsert:IndexCompleted`、`sidebarLayoutApplied`、`babele.ready`/`dataLoaded`/`reinitialized`/`translateDocumentData` | 协调快照/配方变更通知、自动移交、写保护守卫、合集/Babele 缓存失效、检索索引回注、侧栏入口同步与译名净化；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |
 | **离线质量防线** | `pnpm test`、`pnpm run check`、`pnpm run check:terminology`、`tools/lint-corpus.mjs`、`tools/audit-spells.mjs`、`tools/verify-foundry.mjs` | 独立于转换器语义提取验证全量 14 类语料结构、L0–L3 分级法术语义准确率与官方参考集差分、官方术语一致性及真实 Foundry `DataModel` / `AdvancementManager` 升降级行为；命令用法见 [README.md](README.md) |

@@ -1,8 +1,8 @@
 // @ts-check
 
 import { VALID_DAMAGE_TYPES, VALID_HEALING_TYPES, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
-import { ALL_ENTITY_TYPES, KNOWN_2024_SOURCES, normalizeKeyPart } from "../identity.mjs";
-import { OFFICIAL_SOURCE_ENTRIES } from "../official-sources.mjs";
+import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../identity.mjs";
+import { inferOfficialSourceEdition } from "../official-sources.mjs";
 
 /** @typedef {import('../../../../types/recipes.d.ts').RecipeListValidationResult} RecipeListValidationResult */
 /** @typedef {import('../../../../types/recipes.d.ts').RecipeTemplateName} RecipeTemplateName */
@@ -65,31 +65,6 @@ const VALID_BUFF_CHANGE_KIND_SET = Object.freeze(new Set(VALID_BUFF_CHANGE_KINDS
 const VALID_ENTITY_TYPE_SET = Object.freeze(new Set(ALL_ENTITY_TYPES));
 const VALID_EFFECT_MODE_NAMES = Object.freeze(new Set(["CUSTOM", "MULTIPLY", "ADD", "DOWNGRADE", "UPGRADE", "OVERRIDE"]));
 
-const EXTRA_KNOWN_2024_SOURCES = Object.freeze(
-  new Set([
-    ...KNOWN_2024_SOURCES,
-    "rhw",
-    "xsac",
-    "xscreen",
-    "xscreenrhw",
-    "drde",
-    "hotb",
-    "nf",
-    "aud",
-    "ffotr",
-    "hbtd",
-    "xmts",
-  ]),
-);
-
-const KNOWN_2014_OFFICIAL_SOURCES = Object.freeze(
-  new Set(
-    OFFICIAL_SOURCE_ENTRIES
-      .map(e => normalizeKeyPart(e.source))
-      .filter(code => code && !EXTRA_KNOWN_2024_SOURCES.has(code) && !code.startsWith("drde-")),
-  ),
-);
-
 /**
  * Check whether `val` is a non-null plain object.
  * @param {unknown} val
@@ -97,19 +72,6 @@ const KNOWN_2014_OFFICIAL_SOURCES = Object.freeze(
  */
 function isPlainObject(val) {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
-}
-
-/**
- * Determine whether a source abbreviation belongs to the known 2024 or 2014 official edition set.
- * @param {string} rawSource
- * @returns {"2014" | "2024" | "unknown"}
- */
-function inferOfficialSourceEdition(rawSource) {
-  const norm = normalizeKeyPart(rawSource);
-  if (!norm) return "unknown";
-  if (EXTRA_KNOWN_2024_SOURCES.has(norm) || norm.startsWith("drde-")) return "2024";
-  if (KNOWN_2014_OFFICIAL_SOURCES.has(norm)) return "2014";
-  return "unknown";
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   resolveRulesEdition,
 } from "../identity.mjs";
 import { pickBestMatchingRecipe } from "../recipes/registry.mjs";
+import { extractInlineRecipe } from "../side-data.mjs";
 import { expandEntityCopies } from "./copy-expander.mjs";
 import {
   buildBookLookupMap,
@@ -214,6 +215,7 @@ export function pairSpellDataset({
       englishName,
       chineseName,
     });
+    const hasRecipe = Boolean(recipe || extractInlineRecipe(english) || extractInlineRecipe(chinese));
 
     const bucket = "";
     const rawTime0 = Array.isArray(primary.time) && primary.time[0] && typeof primary.time[0] === "object"
@@ -261,6 +263,7 @@ export function pairSpellDataset({
       ritual: isRitual(primary),
       concentration: hasConcentration(primary),
       hasSideData: sideData !== null,
+      ...(hasRecipe ? { hasRecipe: true } : {}),
       ...(activationType ? { activationType } : {}),
       ...(components !== undefined ? { components } : {}),
       ...(materialCost !== undefined ? { materialCost } : {}),

@@ -134,7 +134,10 @@ async function applyEmbeddedOps(doc, embeddedName, ops) {
     await doc.updateEmbeddedDocuments(embeddedName, structuredClone(ops.update));
   }
   if (ops.create.length > 0 && typeof doc.createEmbeddedDocuments === "function") {
-    await doc.createEmbeddedDocuments(embeddedName, structuredClone(ops.create), { keepId: true });
+    const createCtx = embeddedName === "Item"
+      ? { keepId: true, neptuniumSkipExternalHandover: true }
+      : { keepId: true };
+    await doc.createEmbeddedDocuments(embeddedName, structuredClone(ops.create), createCtx);
   }
 }
 

@@ -137,6 +137,7 @@ export async function buildSnapshotArtifacts({
   const allUsedSources = [];
   /** @type {PairingAuditRow[]} */
   const combinedAudit = [];
+  let recipeIndexCount = 0;
 
   const totalStages = wantTypes.size + 2;
   let stageNum = 0;
@@ -151,7 +152,7 @@ export async function buildSnapshotArtifacts({
    * @param {EntityType} prop
    * @param {{
    *   bucketCount?: number,
-   *   index: ReadonlyArray<{ source: string, library: LibraryKind }>,
+   *   index: ReadonlyArray<{ source: string, library: LibraryKind, hasRecipe?: boolean }>,
    *   shards: ReadonlyMap<string, object>,
    *   audit: PairingAuditRow[],
    *   counts: SnapshotCounts,
@@ -174,6 +175,7 @@ export async function buildSnapshotArtifacts({
 
     for (const row of dataset.index) {
       allUsedSources.push({ source: row.source, library: row.library });
+      if (row.hasRecipe === true) recipeIndexCount += 1;
     }
     for (const row of dataset.audit) {
       combinedAudit.push(row);
@@ -321,6 +323,7 @@ export async function buildSnapshotArtifacts({
       chinese: chineseData.meta,
     },
     counts: aggregateCounts,
+    recipeIndexCount,
     ...(includeDetails ? { countsByType } : {}),
     ...(shardingMode === "adaptive" || emittedTypes.some(t => shardBucketsByType[t] !== 256)
       ? { shardBucketsByType }

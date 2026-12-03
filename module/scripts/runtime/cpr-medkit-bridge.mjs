@@ -21,6 +21,12 @@ import {
   summarizeExternalAutomations,
 } from "../domain/cpr-medkit.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
+import { resolveDocumentCandidateEntityTypes } from "../domain/entry-correspondence.mjs";
+import {
+  hasAnyRegisteredRecipeForProp,
+  hasPotentialRecipeForRecord,
+  hasRegisteredRecipeFor,
+} from "../domain/recipes/index.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CprAutomationCandidate} CprAutomationCandidate */
@@ -32,8 +38,38 @@ import { getEntityDocumentName } from "../domain/entity-index.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 const MAX_CANDIDATE_CACHE = 256;
+const MAX_SHORT_CIRCUIT_CACHE = 2048;
+
+/**
+ * Extract `{ source, englishName, chineseName }` fallback hints from a canonical identity key
+ * (`<prop>|<source>|<name>` or `<prop>|<source>|<qualifier>|<name>`).
+ * @param {string} key
+ * @returns {{ source: string | null, englishName: string | null, chineseName: string | null }}
+ */
+function parseCanonicalKeyHints(key) {
+  if (typeof key !== "string" || !key.trim()) {
+    return { source: null, englishName: null, chineseName: null };
+  }
+  const parts = key.split("|");
+  const source = parts[1]?.trim() || null;
+  const rawName = parts.length >= 3 ? parts[parts.length - 1]?.trim() : "";
+  if (!rawName) return { source, englishName: null, chineseName: null };
+  const tildeIdx = rawName.indexOf("~zh:");
+  if (tildeIdx >= 0) {
+    const en = rawName.slice(0, tildeIdx).trim() || null;
+    const zh = rawName.slice(tildeIdx + 4).trim() || null;
+    return { source, englishName: en, chineseName: zh };
+  }
+  if (rawName.startsWith("zh:")) {
+    return { source, englishName: null, chineseName: rawName.slice(3).trim() || null };
+  }
+  return { source, englishName: rawName, chineseName: null };
+}
 
 /**
  * Strip `Compendium.neptunium.*` virtual source markers from synthetic Medkit candidate payloads.
@@ -252,13 +288,22 @@ export function createCprMedkitBridge(deps) {
   const suppressedObjects = new WeakSet();
   /** @type {Map<string, number>} */
   const suppressedTokenCounts = new Map();
+  /** @type {Map<string, number>} */
+  const suppressedCreateKeys = new Map();
 
   /**
-   * Cache compiled payload metadata per `(cacheEpoch, snapshotId, prop, key, clientPrefs, flagsMode)`.
+   * Cache compiled payload metadata per `(cacheEpoch, snapshotId, prop, key, clientPrefs, flagsMode)` with LRU eviction.
    * Never caches `shouldExposeNeptuniumMedkitCandidate` decisions or mutable Document instances.
    * @type {Map<string, { payload: Record<string, unknown>, version: string, isRecipe: boolean } | null>}
    */
   const compiledCandidateCache = new Map();
+
+  /**
+   * Bounded negative cache of `(cacheEpoch|snapshotId|prop|key)` entries known to lack recipes
+   * under strict `recipes-only` mode so non-recipe items never evict compiled recipes from `compiledCandidateCache`.
+   * @type {Set<string>}
+   */
+  const nonRecipeShortCircuitCache = new Set();
 
   /**
    * @type {{
@@ -328,11 +373,24 @@ export function createCprMedkitBridge(deps) {
 
   /**
    * Wrap direct importer DB creation calls so `createItem` hook never duplicates explicit handover.
+   * When `suppressKey` is given, suppresses only matching `flags.neptunium.key` without blocking concurrent items.
    * @template T
    * @param {() => Promise<T>} fn
+   * @param {string | null} [suppressKey]
    * @returns {Promise<T>}
    */
-  async function withSuppressedCreateHook(fn) {
+  async function withSuppressedCreateHook(fn, suppressKey = null) {
+    const cleanKey = typeof suppressKey === "string" && suppressKey.trim() ? suppressKey.trim() : null;
+    if (cleanKey) {
+      suppressedCreateKeys.set(cleanKey, (suppressedCreateKeys.get(cleanKey) ?? 0) + 1);
+      try {
+        return await fn();
+      } finally {
+        const next = (suppressedCreateKeys.get(cleanKey) ?? 1) - 1;
+        if (next <= 0) suppressedCreateKeys.delete(cleanKey);
+        else suppressedCreateKeys.set(cleanKey, next);
+      }
+    }
     directImportSuppressDepth += 1;
     try {
       return await fn();
@@ -342,16 +400,45 @@ export function createCprMedkitBridge(deps) {
   }
 
   /**
-   * Store compiled candidate metadata in a bounded cache.
+   * Read from `compiledCandidateCache` and refresh insertion order for LRU eviction.
+   * @param {string} key
+   * @returns {{ payload: Record<string, unknown>, version: string, isRecipe: boolean } | null | undefined}
+   */
+  function getCachedCandidate(key) {
+    if (!compiledCandidateCache.has(key)) return undefined;
+    const val = compiledCandidateCache.get(key);
+    compiledCandidateCache.delete(key);
+    compiledCandidateCache.set(key, /** @type {{ payload: Record<string, unknown>, version: string, isRecipe: boolean } | null} */ (val));
+    return val;
+  }
+
+  /**
+   * Store compiled candidate metadata in a bounded LRU cache.
    * @param {string} key
    * @param {{ payload: Record<string, unknown>, version: string, isRecipe: boolean } | null} value
    */
   function setCachedCandidate(key, value) {
-    if (compiledCandidateCache.size >= MAX_CANDIDATE_CACHE) {
+    if (compiledCandidateCache.has(key)) {
+      compiledCandidateCache.delete(key);
+    } else if (compiledCandidateCache.size >= MAX_CANDIDATE_CACHE) {
       const oldest = compiledCandidateCache.keys().next().value;
       if (oldest !== undefined) compiledCandidateCache.delete(oldest);
     }
     compiledCandidateCache.set(key, value);
+  }
+
+  /**
+   * Record a `(cacheEpoch|snapshotId|prop|key)` negative short-circuit entry in a bounded set.
+   * @param {string} key
+   */
+  function rememberNonRecipeShortCircuit(key) {
+    if (nonRecipeShortCircuitCache.has(key)) {
+      nonRecipeShortCircuitCache.delete(key);
+    } else if (nonRecipeShortCircuitCache.size >= MAX_SHORT_CIRCUIT_CACHE) {
+      const oldest = nonRecipeShortCircuitCache.values().next().value;
+      if (oldest !== undefined) nonRecipeShortCircuitCache.delete(oldest);
+    }
+    nonRecipeShortCircuitCache.add(key);
   }
 
   /**
@@ -413,6 +500,31 @@ export function createCprMedkitBridge(deps) {
 
     const appliedSource = getAppliedMedkitSource(itemFlags);
     const hasExternalTakeover = hasExternalAutomationFlags(itemFlags);
+    const strictRecipeOnly = !force
+      && settings.medkitProviderScope === "recipes-only"
+      && !appliedSource
+      && !hasExternalTakeover;
+
+    // Tier 0: Unclaimed Item type short-circuit before scanning/building correspondence indexes
+    if (strictRecipeOnly && !hasExistingNpFlags && typeof importer.inspectSnapshotRecipeHint === "function") {
+      const cap = await importer.inspectSnapshotRecipeHint({ snapshotId });
+      if (cap?.indexTracksRecipes && !cap.snapshotHasAnyRecipes) {
+        const plainSys = plainItem.system && typeof plainItem.system === "object" && !Array.isArray(plainItem.system)
+          ? /** @type {Record<string, unknown>} */ (plainItem.system)
+          : null;
+        const plainSysType = plainSys?.type && typeof plainSys.type === "object" && !Array.isArray(plainSys.type)
+          ? /** @type {Record<string, unknown>} */ (plainSys.type)
+          : null;
+        const candProps = resolveDocumentCandidateEntityTypes({
+          docType: "Item",
+          subtype: typeof plainItem.type === "string" ? plainItem.type : "",
+          featSubType: typeof plainSysType?.value === "string" ? plainSysType.value : null,
+        });
+        if (candProps.length > 0 && !candProps.some(p => hasAnyRegisteredRecipeForProp(p))) {
+          return null;
+        }
+      }
+    }
 
     /** @type {EntityType | null} */
     let resolvedProp = null;
@@ -450,6 +562,11 @@ export function createCprMedkitBridge(deps) {
 
     if (!resolvedProp || !resolvedKey) return null;
 
+    const shortCircuitKey = `${cacheEpoch}|${snapshotId}|${resolvedProp}|${resolvedKey}`;
+    if (strictRecipeOnly && nonRecipeShortCircuitCache.has(shortCircuitKey)) {
+      return null;
+    }
+
     const existingTextLang = hasExistingNpFlags && typeof existingNp?.textLanguage === "string"
       ? /** @type {SpellDescriptionLanguage} */ (existingNp.textLanguage)
       : settings.defaultDescriptionLanguage;
@@ -466,11 +583,75 @@ export function createCprMedkitBridge(deps) {
       settings.reuseInstalledPackIcons ? 1 : 0,
     ].join("|");
 
-    let cached = compiledCandidateCache.get(cacheKey);
+    let cached = getCachedCandidate(cacheKey);
     if (cached === undefined) {
+      /** @type {SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null} */
+      let hintIndexEntry = null;
+      if (strictRecipeOnly) {
+        const hint = typeof importer.inspectSnapshotRecipeHint === "function"
+          ? await importer.inspectSnapshotRecipeHint({ prop: resolvedProp, key: resolvedKey, snapshotId })
+          : null;
+        hintIndexEntry = hint?.indexEntry ?? null;
+        const keyHints = parseCanonicalKeyHints(resolvedKey);
+        const querySource = (
+          typeof hintIndexEntry?.source === "string" && hintIndexEntry.source.trim()
+            ? hintIndexEntry.source.trim()
+            : (typeof existingNp?.source === "string" && existingNp.source.trim()
+              ? existingNp.source.trim()
+              : keyHints.source)
+        );
+        const queryEn = (
+          typeof hintIndexEntry?.englishName === "string" && hintIndexEntry.englishName.trim()
+            ? hintIndexEntry.englishName.trim()
+            : (typeof existingNp?.englishName === "string" && existingNp.englishName.trim()
+              ? existingNp.englishName.trim()
+              : keyHints.englishName)
+        );
+        const queryZh = (
+          typeof hintIndexEntry?.chineseName === "string" && hintIndexEntry.chineseName.trim()
+            ? hintIndexEntry.chineseName.trim()
+            : (typeof existingNp?.chineseName === "string" && existingNp.chineseName.trim()
+              ? existingNp.chineseName.trim()
+              : keyHints.chineseName)
+        );
+        const rawClassName = hintIndexEntry && "className" in hintIndexEntry ? hintIndexEntry.className : null;
+        const queryClassName = typeof rawClassName === "string" && rawClassName.trim() ? rawClassName.trim() : null;
+
+        const hasRegistered = Boolean(
+          querySource && hasRegisteredRecipeFor({
+            prop: resolvedProp,
+            source: querySource,
+            englishName: queryEn,
+            chineseName: queryZh,
+            className: queryClassName,
+            subclassName: null,
+          }),
+        );
+
+        // Tier 1: Index-level short-circuit before fetching shard JSON
+        if (
+          querySource
+          && !hasRegistered
+          && hint?.indexTracksRecipes
+          && (!hint.snapshotHasAnyRecipes || (hintIndexEntry != null && hintIndexEntry.hasRecipe !== true))
+        ) {
+          rememberNonRecipeShortCircuit(shortCircuitKey);
+          return null;
+        }
+      }
+
       let preparedDoc = null;
       if (resolvedProp === "spell") {
-        const { record } = await importer.loadRecordForKey(resolvedKey, null, { snapshotId });
+        const { record } = await importer.loadRecordForKey(
+          resolvedKey,
+          /** @type {SpellIndexEntry | null} */ (hintIndexEntry),
+          { snapshotId },
+        );
+        // Tier 2: Record-level short-circuit before running conversion & compendium reuse
+        if (strictRecipeOnly && !hasPotentialRecipeForRecord(resolvedProp, record)) {
+          rememberNonRecipeShortCircuit(shortCircuitKey);
+          return null;
+        }
         const prepared = await importer.prepareSpellDocument(record, {
           snapshotId,
           nameMode: settings.defaultNameMode,
@@ -481,7 +662,17 @@ export function createCprMedkitBridge(deps) {
         typeof importer.loadEntityRecordForKey === "function"
         && typeof importer.prepareEntityDocument === "function"
       ) {
-        const { record } = await importer.loadEntityRecordForKey(resolvedProp, resolvedKey, null, { snapshotId });
+        const { record } = await importer.loadEntityRecordForKey(
+          resolvedProp,
+          resolvedKey,
+          /** @type {GenericEntityIndexEntry | null} */ (hintIndexEntry),
+          { snapshotId },
+        );
+        // Tier 2: Record-level short-circuit before running conversion & compendium reuse
+        if (strictRecipeOnly && !hasPotentialRecipeForRecord(resolvedProp, record)) {
+          rememberNonRecipeShortCircuit(shortCircuitKey);
+          return null;
+        }
         const prepared = await importer.prepareEntityDocument(resolvedProp, record, {
           snapshotId,
           nameMode: settings.defaultNameMode,
@@ -525,6 +716,9 @@ export function createCprMedkitBridge(deps) {
       appliedSource,
       hasExternalTakeover,
     })) {
+      if (strictRecipeOnly && !cached.isRecipe) {
+        rememberNonRecipeShortCircuit(shortCircuitKey);
+      }
       return null;
     }
 
@@ -708,6 +902,12 @@ export function createCprMedkitBridge(deps) {
     const flags = itemObj.flags;
     const np = flags && typeof flags === "object" ? (/** @type {Record<string, unknown>} */ (flags)).neptunium : null;
     if (!np || typeof np !== "object" || (/** @type {Record<string, unknown>} */ (np)).schemaVersion !== 1) {
+      return null;
+    }
+    const npKey = typeof (/** @type {Record<string, unknown>} */ (np)).key === "string"
+      ? String((/** @type {Record<string, unknown>} */ (np)).key).trim()
+      : "";
+    if (npKey && (suppressedCreateKeys.get(npKey) ?? 0) > 0) {
       return null;
     }
 
@@ -950,6 +1150,7 @@ export function createCprMedkitBridge(deps) {
   function invalidateCache() {
     cacheEpoch += 1;
     compiledCandidateCache.clear();
+    nonRecipeShortCircuitCache.clear();
   }
 
   /**

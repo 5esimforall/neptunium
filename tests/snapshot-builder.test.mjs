@@ -372,3 +372,99 @@ test("writeSnapshotWithAdapter writes manifest.json last under concurrency and a
   assert.equal(partialOrder.includes("manifest.json"), false);
   assert.equal(failedRegistryWritten, false);
 });
+
+test("buildSnapshotArtifacts emits hasRecipe index flags and manifest.recipeIndexCount for ours & inline recipes", async () => {
+  const fsMap = new Map([
+    ["site.zip", buildTestZipBytes([{ name: "data/spells/index.json", text: "{}" }])],
+    [
+      "ours/brew/测试配方.json",
+      JSON.stringify({
+        spell: [
+          {
+            name: "内联配方术",
+            ENG_name: "Inline Recipe Spell",
+            source: "OursRec",
+            level: 1,
+            school: "V",
+            neptuniumRecipe: {
+              template: "smite",
+              params: { damage: [{ formula: "1d8", type: "fire" }] },
+            },
+          },
+          {
+            name: "普通自制术",
+            ENG_name: "Plain Ours Spell",
+            source: "OursRec",
+            level: 1,
+            school: "V",
+          },
+        ],
+        monster: [
+          {
+            name: "配方守卫",
+            ENG_name: "Recipe Guardian",
+            source: "OursRec",
+            size: ["M"],
+            type: "construct",
+            ac: [15],
+            hp: { average: 20 },
+            speed: { walk: 30 },
+            cr: "1",
+          },
+        ],
+        feat: [
+          {
+            name: "配方专长",
+            ENG_name: "Recipe Feat",
+            source: "OursRec",
+          },
+        ],
+      }),
+    ],
+    [
+      "ours/recipes.json",
+      JSON.stringify({
+        recipes: [
+          {
+            match: { prop: "monster", source: "OursRec", englishName: "Recipe Guardian" },
+            template: "composite",
+            params: { effects: [{ slug: "guard", label: { en: "Guard", zh: "守卫" }, transfer: true }] },
+          },
+          {
+            match: { prop: "feat", source: "OursRec", englishName: "Recipe Feat" },
+            template: "composite",
+            params: { effects: [{ slug: "feat-eff", label: { en: "Feat", zh: "专长" }, transfer: true }] },
+          },
+        ],
+      }),
+    ],
+  ]);
+
+  const chineseData = await loadChineseDatasetFromFS({
+    fs: createMemoryVirtualFS("mem-recipes", fsMap),
+    entityTypes: ["spell", "monster", "feat"],
+  });
+  const artifacts = await buildSnapshotArtifacts({
+    snapshotId: "snap-rec-1",
+    createdAt: "2026-12-03T02:00:00.000Z",
+    entityTypes: ["spell", "monster", "feat"],
+    shardingMode: "adaptive",
+    chineseData,
+    englishData: null,
+  });
+
+  assert.equal(validateSnapshotManifest(artifacts.manifest).ok, true);
+  assert.equal(artifacts.manifest.recipeIndexCount, 3);
+
+  const spellIndex = JSON.parse(artifacts.files.get("index/spell.json"));
+  const inlineRow = spellIndex.find(r => r.englishName === "Inline Recipe Spell");
+  const plainRow = spellIndex.find(r => r.englishName === "Plain Ours Spell");
+  assert.equal(inlineRow?.hasRecipe, true);
+  assert.equal(plainRow?.hasRecipe, undefined);
+
+  const monsterIndex = JSON.parse(artifacts.files.get("index/monster.json"));
+  assert.equal(monsterIndex[0]?.hasRecipe, true);
+
+  const featIndex = JSON.parse(artifacts.files.get("index/feat.json"));
+  assert.equal(featIndex[0]?.hasRecipe, true);
+});

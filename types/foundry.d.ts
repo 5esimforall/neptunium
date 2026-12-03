@@ -96,6 +96,9 @@ declare module "fvtt-types/configuration" {
       }) => void;
       "QuickInsert:IndexCompleted": (qi: QuickInsertApiLike) => void;
       sidebarLayoutApplied: (resolved: unknown) => void;
+      "babele.ready": () => void;
+      "babele.dataLoaded": () => void;
+      "babele.reinitialized": () => void;
       "babele.translateDocumentData": (context: {
         source?: Record<string, unknown>;
         translated?: Record<string, unknown>;

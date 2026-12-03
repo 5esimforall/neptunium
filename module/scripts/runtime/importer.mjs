@@ -37,7 +37,7 @@ import {
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertItemRecord, extractItemAttachedSpellRefs } from "../domain/item-converter.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
-import { OFFICIAL_SOURCE_ENTRIES } from "../domain/official-sources.mjs";
+import { OFFICIAL_SOURCE_CODE_SET } from "../domain/official-sources.mjs";
 import {
   convertBackgroundRecord,
   convertRaceRecord,
@@ -101,7 +101,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const SPELL_TAG_RE = /@spell\[([^|\]]+)(?:\|([^\]]+))?\]/gi;
-const OFFICIAL_SOURCE_SET = new Set(OFFICIAL_SOURCE_ENTRIES.map(e => normalizeKeyPart(e.source)));
 const THUMB_MAP_REL_PATH = "modules/512-zh-fix/thumbs/map.json";
 
 const PACK_INDEX_FIELDS = [
@@ -127,10 +126,10 @@ const PACK_INDEX_FIELDS = [
  */
 function isOfficialSourceRef(rawSource) {
   if (!rawSource) return false;
-  if (OFFICIAL_SOURCE_SET.has(normalizeKeyPart(rawSource))) return true;
+  if (OFFICIAL_SOURCE_CODE_SET.has(normalizeKeyPart(rawSource))) return true;
   const resolved = resolveSourceCodes(rawSource, { allowUnknownDirect: false });
   for (const code of resolved) {
-    if (OFFICIAL_SOURCE_SET.has(code)) return true;
+    if (OFFICIAL_SOURCE_CODE_SET.has(code)) return true;
   }
   return false;
 }
@@ -365,7 +364,7 @@ function resolvePackSourceBooks(pack) {
  *     preferExternalAutomationOnImport?: PreferExternalAutomationMode,
  *   },
  *   getCprMedkitBridge?: () => ({
- *     withSuppressedCreateHook?: <T>(fn: () => Promise<T>) => Promise<T>,
+ *     withSuppressedCreateHook?: <T>(fn: () => Promise<T>, suppressKey?: string | null) => Promise<T>,
  *     applyPreferredExternalAutomation?: (item: unknown, options?: Record<string, unknown>) => Promise<unknown>,
  *   } | null | undefined),
  *   getPacks?: () => unknown,
@@ -511,8 +510,55 @@ export function createSpellImporter(deps) {
   /** @type {Map<string, Map<EntityType, Promise<SnapshotEntryDescriptor[]>>>} */
   const snapshotEntityDescriptorsCache = new Map();
 
+  /** @type {Map<string, Map<EntityType, Promise<Map<string, SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry>>>>} */
+  const snapshotIndexLookupCache = new Map();
+
   /** @type {Promise<ReadonlyMap<string, string>> | null} */
   let thumbLookupPromise = null;
+
+  /**
+   * Insert into a bounded insertion-ordered `Map`, refreshing position and evicting oldest entries beyond `maxSize`.
+   * @template K, V
+   * @param {Map<K, V>} map
+   * @param {K} key
+   * @param {V} value
+   * @param {number} [maxSize]
+   */
+  function setBoundedMapEntry(map, key, value, maxSize = 4) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  /**
+   * Invalidate cached snapshot descriptors/indexes, compendium pack descriptors, and/or thumbnail mappings.
+   * @param {{
+   *   snapshots?: boolean,
+   *   packs?: boolean,
+   *   packId?: string | null,
+   *   thumbs?: boolean,
+   * }} [options]
+   */
+  function invalidateCache(options) {
+    const clearAll = !options || Object.keys(options).length === 0;
+    if (clearAll || options.snapshots) {
+      snapshotSourceAliasCache.clear();
+      snapshotEntityDescriptorsCache.clear();
+      snapshotIndexLookupCache.clear();
+    }
+    if (clearAll || options.packs) {
+      packDescriptorsCache.clear();
+    } else if (typeof options.packId === "string" && options.packId.trim()) {
+      packDescriptorsCache.delete(options.packId.trim());
+    }
+    if (clearAll || options.thumbs) {
+      thumbLookupPromise = null;
+    }
+  }
 
   /**
    * Resolve effective active snapshot ID (world setting takes precedence; falls back to store registry active ID).
@@ -577,7 +623,7 @@ export function createSpellImporter(deps) {
         .then(() => snapshotClient.fetchSourceCatalog(storePath, snapshotId))
         .then(entries => (Array.isArray(entries) && entries.length > 0 ? buildSourceAliasLookup(entries) : defaultSourceAliasMap))
         .catch(() => defaultSourceAliasMap);
-      snapshotSourceAliasCache.set(cacheKey, pending);
+      setBoundedMapEntry(snapshotSourceAliasCache, cacheKey, pending, 4);
     }
     return pending;
   }
@@ -973,8 +1019,8 @@ export function createSpellImporter(deps) {
     let byProp = snapshotEntityDescriptorsCache.get(snapCacheKey);
     if (!byProp) {
       byProp = new Map();
-      snapshotEntityDescriptorsCache.set(snapCacheKey, byProp);
     }
+    setBoundedMapEntry(snapshotEntityDescriptorsCache, snapCacheKey, byProp, 4);
     let pending = byProp.get(prop);
     if (!pending) {
       pending = Promise.resolve()
@@ -1185,6 +1231,95 @@ export function createSpellImporter(deps) {
       if (sameEd) return /** @type {GenericEntityIndexEntry} */ (sameEd.raw);
     }
     return /** @type {GenericEntityIndexEntry} */ (candidates[0].raw);
+  }
+
+  /**
+   * Build and cache a `(key -> indexEntry)` lookup Map for `(storePath, snapshotId, prop)` without loading shards.
+   * @param {string} storePath
+   * @param {string} snapshotId
+   * @param {EntityType} prop
+   * @returns {Promise<Map<string, SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry>>}
+   */
+  function getSnapshotIndexLookup(storePath, snapshotId, prop) {
+    const snapCacheKey = `${storePath}::${snapshotId}`;
+    let byProp = snapshotIndexLookupCache.get(snapCacheKey);
+    if (!byProp) {
+      byProp = new Map();
+    }
+    setBoundedMapEntry(snapshotIndexLookupCache, snapCacheKey, byProp, 4);
+
+    let pending = byProp.get(prop);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(async () => {
+          /** @type {Map<string, SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry>} */
+          const map = new Map();
+          if (prop === "spell") {
+            if (typeof snapshotClient.fetchSpellIndex !== "function") return map;
+            const entries = await snapshotClient.fetchSpellIndex(storePath, snapshotId);
+            for (const entry of entries) if (entry?.key) map.set(entry.key, entry);
+            return map;
+          }
+          if (prop === "monster") {
+            if (typeof snapshotClient.fetchMonsterIndex !== "function") return map;
+            const entries = await snapshotClient.fetchMonsterIndex(storePath, snapshotId);
+            for (const entry of entries) if (entry?.key) map.set(entry.key, entry);
+            return map;
+          }
+          if (typeof snapshotClient.fetchEntityIndex !== "function") return map;
+          const entries = await snapshotClient.fetchEntityIndex(storePath, snapshotId, prop);
+          for (const entry of entries) if (entry?.key) map.set(entry.key, entry);
+          return map;
+        })
+        .catch(() => new Map());
+      byProp.set(prop, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Inspect lightweight manifest & index-level recipe metadata for `recipes-only` short-circuiting without loading shards.
+   * @param {{ prop?: EntityType | null, key?: string | null, snapshotId?: string | null }} [options]
+   * @returns {Promise<{
+   *   indexTracksRecipes: boolean,
+   *   snapshotHasAnyRecipes: boolean,
+   *   indexEntry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null,
+   * }>}
+   */
+  async function inspectSnapshotRecipeHint(options = {}) {
+    const ctx = await resolveActiveContext();
+    const targetSnapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
+      ? options.snapshotId.trim()
+      : ctx.snapshotId;
+    if (!targetSnapshotId) {
+      return { indexTracksRecipes: false, snapshotHasAnyRecipes: false, indexEntry: null };
+    }
+
+    /** @type {import('../../../types/snapshot.d.ts').SnapshotManifest | null} */
+    let manifest = null;
+    if (typeof snapshotClient.fetchManifest === "function") {
+      try {
+        manifest = await snapshotClient.fetchManifest(ctx.storePath, targetSnapshotId);
+      } catch {
+        manifest = null;
+      }
+    }
+
+    const recipeCount = manifest?.recipeIndexCount;
+    const indexTracksRecipes = typeof recipeCount === "number" && Number.isFinite(recipeCount);
+    const snapshotHasAnyRecipes = indexTracksRecipes ? recipeCount > 0 : true;
+
+    let indexEntry = null;
+    if (options?.prop && options?.key) {
+      const byKey = await getSnapshotIndexLookup(ctx.storePath, targetSnapshotId, options.prop);
+      indexEntry = byKey.get(options.key) ?? null;
+    }
+
+    return {
+      indexTracksRecipes,
+      snapshotHasAnyRecipes,
+      indexEntry,
+    };
   }
 
   /**
@@ -1428,12 +1563,13 @@ export function createSpellImporter(deps) {
    * Wrap DB creation calls cleanly when `cprMedkitBridge` is active to suppress duplicate `createItem` hooks.
    * @template T
    * @param {() => Promise<T>} fn
+   * @param {string | null} [suppressKey]
    * @returns {Promise<T>}
    */
-  function runWithCreateSuppression(fn) {
+  function runWithCreateSuppression(fn, suppressKey = null) {
     const bridge = getCprMedkitBridge?.();
     if (bridge && typeof bridge.withSuppressedCreateHook === "function") {
-      return bridge.withSuppressedCreateHook(fn);
+      return bridge.withSuppressedCreateHook(fn, suppressKey);
     }
     return fn();
   }
@@ -1449,6 +1585,12 @@ export function createSpellImporter(deps) {
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(documentData)));
     stripVirtualCompendiumSource(payload);
     const bridge = getCprMedkitBridge?.() ?? null;
+    const payloadNp = payload.flags && typeof payload.flags === "object"
+      ? (/** @type {Record<string, unknown>} */ (payload.flags)).neptunium
+      : null;
+    const suppressKey = payloadNp && typeof payloadNp === "object" && typeof (/** @type {Record<string, unknown>} */ (payloadNp)).key === "string"
+      ? String((/** @type {Record<string, unknown>} */ (payloadNp)).key)
+      : null;
 
     if (!targetId || targetId === "world") {
       if (!canCreateWorldItem()) {
@@ -1456,7 +1598,7 @@ export function createSpellImporter(deps) {
       }
       const created = await runWithCreateSuppression(() =>
         createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
-      );
+      suppressKey);
       if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && created) {
         await bridge.applyPreferredExternalAutomation(created, {
           targetKind: "world",
@@ -1478,7 +1620,7 @@ export function createSpellImporter(deps) {
           keepEmbeddedIds: true,
           neptuniumSkipExternalHandover: true,
         }),
-      );
+      suppressKey);
       const itemDoc = Array.isArray(created) ? (created[0] ?? created) : created;
       if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && itemDoc) {
         const actorRec = /** @type {{ type?: string, items?: unknown }} */ (/** @type {unknown} */ (actor));
@@ -1900,7 +2042,10 @@ export function createSpellImporter(deps) {
               stripVirtualCompendiumSource(payload);
               if (folderId) payload.folder = folderId;
               const created = /** @type {{ id?: string, _id?: string, uuid?: string } | null} */ (
-                await createItem(payload, { keepEmbeddedIds: true })
+                await runWithCreateSuppression(
+                  () => createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
+                  matched.key,
+                )
               );
               const createdUuid = typeof created?.uuid === "string" && created.uuid.trim()
                 ? created.uuid.trim()
@@ -1981,7 +2126,10 @@ export function createSpellImporter(deps) {
               stripVirtualCompendiumSource(payload);
               if (folderId) payload.folder = folderId;
               const created = /** @type {{ id?: string, _id?: string, uuid?: string } | null} */ (
-                await createItem(payload, { keepEmbeddedIds: true })
+                await runWithCreateSuppression(
+                  () => createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
+                  matched.key,
+                )
               );
               const createdUuid = typeof created?.uuid === "string" && created.uuid.trim()
                 ? created.uuid.trim()
@@ -3041,5 +3189,7 @@ export function createSpellImporter(deps) {
     importEntityData,
     importEntityByKey,
     matchWorldDocumentToSnapshot,
+    inspectSnapshotRecipeHint,
+    invalidateCache,
   };
 }

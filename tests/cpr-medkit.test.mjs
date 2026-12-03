@@ -1209,3 +1209,421 @@ test("installed CPR 1.5.49 source replay executes ItemMedkit switching (CPR <-> 
     stopAlias();
   }
 });
+
+test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/conversion, isolates negative cache from LRU, and scopes suppression by key", async () => {
+  clearRuntimeRecipes();
+  setWorldCustomRecipes("");
+  const settings = {
+    activeSnapshotId: "snap-sc",
+    snapshotStorePath: "neptunium-snapshots",
+    defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh",
+    reuseOfficialSrd: false,
+    reuseInstalledPackIcons: false,
+    preferExternalAutomationOnImport: "off",
+    medkitProviderScope: "recipes-only",
+    medkitPriority: 100,
+  };
+
+  let recipeIndexCount = 0;
+  let spellShardFetchCount = 0;
+  let entityIndexFetchCount = 0;
+  let entityShardFetchCount = 0;
+  let prepareSpellCalls = 0;
+  let prepareEntityCalls = 0;
+  let matchWorldCalls = 0;
+
+  const extraNonRecipeSpells = Array.from({ length: 270 }, (_, idx) => makeSpellRecord({
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: `Mundane Spell ${idx}`,
+    chineseName: `普通法术 ${idx}`,
+    level: 1,
+    school: "V",
+    damageFormula: "1d4",
+  }));
+  const inlineRecipeSpell = makeSpellRecord({
+    source: "OursTest",
+    rulesEdition: "2024",
+    englishName: "Inline Smite",
+    chineseName: "内联斩击",
+    level: 1,
+    school: "V",
+  });
+  inlineRecipeSpell.identity.library = "ours";
+  inlineRecipeSpell.recipe = {
+    match: { prop: "spell", source: "OursTest", englishName: "Inline Smite" },
+    template: "smite",
+    params: { label: { en: "Inline", zh: "内联" }, damage: [{ formula: "1d6", type: "radiant" }] },
+  };
+  const ceremony = makeSpellRecord({
+    source: "XGE",
+    rulesEdition: "2014",
+    englishName: "Ceremony",
+    chineseName: "仪式术",
+    level: 1,
+    school: "A",
+  });
+  const poisonSpray = makeSpellRecord({
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Poison Spray",
+    chineseName: "毒气喷吐",
+    level: 0,
+    school: "C",
+    damageFormula: "1d12",
+  });
+
+  const allRecords = [ceremony, poisonSpray, inlineRecipeSpell, ...extraNonRecipeSpells];
+  const spellIndex = allRecords.map(r => ({
+    key: r.identity.key,
+    bucket: "0",
+    prop: "spell",
+    source: r.identity.source,
+    rulesEdition: r.identity.rulesEdition,
+    library: r.identity.library,
+    pairingStatus: r.pairingStatus,
+    englishName: r.identity.englishName,
+    chineseName: r.identity.chineseName,
+    level: r.english.level,
+    school: r.english.school,
+    ...(r === inlineRecipeSpell ? { hasRecipe: true } : {}),
+  }));
+
+  const snapshotClient = {
+    clearCache() {},
+    async fetchRegistry() {
+      return { ok: true, storePath: "neptunium-snapshots", registry: { activeSnapshotId: "snap-sc", snapshots: [] } };
+    },
+    async fetchManifest() {
+      return {
+        schemaVersion: 1,
+        id: "snap-sc",
+        createdAt: "2026-12-03T00:00:00.000Z",
+        entityTypes: ["spell", "item", "race"],
+        contentHash: "a".repeat(64),
+        sources: { english: { kind: "none" }, chinese: { kind: "local" } },
+        counts: { total: spellIndex.length, bilingual: spellIndex.length, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+        ...(recipeIndexCount !== null ? { recipeIndexCount } : {}),
+      };
+    },
+    async fetchSourceCatalog() {
+      return [];
+    },
+    async fetchSpellIndex() {
+      return spellIndex;
+    },
+    async fetchSpellRecord(_storePath, _snapId, key) {
+      spellShardFetchCount += 1;
+      return allRecords.find(r => r.identity.key === key) ?? null;
+    },
+    async fetchMonsterIndex() {
+      return [];
+    },
+    async fetchMonsterRecord() {
+      return null;
+    },
+    async fetchEntityIndex(_storePath, _snapId, prop) {
+      entityIndexFetchCount += 1;
+      if (prop === "item") {
+        return [{ key: "item|phb|longsword", prop: "item", bucket: "00", source: "PHB", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", englishName: "Longsword", chineseName: "长剑" }];
+      }
+      return [];
+    },
+    async fetchEntityRecord() {
+      entityShardFetchCount += 1;
+      return null;
+    },
+  };
+
+  const baseImporter = createSpellImporter({
+    snapshotClient,
+    getSettings: () => settings,
+    getPacks: () => new Map(),
+  });
+  const spyImporter = {
+    ...baseImporter,
+    async prepareSpellDocument(record, overrides) {
+      prepareSpellCalls += 1;
+      return baseImporter.prepareSpellDocument(record, overrides);
+    },
+    async prepareEntityDocument(prop, record, overrides) {
+      prepareEntityCalls += 1;
+      return baseImporter.prepareEntityDocument(prop, record, overrides);
+    },
+    async matchWorldDocumentToSnapshot(worldDoc, options) {
+      matchWorldCalls += 1;
+      return baseImporter.matchWorldDocumentToSnapshot(worldDoc, options);
+    },
+  };
+
+  const handoverCalledFor = [];
+  const compendiumUtils = {
+    async getAllAutomations(item) {
+      if (item?.name === "Concurrent Item B") {
+        return [{ document: { toObject: () => ({ name: "Concurrent Item B", system: {}, effects: [], flags: {} }) }, priority: 10, source: "chris-premades", version: "1.5.49" }];
+      }
+      return [];
+    },
+  };
+  const itemUtils = {
+    getSource: item => item?.flags?.["chris-premades"]?.info?.source,
+    async isUpToDate() { return -1; },
+    async itemUpdate(item) {
+      handoverCalledFor.push(item.flags?.neptunium?.key ?? item.name);
+      item.flags["chris-premades"] = { info: { source: "chris-premades", version: "1.5.49" } };
+    },
+  };
+
+  const bridge = createCprMedkitBridge({
+    importer: spyImporter,
+    getSettings: () => settings,
+    getCprGlobal: () => ({ utils: { compendiumUtils, itemUtils } }),
+    isCprModuleActive: () => true,
+    isSelfModuleActive: () => true,
+    getCurrentUserId: () => "gm1",
+  });
+  bridge.install();
+
+  try {
+    // 1. Snapshot with recipeIndexCount: 0 -> Tier 0 skips matchWorldDocumentToSnapshot for zero-recipe prop (race),
+    //    while item keeps conservative Tier 0 (due to builtin Torch) and short-circuits at Tier 1 with 0 shard/convert calls.
+    const plainRace = { name: "精灵", type: "race", documentName: "Item", system: { source: { rules: "2014", book: "PHB" } } };
+    assert.deepEqual(await compendiumUtils.getAllAutomations(plainRace, { rules: "legacy" }), []);
+    assert.equal(matchWorldCalls, 0);
+    assert.equal(entityIndexFetchCount, 0);
+
+    const plainGear = { name: "长剑", type: "weapon", documentName: "Item", system: { source: { rules: "2014", book: "PHB" } } };
+    assert.deepEqual(await compendiumUtils.getAllAutomations(plainGear, { rules: "legacy" }), []);
+    assert.equal(matchWorldCalls, 1);
+    assert.equal(entityShardFetchCount, 0);
+    assert.equal(prepareEntityCalls, 0);
+
+    // 2. Claimed mundane spell with recipeIndexCount: 0 -> Tier 1 short-circuits with 0 shard fetches & 0 conversions
+    const plainPoison = {
+      name: "毒气喷吐",
+      type: "spell",
+      documentName: "Item",
+      system: { source: { rules: "2014", book: "PHB" } },
+      flags: { neptunium: { schemaVersion: 1, key: "spell|phb|poison spray", prop: "spell", source: "PHB", rulesEdition: "2014", englishName: "Poison Spray" } },
+    };
+    assert.deepEqual(await compendiumUtils.getAllAutomations(plainPoison, { rules: "legacy" }), []);
+    assert.equal(spellShardFetchCount, 0);
+    assert.equal(prepareSpellCalls, 0);
+
+    // 3. Inline/ours recipe flagged in index (recipeIndexCount: 1, hasRecipe: true) MUST NOT short-circuit
+    recipeIndexCount = 1;
+    const inlineItem = {
+      name: "内联斩击",
+      type: "spell",
+      documentName: "Item",
+      system: { source: { rules: "2024", book: "OursTest" } },
+      flags: { neptunium: { schemaVersion: 1, key: inlineRecipeSpell.identity.key, prop: "spell", source: "OursTest", rulesEdition: "2024", englishName: "Inline Smite" } },
+    };
+    const inlineAutos = await compendiumUtils.getAllAutomations(inlineItem, { rules: "modern" });
+    assert.equal(inlineAutos.length, 1);
+    assert.equal(inlineAutos[0].source, "neptunium");
+    assert.equal(prepareSpellCalls, 1);
+
+    // 4. Legacy snapshot (no recipeIndexCount): Tier 2 loads record once, detects no recipe, and caches negative short-circuit
+    recipeIndexCount = null;
+    bridge.invalidateCache();
+    spellShardFetchCount = 0;
+    prepareSpellCalls = 0;
+    const legacyPoison = {
+      ...plainPoison,
+      flags: { neptunium: { schemaVersion: 1, key: "spell|phb|poison spray", prop: "spell", source: "PHB", rulesEdition: "2014", englishName: "Poison Spray" } },
+    };
+    assert.deepEqual(await compendiumUtils.getAllAutomations(legacyPoison, { rules: "legacy" }), []);
+    assert.equal(spellShardFetchCount, 1);
+    assert.equal(prepareSpellCalls, 0, "Tier 2 must abort before prepareSpellDocument on non-recipe record");
+    // Second call hits negative short-circuit cache -> 0 additional shard fetches
+    assert.deepEqual(await compendiumUtils.getAllAutomations(legacyPoison, { rules: "legacy" }), []);
+    assert.equal(spellShardFetchCount, 1);
+
+    // 5. LRU + isolated negative cache: querying 270 non-recipe spells does NOT evict Ceremony's compiled candidate
+    recipeIndexCount = 1;
+    bridge.invalidateCache();
+    prepareSpellCalls = 0;
+    const ceremonyItem = {
+      name: "仪式术",
+      type: "spell",
+      documentName: "Item",
+      system: { source: { rules: "2014", book: "XGE" } },
+      flags: { neptunium: { schemaVersion: 1, key: "spell|xge|ceremony", prop: "spell", source: "XGE", rulesEdition: "2014", englishName: "Ceremony" } },
+    };
+    const cer1 = await compendiumUtils.getAllAutomations(ceremonyItem, { rules: "legacy" });
+    assert.equal(cer1.length, 1);
+    assert.equal(prepareSpellCalls, 1);
+
+    for (const sp of extraNonRecipeSpells) {
+      await compendiumUtils.getAllAutomations({
+        name: sp.identity.chineseName,
+        type: "spell",
+        documentName: "Item",
+        system: { source: { rules: "2014", book: "PHB" } },
+        flags: { neptunium: { schemaVersion: 1, key: sp.identity.key, prop: "spell", source: "PHB", rulesEdition: "2014", englishName: sp.identity.englishName } },
+      }, { rules: "legacy" });
+    }
+    assert.equal(prepareSpellCalls, 1, "270 non-recipe spells must never trigger conversion");
+    const cer2 = await compendiumUtils.getAllAutomations(ceremonyItem, { rules: "legacy" });
+    assert.equal(cer2.length, 1);
+    assert.equal(prepareSpellCalls, 1, "Ceremony must stay warm in LRU cache despite >256 non-recipe queries");
+
+    // 6. Registering runtime recipe + invalidateCache clears negative short-circuit cache cleanly
+    registerRuntimeRecipes([
+      {
+        id: "api.phb.poison_spray.errata",
+        match: { prop: "spell", source: "PHB", englishName: "Poison Spray" },
+        template: "smite",
+        params: { label: { en: "Boost", zh: "强化" }, damage: [{ formula: "1d4", type: "poison" }] },
+      },
+    ]);
+    bridge.invalidateCache();
+    const poisonWithApi = await compendiumUtils.getAllAutomations(plainPoison, { rules: "legacy" });
+    assert.equal(poisonWithApi.length, 1);
+    assert.equal(poisonWithApi[0].source, "neptunium");
+
+    // 7. Per-key suppression blocks only keyA while allowing concurrent createItem hook for keyB
+    settings.preferExternalAutomationOnImport = "player-and-standalone";
+    const itemA = {
+      name: "Concurrent Item A",
+      type: "spell",
+      flags: { neptunium: { schemaVersion: 1, key: "spell|phb|item-a", prop: "spell", rulesEdition: "2014" } },
+    };
+    const itemB = {
+      name: "Concurrent Item B",
+      type: "spell",
+      flags: { neptunium: { schemaVersion: 1, key: "spell|phb|item-b", prop: "spell", rulesEdition: "2014" } },
+    };
+    await bridge.withSuppressedCreateHook(async () => {
+      assert.equal(await bridge.handleCreateItemHook(itemA, {}, "gm1"), null);
+      const resB = await bridge.handleCreateItemHook(itemB, {}, "gm1");
+      assert.equal(resB?.applied, true);
+    }, "spell|phb|item-a");
+    assert.deepEqual(handoverCalledFor, ["spell|phb|item-b"]);
+  } finally {
+    clearRuntimeRecipes();
+    setWorldCustomRecipes("");
+    bridge.stop();
+  }
+});
+
+test("resolveEntityDependencies suppresses external handover hooks on materialized dependency Items", async () => {
+  const settings = {
+    activeSnapshotId: "snap-deps",
+    snapshotStorePath: "neptunium-snapshots",
+    defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh",
+    reuseOfficialSrd: false,
+    reuseInstalledPackIcons: false,
+    preferExternalAutomationOnImport: "player-and-standalone",
+    medkitProviderScope: "recipes-only",
+    medkitPriority: 100,
+  };
+
+  const bgRecord = {
+    identity: {
+      key: "background|phb|acolyte",
+      prop: "background",
+      source: "PHB",
+      rulesEdition: "2014",
+      englishName: "Acolyte",
+      chineseName: "侍僧",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Acolyte", source: "PHB", feats: [{ "shelter of the faithful|phb": true }], entries: ["Temple servant."] },
+    chinese: { name: "侍僧", source: "PHB", entries: ["神殿侍从。"] },
+  };
+  const featRecord = {
+    identity: {
+      key: "feat|phb|shelter of the faithful",
+      prop: "feat",
+      source: "PHB",
+      rulesEdition: "2014",
+      englishName: "Shelter of the Faithful",
+      chineseName: "信徒庇护所",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Shelter of the Faithful", source: "PHB", entries: ["Free healing."] },
+    chinese: { name: "信徒庇护所", source: "PHB", entries: ["免费治疗。"] },
+  };
+
+  /** @type {Array<{ name: string, ctx: Record<string, unknown> }>} */
+  const createdCalls = [];
+  let handoverCalls = 0;
+
+  const importer = createSpellImporter({
+    snapshotClient: {
+      clearCache() {},
+      async fetchRegistry() { return { ok: true, registry: { activeSnapshotId: "snap-deps", snapshots: [] } }; },
+      async fetchManifest() {
+        return {
+          schemaVersion: 1,
+          id: "snap-deps",
+          createdAt: "2026-12-03T00:00:00.000Z",
+          entityTypes: ["background", "feat"],
+          contentHash: "b".repeat(64),
+          sources: { english: { kind: "none" }, chinese: { kind: "local" } },
+          counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+          recipeIndexCount: 0,
+        };
+      },
+      async fetchSourceCatalog() { return []; },
+      async fetchSpellIndex() { return []; },
+      async fetchMonsterIndex() { return []; },
+      async fetchEntityIndex(_s, _id, prop) {
+        if (prop === "feat") {
+          return [{
+            key: featRecord.identity.key,
+            prop: "feat",
+            bucket: "00",
+            source: "PHB",
+            rulesEdition: "2014",
+            library: "official",
+            pairingStatus: "bilingual",
+            englishName: "Shelter of the Faithful",
+            chineseName: "信徒庇护所",
+          }];
+        }
+        return [];
+      },
+      async fetchEntityRecord(_s, _id, prop, key) {
+        if (prop === "background" && key === bgRecord.identity.key) return bgRecord;
+        if (prop === "feat" && key === featRecord.identity.key) return featRecord;
+        return null;
+      },
+    },
+    getSettings: () => settings,
+    getCprMedkitBridge: () => ({
+      async withSuppressedCreateHook(fn) { return fn(); },
+      async applyPreferredExternalAutomation() { handoverCalls += 1; return { applied: false }; },
+    }),
+    getPacks: () => new Map(),
+    getItems: () => [],
+    getFolders: () => [],
+    getUser: () => ({ id: "gm1", isGM: true }),
+    canCreateWorldItem: () => true,
+    createFolder: async () => ({ id: "fldDep0000000001" }),
+    createItem: async (data, ctx = {}) => {
+      createdCalls.push({ name: data.name, ctx });
+      return {
+        id: `itm${createdCalls.length}000000000001`,
+        uuid: `Item.itm${createdCalls.length}000000000001`,
+        ...data,
+      };
+    },
+  });
+
+  await importer.importEntityByKey("background", bgRecord.identity.key, "world");
+
+  const depCall = createdCalls.find(c => c.name === "信徒庇护所");
+  const mainCall = createdCalls.find(c => c.name === "侍僧");
+  assert.ok(depCall, "Managed dependency feat must be materialized");
+  assert.ok(mainCall, "Main background item must be imported");
+  assert.equal(depCall.ctx.neptuniumSkipExternalHandover, true);
+  assert.equal(mainCall.ctx.neptuniumSkipExternalHandover, true);
+  assert.equal(handoverCalls, 1, "Only top-level background invokes explicit handover, not managed dependencies");
+});

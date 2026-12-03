@@ -124,7 +124,22 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("QuickInsert:IndexCompleted"));
     assert.ok(hooks.has("preUpdateItem"));
     assert.ok(hooks.has("preUpdateActor"));
+    assert.ok(hooks.has("babele.ready"));
+    assert.ok(hooks.has("babele.dataLoaded"));
+    assert.ok(hooks.has("babele.reinitialized"));
     assert.ok(hooks.has("babele.translateDocumentData"));
+    for (const packHook of [
+      "updateItem",
+      "deleteItem",
+      "createActor",
+      "updateActor",
+      "deleteActor",
+      "createRollTable",
+      "updateRollTable",
+      "deleteRollTable",
+    ]) {
+      assert.ok(hooks.has(packHook), `Expected hook ${packHook} to be registered`);
+    }
 
     for (const fn of hooks.get("init")) fn();
     assert.equal(modRecord.api, mod.api);

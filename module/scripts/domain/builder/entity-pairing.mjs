@@ -19,7 +19,7 @@ import {
   partitionByUniqueKey,
   partitionChineseRecordsWithDisambiguation,
 } from "./pairing-core.mjs";
-import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
+import { extractInlineRecipe, extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -711,6 +711,7 @@ export function pairGenericEntityDataset({
         ? primary.subclassName.trim()
         : (subclassShortName ?? null),
     }) ?? inheritedRecipe;
+    const hasRecipe = Boolean(recipe || extractInlineRecipe(english) || extractInlineRecipe(chinese));
 
     /** @type {GenericEntityIndexEntry} */
     const indexEntry = {
@@ -732,6 +733,7 @@ export function pairGenericEntityDataset({
       ...(subclassShortName ? { subclassShortName } : {}),
       ...(featureType && featureType.length > 0 ? { featureType } : {}),
       ...(sideData ? { hasSideData: true } : {}),
+      ...(hasRecipe ? { hasRecipe: true } : {}),
     };
 
     /** @type {GenericEntityShardRecord} */

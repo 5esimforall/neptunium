@@ -283,6 +283,90 @@ export function listRegisteredRecipes(filter = {}) {
 }
 
 /**
+ * Check cheaply whether any built-in, world-custom, or runtime API recipe targets `prop`.
+ * @param {EntityType} prop
+ * @returns {boolean}
+ */
+export function hasAnyRegisteredRecipeForProp(prop) {
+  if (!prop) return false;
+  for (const list of [BUILTIN_ENTRIES, worldCustomEntries, apiRuntimeEntries]) {
+    for (const entry of list) {
+      if (entry.recipe.match.prop === prop) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check cheaply whether any built-in, world-custom, or runtime API recipe matches `query`
+ * without compiling `sideData`.
+ * @param {{
+ *   prop: EntityType,
+ *   source: string,
+ *   englishName?: string | null,
+ *   chineseName?: string | null,
+ *   className?: string | null,
+ *   subclassName?: string | null,
+ * }} query
+ * @returns {boolean}
+ */
+export function hasRegisteredRecipeFor(query) {
+  if (!query?.prop || !query?.source) return false;
+  for (const list of [BUILTIN_ENTRIES, worldCustomEntries, apiRuntimeEntries]) {
+    for (const entry of list) {
+      if (matchRecipe(entry.recipe, query)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check cheaply whether a loaded shard record carries a paired/inline recipe or matches any registered recipe
+ * before invoking expensive conversion and compendium reuse.
+ * @param {EntityType} prop
+ * @param {{
+ *   identity?: { source?: string, englishName?: string | null, chineseName?: string | null } | null,
+ *   english?: Record<string, unknown> | null,
+ *   chinese?: Record<string, unknown> | null,
+ *   recipe?: unknown,
+ * } | null | undefined} record
+ * @returns {boolean}
+ */
+export function hasPotentialRecipeForRecord(prop, record) {
+  if (!prop || !record || typeof record !== "object") return false;
+  if (record.recipe && typeof record.recipe === "object" && !Array.isArray(record.recipe)) return true;
+  if (extractInlineRecipe(record.english) || extractInlineRecipe(record.chinese)) return true;
+
+  const primary = record.english ?? record.chinese;
+  const rawSource = record.identity?.source
+    ?? (typeof primary?.source === "string" ? primary.source : null);
+  if (!rawSource) return false;
+
+  const englishName = record.identity?.englishName
+    ?? (typeof record.english?.name === "string" ? record.english.name : null)
+    ?? (typeof record.chinese?.ENG_name === "string" ? record.chinese.ENG_name.trim() : null);
+  const chineseName = record.identity?.chineseName
+    ?? (typeof record.chinese?.name === "string" ? record.chinese.name : null);
+  const className = typeof primary?.className === "string" && primary.className.trim()
+    ? primary.className.trim()
+    : null;
+  const subclassName = typeof primary?.subclassName === "string" && primary.subclassName.trim()
+    ? primary.subclassName.trim()
+    : (typeof primary?.subclassShortName === "string" && primary.subclassShortName.trim()
+      ? primary.subclassShortName.trim()
+      : null);
+
+  return hasRegisteredRecipeFor({
+    prop,
+    source: rawSource,
+    englishName,
+    chineseName,
+    className,
+    subclassName,
+  });
+}
+
+/**
  * Resolve the effective `sideData`, recipe provenance, safe fallback icon, and `overrideSrd` flag
  * for any entity across all precedence layers:
  * `builtin default` -> `ours default` -> `world(default)` -> `api(default)` -> `recordSideData` (skipped for
