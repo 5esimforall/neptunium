@@ -799,7 +799,9 @@ export function auditSingleSpell(entry) {
     addFinding(findings, "L1_MULTIPLE_CASTING_TIMES", `Source spell defines ${raw.time.length} casting times.`);
   }
 
-  const hasDmgPart = acts.some(a => (a.damage?.parts?.length ?? 0) > 0);
+  const hasEnchantDamageEffects = acts.some(a => a.type === "enchant")
+    && effects.some(e => e.type === "enchantment" && (e.changes ?? []).some(c => c?.key === "system.damage.parts"));
+  const hasDmgPart = acts.some(a => (a.damage?.parts?.length ?? 0) > 0) || hasEnchantDamageEffects;
   if (Array.isArray(raw?.damageInflict) && raw.damageInflict.length > 0 && !hasDmgPart) {
     addFinding(
       findings,
@@ -906,9 +908,12 @@ export function auditSingleSpell(entry) {
     if (/@details\.level\b|floor\s*\(/i.test(val)) usesCantripLevelFormula = true;
   });
 
+  const hasEnchantLevelTiers = acts.some(
+    a => a.type === "enchant" && new Set((a.effects ?? []).map(ref => ref?.level?.min).filter(v => typeof v === "number")).size >= 2,
+  );
   let flaggedUpcastDamage = false;
   if (typeof raw?.level === "number" && raw.level > 0 && raw.entriesHigherLevel) {
-    if (RE_UPCAST_DAMAGE_PROSE.test(higherProse) && !hasPartScaling && !usesItemLevelFormula) {
+    if (RE_UPCAST_DAMAGE_PROSE.test(higherProse) && !hasPartScaling && !usesItemLevelFormula && !hasEnchantLevelTiers) {
       flaggedUpcastDamage = true;
       addFinding(
         findings,
@@ -937,7 +942,9 @@ export function auditSingleSpell(entry) {
       const parts = [...(a.damage?.parts ?? []), ...(a.healing ? [a.healing] : [])];
       return parts.length > 0 && parts.every(p => !p?.scaling?.mode);
     });
-    if (actsWithScaledParts.length > 0 && actsWithUnscaledCombatParts.length > 0) {
+    const initialOnlyScaling = /\binitial damage\b/i.test(higherProse)
+      && !/\b(?:initial and|both)\b/i.test(higherProse);
+    if (actsWithScaledParts.length > 0 && actsWithUnscaledCombatParts.length > 0 && !initialOnlyScaling) {
       addFinding(
         findings,
         "L1_MULTI_ACTIVITY_SCALING_DROP",
@@ -947,7 +954,7 @@ export function auditSingleSpell(entry) {
   }
 
   // L2 checks
-  if (automationSource !== "side-data" && effects.length > 0) {
+  if (automationSource !== "side-data" && automationSource !== "recipe" && effects.length > 0) {
     const condInflictNorm = new Set(
       (Array.isArray(raw?.conditionInflict) ? raw.conditionInflict : [])
         .map(normalizeConditionToken)
@@ -1222,6 +1229,20 @@ function sampleDeterministically(list, count, rng) {
 }
 
 /**
+ * Determine whether a raw 5etools spell record is covered by official Free/Basic/SRD rules (`srd` / `srd52`).
+ * @param {Raw5etoolsSpell | Record<string, unknown> | null | undefined} raw
+ * @returns {boolean}
+ */
+function isRawSpellFreeSrd(raw) {
+  if (!raw || typeof raw !== "object") return false;
+  const r = /** @type {Record<string, unknown>} */ (raw);
+  return r.srd === true
+    || (typeof r.srd === "string" && r.srd.trim().length > 0)
+    || r.srd52 === true
+    || (typeof r.srd52 === "string" && r.srd52.trim().length > 0);
+}
+
+/**
  * Aggregate spell audit statistics across a corpus of converted spell entries.
  * @param {ReadonlyArray<SpellAuditInputEntry>} entries
  * @param {{
@@ -1292,7 +1313,7 @@ export function auditSpellCorpus(entries, options = {}) {
 
   /** @type {Record<string, { code: string, tier: AuditTier, severity: AuditSeverity, count: number, summary: string, samples: string[] }>} */
   const countsByCode = {};
-  /** @type {Record<string, { total: number, official: number, ours: number, thirdParty: number, officialSamples: string[], oursSamples: string[], thirdPartySamples: string[] }>} */
+  /** @type {Record<string, { total: number, official: number, officialNonSrd: number, officialSrd: number, ours: number, thirdParty: number, officialNonSrdSamples: string[], officialSrdSamples: string[], oursSamples: string[], thirdPartySamples: string[] }>} */
   const triageAcc = {};
   /** @type {Record<SpellArchetype, SpellAuditRecordReport[]>} */
   const byArchetypeReports = {
@@ -1309,32 +1330,44 @@ export function auditSpellCorpus(entries, options = {}) {
     allReports.push(rep);
     byArchetypeReports[rep.archetype].push(rep);
 
-    const rawForTriage = entry.record.english ?? entry.record.chinese ?? null;
-    const candidates = classifyTemplateCandidates(rawForTriage, entry.document, rep.findings);
-    const triageSampleLabel = `${rep.englishName || rep.chineseName || rep.key} (${rep.source}/${rep.pairingStatus}/${rep.automationSource})`;
-    for (const slug of candidates) {
-      if (!triageAcc[slug]) {
-        triageAcc[slug] = {
-          total: 0,
-          official: 0,
-          ours: 0,
-          thirdParty: 0,
-          officialSamples: [],
-          oursSamples: [],
-          thirdPartySamples: [],
-        };
-      }
-      const bucket = triageAcc[slug];
-      bucket.total += 1;
-      if (rep.library === "official") {
-        bucket.official += 1;
-        if (bucket.officialSamples.length < 10) bucket.officialSamples.push(triageSampleLabel);
-      } else if (rep.library === "ours") {
-        bucket.ours += 1;
-        if (bucket.oursSamples.length < 10) bucket.oursSamples.push(triageSampleLabel);
-      } else {
-        bucket.thirdParty += 1;
-        if (bucket.thirdPartySamples.length < 10) bucket.thirdPartySamples.push(triageSampleLabel);
+    if (rep.automationSource !== "recipe") {
+      const rawForTriage = entry.record.english ?? entry.record.chinese ?? null;
+      const isFreeSrd = isRawSpellFreeSrd(entry.record.english) || isRawSpellFreeSrd(entry.record.chinese);
+      const candidates = classifyTemplateCandidates(rawForTriage, entry.document, rep.findings);
+      const triageSampleLabel = `${rep.englishName || rep.chineseName || rep.key} (${rep.source}/${rep.pairingStatus}/${rep.automationSource})`;
+      for (const slug of candidates) {
+        if (!triageAcc[slug]) {
+          triageAcc[slug] = {
+            total: 0,
+            official: 0,
+            officialNonSrd: 0,
+            officialSrd: 0,
+            ours: 0,
+            thirdParty: 0,
+            officialNonSrdSamples: [],
+            officialSrdSamples: [],
+            oursSamples: [],
+            thirdPartySamples: [],
+          };
+        }
+        const bucket = triageAcc[slug];
+        bucket.total += 1;
+        if (rep.library === "official") {
+          bucket.official += 1;
+          if (isFreeSrd) {
+            bucket.officialSrd += 1;
+            if (bucket.officialSrdSamples.length < 10) bucket.officialSrdSamples.push(triageSampleLabel);
+          } else {
+            bucket.officialNonSrd += 1;
+            if (bucket.officialNonSrdSamples.length < 10) bucket.officialNonSrdSamples.push(triageSampleLabel);
+          }
+        } else if (rep.library === "ours") {
+          bucket.ours += 1;
+          if (bucket.oursSamples.length < 10) bucket.oursSamples.push(triageSampleLabel);
+        } else {
+          bucket.thirdParty += 1;
+          if (bucket.thirdPartySamples.length < 10) bucket.thirdPartySamples.push(triageSampleLabel);
+        }
       }
     }
 
@@ -1392,15 +1425,22 @@ export function auditSpellCorpus(entries, options = {}) {
     }
   }
 
-  /** @type {Record<string, { total: number, official: number, ours: number, thirdParty: number, samples: string[] }>} */
+  /** @type {Record<string, { total: number, official: number, officialNonSrd: number, officialSrd: number, ours: number, thirdParty: number, samples: string[] }>} */
   const templateTriage = {};
   for (const [slug, bucket] of Object.entries(triageAcc).sort((a, b) => b[1].total - a[1].total)) {
     templateTriage[slug] = {
       total: bucket.total,
       official: bucket.official,
+      officialNonSrd: bucket.officialNonSrd,
+      officialSrd: bucket.officialSrd,
       ours: bucket.ours,
       thirdParty: bucket.thirdParty,
-      samples: [...bucket.officialSamples, ...bucket.oursSamples, ...bucket.thirdPartySamples].slice(0, 10),
+      samples: [
+        ...bucket.officialNonSrdSamples,
+        ...bucket.officialSrdSamples,
+        ...bucket.oursSamples,
+        ...bucket.thirdPartySamples,
+      ].slice(0, 10),
     };
   }
 
@@ -1993,12 +2033,14 @@ export function renderSpellAuditMarkdown(report) {
     lines.push(
       "## 6. 模板候选分诊队列",
       "",
-      "| 候选模板 | 总数 | Official | Ours | Third-Party | 优先示例 |",
-      "| --- | ---: | ---: | ---: | ---: | --- |",
+      "| 候选模板 | 总数 | Official (非SRD) | Official (SRD) | Ours | Third-Party | 优先示例 |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
     );
     for (const [slug, bucket] of triageEntries) {
+      const nonSrd = bucket.officialNonSrd ?? 0;
+      const srd = bucket.officialSrd ?? Math.max(0, (bucket.official ?? 0) - nonSrd);
       lines.push(
-        `| \`${slug}\` | ${bucket.total} | ${bucket.official} | ${bucket.ours} | ${bucket.thirdParty} | ${bucket.samples.slice(0, 4).join("；")} |`,
+        `| \`${slug}\` | ${bucket.total} | ${nonSrd} | ${srd} | ${bucket.ours} | ${bucket.thirdParty} | ${bucket.samples.slice(0, 4).join("；")} |`,
       );
     }
     lines.push("");

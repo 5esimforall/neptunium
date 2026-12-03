@@ -12,12 +12,12 @@ import {
   formatBuffEffectDisplayName,
   formatConditionLabel,
   formatDamageTypeLabel,
-  formatOngoingRepeatActivityName,
   formatVariantFallbackLabel,
 } from "./automation-labels.mjs";
 import { resolveCreatureAttack, resolveSavingThrow } from "./creature-math.mjs";
 import { mapClausesToDamageBlocks } from "./damage-parts.mjs";
 import { applyAttackOtherActivityPolicy } from "./dnd5e-rules.mjs";
+import { mapBuffChangeToFoundryChanges } from "./semantic-primitives.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
@@ -82,51 +82,6 @@ export function buildConditionEffects({
       system: {},
     };
   });
-}
-
-/**
- * Map a single structured `BuffChangeIr` into native Foundry `dnd5e` `5.3.x` `ActiveEffect` change entries.
- * @param {BuffChangeIr} ch
- * @returns {Dnd5eActiveEffectChange[]}
- */
-function mapBuffChangeToFoundryChanges(ch) {
-  switch (ch.kind) {
-    case "ac-bonus":
-      return [{ key: "system.attributes.ac.bonus", mode: 2, value: ch.value }];
-    case "ac-calc-mage":
-      return [{ key: "system.attributes.ac.calc", mode: 5, value: "mage" }];
-    case "ac-formula":
-      return [
-        { key: "system.attributes.ac.calc", mode: 5, value: "custom" },
-        { key: "system.attributes.ac.formula", mode: 5, value: ch.value },
-      ];
-    case "ac-min":
-      return [{ key: "system.attributes.ac.min", mode: 4, value: ch.value }];
-    case "save-bonus":
-      return [{ key: "system.bonuses.abilities.save", mode: 2, value: ch.value }];
-    case "speed-add":
-      return [{ key: "system.attributes.movement.walk", mode: 2, value: ch.value }];
-    case "speed-multiply":
-      return [{ key: "system.attributes.movement.walk", mode: 1, value: ch.value }];
-    case "speed-grant":
-      if (ch.target === "hover") {
-        return [{ key: "system.attributes.movement.hover", mode: 5, value: "true" }];
-      }
-      return ch.target ? [{ key: `system.attributes.movement.${ch.target}`, mode: 4, value: ch.value }] : [];
-    case "damage-resist":
-      return [
-        { key: "system.traits.dr.value", mode: 2, value: ch.value },
-        ...(ch.bypasses ?? []).map(b => ({ key: "system.traits.dr.bypasses", mode: 2, value: b })),
-      ];
-    case "damage-immune":
-      return [{ key: "system.traits.di.value", mode: 2, value: ch.value }];
-    case "condition-immune":
-      return [{ key: "system.traits.ci.value", mode: 2, value: ch.value }];
-    case "sense-grant":
-      return ch.target ? [{ key: `system.attributes.senses.ranges.${ch.target}`, mode: 4, value: ch.value }] : [];
-    default:
-      return [];
-  }
 }
 
 /**
@@ -788,33 +743,6 @@ export function mapSemanticsToActivities(ir, options) {
       range: activityRange,
       target: activityTarget,
     }));
-  }
-
-  if (
-    ir.sourceKind === "spell"
-    && options.isOngoingDuration === true
-    && ir.ongoingRepeat
-    && built.length > 0
-    && built.some(a => a.type === "attack" || a.type === "save" || a.type === "damage")
-    && built.every(a => a.consumption?.spellSlot === true)
-  ) {
-    const primary = built.find(a => a.type === "save" || a.type === "attack" || a.type === "damage");
-    if (primary) {
-      const repeatAct = structuredClone(primary);
-      repeatAct._id = nextId("repeat:0");
-      repeatAct.sort = (built.length + 1) * 100000;
-      const repType = ir.ongoingRepeat.activationType;
-      repeatAct.name = formatOngoingRepeatActivityName(repType, primary.type, locale);
-      repeatAct.activation = repType
-        ? { type: repType, value: 1, condition: "", override: true }
-        : { type: "", value: null, condition: formatActivationConditionLabel(ir.ongoingRepeat.condition, locale), override: true };
-      repeatAct.consumption = {
-        ...repeatAct.consumption,
-        spellSlot: false,
-        targets: [],
-      };
-      built.push(repeatAct);
-    }
   }
 
   /** @type {Record<string, Dnd5eActivity>} */

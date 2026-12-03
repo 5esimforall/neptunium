@@ -74,12 +74,19 @@ declare module "fvtt-types/configuration" {
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;
     "neptunium.babeleOutputPath": string;
     "neptunium.enableBabeleNameSanitizer": boolean;
+    "neptunium.customRecipesJson": string;
     "babele.directory": string;
   }
 
   namespace Hooks {
     interface HookConfig {
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
+      neptuniumRecipesChanged: (payload: {
+        origin: "world" | "api";
+        registeredIds?: string[];
+        removedCount?: number;
+        invalidCount?: number;
+      }) => void;
       "QuickInsert:IndexCompleted": (qi: QuickInsertApiLike) => void;
       sidebarLayoutApplied: (resolved: unknown) => void;
       "babele.translateDocumentData": (context: {

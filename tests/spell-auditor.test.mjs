@@ -288,7 +288,7 @@ test("L2_SUSPECT_FALSE_CONDITION catches English mismatches and zh-only exclusio
 });
 
 test("L0 formula checks flag double-level and double-scaling without false positives on Armor of Agathys", () => {
-  // Booming Blade style double level formula: converter sanitizes it, while auditor catches un-normalized doc
+  // Booming Blade style double level formula: explicit sideData opt-in sanitizes it, while auditor catches un-normalized doc
   const doubleLevel = makeSpellRecord({
     source: "TCE",
     rulesEdition: "2014",
@@ -322,8 +322,13 @@ test("L0 formula checks flag double-level and double-scaling without false posit
       ],
     },
   });
-  assert.equal(convertAndAudit(doubleLevel).report.findings.some(f => f.code === "L0_DOUBLE_LEVEL_FORMULA"), false);
-  const dlConverted = convertSpellRecord(doubleLevel, { snapshotId: "test-snap" });
+  const dlOptIn = convertSpellRecord(doubleLevel, { snapshotId: "test-snap", useUpstreamSpellSideData: true });
+  assert.equal(
+    auditSingleSpell({ record: doubleLevel, document: dlOptIn.document, warnings: dlOptIn.warnings, degraded: dlOptIn.degraded })
+      .findings.some(f => f.code === "L0_DOUBLE_LEVEL_FORMULA"),
+    false,
+  );
+  const dlConverted = dlOptIn;
   const dlBrokenDoc = structuredClone(dlConverted.document);
   const firstDlActId = Object.keys(dlBrokenDoc.system.activities)[0];
   dlBrokenDoc.system.activities[firstDlActId].damage.parts[0].custom.formula =
@@ -371,6 +376,7 @@ test("L0 formula checks flag double-level and double-scaling without false posit
   // Double scaling: custom.enabled === true + @item.level + scaling.mode
   const doubleScaled = makeSpellRecord({
     source: "HB",
+    library: "ours",
     rulesEdition: "2024",
     englishName: "Double Scaled",
     chineseName: "双倍升环",
@@ -747,8 +753,8 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
 });
 
 test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff utility no effects", () => {
-  // Ongoing combat spell: converter now generates a non-slot repeat activity,
-  // while auditor flags synthetic doc whose activities all consume a spell slot
+  // Ongoing combat spell: prose converter emits a single primary save (flagging L2_ONGOING_MISSING_REPEAT_ACTIVITY),
+  // whereas declarative zone-hazard recipe splits initial cast vs free trigger and clears the finding.
   const moonbeam = makeSpellRecord({
     source: "XPHB",
     rulesEdition: "2024",
@@ -768,24 +774,42 @@ test("L2 ongoing missing repeat activity, L3 summon empty profiles, and L3 buff 
       entries: ["When a creature enters the Cylinder or starts its turn there, it makes a Constitution saving throw, taking {@damage 2d10} radiant damage on a fail."],
     },
   });
-  const mbConv = convertSpellRecord(moonbeam, { snapshotId: "test-snap" });
-  const mbActs = Object.values(mbConv.document.system.activities);
+  const mbProseConv = convertSpellRecord(moonbeam, { snapshotId: "test-snap" });
+  assert.equal(Object.values(mbProseConv.document.system.activities).length, 1);
+  assert.equal(
+    auditSingleSpell({ record: moonbeam, document: mbProseConv.document, warnings: [], degraded: false })
+      .findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
+    true,
+  );
+  const mbRecipeConv = convertSpellRecord(moonbeam, {
+    snapshotId: "test-snap",
+    extraRecipes: [
+      {
+        id: "spell.xphb.moonbeam.test",
+        match: { prop: "spell", source: "XPHB", englishName: "Moonbeam" },
+        template: "zone-hazard",
+        params: {
+          cast: { label: { en: "Call Moonbeam", zh: "召唤月光束" } },
+          triggers: [
+            {
+              label: { en: "Beam Burn", zh: "月光灼烧" },
+              save: { ability: "con", onSave: "half" },
+              damage: [{ formula: "2d10", type: "radiant", upcast: "1d10" }],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const mbActs = Object.values(mbRecipeConv.document.system.activities);
+  assert.equal(mbRecipeConv.document.flags.neptunium.automationSource, "recipe");
   assert.equal(mbActs.length, 2);
   assert.equal(mbActs.some(a => a.consumption?.spellSlot === true), true);
   assert.equal(mbActs.some(a => a.consumption?.spellSlot === false), true);
   assert.equal(
-    auditSingleSpell({ record: moonbeam, document: mbConv.document, warnings: [], degraded: false })
+    auditSingleSpell({ record: moonbeam, document: mbRecipeConv.document, warnings: [], degraded: false })
       .findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
     false,
-  );
-  const mbBrokenDoc = structuredClone(mbConv.document);
-  for (const [actId, act] of Object.entries(mbBrokenDoc.system.activities)) {
-    if (act.consumption?.spellSlot === false) delete mbBrokenDoc.system.activities[actId];
-  }
-  assert.equal(
-    auditSingleSpell({ record: moonbeam, document: mbBrokenDoc, warnings: [], degraded: false })
-      .findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"),
-    true,
   );
 
   // Summon empty profiles
@@ -1035,6 +1059,7 @@ test("runAuditSpellsCli works end-to-end with temp snapshot, reference JSON, fil
     });
     const badDoubleScaling = makeSpellRecord({
       source: "PHB",
+      library: "ours",
       rulesEdition: "2014",
       englishName: "Broken Frost Armor",
       chineseName: "破损冰甲",
@@ -1344,8 +1369,11 @@ test("Stage 1 auditor precision checks catch all 7 anti-patterns, respect refine
     { record: baseRec, document: selfDmgDoc, warnings: [], degraded: false },
   ]);
   assert.equal(corpus.templateTriage["exclusive-modes"].official, 1);
+  assert.equal(corpus.templateTriage["exclusive-modes"].officialNonSrd, 1);
+  assert.equal(corpus.templateTriage["exclusive-modes"].officialSrd, 0);
   const md = renderSpellAuditMarkdown(corpus);
   assert.match(md, /## 6\. 模板候选分诊队列/);
+  assert.match(md, /Official \(非SRD\)/);
   assert.match(md, /`exclusive-modes`/);
 
   // 5. compareAgainstReferenceSpells tracks actSpellSlot & dmgHealMod mismatches

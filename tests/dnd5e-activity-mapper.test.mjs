@@ -20,7 +20,6 @@ import {
   formatBuffEffectDisplayName,
   formatConditionLabel,
   formatDamageTypeLabel,
-  formatOngoingRepeatActivityName,
   localizeDocumentAutomationLabels,
   localizeSideDataActivityName,
   localizeSideDataEffectName,
@@ -381,9 +380,9 @@ test("mapSemanticsToActivities builds attack+save, multi-variant fork, heal, sum
   assert.equal(orphanedSplit.saveBlocks.length, 0);
   assert.equal(orphanedSplit.leftoverDamageBlocks.length, 2);
 
-  // Ongoing duration spell generates a non-slot repeat activity when all activities consume slots,
-  // and avoids duplicating when duration is instant or a non-slot follow-up already exists.
-  const ongoingMapped = mapSemanticsToActivities(
+  // Ongoing duration spell no longer clones repeat activities heuristically from prose;
+  // multi-phase triggers belong to declarative recipes (phased-state / zone-hazard).
+  const conservativeMapped = mapSemanticsToActivities(
     makeIr({
       sourceKind: "spell",
       save: { abilities: ["con"], dc: { kind: "spell-save" } },
@@ -391,59 +390,16 @@ test("mapSemanticsToActivities builds attack+save, multi-variant fork, heal, sum
         { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 2, diceFace: 10, inlineBonus: "", symbolicBonuses: [], types: ["radiant"] }] },
       ],
       upcastScaling: [{ kind: "dice", mode: "whole", diceCount: 1, diceFace: 10, baseExpr: "2d10", damageTypes: ["radiant"] }],
-      ongoingRepeat: { activationType: "bonus", condition: "" },
     }),
     {
-      canonicalSeed: "test|ongoing-repeat",
+      canonicalSeed: "test|conservative-single-save",
       activation: { type: "action", value: 1, condition: "" },
       spellSlot: true,
-      isOngoingDuration: true,
     },
   );
-  const ongoingActs = Object.values(ongoingMapped.activities);
-  assert.equal(ongoingActs.length, 2);
-  assert.equal(ongoingActs[0].consumption?.spellSlot, true);
-  assert.equal(ongoingActs[1].consumption?.spellSlot, false);
-  assert.equal(ongoingActs[1].activation.type, "bonus");
-  assert.equal(ongoingActs[1].damage?.parts?.[0]?.scaling?.mode, "whole");
-
-  const instantMapped = mapSemanticsToActivities(
-    makeIr({
-      sourceKind: "spell",
-      save: { abilities: ["dex"], dc: { kind: "spell-save" } },
-      clauses: [
-        { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 8, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["fire"] }] },
-      ],
-      ongoingRepeat: { activationType: "bonus", condition: "" },
-    }),
-    {
-      canonicalSeed: "test|instant-no-repeat",
-      activation: { type: "action", value: 1, condition: "" },
-      spellSlot: true,
-      isOngoingDuration: false,
-    },
-  );
-  assert.equal(Object.values(instantMapped.activities).length, 1);
-
-  const alreadyHasFreeMapped = mapSemanticsToActivities(
-    makeIr({
-      sourceKind: "spell",
-      attack: { delivery: "ranged", classification: "spell", rangeShort: null, rangeLong: null, rangeUnits: null, hasReach: false, hit: { kind: "spell-attack" }, nameEnchantmentBonus: null },
-      save: { abilities: ["str"], dc: { kind: "spell-save" } },
-      clauses: [
-        { role: "attack", onSave: "none", allowCritical: true, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 4, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["lightning"] }] },
-        { role: "save", onSave: "half", allowCritical: false, isFlatDamage: false, terms: [{ kind: "dice", diceCount: 2, diceFace: 6, inlineBonus: "", symbolicBonuses: [], types: ["bludgeoning"] }] },
-      ],
-      ongoingRepeat: { activationType: "bonus", condition: "" },
-    }),
-    {
-      canonicalSeed: "test|already-has-free",
-      activation: { type: "action", value: 1, condition: "" },
-      spellSlot: true,
-      isOngoingDuration: true,
-    },
-  );
-  assert.equal(Object.values(alreadyHasFreeMapped.activities).length, 2);
+  const conservativeActs = Object.values(conservativeMapped.activities);
+  assert.equal(conservativeActs.length, 1);
+  assert.equal(conservativeActs[0].consumption?.spellSlot, true);
 
   const effs = buildConditionEffects({ conditions: ["blinded"], canonicalKey: "test|eff" });
   assert.equal(effs[0].img, "systems/dnd5e/icons/svg/statuses/blinded.svg");
@@ -569,10 +525,6 @@ test("automation-labels localizers and locale='zh' mapper outputs are systematic
   assert.equal(formatConditionLabel("paralyzed", "en"), "Paralyzed");
   assert.equal(formatDamageTypeLabel("lightning", "zh"), "闪电");
   assert.equal(formatDamageTypeLabel("lightning", "en"), "lightning");
-  assert.equal(formatOngoingRepeatActivityName("bonus", "save", "zh"), "重复触发（附赠动作）");
-  assert.equal(formatOngoingRepeatActivityName("", "save", "zh"), "重复豁免");
-  assert.equal(formatOngoingRepeatActivityName("", "attack", "zh"), "重复攻击");
-  assert.equal(formatOngoingRepeatActivityName("", "damage", "zh"), "持续伤害");
   assert.equal(formatActivationConditionLabel("ongoing turn trigger", "zh"), "持续回合触发");
   assert.equal(formatActivationConditionLabel("on a hit", "zh"), "命中时");
   assert.equal(formatActivationConditionLabel("Some custom trigger clause", "zh"), "Some custom trigger clause");

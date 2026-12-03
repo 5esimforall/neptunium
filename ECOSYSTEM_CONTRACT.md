@@ -37,7 +37,9 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
 | `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
 | `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
-| `automationSource` | `"srd-reuse" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用官方 SRD、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
+| `automationSource` | `"srd-reuse" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用官方 SRD、命中声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
+| `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被 SRD 复用取代时自动清理。 |
+| `recipeOrigin` | `"builtin" \| "ours" \| "inline" \| "world" \| "api" \| null \| undefined` | 当 `automationSource === "recipe"` 时记录最终生效的配方登记来源层。 |
 | `degraded` | `boolean` | 是否发生实际结构截断或必要机制缺失（如超九环法术截断，而非仅因缺少英文上游）。 |
 | `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
 | `srdSourceUuid` | `string \| null \| undefined` | 启用官方 SRD 同代际机制复用时记录的权威来源 UUID（仅限真实官方合集 UUID）。 |
@@ -104,12 +106,15 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `applyWorldUpdates(options)` | GM 显式写入 | 按 `text` / `mechanics` / `full` 三维度对选定 UUID 执行受控刷新，保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
 | `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
 | `importSpell` / `importMonster` / `importEntity` / `generateBabeleGapPack` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡，或生成并部署静态 Babele 补缺包。 |
+| `validateRecipe` / `compileRecipe` / `listRecipes` | 只读 / 纯函数 | 校验单条声明式规则配方（`RuleRecipe`）、将其编译为原生 `sideData` 载荷或列举当前已加载配方（`builtin` / `world` / `api`）。 |
+| `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合 M7 刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
 
 ### 2. 生命周期 Hook
 
 | Hook 名称 | 方向 | 载荷与语义 |
 | --- | --- | --- |
 | `neptuniumSnapshotChanged` | Neptunium 触发 | 载荷为 `{ snapshotId: string \| null, storePath: string }`。在 GM 显式切换激活快照或修改快照存储路径后单次触发；本地缓存已先失效并安排 `syncEcosystem()` 原地原子替换虚拟合集注册（失败时回退清理），外部只读监听方可据此刷新派生缓存。 |
+| `neptuniumRecipesChanged` | Neptunium 触发 | 载荷为 `{ origin: "world" \| "api", registeredIds?: string[], removedCount?: number, invalidCount?: number }`。在修改 `customRecipesJson` 世界设置或调用 `registerRecipes` / `unregisterRecipes` 成功变更运行期配方后触发，外部只读监听方可据此提示或刷新派生 preview。 |
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
 | `babele.translateDocumentData` | Neptunium 监听 | 在启用 `enableBabeleNameSanitizer` 且 `512-zh-fix` 未启用时净化外部 Babele 译名中的非法占位符。 |

@@ -14,6 +14,14 @@ import { convertItemRecord } from "./domain/item-converter.mjs";
 import { convertMonsterRecord } from "./domain/monster-converter.mjs";
 import { filterMonsterIndex } from "./domain/monster-index.mjs";
 import { convertBackgroundRecord, convertRaceRecord } from "./domain/origin-converter.mjs";
+import {
+  compileRecipe,
+  listRegisteredRecipes,
+  registerRuntimeRecipes,
+  setWorldCustomRecipes,
+  unregisterRuntimeRecipes,
+  validateRecipe,
+} from "./domain/recipes/index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
@@ -51,6 +59,7 @@ export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
 export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
 export const SETTING_BABELE_OUTPUT_PATH = "babeleOutputPath";
 export const SETTING_ENABLE_BABELE_NAME_SANITIZER = "enableBabeleNameSanitizer";
+export const SETTING_CUSTOM_RECIPES_JSON = "customRecipesJson";
 
 export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
 
@@ -611,6 +620,57 @@ export function applyWorldUpdates(options) {
   return worldRefreshService.applyWorldUpdates(options);
 }
 
+/**
+ * Parse and apply the world `customRecipesJson` setting value fail-soft, logging any validation issues.
+ * @param {unknown} rawValue
+ * @param {boolean} notifyChange
+ */
+function applyWorldCustomRecipesSetting(rawValue, notifyChange) {
+  const res = setWorldCustomRecipes(rawValue);
+  if (res.errors.length > 0) {
+    console.warn(`${MODULE_ID} | Custom recipe setting reported ${res.errors.length} issue(s)`, res.errors);
+  }
+  if (notifyChange && typeof Hooks !== "undefined") {
+    Hooks.callAll("neptuniumRecipesChanged", {
+      origin: "world",
+      registeredIds: res.registeredIds,
+      invalidCount: res.invalidCount,
+    });
+  }
+  return res;
+}
+
+/**
+ * Register runtime custom recipes via the public module API (fail-soft per entry).
+ * @type {NonNullable<NeptuniumModuleApi["registerRecipes"]>}
+ */
+function registerRecipes(recipes, options) {
+  const res = registerRuntimeRecipes(recipes, options);
+  if (res.registeredIds.length > 0 && typeof Hooks !== "undefined") {
+    Hooks.callAll("neptuniumRecipesChanged", {
+      origin: "api",
+      registeredIds: res.registeredIds,
+      invalidCount: res.invalidCount,
+    });
+  }
+  return res;
+}
+
+/**
+ * Unregister runtime API recipes by recipe ID(s) or namespace.
+ * @type {NonNullable<NeptuniumModuleApi["unregisterRecipes"]>}
+ */
+function unregisterRecipes(idsOrNamespace) {
+  const removed = unregisterRuntimeRecipes(idsOrNamespace);
+  if (removed > 0 && typeof Hooks !== "undefined") {
+    Hooks.callAll("neptuniumRecipesChanged", {
+      origin: "api",
+      removedCount: removed,
+    });
+  }
+  return removed;
+}
+
 /** @type {NeptuniumModuleApi} */
 export const api = {
   apiVersion: 1,
@@ -649,6 +709,11 @@ export const api = {
   matchWorldDocumentToSnapshot,
   scanWorldUpdates,
   applyWorldUpdates,
+  registerRecipes,
+  unregisterRecipes,
+  listRecipes: listRegisteredRecipes,
+  validateRecipe,
+  compileRecipe,
 };
 
 const BaseApplicationV2 = /** @type {typeof foundry.applications.api.ApplicationV2} */ (
@@ -845,6 +910,28 @@ Hooks.once("init", () => {
     type: Boolean,
     default: true,
   });
+
+  game.settings?.register(MODULE_ID, SETTING_CUSTOM_RECIPES_JSON, {
+    name: "NEPTUNIUM.Settings.CustomRecipesJson.Name",
+    hint: "NEPTUNIUM.Settings.CustomRecipesJson.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: "",
+    onChange: val => {
+      applyWorldCustomRecipesSetting(val, true);
+    },
+  });
+
+  try {
+    const initialCustomRecipes = game.settings?.get(MODULE_ID, SETTING_CUSTOM_RECIPES_JSON);
+    applyWorldCustomRecipesSetting(
+      typeof initialCustomRecipes === "string" ? initialCustomRecipes : "",
+      false,
+    );
+  } catch (err) {
+    console.warn(`${MODULE_ID} | Failed to load initial customRecipesJson setting`, err);
+  }
 
   game.settings?.registerMenu?.(MODULE_ID, "openBrowser", {
     name: "NEPTUNIUM.Menu.Open.Name",

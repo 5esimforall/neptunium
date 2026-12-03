@@ -180,6 +180,8 @@ export async function buildSnapshotArtifacts({
     }
   }
 
+  const recipeEntries = chineseData.recipes ?? [];
+
   if (wantTypes.has("spell")) {
     stageNum += 1;
     emitProgress("pair-entities", "Pairing spells");
@@ -191,6 +193,7 @@ export async function buildSnapshotArtifacts({
         ...effectiveEnglish.spellSideData,
         ...(chineseData.spellSideData ?? []),
       ],
+      recipes: recipeEntries,
       books: combinedBooks,
       bucketCount: bucketCountParam,
     });
@@ -212,6 +215,7 @@ export async function buildSnapshotArtifacts({
         ...effectiveEnglish.monsterSideData,
         ...(chineseData.monsterSideData ?? []),
       ],
+      recipes: recipeEntries,
       books: combinedBooks,
       bucketCount: bucketCountParam,
     });
@@ -250,6 +254,7 @@ export async function buildSnapshotArtifacts({
         ...(effectiveEnglish.entitySideDataByType?.[prop] ?? []),
         ...(chineseData.entitySideDataByType?.[prop] ?? []),
       ],
+      recipes: recipeEntries,
       books: combinedBooks,
       bucketCount: bucketCountParam,
       qualifierLookup,

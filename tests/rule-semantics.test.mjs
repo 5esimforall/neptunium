@@ -6,7 +6,6 @@ import {
   extractAttackHeader,
   extractCreatureFeatureSemantics,
   extractDamageClauses,
-  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractSpellBuffEffects,
   extractSpellCantripScaling,
@@ -386,28 +385,6 @@ test("extractAttackHeader, extractSavingThrow, extractTargetArea, and composite 
     types: ["healing"],
   });
 
-  // Ongoing repeat trigger extraction
-  assert.deepEqual(
-    extractOngoingRepeatTrigger(["Until the spell ends, you can use a bonus action on each of your subsequent turns to cause this damage again."]),
-    { activationType: "bonus", condition: "" },
-  );
-  assert.deepEqual(
-    extractOngoingRepeatTrigger(["Until the spell ends, you can make the attack again on each of your turns as an action."]),
-    { activationType: "action", condition: "" },
-  );
-  assert.deepEqual(
-    extractOngoingRepeatTrigger(["For the duration, you can trigger the pulse as a reaction."]),
-    { activationType: "reaction", condition: "" },
-  );
-  assert.deepEqual(
-    extractOngoingRepeatTrigger(["Whenever a creature enters the area for the first time on a turn or starts its turn there, it takes damage."]),
-    { activationType: "", condition: "ongoing turn trigger" },
-  );
-  assert.equal(
-    extractOngoingRepeatTrigger(["Each creature in a 20-foot-radius Sphere makes a Dexterity saving throw."]),
-    null,
-  );
-
   // Batch 2 upcast & cantrip scaling expressions
   assert.deepEqual(
     extractSpellUpcastScaling(["法术位每比3环高一环，伤害便提高{@scaledamage  4d10|3-9|1d10}。"]),
@@ -489,33 +466,16 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
     ],
   );
 
-  // 2. Inline binary choice: Tasha's Otherworldly Guise
-  const tashas = extractSpellBuffEffects(timed([
+  // 2. Exclusive-choice / multi-mode spells conservatively return [] from prose buff synthesis
+  // (handled by declarative `exclusive-modes` recipes instead of regex guessing)
+  assert.deepEqual(extractSpellBuffEffects(timed([
     "You have a +2 bonus to AC.",
     "You gain a flying speed of 40 feet.",
     "You are immune to fire and poison damage (Lower Planes) or radiant and necrotic damage (Upper Planes).",
     "You are immune to the {@condition poisoned} condition (Lower Planes) or the {@condition charmed} condition (Upper Planes).",
-  ]));
-  assert.equal(tashas.length, 2);
-  assert.equal(tashas[0].label, "Lower Planes");
-  assert.deepEqual(tashas[0].changes, [
-    { kind: "damage-immune", value: "fire" },
-    { kind: "damage-immune", value: "poison" },
-    { kind: "condition-immune", value: "poisoned" },
-    { kind: "ac-bonus", value: "2" },
-    { kind: "speed-grant", target: "fly", value: "40" },
-  ]);
-  assert.equal(tashas[1].label, "Upper Planes");
-  assert.deepEqual(tashas[1].changes, [
-    { kind: "damage-immune", value: "radiant" },
-    { kind: "damage-immune", value: "necrotic" },
-    { kind: "condition-immune", value: "charmed" },
-    { kind: "ac-bonus", value: "2" },
-    { kind: "speed-grant", target: "fly", value: "40" },
-  ]);
+  ])), []);
 
-  // 3. Guardian of Nature: sibling { type: "list" } blocks after { type: "entries", name }
-  const guardian = extractSpellBuffEffects(timed([
+  assert.deepEqual(extractSpellBuffEffects(timed([
     "Choose one of the following forms.",
     { type: "entries", name: "Primal Beast", entries: [] },
     {
@@ -532,37 +492,21 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
         "You gain resistance to poison damage.",
       ],
     },
-  ]));
-  assert.equal(guardian.length, 2);
-  assert.equal(guardian[0].label, "Primal Beast");
-  assert.deepEqual(guardian[0].changes, [
-    { kind: "speed-add", value: "10" },
-    { kind: "sense-grant", target: "darkvision", value: "120" },
-  ]);
-  assert.equal(guardian[1].label, "Great Tree");
-  assert.deepEqual(guardian[1].changes, [
-    { kind: "damage-resist", value: "poison" },
-  ]);
+  ])), []);
 
-  // 4. Alter Self: named entries choice (only Aquatic Adaptation produces numeric buff)
-  const alterSelf = extractSpellBuffEffects(timed([
+  assert.deepEqual(extractSpellBuffEffects(timed([
     "When you cast the spell, choose one of the following options, the effects of which last for the duration of the spell.",
     {
       type: "entries",
       name: "Aquatic Adaptation",
-      entries: ["You gain a swimming speed equal to 40 feet."],
+      entries: ["You gain a swimming speed of 40 feet."],
     },
     {
       type: "entries",
       name: "Natural Weapons",
       entries: ["You grow claws, fangs, spines, horns, or a different natural weapon of your choice."],
     },
-  ].map(n => (typeof n === "object" && n.name === "Aquatic Adaptation"
-    ? { ...n, entries: ["You gain a swimming speed of 40 feet."] }
-    : n))));
-  assert.equal(alterSelf.length, 1);
-  assert.equal(alterSelf[0].label, "Aquatic Adaptation");
-  assert.deepEqual(alterSelf[0].changes, [{ kind: "speed-grant", target: "swim", value: "40" }]);
+  ])), []);
 
   // 5. Primordial Ward: sentence 1 resistances kept, sentence 2 reaction immunity rejected
   const primordial = extractSpellBuffEffects(timed([
@@ -619,8 +563,8 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
     }],
   );
 
-  // 10. Real Tasha's Otherworldly Guise flight wording ("giving you a flying speed of 40 feet") & PHB True Seeing
-  const tashasReal = extractSpellBuffEffects(timed([
+  // 10. Conservative exclusion on multi-mode Tasha prose and single-spell PHB True Seeing special-case prose
+  assert.deepEqual(extractSpellBuffEffects(timed([
     "Uttering an incantation, you draw on the magic of the Lower Planes or Upper Planes (your choice) to transform yourself.",
     {
       type: "list",
@@ -631,20 +575,13 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
         "You have a +2 bonus to AC.",
       ],
     },
-  ]));
-  assert.equal(tashasReal.length, 2);
-  assert.equal(tashasReal[0].changes.some(c => c.kind === "speed-grant" && c.target === "fly" && c.value === "40"), true);
-  assert.equal(tashasReal[1].changes.some(c => c.kind === "speed-grant" && c.target === "fly" && c.value === "40"), true);
+  ])), []);
 
   assert.deepEqual(
     extractSpellBuffEffects(timed([
       "For the duration, the creature has {@sense truesight}, notices secret doors hidden by magic, and can see into the Ethereal Plane, all out to a range of 120 feet.",
     ])),
-    [{
-      slug: "buff",
-      label: "",
-      changes: [{ kind: "sense-grant", target: "truesight", value: "120" }],
-    }],
+    [],
   );
 
   // 11. False-positive rejections for created walls/eyes, immunity predicates, one-turn burst, tables, and thresholds

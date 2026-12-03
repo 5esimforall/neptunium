@@ -6,6 +6,7 @@ import {
   normalizeKeyPart,
   resolveRulesEdition,
 } from "../identity.mjs";
+import { pickBestMatchingRecipe } from "../recipes/registry.mjs";
 import { expandEntityCopies } from "./copy-expander.mjs";
 import {
   buildBookLookupMap,
@@ -25,6 +26,7 @@ import {
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
+/** @typedef {import('../../../../types/recipes.d.ts').RuleRecipe} RuleRecipe */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedSpellDataset} PairedSpellDataset */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
@@ -59,6 +61,7 @@ function isRitual(raw) {
  *   englishEntries: LoadedSpellRecord[],
  *   chineseEntries: LoadedSpellRecord[],
  *   sideDataEntries?: Raw5etoolsSideDataSpell[],
+ *   recipes?: readonly RuleRecipe[],
  *   books?: Raw5etoolsBookMeta[],
  *   bucketCount?: number | "adaptive",
  * }} params
@@ -68,12 +71,14 @@ export function pairSpellDataset({
   englishEntries,
   chineseEntries,
   sideDataEntries = [],
+  recipes = [],
   books = [],
   bucketCount = 256,
 }) {
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
   const sideDataResolver = createPairKeySideDataResolver(sideDataEntries);
+  const spellRecipes = Array.isArray(recipes) ? recipes.filter(r => r?.match?.prop === "spell") : [];
 
   const enExpandedRes = expandEntityCopies(englishEntries, { prop: "spell" });
   const cnExpandedRes = expandEntityCopies(chineseEntries, { prop: "spell" });
@@ -203,6 +208,12 @@ export function pairSpellDataset({
       chineseRaw: chinese,
       disambiguated,
     });
+    const recipe = pickBestMatchingRecipe(spellRecipes, {
+      prop: "spell",
+      source,
+      englishName,
+      chineseName,
+    });
 
     const bucket = "";
     const rawTime0 = Array.isArray(primary.time) && primary.time[0] && typeof primary.time[0] === "object"
@@ -271,6 +282,7 @@ export function pairSpellDataset({
       english,
       chinese,
       sideData,
+      ...(recipe ? { recipe } : {}),
       auditNotes,
     };
 

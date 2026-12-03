@@ -1,6 +1,7 @@
 // @ts-check
 
 import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, mapWithConcurrency, normalizeKeyPart } from "../identity.mjs";
+import { validateRecipeList } from "../recipes/validator.mjs";
 import { sha256Hex } from "./hash-utils.mjs";
 import { parseZipBytes } from "./zip-core.mjs";
 
@@ -208,6 +209,16 @@ export const LOCAL_CHINESE_SIDE_DATA_FILES = Object.freeze([
   "ours/foundry.json",
   "ours/sidedata.json",
   "ours/side-data.json",
+]);
+
+/** @type {readonly string[]} */
+export const LOCAL_CHINESE_RECIPE_DIRS = Object.freeze([
+  "ours/recipes",
+]);
+
+/** @type {readonly string[]} */
+export const LOCAL_CHINESE_RECIPE_FILES = Object.freeze([
+  "ours/recipes.json",
 ]);
 
 /**
@@ -792,6 +803,8 @@ async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, libra
  *   entityTypes?: readonly EntityType[] | "all",
  *   sideDataDirs?: readonly string[],
  *   sideDataFiles?: readonly string[],
+ *   recipeDirs?: readonly string[],
+ *   recipeFiles?: readonly string[],
  *   onProgress?: (progress: SnapshotBuildProgress) => void,
  * }} options
  * @returns {Promise<LoadedChineseDataset>}
@@ -801,6 +814,8 @@ export async function loadChineseDatasetFromFS({
   entityTypes = ALL_ENTITY_TYPES,
   sideDataDirs = LOCAL_CHINESE_SIDE_DATA_DIRS,
   sideDataFiles = LOCAL_CHINESE_SIDE_DATA_FILES,
+  recipeDirs = LOCAL_CHINESE_RECIPE_DIRS,
+  recipeFiles = LOCAL_CHINESE_RECIPE_FILES,
   onProgress,
 }) {
   const wantTypes = resolveEntityTypeSet(entityTypes);
@@ -842,6 +857,8 @@ export async function loadChineseDatasetFromFS({
   let books = [];
   /** @type {Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>} */
   const sourceMetas = [];
+  /** @type {import('../../../../types/recipes.d.ts').RuleRecipe[]} */
+  const recipes = [];
 
   try {
     const zipData = await readEntitiesFromZipArchive({
@@ -1080,6 +1097,39 @@ export async function loadChineseDatasetFromFS({
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 
+  /** @type {Set<string>} */
+  const recipePaths = new Set();
+  for (const relFile of recipeFiles) {
+    if (relFile && await fs.hasFile(relFile)) recipePaths.add(relFile);
+  }
+  for (const relDir of recipeDirs) {
+    for (const relFile of await fs.listJsonFiles(relDir)) {
+      recipePaths.add(relFile);
+    }
+  }
+  const sortedRecipePaths = [...recipePaths].sort();
+  for (const relPath of sortedRecipePaths) {
+    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
+    signatureParts.push({
+      label: relPath,
+      sha256: await sha256Hex(rawText),
+    });
+    let parsedDoc;
+    try {
+      parsedDoc = JSON.parse(rawText);
+    } catch (error) {
+      warnings.push(
+        `Skipped malformed recipe file "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+      continue;
+    }
+    const validation = validateRecipeList(parsedDoc, { requireBilingual: false });
+    recipes.push(...validation.validRecipes);
+    for (const err of validation.errors) {
+      warnings.push(`Skipped invalid recipe in "${relPath}": ${err}`);
+    }
+  }
+
   signatureParts.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   const sigInput = signatureParts.map(part => `${part.label}:${part.sha256}\n`).join("");
   const inputSignature = await sha256Hex(sigInput);
@@ -1093,6 +1143,7 @@ export async function loadChineseDatasetFromFS({
     monsterSideData,
     entitiesByType,
     entitySideDataByType,
+    recipes,
     books,
     sourceMetas,
     warnings,

@@ -83,8 +83,50 @@ export function extractInlineSideData(raw) {
 }
 
 /**
+ * Extract an inline `neptuniumRecipe` declaration from a raw 5etools / homebrew entry.
+ * @param {Record<string, unknown> | null | undefined} raw
+ * @returns {import('../../../types/recipes.d.ts').RuleRecipe | null}
+ */
+export function extractInlineRecipe(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const candidate = raw.neptuniumRecipe;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+  return /** @type {import('../../../types/recipes.d.ts').RuleRecipe} */ (structuredClone(candidate));
+}
+
+/**
+ * Append or replace named `foundryId` entries inside an array overlay while preserving base ordering.
+ * @param {unknown[]} baseList
+ * @param {unknown[]} additions
+ * @returns {unknown[]}
+ */
+function appendOverlayByFoundryId(baseList, additions) {
+  const out = structuredClone(baseList);
+  for (const rawItem of additions) {
+    const cloned = structuredClone(rawItem);
+    const fid = cloned && typeof cloned === "object" && !Array.isArray(cloned) && typeof (/** @type {Record<string, unknown>} */ (cloned)).foundryId === "string"
+      ? String((/** @type {Record<string, unknown>} */ (cloned)).foundryId).trim()
+      : "";
+    if (fid) {
+      const idx = out.findIndex(
+        existing => existing && typeof existing === "object" && !Array.isArray(existing)
+          && String((/** @type {Record<string, unknown>} */ (existing)).foundryId ?? "").trim() === fid,
+      );
+      if (idx >= 0) {
+        out[idx] = cloned;
+        continue;
+      }
+    }
+    out.push(cloned);
+  }
+  return out;
+}
+
+/**
  * Deterministically merge an overlay `sideData` definition onto a base `sideData` definition.
  * Scalar fields and activity/effect arrays in `overlay` win when specified; `system` and `flags` shallow-merge cleanly.
+ * Supports surgical patch directives: `activitiesMode: "append"`, `removeActivityIds`, `effectsMode: "append"`,
+ * and `stripEffectFlagNamespaces`.
  * @param {Record<string, unknown> | null | undefined} base
  * @param {Record<string, unknown> | null | undefined} overlay
  * @returns {Record<string, unknown> | null}
@@ -93,16 +135,65 @@ export function mergeSideDataDefinitions(base, overlay) {
   const hasBase = Boolean(base && typeof base === "object" && !Array.isArray(base));
   const hasOverlay = Boolean(overlay && typeof overlay === "object" && !Array.isArray(overlay));
   if (!hasBase && !hasOverlay) return null;
-  if (!hasBase) return structuredClone(/** @type {Record<string, unknown>} */ (overlay));
   if (!hasOverlay) return structuredClone(/** @type {Record<string, unknown>} */ (base));
 
-  const b = /** @type {Record<string, unknown>} */ (base);
+  const b = hasBase ? /** @type {Record<string, unknown>} */ (base) : {};
   const o = /** @type {Record<string, unknown>} */ (overlay);
   /** @type {Record<string, unknown>} */
-  const merged = structuredClone(b);
+  const merged = hasBase ? structuredClone(b) : {};
+
+  if (Array.isArray(o.removeActivityIds) && o.removeActivityIds.length > 0) {
+    const removeSet = new Set(
+      o.removeActivityIds
+        .filter(id => typeof id === "string" && id.trim().length > 0)
+        .map(id => id.trim()),
+    );
+    if (removeSet.size > 0) {
+      if (Array.isArray(merged.activities)) {
+        merged.activities = merged.activities.filter(item => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+          const rec = /** @type {Record<string, unknown>} */ (item);
+          const fid = typeof rec.foundryId === "string" ? rec.foundryId.trim() : "";
+          const id = typeof rec._id === "string" ? rec._id.trim() : "";
+          return !(fid && removeSet.has(fid)) && !(id && removeSet.has(id));
+        });
+      }
+      if (merged.system && typeof merged.system === "object" && !Array.isArray(merged.system)) {
+        const sysObj = /** @type {Record<string, unknown>} */ (merged.system);
+        if (Array.isArray(sysObj.activities)) {
+          sysObj.activities = sysObj.activities.filter(item => {
+            if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+            const rec = /** @type {Record<string, unknown>} */ (item);
+            const fid = typeof rec.foundryId === "string" ? rec.foundryId.trim() : "";
+            const id = typeof rec._id === "string" ? rec._id.trim() : "";
+            return !(fid && removeSet.has(fid)) && !(id && removeSet.has(id));
+          });
+        } else if (sysObj.activities && typeof sysObj.activities === "object") {
+          const actMap = /** @type {Record<string, unknown>} */ (sysObj.activities);
+          for (const [k, item] of Object.entries(actMap)) {
+            const rec = item && typeof item === "object" && !Array.isArray(item)
+              ? /** @type {Record<string, unknown>} */ (item)
+              : null;
+            const fid = rec && typeof rec.foundryId === "string" ? rec.foundryId.trim() : "";
+            const id = rec && typeof rec._id === "string" ? rec._id.trim() : "";
+            if (removeSet.has(k) || (fid && removeSet.has(fid)) || (id && removeSet.has(id))) {
+              delete actMap[k];
+            }
+          }
+        }
+      }
+      const prevRemoveIds = Array.isArray(merged.removeActivityIds)
+        ? merged.removeActivityIds.map(id => String(id).trim()).filter(Boolean)
+        : [];
+      merged.removeActivityIds = [...new Set([...prevRemoveIds, ...removeSet])];
+    }
+  }
 
   for (const [key, val] of Object.entries(o)) {
     if (val === undefined) continue;
+    if (key === "activitiesMode" || key === "effectsMode" || key === "removeActivityIds" || key === "stripEffectFlagNamespaces") {
+      continue;
+    }
     if ((key === "system" || key === "flags" || key === "prototypeToken") && val && typeof val === "object" && !Array.isArray(val)) {
       const prev = merged[key] && typeof merged[key] === "object" && !Array.isArray(merged[key])
         ? /** @type {Record<string, unknown>} */ (merged[key])
@@ -112,12 +203,69 @@ export function mergeSideDataDefinitions(base, overlay) {
         delete next["uses.max"];
       }
       merged[key] = { ...prev, ...next };
+    } else if (key === "activities" && Array.isArray(val)) {
+      if (Array.isArray(merged.activities) && o.activitiesMode === "append") {
+        merged.activities = appendOverlayByFoundryId(merged.activities, val);
+        if (b.activitiesMode === "append") {
+          merged.activitiesMode = "append";
+        } else {
+          delete merged.activitiesMode;
+        }
+      } else {
+        merged.activities = structuredClone(val);
+        if (o.activitiesMode === "append") {
+          merged.activitiesMode = "append";
+        } else {
+          delete merged.activitiesMode;
+        }
+      }
+    } else if (key === "effects" && Array.isArray(val)) {
+      if (Array.isArray(merged.effects) && o.effectsMode === "append") {
+        merged.effects = appendOverlayByFoundryId(merged.effects, val);
+        if (b.effectsMode === "append") {
+          merged.effectsMode = "append";
+        } else {
+          delete merged.effectsMode;
+        }
+      } else {
+        merged.effects = structuredClone(val);
+        if (o.effectsMode === "append") {
+          merged.effectsMode = "append";
+        } else {
+          delete merged.effectsMode;
+        }
+      }
     } else if (key === "advancement" && Array.isArray(val) && Array.isArray(merged.advancement) && o.advancementMode !== "replace") {
       merged.advancement = [...merged.advancement, ...structuredClone(val)];
     } else if (key === "items" && Array.isArray(val) && Array.isArray(merged.items)) {
       merged.items = [...merged.items, ...structuredClone(val)];
     } else {
       merged[key] = structuredClone(val);
+    }
+  }
+
+  if (Array.isArray(o.stripEffectFlagNamespaces) && o.stripEffectFlagNamespaces.length > 0) {
+    const stripSet = new Set(
+      o.stripEffectFlagNamespaces
+        .filter(ns => typeof ns === "string" && ns.trim().length > 0)
+        .map(ns => ns.trim()),
+    );
+    if (stripSet.size > 0) {
+      if (Array.isArray(merged.effects)) {
+        for (const eff of merged.effects) {
+          if (!eff || typeof eff !== "object" || Array.isArray(eff)) continue;
+          const effObj = /** @type {Record<string, unknown>} */ (eff);
+          if (!effObj.flags || typeof effObj.flags !== "object" || Array.isArray(effObj.flags)) continue;
+          const flagsObj = /** @type {Record<string, unknown>} */ (effObj.flags);
+          for (const ns of stripSet) {
+            delete flagsObj[ns];
+          }
+        }
+      }
+      const prevStripNs = Array.isArray(merged.stripEffectFlagNamespaces)
+        ? merged.stripEffectFlagNamespaces.map(ns => String(ns).trim()).filter(Boolean)
+        : [];
+      merged.stripEffectFlagNamespaces = [...new Set([...prevStripNs, ...stripSet])];
     }
   }
 
@@ -208,9 +356,19 @@ export function mergeSideData({
     };
   }
 
+  if (Array.isArray(sideData.removeActivityIds) && sideData.removeActivityIds.length > 0) {
+    for (const rawId of sideData.removeActivityIds) {
+      if (typeof rawId === "string" && rawId.trim()) {
+        delete activities[rawId.trim()];
+      }
+    }
+  }
+
   /** @type {Map<string, string>} */
   let idByFoundryId = new Map();
   let hasSideEffects = false;
+  /** @type {Dnd5eActiveEffectData[]} */
+  let newlyAddedEffects = [];
   if (Array.isArray(sideData.effects) && sideData.effects.length > 0) {
     const converted = convertSideDataEffects(sideData.effects, canonicalKey, warnings, fallbackImg, {
       isSpell: effectiveIsSpell,
@@ -219,9 +377,40 @@ export function mergeSideData({
       parentEnglishName,
       parentDisplayName,
     });
-    effects = converted.effects;
     idByFoundryId = converted.idByFoundryId;
-    hasSideEffects = effects.length > 0;
+    newlyAddedEffects = converted.effects;
+    hasSideEffects = converted.effects.length > 0;
+    if (sideData.effectsMode === "append") {
+      for (const eff of converted.effects) {
+        const existingIdx = effects.findIndex(prev => prev._id === eff._id);
+        if (existingIdx >= 0) {
+          effects[existingIdx] = eff;
+        } else {
+          effects.push(eff);
+        }
+      }
+      if (converted.effects.length > 0) {
+        usedSideDataAutomation = true;
+      }
+    } else {
+      effects = converted.effects;
+    }
+  }
+
+  if (Array.isArray(sideData.stripEffectFlagNamespaces) && sideData.stripEffectFlagNamespaces.length > 0) {
+    const stripSet = new Set(
+      sideData.stripEffectFlagNamespaces
+        .filter(ns => typeof ns === "string" && ns.trim().length > 0)
+        .map(ns => ns.trim()),
+    );
+    if (stripSet.size > 0) {
+      for (const eff of effects) {
+        if (!eff.flags || typeof eff.flags !== "object" || Array.isArray(eff.flags)) continue;
+        for (const ns of stripSet) {
+          delete eff.flags[ns];
+        }
+      }
+    }
   }
 
   const rawSystem = sideData.system && typeof sideData.system === "object" && !Array.isArray(sideData.system)
@@ -260,17 +449,19 @@ export function mergeSideData({
   };
 
   if (rawSideActivities) {
-    activities = hydrateSideDataActivities(rawSideActivities, hydrateCtx);
+    const hydrated = hydrateSideDataActivities(rawSideActivities, hydrateCtx);
+    activities = sideData.activitiesMode === "append" ? { ...activities, ...hydrated } : hydrated;
     usedSideDataAutomation = true;
   } else if (rawSystemActivities) {
-    activities = hydrateSideDataActivities(rawSystemActivities, hydrateCtx);
+    const hydrated = hydrateSideDataActivities(rawSystemActivities, hydrateCtx);
+    activities = sideData.activitiesMode === "append" ? { ...activities, ...hydrated } : hydrated;
     usedSideDataAutomation = true;
   } else if (hasSideEffects) {
     usedSideDataAutomation = true;
     const actList = Object.values(activities);
     for (const act of actList) {
       const existingIds = new Set((act.effects ?? []).map(ref => ref._id));
-      for (const eff of effects) {
+      for (const eff of newlyAddedEffects) {
         if (eff.transfer === true) continue;
         if (!existingIds.has(eff._id)) {
           act.effects.push({ _id: eff._id });

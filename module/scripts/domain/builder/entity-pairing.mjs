@@ -5,6 +5,7 @@ import {
   normalizeKeyPart,
   resolveRulesEdition,
 } from "../identity.mjs";
+import { pickBestMatchingRecipe } from "../recipes/registry.mjs";
 import { expandEntityCopies } from "./copy-expander.mjs";
 import {
   buildSpecificVariantRaw,
@@ -27,6 +28,7 @@ import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mj
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataGeneric} Raw5etoolsSideDataGeneric */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
+/** @typedef {import('../../../../types/recipes.d.ts').RuleRecipe} RuleRecipe */
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedGenericEntityDataset} PairedGenericEntityDataset */
@@ -400,6 +402,7 @@ function buildQualifierAndLookup(prop, raw, subprop, source, namePart, qualifier
  *   englishEntries: readonly LoadedEntityRecord[],
  *   chineseEntries: readonly LoadedEntityRecord[],
  *   sideDataEntries?: ReadonlyArray<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>,
+ *   recipes?: readonly RuleRecipe[],
  *   books?: readonly Raw5etoolsBookMeta[],
  *   bucketCount?: number | "adaptive",
  *   qualifierLookup?: ReturnType<typeof buildEntityQualifierLookup> | null,
@@ -412,12 +415,14 @@ export function pairGenericEntityDataset({
   englishEntries,
   chineseEntries,
   sideDataEntries = [],
+  recipes = [],
   books = [],
   bucketCount = "adaptive",
   qualifierLookup = null,
   expandMagicVariants = true,
 }) {
   const effectiveLookup = qualifierLookup ?? buildEntityQualifierLookup();
+  const propRecipes = Array.isArray(recipes) ? recipes.filter(r => r?.match?.prop === prop) : [];
 
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
@@ -596,6 +601,7 @@ export function pairGenericEntityDataset({
    *   auditNotes?: string[],
    *   disambiguated?: boolean,
    *   inheritedSideData?: Raw5etoolsSideDataGeneric | null,
+   *   inheritedRecipe?: RuleRecipe | null,
    * }} params
    */
   function emitEntity({
@@ -612,6 +618,7 @@ export function pairGenericEntityDataset({
     auditNotes = [],
     disambiguated = false,
     inheritedSideData = null,
+    inheritedRecipe = null,
   }) {
     if (emitted.has(key)) {
       pushAudit({
@@ -694,6 +701,16 @@ export function pairGenericEntityDataset({
     const featureType = Array.isArray(primary.featureType)
       ? primary.featureType.map(val => String(val).trim()).filter(Boolean)
       : undefined;
+    const recipe = pickBestMatchingRecipe(propRecipes, {
+      prop,
+      source,
+      englishName,
+      chineseName,
+      className: className ?? null,
+      subclassName: typeof primary.subclassName === "string" && primary.subclassName.trim()
+        ? primary.subclassName.trim()
+        : (subclassShortName ?? null),
+    }) ?? inheritedRecipe;
 
     /** @type {GenericEntityIndexEntry} */
     const indexEntry = {
@@ -735,6 +752,7 @@ export function pairGenericEntityDataset({
       english,
       chinese,
       ...(sideData ? { sideData } : {}),
+      ...(recipe ? { recipe } : {}),
       auditNotes,
     };
 
@@ -991,6 +1009,7 @@ export function pairGenericEntityDataset({
         const inheritedSideData = /** @type {Raw5etoolsSideDataGeneric | null} */ (
           mergeSideDataDefinitions(baseRec.sideData, varRec.sideData)
         );
+        const inheritedRecipe = varRec.recipe ?? baseRec.recipe ?? null;
         const specNotes = specStatus === "en-only"
           ? ["no-chinese-match"]
           : (specStatus === "zh-only"
@@ -1010,6 +1029,7 @@ export function pairGenericEntityDataset({
           sourceMeta: varSourceMeta ?? baseSourceMeta ?? null,
           auditNotes: specNotes,
           inheritedSideData,
+          inheritedRecipe,
         });
       }
     }

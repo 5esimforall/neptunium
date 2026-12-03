@@ -667,6 +667,8 @@ export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
 
   if (reusedActivities) {
     doc.flags.neptunium.automationSource = "srd-reuse";
+    delete doc.flags.neptunium.recipeId;
+    delete doc.flags.neptunium.recipeOrigin;
   }
   if (srdSourceUuid) {
     doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
@@ -774,6 +776,8 @@ export function applyGenericSrdReuse(convertedDoc, srdDoc, options = {}) {
 
   if (reusedActivities || reusedAdvancement || reusedEffects) {
     doc.flags.neptunium.automationSource = "srd-reuse";
+    delete doc.flags.neptunium.recipeId;
+    delete doc.flags.neptunium.recipeOrigin;
   }
   if (srdSourceUuid) {
     doc.flags.neptunium.srdSourceUuid = srdSourceUuid;

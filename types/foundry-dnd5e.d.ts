@@ -12,6 +12,16 @@ import type {
   SnapshotEntryDescriptor,
 } from "./correspondence.d.ts";
 import type { EntityType, LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
+import type {
+  CompiledRecipeOutput,
+  RecipeCompileContext,
+  RecipeOrigin,
+  RecipeRegistrationResult,
+  RecipeTemplateName,
+  RecipeValidationResult,
+  RegisteredRecipeEntry,
+  RuleRecipe,
+} from "./recipes.d.ts";
 import type { LruCacheStats } from "./shared/bifrost.d.ts";
 import type {
   GenericEntityIndexEntry,
@@ -31,7 +41,7 @@ export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 
 export type SpellDescriptionLanguage = "zh" | "en" | "bilingual";
 
-export type SpellAutomationSource = "srd-reuse" | "side-data" | "english-structured" | "chinese-structured";
+export type SpellAutomationSource = "srd-reuse" | "recipe" | "side-data" | "english-structured" | "chinese-structured";
 
 export type NeptuniumGlobalSearchEntities = "all" | "spells" | "monsters" | "none";
 
@@ -132,6 +142,10 @@ export interface Dnd5eUsesData {
 export interface Dnd5eActivityEffectRef {
   _id: string;
   onSave?: boolean;
+  level?: {
+    min?: number | null;
+    max?: number | null;
+  };
   [key: string]: unknown;
 }
 
@@ -310,6 +324,8 @@ export interface NeptuniumFlags {
   degraded: boolean;
   degradationReasons: string[];
   srdSourceUuid?: string | null;
+  recipeId?: string | null;
+  recipeOrigin?: RecipeOrigin | null;
 }
 
 export interface Dnd5eSpellDocumentData {
@@ -329,12 +345,15 @@ export interface SpellConversionOptions {
   nameMode?: SpellDisplayNameMode;
   descriptionLanguage?: SpellDescriptionLanguage;
   defaultImg?: string;
+  useUpstreamSpellSideData?: boolean;
+  extraRecipes?: readonly RuleRecipe[];
 }
 
 export interface SpellConversionResult {
   document: Dnd5eSpellDocumentData;
   warnings: string[];
   degraded: boolean;
+  overrideSrd?: boolean;
 }
 
 export interface SpellIndexFilter {
@@ -395,6 +414,7 @@ export interface SrdReuseOptions {
   reuseActivities?: boolean;
   ignoreSrdActivities?: boolean;
   ignoreSrdEffects?: boolean;
+  ignoreSrdAdvancement?: boolean;
   nameMode?: SpellDisplayNameMode;
 }
 
@@ -703,6 +723,7 @@ export interface MonsterConversionOptions {
   nameMode?: SpellDisplayNameMode;
   descriptionLanguage?: SpellDescriptionLanguage;
   defaultImg?: string;
+  extraRecipes?: readonly RuleRecipe[];
 }
 
 export interface MonsterConversionResult {
@@ -710,6 +731,7 @@ export interface MonsterConversionResult {
   spellReferences: MonsterSpellReference[];
   warnings: string[];
   degraded: boolean;
+  overrideSrd?: boolean;
 }
 
 export interface MonsterPreviewResult extends MonsterConversionResult {
@@ -961,6 +983,7 @@ export interface GenericItemConversionOptions {
   descriptionLanguage?: SpellDescriptionLanguage;
   defaultImg?: string;
   parentRace?: GenericEntityShardRecord | null;
+  extraRecipes?: readonly RuleRecipe[];
   resolveSpellUuid?: (ref: { name: string; source: string; rulesEdition: RulesEdition }) => string | null;
   resolveFeatureUuid?: (ref: {
     prop: "classFeature" | "subclassFeature" | "feat" | "optionalfeature";
@@ -1052,6 +1075,7 @@ export interface GenericItemConversionResult {
   document: Dnd5eGenericItemDocumentData;
   warnings: string[];
   degraded: boolean;
+  overrideSrd?: boolean;
 }
 
 export interface LiveClassProgressionBundle {
@@ -1324,6 +1348,11 @@ export interface NeptuniumModuleApi {
   ): Promise<WorldDocumentSnapshotMatchResult>;
   scanWorldUpdates?(options?: WorldRefreshScanOptions): Promise<WorldRefreshScanResult>;
   applyWorldUpdates?(options: WorldRefreshApplyOptions): Promise<WorldRefreshApplySummary>;
+  registerRecipes?(recipes: readonly RuleRecipe[], options?: { namespace?: string; overrideSrd?: boolean }): RecipeRegistrationResult;
+  unregisterRecipes?(idsOrNamespace: string | readonly string[]): number;
+  listRecipes?(filter?: { prop?: EntityType; origin?: RecipeOrigin; template?: RecipeTemplateName }): RegisteredRecipeEntry[];
+  validateRecipe?(raw: unknown, options?: { requireBilingual?: boolean }): RecipeValidationResult;
+  compileRecipe?(recipe: RuleRecipe, context?: RecipeCompileContext): CompiledRecipeOutput;
 }
 
 declare global {

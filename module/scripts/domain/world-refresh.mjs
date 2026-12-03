@@ -745,6 +745,16 @@ function buildNextNeptuniumFlags(existingFlagsRaw, targetFlagsRaw, mode, externa
     }
     if ((mode === "text" || externalTakeover.protectMechanics) && typeof existing.automationSource === "string" && existing.automationSource) {
       next.automationSource = existing.automationSource;
+      if (typeof existing.recipeId === "string" && existing.recipeId) {
+        next.recipeId = existing.recipeId;
+      } else {
+        delete next.recipeId;
+      }
+      if (typeof existing.recipeOrigin === "string" && existing.recipeOrigin) {
+        next.recipeOrigin = existing.recipeOrigin;
+      } else {
+        delete next.recipeOrigin;
+      }
     }
   }
 

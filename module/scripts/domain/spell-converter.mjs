@@ -23,7 +23,7 @@ import {
   resolveSpellDefaultIcon,
 } from "./core-icon-resolver.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import {
   VALID_DAMAGE_TYPES,
   applyAttackOtherActivityPolicy,
@@ -382,7 +382,6 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  *   level: number,
  *   activation: { type: string, value: number | null, condition: string },
  *   spellDurationSeconds: number | null,
- *   isOngoingDuration?: boolean,
  *   buffEffectBaseName?: string,
  *   fallbackImg?: string,
  *   locale?: import('../../../types/rule-semantics.d.ts').AutomationLabelLocale,
@@ -404,7 +403,6 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
     fallbackEffectImg: ctx.fallbackImg ?? DEFAULT_SPELL_IMG,
     ...(ctx.buffEffectBaseName ? { buffEffectBaseName: ctx.buffEffectBaseName } : {}),
     ...(ctx.locale ? { locale: ctx.locale } : {}),
-    ...(ctx.isOngoingDuration ? { isOngoingDuration: true } : {}),
   });
 
   return {
@@ -478,7 +476,6 @@ export function convertSpellRecord(record, options) {
   const semantics = extractSpellSemantics(structuralSpell, {
     level,
     isEnglishAuthoritative: Boolean(record.english),
-    chineseSpell: record.chinese,
   });
   const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
   const { range, target } = convertRangeAndTarget(structuralSpell, semantics.target ?? null, warnings);
@@ -498,14 +495,27 @@ export function convertSpellRecord(record, options) {
     : null;
   if (metaObj?.ritual === true) properties.push("ritual");
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedAuto = resolveEffectiveAutomation({
     prop: "spell",
     source: record.identity.source,
     englishName,
+    chineseName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: record.english,
     chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    useUpstreamSpellSideData: options.useUpstreamSpellSideData,
+    context: {
+      level,
+      durationSeconds: seconds,
+      isSpell: true,
+      activation,
+    },
   });
+  warnings.push(...resolvedAuto.warnings);
+  const effectiveSideData = resolvedAuto.sideData;
 
   /** @type {string[]} */
   const spellDamageTypes = [];
@@ -540,7 +550,7 @@ export function convertSpellRecord(record, options) {
     isHealing: spellIsHealing,
   });
   const img = resolveEntityIconWithPrecedence({
-    sideDataImg: effectiveSideData?.img,
+    sideDataImg: resolvedAuto.sideDataImg ?? effectiveSideData?.img,
     defaultImg: options.defaultImg,
     enrichedDefaultImg: enrichedSpellImg,
     fallbackImg: DEFAULT_SPELL_IMG,
@@ -559,7 +569,6 @@ export function convertSpellRecord(record, options) {
     level,
     activation,
     spellDurationSeconds: seconds,
-    isOngoingDuration,
     canonicalKey: record.identity.key,
     buffEffectBaseName: displayName,
     fallbackImg: img,
@@ -624,10 +633,13 @@ export function convertSpellRecord(record, options) {
     warnings,
   });
 
+  const usedRecipeAutomation = Boolean(resolvedAuto.usedRecipe && merged.usedSideDataAutomation);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Record<string, unknown>} */
   const flags = {
@@ -645,6 +657,8 @@ export function convertSpellRecord(record, options) {
       conversionHash: "",
       textLanguage: desc.usedLanguage,
       automationSource,
+      ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
+      ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons: [...new Set(degradationReasons)],
     },
@@ -653,8 +667,8 @@ export function convertSpellRecord(record, options) {
   if (merged.riders) {
     flags.dnd5e = { riders: merged.riders };
   }
-  if (record.sideData?.flags && typeof record.sideData.flags === "object" && !Array.isArray(record.sideData.flags)) {
-    for (const [ns, val] of Object.entries(record.sideData.flags)) {
+  if (effectiveSideData?.flags && typeof effectiveSideData.flags === "object" && !Array.isArray(effectiveSideData.flags)) {
+    for (const [ns, val] of Object.entries(effectiveSideData.flags)) {
       if (ns === "neptunium" || !val || typeof val !== "object") continue;
       flags[ns] = structuredClone(val);
     }
@@ -682,5 +696,6 @@ export function convertSpellRecord(record, options) {
     document,
     warnings,
     degraded,
+    overrideSrd: resolvedAuto.overrideSrd,
   };
 }

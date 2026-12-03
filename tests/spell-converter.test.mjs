@@ -365,7 +365,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
         descriptionEntries: ["+5 bonus to AC and immune to {@i Magic Missile}."],
       }],
     },
-  }), { snapshotId: "snap-v1" }).document;
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   assert.equal(shield.flags.neptunium.automationSource, "side-data");
   assert.equal(shield.system.activation.condition, "当你被攻击命中时");
   const shAct = Object.values(shield.system.activities)[0];
@@ -402,7 +402,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
       ],
       effects: [{ foundryId: "hex", name: "Hexed Strength", statuses: ["cursed"], changes: [{ key: "system.abilities.str.check.roll.mode", mode: "ADD", value: -1 }] }],
     },
-  }), { snapshotId: "snap-v1" }).document;
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   const hexActs = Object.values(hex.system.activities);
   assert.equal(hexActs[0].activation.override, true);
   assert.equal(hexActs[0].activation.type, "");
@@ -432,7 +432,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
       source: "PHB",
       effects: [{ changes: [{ key: "system.traits.dr.value", mode: "CUSTOM", value: "slashing" }] }],
     },
-  }), { snapshotId: "snap-v1" }).document;
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   assert.equal(bladeWard.flags.neptunium.automationSource, "side-data");
   assert.equal(bladeWard.effects.length, 1);
   assert.equal(bladeWard.effects[0].changes[0].mode, 0);
@@ -461,7 +461,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
       source: "TCE",
       system: { "range.value": 15, "range.units": "ft", "target.template.type": "" },
     },
-  }), { snapshotId: "snap-v1" }).document;
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   assert.equal(lightningLure.flags.neptunium.automationSource, "english-structured");
   assert.equal(lightningLure.system.range.value, "15");
   assert.equal(lightningLure.system.range.units, "ft");
@@ -489,7 +489,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
       source: "PHB",
       activities: [{ type: "attack", effects: [{ foundryId: "missingId" }] }],
     },
-  }), { snapshotId: "snap-v1" });
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true });
   assert.equal(Object.values(witchBoltRes.document.system.activities)[0].effects.length, 0);
   assert.ok(witchBoltRes.warnings.some(w => w.includes("missingId")));
 
@@ -517,7 +517,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
       activities: [{ type: "save", effects: [{ foundryId: "sg" }] }],
       effects: [{ foundryId: "sg", name: "Half Speed", changes: [{ key: "system.attributes.movement.walk", mode: "MULTIPLY", value: 0.5 }, { key: "system.damage.parts", mode: "ADD", value: [["1d4", "acid"]] }] }],
     },
-  }), { snapshotId: "snap-v1" }).document;
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   assert.equal(guardians.effects[0].changes[0].mode, 1);
   assert.equal(guardians.effects[0].changes[0].value, "0.5");
   assert.equal(guardians.effects[0].changes[1].value, '[["1d4","acid"]]');
@@ -624,7 +624,7 @@ test("handles zh-only structured conversion, epic level clamping, validation err
     chineseName: "污染",
     english: { name: "Pollute", source: "PHB", level: 1, school: "V", entries: ["Hi"] },
     sideData: { name: "Pollute", source: "PHB", system: { "__proto__.polluted": true } },
-  }), { snapshotId: "snap-v1" }), /Unsafe sideData\.system/i);
+  }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }), /Unsafe sideData\.system/i);
 });
 
 test("zh-only spell Chinese semantics handle formatted attack/cantrip scaling, bare-dice AoE + embedded upcast, healing, negative guards, and bilingual English invariant", () => {
@@ -968,7 +968,7 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
         },
       ],
     },
-  }), { snapshotId: "snap-b1" });
+  }), { snapshotId: "snap-b1", useUpstreamSpellSideData: true });
   assert.equal(
     JSON.stringify(booming.document.system.activities).includes("@attributes.spell.level"),
     false,
@@ -1001,7 +1001,7 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
         { type: "attack", effects: [{ foundryId: "witchBolt" }] },
       ],
     },
-  }), { snapshotId: "snap-b1" });
+  }), { snapshotId: "snap-b1", useUpstreamSpellSideData: true });
   assert.equal(witchBolt.warnings.some(w => w.includes("Unresolved sideData effect foundryId")), false);
   assert.ok(witchBolt.document.effects.some(e => e.name === "Witch Bolt" || e.name === "巫术箭"));
 
@@ -1142,7 +1142,7 @@ test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, sc
   assert.equal(dfActs[0].damage.parts[0].denomination, 4);
   assert.deepEqual(dfActs[0].damage.parts[0].types, ["radiant"]);
 
-  // 2. Ongoing repeat triggers across bonus, action, and zone/turn saves
+  // 2. Conservative single-activity prose (ongoing multi-phase cloning removed in favor of phased-state/zone-hazard recipes)
   const vampTouch = convertSpellRecord(makeRecord({
     source: "PHB",
     englishName: "Vampiric Touch",
@@ -1163,12 +1163,9 @@ test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, sc
     },
   }), { snapshotId: "snap-b2" });
   const vtActs = Object.values(vampTouch.document.system.activities);
-  assert.equal(vtActs.length, 2);
+  assert.equal(vtActs.length, 1);
   assert.equal(vtActs[0].type, "attack");
   assert.equal(vtActs[0].consumption.spellSlot, true);
-  assert.equal(vtActs[1].type, "attack");
-  assert.equal(vtActs[1].consumption.spellSlot, false);
-  assert.equal(vtActs[1].activation.type, "action");
 
   const heatMetal = convertSpellRecord(makeRecord({
     source: "PHB",
@@ -1190,10 +1187,8 @@ test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, sc
     },
   }), { snapshotId: "snap-b2" });
   const hmActs = Object.values(heatMetal.document.system.activities);
-  assert.equal(hmActs.length, 2);
+  assert.equal(hmActs.length, 1);
   assert.equal(hmActs[0].consumption.spellSlot, true);
-  assert.equal(hmActs[1].consumption.spellSlot, false);
-  assert.equal(hmActs[1].activation.type, "bonus");
 
   // 3. Upcast scaling: English {@damage} increase, dual initial+ongoing Chinese phrasing, flat temphp+damage broadcast, and "每比2环高一级"
   const frostFingers = convertSpellRecord(makeRecord({
@@ -1421,8 +1416,9 @@ test("Batch 2 systemic spell fixes: orphaned riders, ongoing repeat triggers, sc
   assert.equal(cloudOfDaggers.document.system.target.template.type, "cube");
   assert.equal(cloudOfDaggers.document.system.target.template.size, "5");
   const codActs = Object.values(cloudOfDaggers.document.system.activities);
-  assert.equal(codActs.length, 2);
-  assert.equal(codActs[1].consumption.spellSlot, false);
+  assert.equal(codActs.length, 1);
+  assert.equal(codActs[0].type, "damage");
+  assert.equal(codActs[0].consumption.spellSlot, true);
 
   const forcecage = convertSpellRecord(makeRecord({
     source: "XPHB",
@@ -1794,15 +1790,7 @@ test("Batch 3 high-confidence buff ActiveEffect synthesis: single compound buffs
       ],
     }),
   }), { snapshotId: "snap-b3" });
-  assert.equal(zhSynesthesia.document.effects.length, 2);
-  assert.equal(zhSynesthesia.document.effects[0].name, "通感术（视觉共鸣）");
-  assert.deepEqual(zhSynesthesia.document.effects[0].changes, [
-    { key: "system.attributes.senses.ranges.darkvision", mode: 4, value: "60" },
-  ]);
-  assert.equal(zhSynesthesia.document.effects[1].name, "通感术（灵能护壁）");
-  assert.deepEqual(zhSynesthesia.document.effects[1].changes, [
-    { key: "system.traits.dr.value", mode: 2, value: "psychic" },
-  ]);
+  assert.equal(zhSynesthesia.document.effects.length, 0);
 
   // 10. Negative controls -> 0 effects
   const instantBuff = convertSpellRecord(makeRecord({
@@ -1904,7 +1892,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
   // Deterministic _id must remain invariant across locales
   assert.equal(stormZh.effects[0]._id, stormEn.effects[0]._id);
 
-  // 2. Multi-variant save + ongoing repeat trigger ("ongoing turn trigger" & "Repeat (Bonus Action)")
+  // 2. Conservative save localization + condition naming + deterministic _id
   const multiVariantRecord = makeRecord({
     source: "HB",
     library: "third-party",
@@ -1930,8 +1918,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
   const mvEn = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "en" }).document;
   const mvZhActs = Object.values(mvZh.system.activities);
   const mvEnActs = Object.values(mvEn.system.activities);
-  assert.equal(mvZhActs[1].name, "重复触发（附赠动作）");
-  assert.equal(mvEnActs[1].name, "Repeat (Bonus Action)");
+  assert.equal(mvZhActs.length, 1);
   assert.equal(mvZh.effects[0].name, "目盲");
   assert.equal(mvEn.effects[0].name, "Blinded");
   assert.equal(mvZhActs[0]._id, mvEnActs[0]._id);
@@ -1964,34 +1951,67 @@ test("Systematic nameMode localization covers condition effects, damage variants
   assert.equal(mdZhActs[1].name, "2d8 寒冷");
   assert.equal(mdEnActs[1].name, "2d8 cold");
 
-  // 3. Ongoing turn trigger condition localization
-  const cloudRecord = makeRecord({
-    source: "PHB",
-    englishName: "Toxic Mist",
-    chineseName: "剧毒薄雾",
+  // 3. Choice resistance (*Protection from Energy*) + built-in showcase exclusive-modes recipes (*Guardian of Nature*, *Tasha*)
+  const guardianRec = makeRecord({
+    source: "XGE",
+    englishName: "Guardian of Nature",
+    chineseName: "自然守卫",
     english: {
-      name: "Toxic Mist",
-      source: "PHB",
-      level: 2,
-      school: "C",
-      time: [{ number: 1, unit: "action" }],
-      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      name: "Guardian of Nature",
+      source: "XGE",
+      level: 4,
+      school: "T",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
       duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
-      savingThrow: ["constitution"],
       entries: [
-        "Creatures take {@damage 2d8} poison damage on a failed save.",
-        "Whenever a creature enters the area for the first time on a turn or starts its turn there, it must make this save.",
+        "Choose one of the following forms to assume: Primal Beast or Great Tree.",
       ],
     },
+    chinese: {
+      name: "自然守卫",
+      source: "XGE",
+      level: 4,
+      school: "T",
+      entries: ["选择原始猛兽或参天巨树形态。"],
+    },
   });
-  const cloudZhActs = Object.values(convertSpellRecord(cloudRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document.system.activities);
-  const cloudEnActs = Object.values(convertSpellRecord(cloudRecord, { snapshotId: "snap-loc", nameMode: "en" }).document.system.activities);
-  assert.equal(cloudZhActs[1].name, "重复豁免");
-  assert.equal(cloudZhActs[1].activation.condition, "持续回合触发");
-  assert.equal(cloudEnActs[1].name, "Repeat Save");
-  assert.equal(cloudEnActs[1].activation.condition, "ongoing turn trigger");
+  const guardianZh = convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const guardianEn = convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  assert.equal(guardianZh.flags.neptunium.automationSource, "recipe");
+  assert.equal(guardianZh.effects[0].name, "原始猛兽");
+  assert.equal(guardianEn.effects[0].name, "Primal Beast");
 
-  // 4. Choice resistance & bilingual aligned options (*Protection from Energy*, *Tasha*, *Guardian of Nature*)
+  const tashaRec = makeRecord({
+    source: "TCE",
+    englishName: "Tasha's Otherworldly Guise",
+    chineseName: "塔莎超凡形态",
+    english: {
+      name: "Tasha's Otherworldly Guise",
+      source: "TCE",
+      level: 6,
+      school: "T",
+      time: [{ number: 1, unit: "bonus" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      entries: ["Draw on the magic of the Lower Planes or Upper Planes (your choice)."],
+    },
+    chinese: {
+      name: "塔莎超凡形态",
+      source: "TCE",
+      level: 6,
+      school: "T",
+      entries: ["从下层位面或上层位面中选择一项。"],
+    },
+  });
+  const tashaZh = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
+  const tashaEn = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  assert.equal(tashaZh.flags.neptunium.automationSource, "recipe");
+  assert.equal(tashaZh.effects[0].name, "下层位面");
+  assert.equal(tashaZh.effects[1].name, "上层位面");
+  assert.equal(tashaEn.effects[0].name, "Lower Planes");
+  assert.equal(tashaEn.effects[1].name, "Upper Planes");
+
   const protRec = makeRecord({
     source: "PHB",
     englishName: "Protection from Energy",
@@ -2014,72 +2034,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
   assert.equal(protEn.effects[0].name, "Protection from Energy (Acid Resistance)");
   assert.equal(protBi.effects[0].name, "防护能量 Protection from Energy（强酸抗性）");
 
-  const guardianRec = makeRecord({
-    source: "XGE",
-    englishName: "Guardian of Nature",
-    chineseName: "自然守卫",
-    english: {
-      name: "Guardian of Nature",
-      source: "XGE",
-      level: 4,
-      school: "T",
-      time: [{ number: 1, unit: "bonus" }],
-      range: { type: "point", distance: { type: "self" } },
-      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
-      entries: [
-        "Choose one of the following forms to assume: Primal Beast or Great Tree.",
-        { type: "entries", name: "Primal Beast", entries: [] },
-        { type: "list", items: ["Your walking speed increases by 10 feet."] },
-        { type: "entries", name: "Great Tree", entries: [] },
-        { type: "list", items: ["You gain resistance to poison damage."] },
-      ],
-    },
-    chinese: {
-      name: "自然守卫",
-      source: "XGE",
-      level: 4,
-      school: "T",
-      entries: [
-        "选择以下形态之一取得：",
-        { ENG_name: "Primal Beast", name: "原始猛兽", type: "entries", entries: ["形态增益"] },
-      ],
-    },
-  });
-  assert.equal(convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "zh" }).document.effects[0].name, "自然守卫（原始猛兽）");
-  assert.equal(convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "en" }).document.effects[0].name, "Guardian of Nature (Primal Beast)");
-
-  const tashaRec = makeRecord({
-    source: "TCE",
-    englishName: "Tasha's Otherworldly Guise",
-    chineseName: "塔莎超凡形态",
-    english: {
-      name: "Tasha's Otherworldly Guise",
-      source: "TCE",
-      level: 6,
-      school: "T",
-      time: [{ number: 1, unit: "bonus" }],
-      range: { type: "point", distance: { type: "self" } },
-      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
-      entries: [
-        "Uttering an incantation, you draw on the magic of the Lower Planes or Upper Planes (your choice) to transform yourself.",
-        { type: "list", items: ["You are immune to fire and poison damage (Lower Planes) or radiant and necrotic damage (Upper Planes)."] },
-      ],
-    },
-    chinese: {
-      name: "塔莎超凡形态",
-      source: "TCE",
-      level: 6,
-      school: "T",
-      entries: [
-        "你免疫火焰和毒素伤害（下层位面）或光耀和暗蚀伤害（上层位面）。",
-      ],
-    },
-  });
-  const tashaZh = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  assert.equal(tashaZh.effects[0].name, "塔莎超凡形态（下层位面）");
-  assert.equal(tashaZh.effects[1].name, "塔莎超凡形态（上层位面）");
-
-  // 5. sideData localization + invariant _id across locales
+  // 5. sideData localization (opt-in) + invariant _id across locales
   const sideRec = makeRecord({
     source: "PHB",
     englishName: "Witch Bolt",
@@ -2107,8 +2062,8 @@ test("Systematic nameMode localization covers condition effects, damage variants
       ],
     },
   });
-  const sideZh = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const sideEn = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const sideZh = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "zh", useUpstreamSpellSideData: true }).document;
+  const sideEn = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "en", useUpstreamSpellSideData: true }).document;
   const sideZhActs = Object.values(sideZh.system.activities);
   const sideEnActs = Object.values(sideEn.system.activities);
   assert.equal(sideZhActs[0].name, "施法与攻击");
@@ -2162,8 +2117,9 @@ test("Stage 1 spell-converter regressions: 1-round spells skip repeat activity a
     },
   }), { snapshotId: "snap-s1" }).document;
   const hpActs = Object.values(holdPersonPhb.system.activities);
-  assert.equal(hpActs.length, 2);
-  assert.equal(hpActs[1].consumption.spellSlot, false);
+  assert.equal(hpActs.length, 1);
+  assert.equal(hpActs[0].consumption.spellSlot, true);
+  assert.deepEqual(holdPersonPhb.effects[0].statuses, ["paralyzed"]);
 
   const wishPhb = convertSpellRecord(makeRecord({
     source: "PHB",

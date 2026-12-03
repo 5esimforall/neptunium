@@ -1240,6 +1240,8 @@ export function createSpellImporter(deps) {
       nameMode,
       descriptionLanguage: overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage,
       defaultImg: overrides.defaultImg,
+      extraRecipes: overrides.extraRecipes,
+      useUpstreamSpellSideData: overrides.useUpstreamSpellSideData,
     });
 
     if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
@@ -1283,11 +1285,12 @@ export function createSpellImporter(deps) {
       if (stage1Hit && stage1Hit.canReuseMechanics) {
         const srdDoc = await loadMatchedPackDocument(stage1Hit, { fullDocumentRequired: true });
         if (srdDoc) {
+          const skipUpstreamSpellSideData = record.identity.library !== "ours" && !overrides.useUpstreamSpellSideData;
           const reused = applySrdReuse(currentDoc, srdDoc, {
             matchTier: stage1Hit.tier,
             reuseIcon: !explicitIcon,
-            ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
-            ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+            ignoreSrdActivities: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdActivities)),
+            ignoreSrdEffects: Boolean(converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdEffects)),
             nameMode,
           });
           if (reused.reusedActivities) {
@@ -1499,6 +1502,7 @@ export function createSpellImporter(deps) {
       nameMode: overrides.nameMode ?? settings.defaultNameMode,
       descriptionLanguage: overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage,
       defaultImg: overrides.defaultImg,
+      extraRecipes: overrides.extraRecipes,
     });
 
     if (!settings.reuseOfficialSrd && !settings.reuseInstalledPackIcons) {
@@ -2240,6 +2244,7 @@ export function createSpellImporter(deps) {
       nameMode,
       descriptionLanguage,
       defaultImg: overrides.defaultImg,
+      extraRecipes: overrides.extraRecipes,
       parentRace,
       resolveFeatureUuid: overrides.resolveFeatureUuid ?? depResolvers?.resolveFeatureUuid,
       resolveSpellUuid: overrides.resolveSpellUuid ?? depResolvers?.resolveSpellUuid,
@@ -2267,8 +2272,9 @@ export function createSpellImporter(deps) {
       const reused = applyGenericSrdReuse(currentDoc, stage1SrdDoc, {
         matchTier: stage1Hit.tier,
         reuseIcon: !explicitIcon,
-        ignoreSrdActivities: record.sideData?.ignoreSrdActivities,
-        ignoreSrdEffects: record.sideData?.ignoreSrdEffects,
+        ignoreSrdActivities: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdActivities),
+        ignoreSrdEffects: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdEffects),
+        ignoreSrdAdvancement: Boolean(converted.overrideSrd || record.sideData?.ignoreSrdAdvancement),
         nameMode,
       });
       if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {

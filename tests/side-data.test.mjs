@@ -189,7 +189,8 @@ test("Stage 1 side-data hydration fixes no-damage onSave, entityDamageTypes fall
   assert.equal(noDmgActs[1].damage.onSave, "half");
   assert.deepEqual(noDmgActs[1].damage.parts[0].types, ["cold"]);
 
-  // 2. Multi-activity ongoing/follow-up spells clear spellSlot on secondary actions
+  // 2. Multi-activity ongoing/follow-up spells clear spellSlot using structural rules (blank activation,
+  // distinct trigger condition, or non-action secondary activation), without guessing from English activity names
   const hexMerged = mergeSideData({
     system: {},
     generatedActivities: {},
@@ -198,6 +199,7 @@ test("Stage 1 side-data hydration fixes no-damage onSave, entityDamageTypes fall
         { type: "damage", name: "Bonus Hex Damage", activation: { type: "" }, damage: { parts: [{ number: 1, denomination: 6, types: ["necrotic"] }] } },
         { type: "utility", name: "Place Curse", activation: { type: "action" } },
         { type: "utility", name: "Curse New Creature", activation: { type: "action" } },
+        { type: "utility", name: "Transfer Mark", activation: { type: "action", condition: "when the marked target drops to 0 HP" } },
       ],
     },
     canonicalKey: "spell|xphb|hex",
@@ -210,7 +212,8 @@ test("Stage 1 side-data hydration fixes no-damage onSave, entityDamageTypes fall
   const hexActs = Object.values(hexMerged.activities);
   assert.equal(hexActs[0].consumption.spellSlot, false);
   assert.equal(hexActs[1].consumption.spellSlot, true);
-  assert.equal(hexActs[2].consumption.spellSlot, false);
+  assert.equal(hexActs[2].consumption.spellSlot, true);
+  assert.equal(hexActs[3].consumption.spellSlot, false);
 
   const heatMerged = mergeSideData({
     system: {},

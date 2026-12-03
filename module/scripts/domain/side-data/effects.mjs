@@ -104,11 +104,16 @@ export function convertSideDataEffects(
     const rawEffectName = typeof raw.name === "string" && raw.name.trim()
       ? sanitizeShortText(raw.name.trim())
       : "Effect";
-    const effectName = localizeSideDataEffectName(rawEffectName, {
-      locale,
-      parentEnglishName,
-      parentDisplayName,
-    });
+    const rawEffectNameZh = typeof raw.nameZh === "string" && raw.nameZh.trim()
+      ? sanitizeShortText(raw.nameZh.trim())
+      : "";
+    const effectName = locale === "zh" && rawEffectNameZh
+      ? rawEffectNameZh
+      : localizeSideDataEffectName(rawEffectName, {
+          locale,
+          parentEnglishName,
+          parentDisplayName,
+        });
     const idSeed = foundryId
       ? `${canonicalKey}|effect|${foundryId}`
       : `${canonicalKey}|effect|idx:${idx}:${rawEffectName}`;
@@ -175,7 +180,12 @@ export function convertSideDataEffects(
       }
     }
 
-    let description = typeof raw.description === "string" ? sanitizeShortText(raw.description) : "";
+    let description = "";
+    if (locale === "zh" && typeof raw.descriptionZh === "string" && raw.descriptionZh.trim()) {
+      description = sanitizeShortText(raw.descriptionZh.trim());
+    } else if (typeof raw.description === "string") {
+      description = sanitizeShortText(raw.description);
+    }
     if (!description && Array.isArray(raw.descriptionEntries)) {
       description = renderEntries(raw.descriptionEntries);
     }

@@ -5,7 +5,7 @@ import {
   resolveEntityIconWithPrecedence,
   resolveRaceDefaultIcon,
 } from "./core-icon-resolver.mjs";
-import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   VALID_ACTOR_SIZES,
@@ -657,14 +657,21 @@ export function convertRaceRecord(record, options) {
   ).trim();
   const desc = renderEntityHtmlDescription(enMerged, zhMerged, options.descriptionLanguage ?? "zh");
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedRaceAuto = resolveEffectiveAutomation({
     prop: "race",
     source: record.identity.source,
     englishName: record.identity.englishName,
+    chineseName: record.identity.chineseName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: enMerged,
     chineseRaw: zhMerged,
+    extraRecipes: options.extraRecipes,
+    context: { isSpell: false },
   });
+  warnings.push(...resolvedRaceAuto.warnings);
+  const effectiveSideData = resolvedRaceAuto.sideData;
 
   const enrichedRaceImg = resolveRaceDefaultIcon({
     englishName: fullEnName,
@@ -903,10 +910,13 @@ export function convertRaceRecord(record, options) {
 
   system.advancement = merged.advancement;
 
+  const usedRecipeAutomation = Boolean(resolvedRaceAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -930,6 +940,8 @@ export function convertRaceRecord(record, options) {
         conversionHash: "",
         textLanguage: desc.usedLanguage,
         automationSource,
+        ...(usedRecipeAutomation && resolvedRaceAuto.recipeId ? { recipeId: resolvedRaceAuto.recipeId } : {}),
+        ...(usedRecipeAutomation && resolvedRaceAuto.recipeOrigin ? { recipeOrigin: resolvedRaceAuto.recipeOrigin } : {}),
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -945,7 +957,7 @@ export function convertRaceRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, overrideSrd: resolvedRaceAuto.overrideSrd };
 }
 
 /**
@@ -991,14 +1003,21 @@ export function convertBackgroundRecord(record, options) {
     ? `${desc.html}${desc.html ? "\n" : ""}${equipProse}`
     : desc.html;
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedBgAuto = resolveEffectiveAutomation({
     prop: "background",
     source: record.identity.source,
     englishName,
+    chineseName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: record.english,
     chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    context: { isSpell: false },
   });
+  warnings.push(...resolvedBgAuto.warnings);
+  const effectiveSideData = resolvedBgAuto.sideData;
 
   const enrichedBgImg = resolveBackgroundDefaultIcon({
     englishName,
@@ -1161,10 +1180,13 @@ export function convertBackgroundRecord(record, options) {
 
   system.advancement = merged.advancement;
 
+  const usedRecipeAutomation = Boolean(resolvedBgAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1188,6 +1210,8 @@ export function convertBackgroundRecord(record, options) {
         conversionHash: "",
         textLanguage: desc.usedLanguage,
         automationSource,
+        ...(usedRecipeAutomation && resolvedBgAuto.recipeId ? { recipeId: resolvedBgAuto.recipeId } : {}),
+        ...(usedRecipeAutomation && resolvedBgAuto.recipeOrigin ? { recipeOrigin: resolvedBgAuto.recipeOrigin } : {}),
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -1203,5 +1227,5 @@ export function convertBackgroundRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, overrideSrd: resolvedBgAuto.overrideSrd };
 }

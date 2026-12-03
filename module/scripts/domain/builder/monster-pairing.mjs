@@ -5,6 +5,7 @@ import {
   normalizeKeyPart,
   resolveRulesEdition,
 } from "../identity.mjs";
+import { pickBestMatchingRecipe } from "../recipes/registry.mjs";
 import { expandMonsterCopies } from "./copy-expander.mjs";
 import {
   buildBookLookupMap,
@@ -26,6 +27,7 @@ import {
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonsterTemplate} Raw5etoolsMonsterTemplate */
 /** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
+/** @typedef {import('../../../../types/recipes.d.ts').RuleRecipe} RuleRecipe */
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
@@ -124,6 +126,7 @@ function resolveMonsterLegendaryGroup(english, chinese, enLegMap, cnLegMap) {
  *   englishLegendaryGroups?: Raw5etoolsLegendaryGroup[],
  *   chineseLegendaryGroups?: Raw5etoolsLegendaryGroup[],
  *   sideDataEntries?: Raw5etoolsSideDataMonster[],
+ *   recipes?: readonly RuleRecipe[],
  *   books?: Raw5etoolsBookMeta[],
  *   bucketCount?: number | "adaptive",
  * }} params
@@ -137,11 +140,13 @@ export function pairMonsterDataset({
   englishLegendaryGroups = [],
   chineseLegendaryGroups = [],
   sideDataEntries = [],
+  recipes = [],
   books = [],
   bucketCount = 256,
 }) {
   const bookMap = buildBookLookupMap(books);
   const { audit, pushAudit, getConflictCount } = createAuditCollector();
+  const monsterRecipes = Array.isArray(recipes) ? recipes.filter(r => r?.match?.prop === "monster") : [];
 
   const enExpandedRes = expandMonsterCopies(englishEntries, englishTemplates);
   const cnExpandedRes = expandMonsterCopies(chineseEntries, chineseTemplates);
@@ -274,6 +279,12 @@ export function pairMonsterDataset({
       chineseRaw: chinese,
       disambiguated,
     });
+    const recipe = pickBestMatchingRecipe(monsterRecipes, {
+      prop: "monster",
+      source,
+      englishName,
+      chineseName,
+    });
 
     const cr = extractCrSummary(primary.cr);
     const legendaryGroup = resolveMonsterLegendaryGroup(english, chinese, enLegMap, cnLegMap);
@@ -316,6 +327,7 @@ export function pairMonsterDataset({
       chinese,
       legendaryGroup,
       sideData,
+      ...(recipe ? { recipe } : {}),
       auditNotes,
     };
 

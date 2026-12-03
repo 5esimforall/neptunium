@@ -8,7 +8,7 @@ import {
   resolveFeatureDefaultIcon,
   resolveSubclassDefaultIcon,
 } from "./core-icon-resolver.mjs";
-import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import {
   applyAttackOtherActivityPolicy,
 } from "./dnd5e/dnd5e-rules.mjs";
@@ -639,14 +639,21 @@ export function convertClassRecord(record, options) {
   const displayName = formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "Class");
   const desc = renderEntityHtmlDescription(record.english, record.chinese, descriptionLanguage);
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedAuto = resolveEffectiveAutomation({
     prop: "class",
     source: record.identity.source,
     englishName,
+    chineseName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: record.english,
     chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    context: { isSpell: false },
   });
+  warnings.push(...resolvedAuto.warnings);
+  const effectiveSideData = resolvedAuto.sideData;
 
   const identifier = resolveCanonicalClassIdentifier(
     englishName,
@@ -994,10 +1001,13 @@ export function convertClassRecord(record, options) {
 
   system.advancement = merged.advancement;
 
+  const usedRecipeAutomation = Boolean(resolvedAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1021,6 +1031,8 @@ export function convertClassRecord(record, options) {
         conversionHash: "",
         textLanguage: desc.usedLanguage,
         automationSource,
+        ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
+        ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -1036,7 +1048,7 @@ export function convertClassRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
 }
 
 /**
@@ -1085,15 +1097,23 @@ export function convertSubclassRecord(record, options) {
     : "";
   const identifier = resolveSafeAsciiIdentifier(englishName || rawShortEn, chineseName, "sub", record.identity.key);
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedAuto = resolveEffectiveAutomation({
     prop: "subclass",
     source: record.identity.source,
     englishName,
+    chineseName,
     className: classIdentifier,
+    subclassName: englishName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: record.english,
     chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    context: { isSpell: false },
   });
+  warnings.push(...resolvedAuto.warnings);
+  const effectiveSideData = resolvedAuto.sideData;
 
   const enrichedSubclassImg = resolveSubclassDefaultIcon({
     identifier,
@@ -1217,10 +1237,13 @@ export function convertSubclassRecord(record, options) {
 
   system.advancement = merged.advancement;
 
+  const usedRecipeAutomation = Boolean(resolvedAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1244,6 +1267,8 @@ export function convertSubclassRecord(record, options) {
         conversionHash: "",
         textLanguage: desc.usedLanguage,
         automationSource,
+        ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
+        ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -1259,7 +1284,7 @@ export function convertSubclassRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
 }
 
 /**
@@ -1310,15 +1335,28 @@ export function convertFeatureRecord(record, options) {
     ? resolveParentClassIdentifier(structural.className, record.identity.qualifier, record.identity.key)
     : undefined;
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedAuto = resolveEffectiveAutomation({
     prop,
     source: record.identity.source,
     englishName,
+    chineseName,
     className: parentClassSlug,
+    subclassName: prop === "subclassFeature" && typeof structural.subclassShortName === "string"
+      ? structural.subclassShortName
+      : undefined,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: record.english,
     chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    context: {
+      isSpell: false,
+      activation: { type: "action", value: 1, condition: "" },
+    },
   });
+  warnings.push(...resolvedAuto.warnings);
+  const effectiveSideData = resolvedAuto.sideData;
 
   const enrichedFeatImg = resolveFeatureDefaultIcon({
     prop,
@@ -1459,10 +1497,13 @@ export function convertFeatureRecord(record, options) {
   );
   system.advancement = merged.advancement;
 
+  const usedRecipeAutomation = Boolean(resolvedAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {
@@ -1480,6 +1521,8 @@ export function convertFeatureRecord(record, options) {
       conversionHash: "",
       textLanguage: desc.usedLanguage,
       automationSource,
+      ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
+      ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons,
       srdSourceUuid: null,
@@ -1513,5 +1556,5 @@ export function convertFeatureRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
 }

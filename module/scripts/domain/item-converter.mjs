@@ -6,7 +6,7 @@ import {
   resolveEntityIconWithPrecedence,
   resolveItemDefaultIcon,
 } from "./core-icon-resolver.mjs";
-import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import {
   applyAttackOtherActivityPolicy,
   normalizeDnd5eFormula,
@@ -397,14 +397,24 @@ export function convertItemRecord(record, options) {
   const classified = classifyItemDocumentType(structural, englishName, chineseName);
   let docType = classified.docType;
 
-  const effectiveSideData = resolveEffectiveSideData({
+  const resolvedAuto = resolveEffectiveAutomation({
     prop: "item",
     source: record.identity.source,
     englishName,
+    chineseName,
+    library: record.identity.library,
     recordSideData: record.sideData,
+    recordRecipe: record.recipe,
     englishRaw: enFlat,
     chineseRaw: zhFlat,
+    extraRecipes: options.extraRecipes,
+    context: {
+      isSpell: false,
+      activation: { type: "action", value: 1, condition: "" },
+    },
   });
+  warnings.push(...resolvedAuto.warnings);
+  const effectiveSideData = resolvedAuto.sideData;
 
   if (typeof effectiveSideData?.type === "string" && effectiveSideData.type.trim() && classified.typeCode !== "A" && classified.typeCode !== "AF") {
     docType = /** @type {Dnd5eGenericItemDocumentData["type"]} */ (effectiveSideData.type.trim());
@@ -823,10 +833,13 @@ export function convertItemRecord(record, options) {
     };
   }
 
+  const usedRecipeAutomation = Boolean(resolvedAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = merged.usedSideDataAutomation
-    ? "side-data"
-    : (enFlat ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (merged.usedSideDataAutomation
+      ? "side-data"
+      : (enFlat ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {
@@ -844,6 +857,8 @@ export function convertItemRecord(record, options) {
       conversionHash: "",
       textLanguage: desc.usedLanguage,
       automationSource,
+      ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
+      ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons,
       srdSourceUuid: null,
@@ -881,5 +896,6 @@ export function convertItemRecord(record, options) {
     document,
     warnings,
     degraded,
+    overrideSrd: resolvedAuto.overrideSrd,
   };
 }

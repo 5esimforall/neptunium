@@ -377,30 +377,6 @@ export function formatVariantFallbackLabel(idx, locale = "en") {
 }
 
 /**
- * Format the auto-synthesized free repeat/ongoing follow-up activity name.
- * @param {string} activationType
- * @param {string} primaryType
- * @param {AutomationLabelLocale} [locale]
- * @returns {string}
- */
-export function formatOngoingRepeatActivityName(activationType, primaryType, locale = "en") {
-  if (locale === "zh") {
-    if (activationType === "bonus") return `重复触发（${DND5E_CORE_TERM_ZH["bonus action"]}）`;
-    if (activationType === "action") return `重复触发（${DND5E_CORE_TERM_ZH.action}）`;
-    if (activationType === "reaction") return `重复触发（${DND5E_CORE_TERM_ZH.reaction}）`;
-    if (primaryType === "save") return `重复${DND5E_ACTIVITY_TYPE_ZH.save}`;
-    if (primaryType === "attack") return `重复${DND5E_ACTIVITY_TYPE_ZH.attack}`;
-    return "持续伤害";
-  }
-  if (activationType === "bonus") return "Repeat (Bonus Action)";
-  if (activationType === "action") return "Repeat (Action)";
-  if (activationType === "reaction") return "Repeat (Reaction)";
-  if (primaryType === "save") return "Repeat Save";
-  if (primaryType === "attack") return "Repeat Attack";
-  return "Ongoing Damage";
-}
-
-/**
  * Translate recurring English `activation.condition` trigger phrases into Chinese when `locale === "zh"`.
  * Unknown free-form prose is returned untouched.
  * @param {string} rawCondition

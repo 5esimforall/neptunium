@@ -20,6 +20,7 @@ import type {
   RulesEdition,
   SpellCanonicalIdentity,
 } from "./fiveetools.d.ts";
+import type { RuleRecipe } from "./recipes.d.ts";
 
 export interface SnapshotSourceInfo {
   kind: string;
@@ -81,6 +82,7 @@ export interface SpellShardRecord {
   english: Raw5etoolsSpell | null;
   chinese: Raw5etoolsSpell | null;
   sideData: Raw5etoolsSideDataSpell | null;
+  recipe?: RuleRecipe | null;
   auditNotes: string[];
 }
 
@@ -151,6 +153,7 @@ export interface MonsterShardRecord {
     chinese: Raw5etoolsLegendaryGroup | null;
   } | null;
   sideData: Raw5etoolsSideDataMonster | null;
+  recipe?: RuleRecipe | null;
   auditNotes: string[];
 }
 
@@ -190,6 +193,7 @@ export interface GenericEntityShardRecord {
   english: Record<string, unknown> | null;
   chinese: Record<string, unknown> | null;
   sideData?: Raw5etoolsSideDataGeneric | null;
+  recipe?: RuleRecipe | null;
   auditNotes: string[];
 }
 
@@ -242,6 +246,7 @@ export interface LoadedChineseDataset {
   monsterSideData?: Raw5etoolsSideDataMonster[];
   entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
   entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
+  recipes?: RuleRecipe[];
   books: Raw5etoolsBookMeta[];
   sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta; library: LibraryKind }>;
   warnings: string[];
@@ -257,6 +262,7 @@ export interface LoadedEnglishDataset {
   monsterSideData: Raw5etoolsSideDataMonster[];
   entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>;
   entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
+  recipes?: RuleRecipe[];
   books: Raw5etoolsBookMeta[];
   warnings: string[];
   meta: SnapshotSourceInfo;

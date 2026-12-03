@@ -28,7 +28,7 @@ import {
 } from "./dnd5e/dnd5e-rules.mjs";
 import { applyMonsterSideData } from "./side-data.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
-import { resolveEffectiveSideData } from "./dnd5e/curated-side-data.mjs";
+import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
 export { computeProficiencyBonus };
@@ -1063,15 +1063,22 @@ export function convertMonsterRecord(record, options) {
     disposition: -1,
   };
 
+  const resolvedMonsterAuto = resolveEffectiveAutomation({
+    prop: "monster",
+    source: record.identity.source,
+    englishName: record.identity.englishName,
+    chineseName: record.identity.chineseName,
+    library: record.identity.library,
+    recordSideData: record.sideData,
+    recordRecipe: record.recipe,
+    englishRaw: record.english,
+    chineseRaw: record.chinese,
+    extraRecipes: options.extraRecipes,
+    context: { isSpell: false },
+  });
+  warnings.push(...resolvedMonsterAuto.warnings);
   const effectiveSideData = /** @type {import('../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster | null} */ (
-    resolveEffectiveSideData({
-      prop: "monster",
-      source: record.identity.source,
-      englishName: record.identity.englishName,
-      recordSideData: record.sideData,
-      englishRaw: record.english,
-      chineseRaw: record.chinese,
-    })
+    resolvedMonsterAuto.sideData
   );
 
   const { actorImg, actorEffects, extraActorFlags, appliedSideData } = applyMonsterSideData({
@@ -1099,10 +1106,13 @@ export function convertMonsterRecord(record, options) {
     system.traits.size = mappedSz ?? sizeInfo.size;
   }
 
+  const usedRecipeAutomation = Boolean(resolvedMonsterAuto.usedRecipe);
   /** @type {SpellAutomationSource} */
-  const automationSource = appliedSideData
-    ? "side-data"
-    : (record.english ? "english-structured" : "chinese-structured");
+  const automationSource = usedRecipeAutomation
+    ? "recipe"
+    : (appliedSideData
+      ? "side-data"
+      : (record.english ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eNpcDocumentData["flags"]} */
   const actorFlags = {
@@ -1121,6 +1131,8 @@ export function convertMonsterRecord(record, options) {
       conversionHash: "",
       textLanguage: biographyHtml ? usedLanguage : descriptionLanguage,
       automationSource,
+      ...(usedRecipeAutomation && resolvedMonsterAuto.recipeId ? { recipeId: resolvedMonsterAuto.recipeId } : {}),
+      ...(usedRecipeAutomation && resolvedMonsterAuto.recipeOrigin ? { recipeOrigin: resolvedMonsterAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons,
       srdSourceUuid: null,
@@ -1153,5 +1165,6 @@ export function convertMonsterRecord(record, options) {
     spellReferences: embedded.spellReferences,
     warnings,
     degraded,
+    overrideSrd: resolvedMonsterAuto.overrideSrd,
   };
 }

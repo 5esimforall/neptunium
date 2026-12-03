@@ -129,11 +129,6 @@ export interface TargetAreaIr {
   affects: TargetAffectsIr;
 }
 
-export interface OngoingRepeatIr {
-  activationType: "bonus" | "action" | "reaction" | "";
-  condition: string;
-}
-
 export type BuffChangeKind =
   | "ac-bonus"
   | "ac-calc-mage"
@@ -180,7 +175,6 @@ export interface RuleSemanticsIr {
   conditions: string[];
   isSummon: boolean;
   hasUnconditionalOnHitSave?: boolean;
-  ongoingRepeat?: OngoingRepeatIr | null;
   buffEffects?: BuffEffectIr[];
 }
 
@@ -257,7 +251,6 @@ export interface ActivityMappingOptions {
   };
   includeTargetOnActivity?: boolean;
   emitUtilityFallback?: boolean;
-  isOngoingDuration?: boolean;
   buffEffectBaseName?: string;
   locale?: AutomationLabelLocale;
 }

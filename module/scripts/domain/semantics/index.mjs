@@ -6,7 +6,6 @@ import {
   detectUnconditionalOnHitSave,
   extractAttackHeader,
   extractChineseSpellAttack,
-  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractStandardConditions,
   extractTargetArea,
@@ -37,7 +36,6 @@ export {
   extractAttackHeader,
   extractChineseSpellAttack,
   extractDamageClauses,
-  extractOngoingRepeatTrigger,
   extractSavingThrow,
   extractSpellBuffEffects,
   extractSpellCantripScaling,
@@ -90,7 +88,6 @@ export function createEmptySemantics(sourceKind) {
     buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: false,
-    ongoingRepeat: null,
   };
 }
 
@@ -100,7 +97,7 @@ export function createEmptySemantics(sourceKind) {
  * @param {{ level: number, isEnglishAuthoritative?: boolean, chineseSpell?: Raw5etoolsSpell | null }} opts
  * @returns {RuleSemanticsIr}
  */
-export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false, chineseSpell = null }) {
+export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false }) {
   const { strsMain, strCantripScaling, embeddedHigherEntries } = partitionSpellEntryStrings(
     structuralSpell.entries,
     level === 0 ? structuralSpell.entriesHigherLevel : null,
@@ -184,10 +181,9 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     entityDamageTypes,
     target,
     conditions,
-    buffEffects: extractSpellBuffEffects(structuralSpell, { chineseSpell }),
+    buffEffects: extractSpellBuffEffects(structuralSpell),
     isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
     hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
-    ongoingRepeat: level > 0 ? extractOngoingRepeatTrigger(strsMain) : null,
   };
 }
 
@@ -234,7 +230,6 @@ export function extractCreatureFeatureSemantics(entry) {
     buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
-    ongoingRepeat: null,
   };
 }
 
@@ -280,6 +275,5 @@ export function extractPlayerFeatureSemantics(entry) {
     buffEffects: [],
     isSummon: false,
     hasUnconditionalOnHitSave: Boolean(attack && save && detectUnconditionalOnHitSave(entryStrs)),
-    ongoingRepeat: null,
   };
 }

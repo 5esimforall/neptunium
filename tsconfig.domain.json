@@ -8,6 +8,7 @@
     "types/babele.d.ts",
     "types/fiveetools.d.ts",
     "types/foundry-dnd5e.d.ts",
+    "types/recipes.d.ts",
     "types/rule-semantics.d.ts",
     "types/snapshot.d.ts",
     "module/scripts/domain/**/*.mjs"
