@@ -9,6 +9,7 @@ import {
   resolveParentClassIdentifier,
 } from "../domain/class-converter.mjs";
 import { buildAsciiIdentifier, deterministicFoundryId } from "../domain/conversion-utils.mjs";
+import { normalizePreferExternalMode, shouldHandoverOnImport } from "../domain/cpr-medkit.mjs";
 import {
   applyAttackOtherActivityPolicy,
   isValidFoundryIconPath,
@@ -79,9 +80,11 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').PreferExternalAutomationMode} PreferExternalAutomationMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
@@ -359,7 +362,12 @@ function resolvePackSourceBooks(pack) {
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
  *     reuseInstalledPackIcons?: boolean,
+ *     preferExternalAutomationOnImport?: PreferExternalAutomationMode,
  *   },
+ *   getCprMedkitBridge?: () => ({
+ *     withSuppressedCreateHook?: <T>(fn: () => Promise<T>) => Promise<T>,
+ *     applyPreferredExternalAutomation?: (item: unknown, options?: Record<string, unknown>) => Promise<unknown>,
+ *   } | null | undefined),
  *   getPacks?: () => unknown,
  *   getActors?: () => unknown,
  *   getItems?: () => unknown,
@@ -383,6 +391,7 @@ export function createSpellImporter(deps) {
   const {
     snapshotClient,
     getSettings,
+    getCprMedkitBridge = () => null,
     getPacks = () => (typeof game !== "undefined" ? game.packs : undefined),
     getActors = () => (typeof game !== "undefined" ? game.actors : undefined),
     getItems = () => (typeof game !== "undefined" ? game.items : undefined),
@@ -1416,20 +1425,45 @@ export function createSpellImporter(deps) {
   }
 
   /**
+   * Wrap DB creation calls cleanly when `cprMedkitBridge` is active to suppress duplicate `createItem` hooks.
+   * @template T
+   * @param {() => Promise<T>} fn
+   * @returns {Promise<T>}
+   */
+  function runWithCreateSuppression(fn) {
+    const bridge = getCprMedkitBridge?.();
+    if (bridge && typeof bridge.withSuppressedCreateHook === "function") {
+      return bridge.withSuppressedCreateHook(fn);
+    }
+    return fn();
+  }
+
+  /**
    * Materialize converted Item document data into a World Item, owned Actor, or unlocked Compendium.
    * @param {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData} documentData
    * @param {string} [targetId]
+   * @param {ItemImportOptions} [importOptions]
    * @returns {Promise<unknown>}
    */
-  async function importSpellData(documentData, targetId = "world") {
+  async function importSpellData(documentData, targetId = "world", importOptions = {}) {
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(documentData)));
     stripVirtualCompendiumSource(payload);
+    const bridge = getCprMedkitBridge?.() ?? null;
 
     if (!targetId || targetId === "world") {
       if (!canCreateWorldItem()) {
         throw new Error("Current user does not have permission to create world Items.");
       }
-      return createItem(payload, { keepEmbeddedIds: true });
+      const created = await runWithCreateSuppression(() =>
+        createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
+      );
+      if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && created) {
+        await bridge.applyPreferredExternalAutomation(created, {
+          targetKind: "world",
+          preferExternalAutomation: importOptions?.preferExternalAutomation,
+        });
+      }
+      return created;
     }
 
     if (targetId.startsWith("actor:")) {
@@ -1439,8 +1473,26 @@ export function createSpellImporter(deps) {
       if (!actor || !actor.isOwner) {
         throw new Error(`Owned actor "${actorId}" not found.`);
       }
-      const created = await actor.createEmbeddedDocuments("Item", [payload], { keepEmbeddedIds: true });
-      return Array.isArray(created) ? (created[0] ?? created) : created;
+      const created = await runWithCreateSuppression(() =>
+        actor.createEmbeddedDocuments("Item", [payload], {
+          keepEmbeddedIds: true,
+          neptuniumSkipExternalHandover: true,
+        }),
+      );
+      const itemDoc = Array.isArray(created) ? (created[0] ?? created) : created;
+      if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && itemDoc) {
+        const actorRec = /** @type {{ type?: string, items?: unknown }} */ (/** @type {unknown} */ (actor));
+        const hasClassItem = collectionValues(actorRec.items).some(
+          entry => entry && typeof entry === "object" && (/** @type {{ type?: unknown }} */ (entry)).type === "class",
+        );
+        await bridge.applyPreferredExternalAutomation(itemDoc, {
+          targetKind: "actor",
+          actorType: actorRec.type ?? null,
+          hasClassItem,
+          preferExternalAutomation: importOptions?.preferExternalAutomation,
+        });
+      }
+      return itemDoc;
     }
 
     if (targetId.startsWith("pack:")) {
@@ -2476,12 +2528,13 @@ export function createSpellImporter(deps) {
    * @param {EntityType} entityType
    * @param {GenericEntityDocumentData} documentData
    * @param {string} [targetId]
+   * @param {ItemImportOptions} [importOptions]
    * @returns {Promise<unknown>}
    */
-  async function importEntityData(entityType, documentData, targetId = "world") {
+  async function importEntityData(entityType, documentData, targetId = "world", importOptions = {}) {
     const docName = getEntityDocumentName(entityType);
     if (docName === "Item") {
-      return importSpellData(/** @type {Dnd5eGenericItemDocumentData} */ (documentData), targetId);
+      return importSpellData(/** @type {Dnd5eGenericItemDocumentData} */ (documentData), targetId, importOptions);
     }
 
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(documentData)));
@@ -2535,7 +2588,7 @@ export function createSpellImporter(deps) {
    * @param {EntityType} entityType
    * @param {string} key
    * @param {string} [targetId]
-   * @param {Partial<GenericItemConversionOptions>} [overrides]
+   * @param {Partial<GenericItemConversionOptions> & ItemImportOptions} [overrides]
    * @returns {Promise<unknown>}
    */
   async function importEntityByKey(entityType, key, targetId = "world", overrides = {}) {
@@ -2547,7 +2600,9 @@ export function createSpellImporter(deps) {
       snapshotId,
       materializeDependencies: true,
     });
-    return importEntityData(entityType, prepared.document, targetId);
+    return importEntityData(entityType, prepared.document, targetId, {
+      preferExternalAutomation: overrides.preferExternalAutomation,
+    });
   }
 
   /**
@@ -2625,7 +2680,7 @@ export function createSpellImporter(deps) {
    * @param {Dnd5eNpcDocumentData} documentData
    * @param {string} [targetId]
    * @param {readonly MonsterSpellReference[]} [spellReferences]
-   * @param {Partial<MonsterConversionOptions>} [options]
+   * @param {Partial<MonsterConversionOptions> & ItemImportOptions} [options]
    * @returns {Promise<unknown>}
    */
   async function importMonsterData(
@@ -2643,7 +2698,34 @@ export function createSpellImporter(deps) {
       if (!canCreateWorldActor()) {
         throw new Error("Current user does not have permission to create world Actors.");
       }
-      return createActor(payload, { keepEmbeddedIds: true });
+      const createdActor = await runWithCreateSuppression(() =>
+        createActor(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
+      );
+      const bridge = getCprMedkitBridge?.() ?? null;
+      if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && createdActor) {
+        const settings = getSettings();
+        if (shouldHandoverOnImport({
+          mode: normalizePreferExternalMode(settings.preferExternalAutomationOnImport),
+          targetKind: "npc-embedded",
+          actorType: "npc",
+          hasClassItem: false,
+          itemType: "spell",
+          explicitOverride: options.preferExternalAutomation,
+        })) {
+          const actorObj = /** @type {{ items?: unknown }} */ (createdActor);
+          for (const embItem of collectionValues(actorObj.items)) {
+            const embObj = /** @type {{ type?: string, flags?: { neptunium?: { schemaVersion?: unknown } } } | null | undefined} */ (embItem);
+            if (!embObj || embObj.type !== "spell" || embObj.flags?.neptunium?.schemaVersion !== 1) continue;
+            await bridge.applyPreferredExternalAutomation(embObj, {
+              targetKind: "npc-embedded",
+              actorType: "npc",
+              hasClassItem: false,
+              preferExternalAutomation: options.preferExternalAutomation,
+            });
+          }
+        }
+      }
+      return createdActor;
     }
 
     if (targetId.startsWith("pack:")) {

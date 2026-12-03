@@ -949,6 +949,13 @@ export function convertRaceRecord(record, options) {
     },
   };
 
+  if (effectiveSideData?.flags && typeof effectiveSideData.flags === "object" && !Array.isArray(effectiveSideData.flags)) {
+    for (const [ns, val] of Object.entries(effectiveSideData.flags)) {
+      if (ns === "neptunium" || !val || typeof val !== "object") continue;
+      document.flags[ns] = structuredClone(val);
+    }
+  }
+
   document.flags.neptunium.conversionHash = computeConversionHash({
     name: document.name,
     type: document.type,
@@ -1218,6 +1225,13 @@ export function convertBackgroundRecord(record, options) {
       },
     },
   };
+
+  if (effectiveSideData?.flags && typeof effectiveSideData.flags === "object" && !Array.isArray(effectiveSideData.flags)) {
+    for (const [ns, val] of Object.entries(effectiveSideData.flags)) {
+      if (ns === "neptunium" || !val || typeof val !== "object") continue;
+      document.flags[ns] = structuredClone(val);
+    }
+  }
 
   document.flags.neptunium.conversionHash = computeConversionHash({
     name: document.name,

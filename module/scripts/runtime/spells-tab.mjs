@@ -1,5 +1,10 @@
 // @ts-check
 
+import {
+  NEPTUNIUM_MEDKIT_SOURCE,
+  formatExternalSourceShortLabel,
+  getAppliedMedkitSource,
+} from "../domain/cpr-medkit.mjs";
 import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
 import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
 import {
@@ -10,6 +15,7 @@ import {
 } from "./entity-tab-shell.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
@@ -35,6 +41,8 @@ import {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
+ *   getPreferExternalAutomation?: (() => boolean) | null,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   openSnapshotsTab: () => void,
@@ -66,6 +74,8 @@ export function createSpellsTabController(ctx) {
     buildSourceSelectItems,
     importer,
     findExistingWorldDocument = null,
+    probeExternalAutomations = null,
+    getPreferExternalAutomation = null,
     notify,
   } = ctx;
 
@@ -219,11 +229,15 @@ export function createSpellsTabController(ctx) {
     },
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadRecordForKey(key, entry);
-      return importer.prepareSpellDocument(record, {
+      const prepared = await importer.prepareSpellDocument(record, {
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
       });
+      const externalAutomation = typeof probeExternalAutomations === "function"
+        ? await probeExternalAutomations(prepared.document).catch(() => null)
+        : null;
+      return { ...prepared, externalAutomation };
     },
     renderDetail: (detailPane, { allEntries, previewResult, previewError, previewLoading, loadPreview }) => {
       if (!ctx.getSnapshotId()) {
@@ -298,13 +312,20 @@ export function createSpellsTabController(ctx) {
         el("span", levelLabel(doc.system.level), "np-pill"),
         el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school), "np-pill"),
       );
+      if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
+        const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
+        pills.append(el("span", tf("ExternalAutomation.Badge", { sources: externalLabels }), "np-pill np-pill-external"));
+      }
 
       const controls = buildEntityImportControls({
         el,
         fillSelect,
         t,
+        tf,
         targets: importer.listImportTargets(),
         importButtonLabel: t("Actions.Import"),
+        externalAutomation: previewResult.externalAutomation ?? null,
+        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
         getNameMode: ctx.getNameMode,
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,
@@ -318,8 +339,15 @@ export function createSpellsTabController(ctx) {
         setStatusBanner: ctx.setStatusBanner,
         notify,
         onMutationComplete: ctx.onMutationComplete,
-        runImport: async targetId => {
-          await importer.importSpellData(previewResult.document, targetId);
+        runImport: async (targetId, importOptions) => {
+          const imported = await importer.importSpellData(previewResult.document, targetId, importOptions);
+          const appliedSource = getAppliedMedkitSource(/** @type {any} */ (imported)?.flags ?? imported);
+          if (appliedSource && appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {
+            return tf("Notice.ImportedWithExternal", {
+              name: previewResult.document.name,
+              source: formatExternalSourceShortLabel(appliedSource) || appliedSource,
+            });
+          }
           return tf("Notice.Imported", { name: previewResult.document.name });
         },
       });

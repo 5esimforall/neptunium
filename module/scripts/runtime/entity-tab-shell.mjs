@@ -1,10 +1,13 @@
 // @ts-check
 
+import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 
@@ -45,8 +48,11 @@ export function attachEntityDragPayload(node, options) {
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
+ *   tf?: (suffix: string, data: Record<string, unknown>) => string,
  *   targets: ImportTargetDescriptor[],
  *   importButtonLabel: string,
+ *   externalAutomation?: ExternalAutomationProbeSummary | null,
+ *   preferExternalDefault?: boolean,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
@@ -58,7 +64,7 @@ export function attachEntityDragPayload(node, options) {
  *   setStatusBanner: (msg: string | null) => void,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   onMutationComplete: () => void,
- *   runImport: (targetId: string) => Promise<string>,
+ *   runImport: (targetId: string, importOptions?: ItemImportOptions) => Promise<string>,
  * }} options
  * @returns {HTMLElement}
  */
@@ -67,8 +73,11 @@ export function buildEntityImportControls(options) {
     el,
     fillSelect,
     t,
+    tf,
     targets,
     importButtonLabel,
+    externalAutomation = null,
+    preferExternalDefault = false,
     getNameMode,
     setNameMode,
     getDescLang,
@@ -124,6 +133,30 @@ export function buildEntityImportControls(options) {
   }
   targetLabel.append(targetSel);
 
+  /** @type {HTMLElement | null} */
+  let externalToggleLabel = null;
+  /** @type {() => boolean | undefined} */
+  let readPreferExternalOverride = () => undefined;
+  if (externalAutomation?.available) {
+    const toggleLabel = el("label", null, "np-control-label np-external-toggle");
+    const toggleInput = /** @type {HTMLInputElement} */ (el("input"));
+    toggleInput.type = "checkbox";
+    toggleInput.checked = false;
+    const preferredLabel = formatExternalSourceShortLabel(externalAutomation.preferredSource) || "CPR";
+    const toggleText = preferExternalDefault
+      ? t("ExternalAutomation.KeepNeptunium")
+      : (typeof tf === "function"
+        ? tf("ExternalAutomation.UseExternal", { source: preferredLabel })
+        : t("ExternalAutomation.UseExternal"));
+    toggleLabel.append(toggleInput, el("span", toggleText));
+    externalToggleLabel = toggleLabel;
+    readPreferExternalOverride = () => (
+      preferExternalDefault
+        ? (toggleInput.checked ? false : undefined)
+        : (toggleInput.checked ? true : undefined)
+    );
+  }
+
   const importBtn = /** @type {HTMLButtonElement} */ (el("button", importButtonLabel, "np-btn np-btn-primary"));
   importBtn.type = "button";
   importBtn.disabled = targets.length === 0 || getBusy();
@@ -133,7 +166,11 @@ export function buildEntityImportControls(options) {
     importBtn.disabled = true;
     setGlobalError(null);
     try {
-      const okMsg = await runImport(targetSel.value);
+      const preferExternalAutomation = readPreferExternalOverride();
+      const okMsg = await runImport(
+        targetSel.value,
+        preferExternalAutomation === undefined ? {} : { preferExternalAutomation },
+      );
       setStatusBanner(okMsg);
       notify("info", okMsg);
     } catch (error) {
@@ -146,7 +183,9 @@ export function buildEntityImportControls(options) {
     }
   };
 
-  controls.append(nameModeLabel, descLangLabel, targetLabel, importBtn);
+  controls.append(nameModeLabel, descLangLabel, targetLabel);
+  if (externalToggleLabel) controls.append(externalToggleLabel);
+  controls.append(importBtn);
   return controls;
 }
 

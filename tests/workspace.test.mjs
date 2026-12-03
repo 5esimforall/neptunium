@@ -24,6 +24,8 @@ test("module manifest and i18n language files match workspace contract", async (
   const en = JSON.parse(await readFile(join(directory, "lang/en.json"), "utf8"));
   const cn = JSON.parse(await readFile(join(directory, "lang/cn.json"), "utf8"));
   assert.deepEqual(Object.keys(cn).sort(), Object.keys(en).sort());
+  assert.equal(en["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium Recipe");
+  assert.equal(cn["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium 规则配方");
   for (const [key, value] of Object.entries(cn)) {
     assert.ok(typeof value === "string" && value.trim().length > 0, `Missing CN value for ${key}`);
   }
@@ -113,6 +115,8 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     const mod = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?t=${Date.now()}`);
     assert.ok(hooks.has("init"));
     assert.ok(hooks.has("ready"));
+    assert.ok(hooks.has("cprReady"));
+    assert.ok(hooks.has("createItem"));
     assert.ok(hooks.has("renderItemDirectory"));
     assert.ok(hooks.has("renderActorDirectory"));
     assert.ok(hooks.has("renderSidebar"));
@@ -157,10 +161,23 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.globalSearchLibraries",
       "neptunium.babeleOutputPath",
       "neptunium.enableBabeleNameSanitizer",
+      "neptunium.customRecipesJson",
+      "neptunium.preferExternalAutomationOnImport",
+      "neptunium.medkitProviderScope",
+      "neptunium.medkitPriority",
     ]) {
       assert.ok(registeredSettings.has(expectedKey), `Missing setting ${expectedKey}`);
     }
     assert.ok(registeredMenus.has("neptunium.openBrowser"));
+    assert.equal(typeof modRecord.api.getCprMedkitStatus, "function");
+    assert.deepEqual(modRecord.api.getCprMedkitStatus(), {
+      installed: false,
+      cprActive: false,
+      preferExternalAutomationOnImport: "off",
+      medkitProviderScope: "recipes-only",
+      medkitPriority: 100,
+      lastError: null,
+    });
 
     assert.deepEqual(mod.getStatus(), {
       moduleId: "neptunium",

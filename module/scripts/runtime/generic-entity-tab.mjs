@@ -6,6 +6,11 @@ import {
   DEFAULT_TABLE_IMG,
 } from "../domain/conversion-utils.mjs";
 import {
+  NEPTUNIUM_MEDKIT_SOURCE,
+  formatExternalSourceShortLabel,
+  getAppliedMedkitSource,
+} from "../domain/cpr-medkit.mjs";
+import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
   extractGenericEntityFacets,
   filterGenericEntityIndex,
@@ -23,6 +28,7 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
@@ -117,6 +123,8 @@ function buildProgressionPreview(el, t, doc) {
  *   importer: SpellImporter,
  *   getStorePath: () => string,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
+ *   getPreferExternalAutomation?: (() => boolean) | null,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getSnapshotId: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
@@ -147,6 +155,8 @@ export function createGenericEntityTabController(ctx) {
     importer,
     getStorePath,
     findExistingWorldDocument = null,
+    probeExternalAutomations = null,
+    getPreferExternalAutomation = null,
     notify,
   } = ctx;
 
@@ -340,12 +350,16 @@ export function createGenericEntityTabController(ctx) {
         throw new Error("Importer does not support generic entity previews.");
       }
       const { record } = await importer.loadEntityRecordForKey(activeEntityType, key, entry);
-      return importer.prepareEntityDocument(activeEntityType, record, {
+      const prepared = await importer.prepareEntityDocument(activeEntityType, record, {
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
         materializeDependencies: false,
       });
+      const externalAutomation = prepared.documentName === "Item" && typeof probeExternalAutomations === "function"
+        ? await probeExternalAutomations(prepared.document).catch(() => null)
+        : null;
+      return { ...prepared, externalAutomation };
     },
     renderDetail: (detailPane, { allEntries, previewResult, previewError, previewLoading, loadPreview }) => {
       if (!ctx.getSnapshotId()) {
@@ -408,6 +422,10 @@ export function createGenericEntityTabController(ctx) {
         el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
         el("span", docName, "np-pill"),
       );
+      if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
+        const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
+        pills.append(el("span", tf("ExternalAutomation.Badge", { sources: externalLabels }), "np-pill np-pill-external"));
+      }
 
       const targets = typeof importer.listEntityImportTargets === "function"
         ? importer.listEntityImportTargets(npFlags.prop)
@@ -416,8 +434,11 @@ export function createGenericEntityTabController(ctx) {
         el,
         fillSelect,
         t,
+        tf,
         targets,
         importButtonLabel: t("Actions.ImportEntity"),
+        externalAutomation: previewResult.externalAutomation ?? null,
+        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
         getNameMode: ctx.getNameMode,
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,
@@ -431,15 +452,27 @@ export function createGenericEntityTabController(ctx) {
         setStatusBanner: ctx.setStatusBanner,
         notify,
         onMutationComplete: ctx.onMutationComplete,
-        runImport: async targetId => {
+        runImport: async (targetId, importOptions) => {
+          /** @type {unknown} */
+          let imported = null;
           if (typeof importer.importEntityByKey === "function") {
-            await importer.importEntityByKey(npFlags.prop, npFlags.key, targetId, {
+            imported = await importer.importEntityByKey(npFlags.prop, npFlags.key, targetId, {
               snapshotId: ctx.getSnapshotId() ?? undefined,
               nameMode: ctx.getNameMode(),
               descriptionLanguage: ctx.getDescLang(),
+              ...(importOptions?.preferExternalAutomation !== undefined
+                ? { preferExternalAutomation: importOptions.preferExternalAutomation }
+                : {}),
             });
           } else if (typeof importer.importEntityData === "function") {
-            await importer.importEntityData(npFlags.prop, doc, targetId);
+            imported = await importer.importEntityData(npFlags.prop, doc, targetId, importOptions);
+          }
+          const appliedSource = getAppliedMedkitSource(/** @type {any} */ (imported)?.flags ?? imported);
+          if (appliedSource && appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {
+            return tf("Notice.ImportedWithExternal", {
+              name: doc.name,
+              source: formatExternalSourceShortLabel(appliedSource) || appliedSource,
+            });
           }
           return tf("Notice.ImportedEntity", { name: doc.name });
         },

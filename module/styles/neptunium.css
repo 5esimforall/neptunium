@@ -55,6 +55,16 @@
   font-weight: 600;
 }
 
+.neptunium-app .np-pill-external {
+  background: rgba(58, 128, 210, 0.16);
+  border-color: rgba(58, 128, 210, 0.55);
+  font-weight: 600;
+}
+
+.neptunium-app .np-external-toggle {
+  cursor: pointer;
+}
+
 .neptunium-app .np-status-banner,
 .neptunium-app .np-error-banner,
 .neptunium-app .np-warning-box {

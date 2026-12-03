@@ -23,7 +23,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | --- | --- | --- |
 | **阶段 1：共性修复与审计基线** | **已完成**（`6f19315`、`35ad881`） | 修复无伤害 `onSave` 误标减半、侧载无类型全量回落、次级活动误扣法术位、`@mod` 漏提、条件自伤误抽与专注维持豁免误并等问题；升级离线语义审计（7 项高精度检查与模板候选分诊队列）；更新 [DESIGN.md](DESIGN.md) 并确立规则自动化治理新路线。 |
 | **阶段 2：跨实体模板编译器与纯数据配方登记表** | **已完成**（`9c60c79`） | 建立 `types/recipes.d.ts`、`validator.mjs`、`compiler.mjs`、`registry.mjs` 与共享语义原语；实现 `composite` / `patch` 双引擎及 6 类法术原型（`exclusive-modes`、`zone-hazard`、`phased-state`、`mark-rider`、`smite`、`enchant-item`）+ 2 类跨实体模板（`resource-pool`、`ability-cap-asi`）；彻底移除 `curated-side-data.mjs`（迁移全部 17 条核心条目）、单法术/多分支 buff 正则、`ongoingRepeat` 克隆及注水层英文活动名/图标 `spellSlot` 猜测；法术默认跳过上游 Plutonium `record.sideData` 机制（保留安全 `img`、`ours` 本地侧载与内联覆写）；接入 `ours/recipes(.json)`、内联 `neptuniumRecipe`、公开 API（`registerRecipes` 等）与世界自定义 JSON（默认最高优先级与 `overrideSrd: true`，免重建快照配合世界可控刷新）；`flags.neptunium.automationSource` 新增 `"recipe"`（附 `recipeId`/`recipeOrigin`），审计分诊按免费 SRD 覆盖率分流。 |
-| **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **规划中** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
+| **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **已完成** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
 
@@ -54,11 +54,10 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
      - `"all"`（包含施法 NPC 内嵌法术在内统一尝试移交，单条失败仅记录告警且保留原生落盘）
 2. **导入后无缝交接管线**
    - `importer.mjs` 先按既有转换器完成标准原生文档创建与落盘（确保 `name`、`system.description.value`、`img`、`system.identifier`、`system.source.rules` 与 `flags.neptunium` 完整就位）。
-   - 若命中开启范围且世界已加载可用的 `chrisPremades.utils.compendiumUtils` 与 `ItemMedkit`：
-     1. 调用 `compendiumUtils.getAllAutomations(importedItem, { rules })`（当世界同时安装 `cpr-zh-aliases` / `gps-zh-aliases` / `misc-zh-aliases` 时会自动凭 `flags.neptunium.englishName` 命中英文候选，并严格遵循主持人在 CPR `additionalCompendiums` 中排列的 CPR / GPS / MISC 优先级）。
-     2. 显式排除 `entry.source === "neptunium"` 自身候选，取首条真实外部自动化候选。
-     3. 调用 CPR `ItemMedkit.update(importedItem, candidate.document, { source: candidate.source, version: candidate.version })` 原地完成自动化接管。已对照 CPR `1.5.49` `ItemMedkit.update` 源码核实其 `keepPaths` 会保留目标物品的 `name`、`system.description.value`、`system.source`、`system.prepared`、`system.method`、法术 `system.uses` 与非默认 `img`，同时 Neptunium 的 `preUpdateItem` 守卫（[metadata-guard.mjs](module/scripts/domain/metadata-guard.mjs)）会在其 `{ diff: false, recursive: false }` 全量覆盖中完整保住 `flags.neptunium`。
-     4. 若 `getAllAutomations` 或 `ItemMedkit.update` 抛出异常或返回空候选，记录诊断日志并静默回退，使完整可用的 Neptunium 配方或原生文档保留原样。
+   - 若命中开启范围且世界已加载可用的 `chrisPremades.utils.compendiumUtils` 与 `chrisPremades.utils.itemUtils`：
+     1. 调用 `compendiumUtils.getAllAutomations(importedItem, { rules })`（当世界同时安装 `cpr-zh-aliases` / `gps-zh-aliases` / `misc-zh-aliases` 时会自动凭 `flags.neptunium.englishName` 命中英文候选，并严格遵循主持人在 CPR `additionalCompendiums` 中排列的 CPR / GPS / MISC 优先级），并在查询与移交期间通过对象引用与标识令牌双重抑制自身注入（兼容 `fvtt-zh-aliases` `lookupView` 代理）。
+     2. 显式排除 `entry.source === "neptunium"` 自身候选确认外部最佳候选后，调用 CPR 公开入口 `itemUtils.itemUpdate(importedItem)` 原地完成自动化接管。已对照 CPR `1.5.49` `ItemMedkit.update` 源码核实其 `keepPaths` 会保留目标物品的 `name`、`system.description.value`、`system.source`、`system.prepared`、`system.method`、法术 `system.uses` 与非默认 `img`，同时 Neptunium 的 `preUpdateItem` 守卫（[metadata-guard.mjs](module/scripts/domain/metadata-guard.mjs)）会在其 `{ diff: false, recursive: false }` 全量覆盖中完整保住 `flags.neptunium`。
+     3. 若 `getAllAutomations` 或 `itemUtils.itemUpdate` 抛出异常或返回空候选，记录诊断日志并静默回退，使完整可用的 Neptunium 配方或原生文档保留原样。
 3. **预览探测与单次控制**
    - 在条目预览面板提供轻量的只读外部可用性探测（仅查询当前激活外部来源是否命中候选，如标记 `CPR` / `GPS` / `MISC`），并提供单次导入覆写开关（“本次保留 Neptunium 版本，不移交 CPR / GPS”）。
    - 已移交给 CPR / GPS 的条目进入世界或角色卡后，随时可通过目标二的统一 Medkit 流程一键切回 Neptunium 配方或原生兜底。
@@ -81,7 +80,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
      - **已被 CPR / GPS / MISC 接管（或当前 `source === "neptunium"`）的条目**：在 `getAllAutomations` 中允许暴露匹配的 Neptunium `recipe`（若无配方且已有外部接管时可暴露原生兜底候选），供用户在已打开的 Medkit 下拉列表内作为可选替换一键切回；由于该条目已有明确 `source`，其外部状态色仍由现有已应用版本判断主导，不增加额外视觉噪音。
      - **非 Neptunium 导入的世界既有条目**：先尝试直接凭 `flags.neptunium.key` 定位，否则复用只读 `matchWorldDocumentToSnapshot` 严守规则代际完成无歧义对应；遇重名歧义或缺少对应条目时保持静默退出，不猜测匹配。
 3. **内存文档构造、配方版本追踪与状态徽章**
-   - 根据当前激活快照、生效配方登记表与世界语言策略实时构造标准原生 `Item` 数据结构作为候选 `document`，并生成确定性版本字符串 `<moduleVersion>+<shortConversionHash>`（如 `0.4.0+a1b2c3d4`，可按 `recipeOrigin` 一并纳入指纹）。
+   - 根据当前激活快照、生效配方登记表与世界语言策略实时构造标准原生 `Item` 数据结构作为候选 `document`（对原本不带 `flags.neptunium` 的外部世界物品，避免强行写入 `flags.neptunium` 认领身份），并仅依据机械结构与配方来源生成确定性版本字符串 `<originTag>+<8hex>`（剥离显示名、说明文本等客户端语言偏好字段，避免不同语言客户端间出现伪过时翻跳）。
    - `itemUtils.isUpToDate` 对 `source === "neptunium"` 的语义如下：
      - 指纹与当前按需构造产物的版本一致 → 返回 `1`（匹配 / Up to Date）；
      - 主持人在 `customRecipesJson`、`ours/recipes.json` 或 API 中修订了配方，或切换了新快照导致 `conversionHash` 变化 → 返回 `0`（过时 / Out of Date，Medkit 状态变为橙色，点击一键更新即可原地升级至最新配方）；
@@ -99,7 +98,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
    - 当存在真实外部自动化接管（`chris-premades`、`gambits-premades`、`midi-item-showcase-community`）时，将 `evaluateItemRefresh` 中 `externalTakeover.protectMechanics` 的保护边界从现有的 `activities` / `effects` / `riders` 扩展到完整覆盖顶层机械 `system.*` 字段（包括 `activation`、`target`、`range`、`duration`、`uses`、`damage`、`properties`、`advancement` 等），彻底消除执行 `mechanics` 或 `full` 刷新时“外层系统属性被回写、内层活动与效果停在 CPR/GPS”的半覆写损坏风险；`text` 仅文本刷新继续保持安全放行。
 2. **配方编译器与跨实体 `flags` 透传对称性**
    - 在 [compiler.mjs](module/scripts/domain/recipes/compiler.mjs) 的 `compileActivitySpec` 扩展属性白名单中补入 `"midiProperties"`，与 [activities.mjs](module/scripts/domain/side-data/activities.mjs) 保持一致，使自定义配方可直接携带 Midi-QOL 活动属性。
-   - 在 [origin-converter.mjs](module/scripts/domain/origin-converter.mjs) 与 [monster-converter.mjs](module/scripts/domain/monster-converter.mjs) 中补齐文档级 `effectiveSideData.flags` 合入逻辑，与 `spell`、`class`、`item` 转换器对齐。
+   - 在 [origin-converter.mjs](module/scripts/domain/origin-converter.mjs)（`race` 与 `background`）中补齐文档级 `effectiveSideData.flags` 合入逻辑，与 `spell`、`class`、`item` 及已由 `applyMonsterSideData` 合入 `flags` 的 [monster-converter.mjs](module/scripts/domain/monster-converter.mjs) 对齐。
 
 ### 5. 明确非目标与跨项目边界
 

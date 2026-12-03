@@ -13,7 +13,7 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 在 Babele 缺口扫描时可选只读读取 Cold Fish 冷库索引并补齐译文，两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
-| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；在 Babele 补缺导出与世界可控刷新中显式跳过或保护 CPR / GPS / MISC 合集英文名及其动作、效果与标志，确保自动化提供方持续保持英文查找名。 |
+| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport` 在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在 Babele 补缺导出与世界可控刷新中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
 
 所有共享的零依赖跨模组适配层（`truesight-pack-bridge.mjs`、`quick-insert-bridge.mjs`、`drop-interceptor.mjs`、`lru-cache.mjs`）均由 [Bifrost](../bifrost/README.md) 统一维护并同步至 `module/scripts/shared/`，消费方只需依赖稳定契约结构而无需硬编码模块内部实现。
 
@@ -93,6 +93,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | 接口 | 性质 | 权限与用途 |
 | --- | --- | --- |
 | `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及核心开关摘要。 |
+| `getCprMedkitStatus()` | 只读 | 返回可选 CPR / GPS 医疗包桥接的安装、激活与配置状态摘要。 |
 | `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数。 |
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
 | `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
@@ -118,6 +119,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
 | `babele.translateDocumentData` | Neptunium 监听 | 在启用 `enableBabeleNameSanitizer` 且 `512-zh-fix` 未启用时净化外部 Babele 译名中的非法占位符。 |
+| `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（直连 `import*Data` 写入已内置同步移交并抑制重复触发）。 |
 
 ## 五、干净退场保证
 

@@ -419,7 +419,7 @@ function compileActivitySpec(act, effectFoundryIdBySlug, isSpellContext, ctx) {
   if (chooseInstrSplit.en) out.chooseDamageInstruction = chooseInstrSplit.en;
   if (chooseInstrSplit.zh) out.chooseDamageInstructionZh = chooseInstrSplit.zh;
 
-  for (const key of ["restrictions", "summon", "profiles", "creatureTypes", "transform", "roll", "spell", "bonuses"]) {
+  for (const key of ["restrictions", "summon", "profiles", "creatureTypes", "transform", "roll", "spell", "bonuses", "midiProperties"]) {
     const extraVal = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (act))[key];
     if (extraVal !== undefined) {
       out[key] = structuredClone(extraVal);

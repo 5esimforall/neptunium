@@ -4,9 +4,11 @@
  */
 
 import type {
+  MedkitProviderScope,
   NeptuniumGlobalSearchEntities,
   NeptuniumGlobalSearchLibraries,
   NeptuniumModuleApi,
+  PreferExternalAutomationMode,
   SpellDescriptionLanguage,
   SpellDisplayNameMode,
 } from "./foundry-dnd5e.d.ts";
@@ -51,6 +53,7 @@ declare module "fvtt-types/configuration" {
     };
     babele: {};
     "512-zh-fix": {};
+    "chris-premades": {};
     "cold-fish": {
       api?: {
         getStatus?: () => Record<string, unknown>;
@@ -75,11 +78,15 @@ declare module "fvtt-types/configuration" {
     "neptunium.babeleOutputPath": string;
     "neptunium.enableBabeleNameSanitizer": boolean;
     "neptunium.customRecipesJson": string;
+    "neptunium.preferExternalAutomationOnImport": PreferExternalAutomationMode;
+    "neptunium.medkitProviderScope": MedkitProviderScope;
+    "neptunium.medkitPriority": number;
     "babele.directory": string;
   }
 
   namespace Hooks {
     interface HookConfig {
+      cprReady: () => void;
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
       neptuniumRecipesChanged: (payload: {
         origin: "world" | "api";
@@ -103,4 +110,5 @@ export type { TruesightPublicationInputLike };
 
 declare global {
   var QuickInsert: QuickInsertApiLike | undefined;
+  var chrisPremades: Record<string, unknown> | undefined;
 }

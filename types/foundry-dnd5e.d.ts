@@ -461,9 +461,46 @@ export interface ImportTargetDescriptor {
   packId?: string;
 }
 
+export interface ExternalAutomationProbeSummary {
+  available: boolean;
+  preferredSource: string | null;
+  sources: string[];
+}
+
+export interface CprAutomationCandidate {
+  document: unknown;
+  priority: number;
+  source: string;
+  version?: string | number | null;
+}
+
+export interface ExternalHandoverResult {
+  applied: boolean;
+  source: string | null;
+  reason: "applied" | "disabled" | "cpr-unavailable" | "already-automated" | "no-candidate" | "error";
+  error?: string | null;
+}
+
+export type PreferExternalAutomationMode = "off" | "player-and-standalone" | "all";
+export type MedkitProviderScope = "recipes-only" | "all" | "off";
+
+export interface CprMedkitBridgeStatus {
+  installed: boolean;
+  cprActive: boolean;
+  preferExternalAutomationOnImport: PreferExternalAutomationMode;
+  medkitProviderScope: MedkitProviderScope;
+  medkitPriority: number;
+  lastError: string | null;
+}
+
+export interface ItemImportOptions {
+  preferExternalAutomation?: boolean;
+}
+
 export interface SpellPreviewResult extends SpellConversionResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
+  externalAutomation?: ExternalAutomationProbeSummary | null;
 }
 
 export interface MetadataGuardResult {
@@ -798,6 +835,7 @@ export interface GenericEntityPreviewResult {
   degraded: boolean;
   srdReused: boolean;
   srdSourceUuid: string | null;
+  externalAutomation?: ExternalAutomationProbeSummary | null;
 }
 
 export interface SpellImporter {
@@ -817,7 +855,11 @@ export interface SpellImporter {
   ): Promise<{ record: SpellShardRecord; snapshotId: string }>;
   prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
   listImportTargets(): ImportTargetDescriptor[];
-  importSpellData(documentData: Dnd5eSpellDocumentData, targetId?: string): Promise<unknown>;
+  importSpellData(
+    documentData: Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData,
+    targetId?: string,
+    importOptions?: ItemImportOptions,
+  ): Promise<unknown>;
   findOfficialSrdMonster(record: MonsterShardRecord): Promise<SrdSpellLike | null>;
   loadMonsterRecordForKey(
     key: string,
@@ -830,7 +872,7 @@ export interface SpellImporter {
     documentData: Dnd5eNpcDocumentData,
     targetId?: string,
     spellReferences?: readonly MonsterSpellReference[],
-    options?: Partial<MonsterConversionOptions>,
+    options?: Partial<MonsterConversionOptions> & ItemImportOptions,
   ): Promise<unknown>;
   resolveMonsterSpellItems?(
     documentData: Dnd5eNpcDocumentData,
@@ -859,12 +901,13 @@ export interface SpellImporter {
     entityType: EntityType,
     documentData: GenericEntityDocumentData,
     targetId?: string,
+    importOptions?: ItemImportOptions,
   ): Promise<unknown>;
   importEntityByKey?(
     entityType: EntityType,
     key: string,
     targetId?: string,
-    overrides?: Partial<GenericItemConversionOptions>,
+    overrides?: Partial<GenericItemConversionOptions> & ItemImportOptions,
   ): Promise<unknown>;
   matchWorldDocumentToSnapshot?(
     worldDoc: unknown,
@@ -1311,6 +1354,7 @@ export interface WorldRefreshService {
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
+  getCprMedkitStatus?(): CprMedkitBridgeStatus;
   getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
   syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
   openBrowser(options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "babele" | EntityType, key?: string | null }): Promise<unknown>;
@@ -1325,11 +1369,11 @@ export interface NeptuniumModuleApi {
   generateBabeleGapPack?(options?: BabelePackRunOptions): Promise<BabelePackDeployResult>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
-  importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions>): Promise<unknown>;
+  importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions> & ItemImportOptions): Promise<unknown>;
   convertSpellRecord(record: SpellShardRecord, options: SpellConversionOptions): SpellConversionResult;
   searchMonsters(filter?: MonsterIndexFilter): Promise<MonsterIndexEntry[]>;
   previewMonster(key: string, options?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
-  importMonster(key: string, targetId?: string, options?: Partial<MonsterConversionOptions>): Promise<unknown>;
+  importMonster(key: string, targetId?: string, options?: Partial<MonsterConversionOptions> & ItemImportOptions): Promise<unknown>;
   convertMonsterRecord(record: MonsterShardRecord, options: MonsterConversionOptions): MonsterConversionResult;
   convertItemRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
   convertClassRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): GenericItemConversionResult;
@@ -1341,7 +1385,7 @@ export interface NeptuniumModuleApi {
   convertJournalRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): JournalConversionResult;
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
   previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions>): Promise<GenericEntityPreviewResult>;
-  importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions>): Promise<unknown>;
+  importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions> & ItemImportOptions): Promise<unknown>;
   matchWorldDocumentToSnapshot?(
     worldDoc: unknown,
     options?: WorldDocumentSnapshotMatchOptions,

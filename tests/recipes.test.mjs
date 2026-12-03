@@ -1123,3 +1123,115 @@ test("world custom JSON setting, runtime API registration, and M7 world-refresh 
     setWorldCustomRecipes("");
   }
 });
+
+test("Stage 3 symmetry: compiler preserves midiProperties and origin/monster converters merge recipe flags", () => {
+  const compiled = compileRecipe({
+    id: "api.midi.test",
+    match: { prop: "spell", source: "PHB", englishName: "Midi Prop Spell" },
+    template: "composite",
+    params: {
+      activities: [
+        {
+          slug: "cast",
+          kind: "utility",
+          label: { en: "Cast", zh: "施法" },
+          midiProperties: { confirmTargets: "never", autoTargetAction: "none" },
+        },
+      ],
+    },
+  });
+  assert.deepEqual(compiled.sideData.activities[0].midiProperties, {
+    confirmTargets: "never",
+    autoTargetAction: "none",
+  });
+
+  const raceRec = {
+    identity: {
+      key: "race|xphb|test-elf",
+      prop: "race",
+      source: "XPHB",
+      rulesEdition: "2024",
+      englishName: "Test Elf",
+      chineseName: "测试精灵",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Test Elf", source: "XPHB", speed: 30, size: ["M"], entries: ["Fey ancestry."] },
+    chinese: { name: "测试精灵", source: "XPHB", entries: ["精类血统。"] },
+  };
+  const raceConverted = convertRaceRecord(raceRec, {
+    snapshotId: "snap-1",
+    extraRecipes: [
+      {
+        match: { prop: "race", source: "XPHB", englishName: "Test Elf" },
+        template: "composite",
+        params: {
+          flags: { "custom-module": { feyAncestry: true }, neptunium: { ignored: true } },
+          effects: [{ slug: "fey", label: { en: "Fey", zh: "精类" }, transfer: true }],
+        },
+      },
+    ],
+  });
+  assert.equal(raceConverted.document.flags.neptunium.automationSource, "recipe");
+  assert.deepEqual(raceConverted.document.flags["custom-module"], { feyAncestry: true });
+
+  const bgRec = {
+    identity: {
+      key: "background|xphb|test-sage",
+      prop: "background",
+      source: "XPHB",
+      rulesEdition: "2024",
+      englishName: "Test Sage",
+      chineseName: "测试智者",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Test Sage", source: "XPHB", entries: ["Researcher."] },
+    chinese: { name: "测试智者", source: "XPHB", entries: ["研究者。"] },
+  };
+  const bgConverted = convertBackgroundRecord(bgRec, {
+    snapshotId: "snap-1",
+    extraRecipes: [
+      {
+        match: { prop: "background", source: "XPHB", englishName: "Test Sage" },
+        template: "composite",
+        params: {
+          flags: { "bg-flag": { tier: 2 } },
+          effects: [{ slug: "sage", label: { en: "Research", zh: "研究" }, transfer: true }],
+        },
+      },
+    ],
+  });
+  assert.equal(bgConverted.document.flags.neptunium.automationSource, "recipe");
+  assert.deepEqual(bgConverted.document.flags["bg-flag"], { tier: 2 });
+
+  const monsterRec = {
+    identity: {
+      key: "monster|xmm|test-imp",
+      prop: "monster",
+      source: "XMM",
+      rulesEdition: "2024",
+      englishName: "Test Imp",
+      chineseName: "测试小魔鬼",
+      library: "official",
+    },
+    pairingStatus: "bilingual",
+    english: { name: "Test Imp", source: "XMM", size: ["T"], type: "fiend", ac: [13], hp: { average: 10, formula: "3d4 + 3" }, speed: { walk: 20 } },
+    chinese: { name: "测试小魔鬼", source: "XMM" },
+  };
+  const monsterConverted = convertMonsterRecord(monsterRec, {
+    snapshotId: "snap-1",
+    extraRecipes: [
+      {
+        match: { prop: "monster", source: "XMM", englishName: "Test Imp" },
+        template: "composite",
+        params: {
+          flags: { "monster-flag": { devilSight: true } },
+          effects: [{ slug: "devil-sight", label: { en: "Devil Sight", zh: "魔鬼视界" }, transfer: true }],
+        },
+      },
+    ],
+  });
+  assert.equal(monsterConverted.document.flags.neptunium.automationSource, "recipe");
+  assert.deepEqual(monsterConverted.document.flags["monster-flag"], { devilSight: true });
+});

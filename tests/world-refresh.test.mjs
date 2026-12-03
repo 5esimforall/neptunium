@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { computeNeptuniumMedkitVersion } from "../module/scripts/domain/cpr-medkit.mjs";
 import {
   buildWorldDocumentRefreshPlan,
   compareWorldDocumentWithTarget,
@@ -1720,4 +1721,96 @@ test("regression: NPC embedded item ActiveEffect changes propagate through embed
   const secondApply = await service.applyWorldUpdates({ uuids: ["Actor.npcSpider0000001"], mode: "mechanics" });
   assert.equal(secondApply.updated.length, 0);
   assert.equal(secondApply.skipped.length, 1);
+});
+
+test("Stage 3 domain refresh protects top-level system mechanics under CPR/GPS takeover while allowing source=neptunium mechanics & version sync", () => {
+  const existingCpr = makeSpellDoc({
+    name: "Fireball",
+    flags: {
+      ...makeSpellDoc().flags,
+      "chris-premades": { info: { source: "chris-premades", version: "1.5.49", rules: "legacy" } },
+      "gambits-premades": { gpsUuid: "gps-fb-1" },
+    },
+  });
+  existingCpr.system.activation = { type: "special", value: 1, condition: "CPR hook" };
+  existingCpr.system.range = { value: "300", units: "ft", special: "" };
+  existingCpr.system.duration = { value: "1", units: "minute", special: "" };
+  existingCpr.system.target = {
+    template: { count: "", contiguous: false, type: "cylinder", size: "40", width: "", height: "", units: "ft" },
+    affects: { count: "3", type: "creature", choice: true, special: "" },
+  };
+  existingCpr.system.uses = { spent: 0, max: "2", recovery: [{ period: "lr", type: "recoverAll" }] };
+  existingCpr.system.properties = ["vocal"];
+
+  const targetUpdated = makeSpellDoc({ name: "火球术" });
+  targetUpdated.system.description.value = "<p>新版中文描述。</p>";
+  targetUpdated.flags.neptunium.snapshotId = "2026-05";
+
+  const mechPlan = buildWorldDocumentRefreshPlan("Item", existingCpr, targetUpdated, "mechanics");
+  assert.equal(mechPlan.hasChanges, false, "External takeover must protect top-level system.*, uses, activities, and effects");
+  assert.equal(mechPlan.documentUpdate["system.activation"], undefined);
+  assert.equal(mechPlan.documentUpdate["system.range"], undefined);
+  assert.equal(mechPlan.documentUpdate["system.duration"], undefined);
+  assert.equal(mechPlan.documentUpdate["system.target"], undefined);
+  assert.equal(mechPlan.documentUpdate["system.uses"], undefined);
+  assert.equal(mechPlan.documentUpdate["system.properties"], undefined);
+  assert.ok(mechPlan.skippedReasons.includes("external-automation-protected:chris-premades"));
+  assert.ok(mechPlan.skippedReasons.includes("external-automation-protected:gambits-premades"));
+
+  const fullPlan = buildWorldDocumentRefreshPlan("Item", existingCpr, targetUpdated, "full");
+  assert.equal(fullPlan.documentUpdate.name, undefined);
+  assert.equal(fullPlan.documentUpdate["system.description.value"], "<p>新版中文描述。</p>");
+  assert.equal(fullPlan.documentUpdate["system.range"], undefined);
+  assert.equal(fullPlan.documentUpdate["system.uses"], undefined);
+
+  // Now test an item managed by Neptunium via CPR Medkit (`info.source === "neptunium"`):
+  // must NOT be treated as external takeover, updates mechanics normally, and syncs info.version!
+  const npManaged = makeSpellDoc({
+    name: "旧仪式术",
+    flags: {
+      ...makeSpellDoc().flags,
+      neptunium: {
+        ...makeSpellDoc().flags.neptunium,
+        automationSource: "recipe",
+        recipeId: "spell.xge.ceremony",
+        recipeOrigin: "builtin",
+      },
+      "chris-premades": {
+        info: {
+          source: "neptunium",
+          version: "builtin+00000000",
+          rules: "legacy",
+        },
+      },
+    },
+  });
+  const npTarget = makeSpellDoc({
+    name: "仪式术",
+    flags: {
+      ...makeSpellDoc().flags,
+      neptunium: {
+        ...makeSpellDoc().flags.neptunium,
+        snapshotId: "2026-05",
+        automationSource: "recipe",
+        recipeId: "spell.xge.ceremony",
+        recipeOrigin: "builtin",
+      },
+    },
+  });
+  npTarget.system.range = { value: "30", units: "ft", special: "" };
+
+  const npTakeover = detectExternalAutomationTakeover(npManaged);
+  assert.equal(npTakeover.detected, false);
+  assert.deepEqual(npTakeover.modules, []);
+
+  // Text-only refresh keeps existing Medkit version untouched
+  const npTextPlan = buildWorldDocumentRefreshPlan("Item", npManaged, npTarget, "text");
+  assert.equal(npTextPlan.documentUpdate.name, "仪式术");
+  assert.equal(npTextPlan.documentUpdate["flags.chris-premades.info.version"], undefined);
+
+  // Mechanics refresh updates range AND synchronizes `flags.chris-premades.info.version`
+  const npMechPlan = buildWorldDocumentRefreshPlan("Item", npManaged, npTarget, "mechanics");
+  assert.equal(npMechPlan.hasChanges, true);
+  assert.deepEqual(npMechPlan.documentUpdate["system.range"], { value: "30", units: "ft", special: "" });
+  assert.equal(npMechPlan.documentUpdate["flags.chris-premades.info.version"], computeNeptuniumMedkitVersion(npTarget));
 });

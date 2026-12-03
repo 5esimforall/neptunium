@@ -20,6 +20,13 @@ import {
   DEFAULT_TOOL_IMG,
   DEFAULT_WEAPON_IMG,
 } from "./conversion-utils.mjs";
+import {
+  EXTERNAL_AUTOMATION_FLAG_MODULES,
+  computeNeptuniumMedkitVersion,
+  getAppliedMedkitVersion,
+  isNeptuniumMedkitManagedFlags,
+  listExternalAutomationFlagModules,
+} from "./cpr-medkit.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
 import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
 
@@ -33,11 +40,7 @@ import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMode} WorldRefreshMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshPlan} WorldRefreshPlan */
 
-export const EXTERNAL_AUTOMATION_MODULES = Object.freeze([
-  "chris-premades",
-  "gambits-premades",
-  "midi-item-showcase-community",
-]);
+export const EXTERNAL_AUTOMATION_MODULES = EXTERNAL_AUTOMATION_FLAG_MODULES;
 
 const DEFAULT_FALLBACK_IMGS = new Set([
   DEFAULT_ACTION_IMG,
@@ -199,19 +202,7 @@ export function isUserCustomizedImage(existingImg, targetImg) {
 export function detectExternalAutomationTakeover(doc) {
   const plain = unwrapDocumentObject(doc);
   const flags = isPlainObject(plain.flags) ? plain.flags : {};
-  /** @type {string[]} */
-  const modules = [];
-
-  for (const modId of EXTERNAL_AUTOMATION_MODULES) {
-    const payload = flags[modId];
-    if (isPlainObject(payload) && Object.keys(payload).length > 0) {
-      modules.push(modId);
-    } else if (typeof payload === "string" && payload.trim()) {
-      modules.push(modId);
-    } else if (payload === true) {
-      modules.push(modId);
-    }
-  }
+  const modules = listExternalAutomationFlagModules(flags);
 
   const detected = modules.length > 0;
   const existingName = typeof plain.name === "string" ? plain.name.trim() : "";
@@ -928,6 +919,12 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
 
   // 3. Mechanics dimension: core system fields, uses, hd, activities, advancement, effects, riders
+  const recordProtectedExternalMechanics = () => {
+    for (const modId of externalTakeover.modules) {
+      pushUnique(skippedReasons, `external-automation-protected:${modId}`);
+    }
+  };
+
   const itemDocType = typeof existing.type === "string" && existing.type
     ? existing.type
     : (typeof target.type === "string" ? target.type : "");
@@ -942,10 +939,14 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
     if (targetVal === undefined) continue;
     const existingVal = existingSystem[sysKey];
     if (!matchesTargetSubset(existingVal, targetVal, sysKey)) {
-      changes.push({ path: `system.${sysKey}`, category: "mechanics", label: sysKey });
-      if (applyMechanics) {
-        documentUpdate[`system.${sysKey}`] = structuredClone(targetVal);
-        appliedPaths.push(`system.${sysKey}`);
+      if (externalTakeover.protectMechanics) {
+        recordProtectedExternalMechanics();
+      } else {
+        changes.push({ path: `system.${sysKey}`, category: "mechanics", label: sysKey });
+        if (applyMechanics) {
+          documentUpdate[`system.${sysKey}`] = structuredClone(targetVal);
+          appliedPaths.push(`system.${sysKey}`);
+        }
       }
     }
   }
@@ -959,14 +960,18 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
       pushUnique(preservedCustomizations, "class-hd-spent");
     }
     if (!matchesTargetSubset(existingHd, targetHdCmp, "hd")) {
-      changes.push({ path: "system.hd", category: "mechanics", label: "hd" });
-      if (applyMechanics) {
-        const nextHd = structuredClone(targetSystem.hd);
-        if (typeof existingHd.spent === "number" && Number.isFinite(existingHd.spent)) {
-          nextHd.spent = existingHd.spent;
+      if (externalTakeover.protectMechanics) {
+        recordProtectedExternalMechanics();
+      } else {
+        changes.push({ path: "system.hd", category: "mechanics", label: "hd" });
+        if (applyMechanics) {
+          const nextHd = structuredClone(targetSystem.hd);
+          if (typeof existingHd.spent === "number" && Number.isFinite(existingHd.spent)) {
+            nextHd.spent = existingHd.spent;
+          }
+          documentUpdate["system.hd"] = nextHd;
+          appliedPaths.push("system.hd");
         }
-        documentUpdate["system.hd"] = nextHd;
-        appliedPaths.push("system.hd");
       }
     }
   }
@@ -975,10 +980,14 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   if (isPlainObject(targetSystem.uses)) {
     const usesPlan = planUsesUpdate(existingSystem.uses, targetSystem.uses, preservedCustomizations);
     if (usesPlan.changed && usesPlan.nextUses) {
-      changes.push({ path: "system.uses", category: "mechanics", label: "uses" });
-      if (applyMechanics) {
-        documentUpdate["system.uses"] = usesPlan.nextUses;
-        appliedPaths.push("system.uses");
+      if (externalTakeover.protectMechanics) {
+        recordProtectedExternalMechanics();
+      } else {
+        changes.push({ path: "system.uses", category: "mechanics", label: "uses" });
+        if (applyMechanics) {
+          documentUpdate["system.uses"] = usesPlan.nextUses;
+          appliedPaths.push("system.uses");
+        }
       }
     }
   }
@@ -987,10 +996,14 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   if (targetSystem.advancement !== undefined) {
     const advPlan = planAdvancementUpdate(existingSystem.advancement, targetSystem.advancement, preservedCustomizations);
     if (advPlan.changed) {
-      changes.push({ path: "system.advancement", category: "mechanics", label: "advancement" });
-      if (applyMechanics) {
-        documentUpdate["system.advancement"] = advPlan.nextValue;
-        appliedPaths.push("system.advancement");
+      if (externalTakeover.protectMechanics) {
+        recordProtectedExternalMechanics();
+      } else {
+        changes.push({ path: "system.advancement", category: "mechanics", label: "advancement" });
+        if (applyMechanics) {
+          documentUpdate["system.advancement"] = advPlan.nextValue;
+          appliedPaths.push("system.advancement");
+        }
       }
     }
   }
@@ -1000,9 +1013,7 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
     const actPlan = planActivitiesUpdate(existingSystem.activities, targetSystem.activities, preservedCustomizations);
     if (actPlan.changed && actPlan.patch) {
       if (externalTakeover.protectMechanics) {
-        for (const modId of externalTakeover.modules) {
-          pushUnique(skippedReasons, `external-automation-protected:${modId}`);
-        }
+        recordProtectedExternalMechanics();
       } else {
         changes.push({ path: "system.activities", category: "mechanics", label: "activities" });
         if (applyMechanics) {
@@ -1017,9 +1028,7 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
   const effPlan = planEffectsUpdate(existing.effects, target.effects);
   if (effPlan.changed) {
     if (externalTakeover.protectMechanics) {
-      for (const modId of externalTakeover.modules) {
-        pushUnique(skippedReasons, `external-automation-protected:${modId}`);
-      }
+      recordProtectedExternalMechanics();
     } else {
       changes.push({ path: "effects", category: "mechanics", label: "effects" });
       if (applyMechanics) {
@@ -1038,6 +1047,19 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
       if (applyMechanics) {
         documentUpdate["flags.dnd5e.riders"] = structuredClone(targetDnd5eFlags.riders);
         appliedPaths.push("flags.dnd5e.riders");
+      }
+    }
+  }
+
+  // Keep Neptunium-managed CPR Medkit version fingerprint synchronized on mechanics/full refresh
+  if (!externalTakeover.protectMechanics && isNeptuniumMedkitManagedFlags(existingFlags)) {
+    const nextMedkitVersion = computeNeptuniumMedkitVersion(target);
+    const existingMedkitVersion = getAppliedMedkitVersion(existingFlags) ?? "";
+    if (nextMedkitVersion && existingMedkitVersion !== nextMedkitVersion) {
+      changes.push({ path: "flags.chris-premades.info.version", category: "mechanics", label: "medkit-version" });
+      if (applyMechanics) {
+        documentUpdate["flags.chris-premades.info.version"] = nextMedkitVersion;
+        appliedPaths.push("flags.chris-premades.info.version");
       }
     }
   }

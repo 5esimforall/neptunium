@@ -223,6 +223,7 @@ export interface RecipeActivitySpec {
   readonly roll?: Readonly<Record<string, unknown>>;
   readonly spell?: Readonly<Record<string, unknown>>;
   readonly bonuses?: Readonly<Record<string, unknown>>;
+  readonly midiProperties?: Readonly<Record<string, unknown>>;
   readonly chooseDamageTypes?: readonly string[];
   readonly chooseDamageInstruction?: LocalizedLabel;
 }

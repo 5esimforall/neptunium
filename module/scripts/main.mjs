@@ -1,6 +1,12 @@
 // @ts-check
 
 import { applyNameFixesToBabeleContext } from "./domain/babele/name-sanitizer.mjs";
+import {
+  DEFAULT_MEDKIT_PRIORITY,
+  normalizeMedkitPriority,
+  normalizeMedkitProviderScope,
+  normalizePreferExternalMode,
+} from "./domain/cpr-medkit.mjs";
 import { parseGlobalSearchScope } from "./domain/ecosystem.mjs";
 import { isValidSnapshotId } from "./domain/snapshot-contract.mjs";
 import { preserveNeptuniumFlagsOnUpdate } from "./domain/metadata-guard.mjs";
@@ -28,6 +34,7 @@ import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath }
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createBabelePackManager, DEFAULT_BABELE_OUTPUT_PATH } from "./runtime/babele-pack-manager.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
+import { createCprMedkitBridge } from "./runtime/cpr-medkit-bridge.mjs";
 import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
 import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
@@ -35,6 +42,9 @@ import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 import { createSnapshotManager } from "./runtime/snapshot-manager.mjs";
 import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').MedkitProviderScope} MedkitProviderScope */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
@@ -42,6 +52,7 @@ import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumModuleApi} NeptuniumModuleApi */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').NeptuniumStatus} NeptuniumStatus */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').PreferExternalAutomationMode} PreferExternalAutomationMode */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
@@ -60,6 +71,9 @@ export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
 export const SETTING_BABELE_OUTPUT_PATH = "babeleOutputPath";
 export const SETTING_ENABLE_BABELE_NAME_SANITIZER = "enableBabeleNameSanitizer";
 export const SETTING_CUSTOM_RECIPES_JSON = "customRecipesJson";
+export const SETTING_PREFER_EXTERNAL_AUTOMATION = "preferExternalAutomationOnImport";
+export const SETTING_MEDKIT_PROVIDER_SCOPE = "medkitProviderScope";
+export const SETTING_MEDKIT_PRIORITY = "medkitPriority";
 
 export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
 
@@ -106,7 +120,7 @@ function localizeKey(key, data) {
 
 /**
  * Read a world string setting safely if settings have been registered.
- * @param {"activeSnapshotId" | "snapshotStorePath" | "babeleOutputPath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries"} key
+ * @param {"activeSnapshotId" | "snapshotStorePath" | "babeleOutputPath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries" | "preferExternalAutomationOnImport" | "medkitProviderScope"} key
  * @param {string | null} fallback
  * @returns {string | null}
  */
@@ -139,6 +153,21 @@ function readBooleanSetting(key, fallback) {
 }
 
 /**
+ * Read a numeric setting safely with fallback before registration.
+ * @param {"medkitPriority"} key
+ * @param {number} fallback
+ * @returns {number}
+ */
+function readNumberSetting(key, fallback) {
+  try {
+    const value = typeof game !== "undefined" ? game.settings?.get(MODULE_ID, key) : undefined;
+    return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * Read normalized runtime settings for snapshot fetching and spell conversion.
  * @returns {{
  *   activeSnapshotId: string | null,
@@ -152,6 +181,9 @@ function readBooleanSetting(key, fallback) {
  *   allowPlayerBrowse: boolean,
  *   globalSearchEntities: NeptuniumGlobalSearchEntities,
  *   globalSearchLibraries: NeptuniumGlobalSearchLibraries,
+ *   preferExternalAutomationOnImport: PreferExternalAutomationMode,
+ *   medkitProviderScope: MedkitProviderScope,
+ *   medkitPriority: number,
  * }}
  */
 function getRuntimeSettings() {
@@ -194,11 +226,27 @@ function getRuntimeSettings() {
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
+    preferExternalAutomationOnImport: normalizePreferExternalMode(
+      readStringSetting(SETTING_PREFER_EXTERNAL_AUTOMATION, "off"),
+    ),
+    medkitProviderScope: normalizeMedkitProviderScope(
+      readStringSetting(SETTING_MEDKIT_PROVIDER_SCOPE, "recipes-only"),
+    ),
+    medkitPriority: normalizeMedkitPriority(readNumberSetting(SETTING_MEDKIT_PRIORITY, DEFAULT_MEDKIT_PRIORITY)),
   };
 }
 
+/** @type {ReturnType<typeof createCprMedkitBridge> | null} */
+let cprMedkitBridge = null;
+
 const importer = createSpellImporter({
   snapshotClient,
+  getSettings: getRuntimeSettings,
+  getCprMedkitBridge: () => cprMedkitBridge,
+});
+
+cprMedkitBridge = createCprMedkitBridge({
+  importer,
   getSettings: getRuntimeSettings,
 });
 
@@ -282,6 +330,21 @@ export function getEcosystemStatus() {
 }
 
 /**
+ * Return the read-only status of Neptunium's optional CPR / GPS Medkit collaboration bridge.
+ * @returns {CprMedkitBridgeStatus}
+ */
+export function getCprMedkitStatus() {
+  return cprMedkitBridge?.getStatus() ?? {
+    installed: false,
+    cprActive: false,
+    preferExternalAutomationOnImport: "off",
+    medkitProviderScope: "recipes-only",
+    medkitPriority: DEFAULT_MEDKIT_PRIORITY,
+    lastError: null,
+  };
+}
+
+/**
  * Synchronize Neptunium's active snapshot indexes into Quick Insert and Truesight (Slow Insert).
  * @returns {Promise<NeptuniumEcosystemSyncSummary>}
  */
@@ -306,6 +369,7 @@ export async function activateSnapshot(snapshotId) {
   await snapshotClient.fetchManifest(snapshotStorePath, snapshotId);
   snapshotClient.clearCache();
   ecosystemBridge.invalidateCache();
+  cprMedkitBridge?.invalidateCache();
   await snapshotManager.syncActiveInRegistry(snapshotId);
   const seqBefore = storeOrSnapshotChangeSeq;
   if (typeof game !== "undefined") {
@@ -393,6 +457,7 @@ export async function openBrowser(options = {}) {
       snapshotManager,
       babelePackManager,
       worldRefreshService,
+      cprMedkitBridge,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
       getSettings: getRuntimeSettings,
@@ -478,12 +543,14 @@ export async function previewSpell(key, options = {}) {
  * Fetch, convert, and import a single spell by canonical key into World Items, Actor, or Compendium.
  * @param {string} key
  * @param {string} [targetId]
- * @param {Partial<SpellConversionOptions>} [options]
+ * @param {Partial<SpellConversionOptions> & ItemImportOptions} [options]
  * @returns {Promise<unknown>}
  */
 export async function importSpell(key, targetId = "world", options = {}) {
   const prepared = await previewSpell(key, options);
-  return importer.importSpellData(prepared.document, targetId);
+  return importer.importSpellData(prepared.document, targetId, {
+    preferExternalAutomation: options.preferExternalAutomation,
+  });
 }
 
 /**
@@ -527,7 +594,7 @@ export async function previewMonster(key, options = {}) {
  * Fetch, convert, lazily resolve referenced spells, and import an NPC Actor into World or Compendium.
  * @param {string} key
  * @param {string} [targetId]
- * @param {Partial<MonsterConversionOptions>} [options]
+ * @param {Partial<MonsterConversionOptions> & ItemImportOptions} [options]
  * @returns {Promise<unknown>}
  */
 export async function importMonster(key, targetId = "world", options = {}) {
@@ -583,7 +650,7 @@ export async function previewEntity(entityType, key, options = {}) {
  * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
  * @param {string} key
  * @param {string} [targetId]
- * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions>} [options]
+ * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions> & ItemImportOptions} [options]
  * @returns {Promise<unknown>}
  */
 export async function importEntity(entityType, key, targetId = "world", options = {}) {
@@ -627,6 +694,7 @@ export function applyWorldUpdates(options) {
  */
 function applyWorldCustomRecipesSetting(rawValue, notifyChange) {
   const res = setWorldCustomRecipes(rawValue);
+  cprMedkitBridge?.invalidateCache();
   if (res.errors.length > 0) {
     console.warn(`${MODULE_ID} | Custom recipe setting reported ${res.errors.length} issue(s)`, res.errors);
   }
@@ -646,12 +714,15 @@ function applyWorldCustomRecipesSetting(rawValue, notifyChange) {
  */
 function registerRecipes(recipes, options) {
   const res = registerRuntimeRecipes(recipes, options);
-  if (res.registeredIds.length > 0 && typeof Hooks !== "undefined") {
-    Hooks.callAll("neptuniumRecipesChanged", {
-      origin: "api",
-      registeredIds: res.registeredIds,
-      invalidCount: res.invalidCount,
-    });
+  if (res.registeredIds.length > 0) {
+    cprMedkitBridge?.invalidateCache();
+    if (typeof Hooks !== "undefined") {
+      Hooks.callAll("neptuniumRecipesChanged", {
+        origin: "api",
+        registeredIds: res.registeredIds,
+        invalidCount: res.invalidCount,
+      });
+    }
   }
   return res;
 }
@@ -662,11 +733,14 @@ function registerRecipes(recipes, options) {
  */
 function unregisterRecipes(idsOrNamespace) {
   const removed = unregisterRuntimeRecipes(idsOrNamespace);
-  if (removed > 0 && typeof Hooks !== "undefined") {
-    Hooks.callAll("neptuniumRecipesChanged", {
-      origin: "api",
-      removedCount: removed,
-    });
+  if (removed > 0) {
+    cprMedkitBridge?.invalidateCache();
+    if (typeof Hooks !== "undefined") {
+      Hooks.callAll("neptuniumRecipesChanged", {
+        origin: "api",
+        removedCount: removed,
+      });
+    }
   }
   return removed;
 }
@@ -675,6 +749,7 @@ function unregisterRecipes(idsOrNamespace) {
 export const api = {
   apiVersion: 1,
   getStatus,
+  getCprMedkitStatus,
   getEcosystemStatus,
   syncEcosystem,
   openBrowser,
@@ -765,6 +840,7 @@ Hooks.once("init", () => {
     storeOrSnapshotChangeSeq += 1;
     snapshotClient.clearCache();
     ecosystemBridge.invalidateCache();
+    cprMedkitBridge?.invalidateCache();
     Hooks.callAll("neptuniumSnapshotChanged", {
       snapshotId: getRuntimeSettings().activeSnapshotId,
       storePath: getRuntimeSettings().snapshotStorePath,
@@ -804,7 +880,10 @@ Hooks.once("init", () => {
       en: "NEPTUNIUM.NameMode.en",
     },
     default: "zh",
-    onChange: () => triggerEcosystemSync("name mode change"),
+    onChange: () => {
+      cprMedkitBridge?.invalidateCache();
+      triggerEcosystemSync("name mode change");
+    },
   });
 
   game.settings?.register(MODULE_ID, SETTING_DEFAULT_DESCRIPTION_LANGUAGE, {
@@ -819,6 +898,7 @@ Hooks.once("init", () => {
       bilingual: "NEPTUNIUM.DescLang.bilingual",
     },
     default: "zh",
+    onChange: () => cprMedkitBridge?.invalidateCache(),
   });
 
   game.settings?.register(MODULE_ID, SETTING_REUSE_OFFICIAL_SRD, {
@@ -828,7 +908,10 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: true,
-    onChange: () => triggerEcosystemSync("official srd reuse change"),
+    onChange: () => {
+      cprMedkitBridge?.invalidateCache();
+      triggerEcosystemSync("official srd reuse change");
+    },
   });
 
   game.settings?.register(MODULE_ID, SETTING_REUSE_INSTALLED_PACK_ICONS, {
@@ -838,7 +921,10 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: true,
-    onChange: () => triggerEcosystemSync("installed pack icon reuse change"),
+    onChange: () => {
+      cprMedkitBridge?.invalidateCache();
+      triggerEcosystemSync("installed pack icon reuse change");
+    },
   });
 
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {
@@ -923,6 +1009,45 @@ Hooks.once("init", () => {
     },
   });
 
+  game.settings?.register(MODULE_ID, SETTING_PREFER_EXTERNAL_AUTOMATION, {
+    name: "NEPTUNIUM.Settings.PreferExternalAutomation.Name",
+    hint: "NEPTUNIUM.Settings.PreferExternalAutomation.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      off: "NEPTUNIUM.Settings.PreferExternalAutomation.Off",
+      "player-and-standalone": "NEPTUNIUM.Settings.PreferExternalAutomation.PlayerAndStandalone",
+      all: "NEPTUNIUM.Settings.PreferExternalAutomation.All",
+    },
+    default: "off",
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_MEDKIT_PROVIDER_SCOPE, {
+    name: "NEPTUNIUM.Settings.MedkitProviderScope.Name",
+    hint: "NEPTUNIUM.Settings.MedkitProviderScope.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      "recipes-only": "NEPTUNIUM.Settings.MedkitProviderScope.RecipesOnly",
+      all: "NEPTUNIUM.Settings.MedkitProviderScope.All",
+      off: "NEPTUNIUM.Settings.MedkitProviderScope.Off",
+    },
+    default: "recipes-only",
+    onChange: () => cprMedkitBridge?.invalidateCache(),
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_MEDKIT_PRIORITY, {
+    name: "NEPTUNIUM.Settings.MedkitPriority.Name",
+    hint: "NEPTUNIUM.Settings.MedkitPriority.Hint",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: DEFAULT_MEDKIT_PRIORITY,
+    onChange: () => cprMedkitBridge?.invalidateCache(),
+  });
+
   try {
     const initialCustomRecipes = game.settings?.get(MODULE_ID, SETTING_CUSTOM_RECIPES_JSON);
     applyWorldCustomRecipesSetting(
@@ -975,8 +1100,13 @@ function syncSidebarLauncher(htmlOrElement = null) {
   });
 }
 
+Hooks.once("cprReady", () => {
+  cprMedkitBridge?.install();
+});
+
 Hooks.once("ready", () => {
   isReady = true;
+  cprMedkitBridge?.install();
   ecosystemBridge.installDropInterceptors();
   const scope = parseGlobalSearchScope(
     getRuntimeSettings().globalSearchEntities,
@@ -1075,6 +1205,14 @@ Hooks.on("preUpdateRollTable", (doc, changes, options) => {
 
 Hooks.on("preUpdateJournalEntry", (doc, changes, options) => {
   guardNeptuniumFlags(doc, changes, options);
+});
+
+Hooks.on("createItem", (doc, options, userId) => {
+  void cprMedkitBridge?.handleCreateItemHook(
+    doc,
+    /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (options ?? {})),
+    userId,
+  );
 });
 
 Hooks.on("babele.translateDocumentData", context => {

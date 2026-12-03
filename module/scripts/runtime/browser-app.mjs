@@ -1,6 +1,7 @@
 // @ts-check
 
 import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
+import { normalizePreferExternalMode } from "../domain/cpr-medkit.mjs";
 import {
   createSourceCatalogLookup,
   formatSourceFilterOptionLabel,
@@ -81,6 +82,7 @@ function getApplicationV2Base() {
  *   snapshotManager?: SnapshotManager | null,
  *   babelePackManager?: BabelePackManager | null,
  *   worldRefreshService?: WorldRefreshService | null,
+ *   cprMedkitBridge?: { probeExternalAutomations?: (docData: unknown) => Promise<import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary | null> } | null,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
@@ -90,6 +92,7 @@ function getApplicationV2Base() {
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
  *     allowPlayerBrowse: boolean,
+ *     preferExternalAutomationOnImport?: import('../../../types/foundry-dnd5e.d.ts').PreferExternalAutomationMode,
  *   },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   getUser?: () => { isGM?: boolean } | null | undefined,
@@ -106,6 +109,7 @@ export function createNeptuniumBrowserClass(deps) {
     snapshotManager = null,
     babelePackManager = null,
     worldRefreshService = null,
+    cprMedkitBridge = null,
     findExistingWorldDocument = null,
     getSettings,
     activateSnapshot,
@@ -351,6 +355,12 @@ export function createNeptuniumBrowserClass(deps) {
         buildSourceSelectItems,
         importer,
         findExistingWorldDocument,
+        probeExternalAutomations: (/** @type {unknown} */ docData) =>
+          cprMedkitBridge?.probeExternalAutomations
+            ? cprMedkitBridge.probeExternalAutomations(docData)
+            : Promise.resolve(null),
+        getPreferExternalAutomation: () =>
+          normalizePreferExternalMode(getSettings().preferExternalAutomationOnImport) !== "off",
         notify,
         getSnapshotId: () => resolvedSnapshotId,
         getNameMode: () => nameMode,
