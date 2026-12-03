@@ -1,6 +1,6 @@
 # Neptunium 开发路线图（规则自动化精确度治理与生态协同）
 
-Neptunium 已具备完整的基础内容平台能力（离线双语快照、全局检索、19 类实体转换、官方 SRD 同代际复用、Babele 补缺包、世界可控刷新与独立审计工具链），并已完成前两阶段规则自动化治理底座。当前路线一方面围绕“免费 SRD 直接复用 + 保守直白推导 + 跨实体纯数据配方与模板编译器”继续扩充核心法术配方与回归基线，另一方面进一步打通与 CPR / GPS / MISC 及统一医疗包（Medkit）流程的优先协同与双向管理。产品长期愿景见 [DESIGN.md](DESIGN.md)，跨模组契约见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
+Neptunium 已具备完整的基础内容平台能力（离线双语快照、全局检索、19 类实体转换、官方 SRD 同代际复用、Babele 补缺包、世界可控刷新与独立审计工具链），并已完成前两阶段规则自动化治理底座。当前路线一方面围绕“免费 SRD 直接复用 + 保守直白推导 + 跨实体纯数据配方与模板编译器”继续扩充核心法术配方与回归基线，另一方面进一步打通与 CPR / GPS / MISC 及统一医疗包（Medkit）流程的优先协同与双向管理。产品长期愿景见 [DESIGN.md](DESIGN.md)，当前管线架构与模块映射见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，跨模组契约见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ---
 
@@ -127,3 +127,4 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 - `pnpm run check:terminology` 零报错。
 - 全量离线语料扫描 `tools/lint-corpus.mjs` 保持 **0 error**。
 - 全量离线法术语义审计 `tools/audit-spells.mjs` 保持 **0 error**，且分诊统计准确区分 `"recipe"` 来源与官方免费 SRD 覆盖状态。
+- 若阶段变更调整了管线阶段、模块边界、裁决顺序、运行开关或生态协同路径，已同步更新 [IMPLEMENTATION.md](IMPLEMENTATION.md) 中的架构图、映射表与源码链接。

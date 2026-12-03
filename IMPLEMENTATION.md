@@ -1,6 +1,6 @@
 # Neptunium 实现与管线架构
 
-本文档通过端到端全景图与四个子系统架构图说明 Neptunium 当前的三层代码结构、数据流向、裁决优先级与生态协同边界。产品愿景见 [DESIGN.md](DESIGN.md)，跨模组协议与公开 API 细节见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)，阶段路线见 [ROADMAP.md](ROADMAP.md)，目录与常用命令见 [README.md](README.md)。
+本文档以当前仓库源码为准，通过端到端全景图与四个子系统架构图说明 Neptunium 的三层代码结构、数据流向、裁决优先级与生态协同边界；依 [AGENTS.md](AGENTS.md) 约定，凡调整管线结构、模块边界、裁决顺序、运行设置或 Hook 的实现变更，须同步更新本文。产品愿景见 [DESIGN.md](DESIGN.md)，跨模组协议与公开 API 细节见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)，阶段路线见 [ROADMAP.md](ROADMAP.md)，目录与常用命令见 [README.md](README.md)。
 
 ## 一、三层实现架构
 
