@@ -2121,3 +2121,94 @@ test("Systematic nameMode localization covers condition effects, damage variants
   assert.equal(sideZhActs[0]._id, sideEnActs[0]._id);
   assert.equal(sideZh.effects[0]._id, sideEn.effects[0]._id);
 });
+
+test("Stage 1 spell-converter regressions: 1-round spells skip repeat activity and Wish/Synaptic Static convert cleanly", () => {
+  const commandPhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Command",
+    chineseName: "命令术",
+    english: {
+      name: "Command",
+      source: "PHB",
+      level: 1,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      savingThrow: ["wisdom"],
+      conditionInflict: ["prone"],
+      entries: ["The target must succeed on a Wisdom saving throw or follow the command on its next turn. Grovel: The target falls {@condition prone} and then ends its turn."],
+    },
+  }), { snapshotId: "snap-s1" }).document;
+  const cmdActs = Object.values(commandPhb.system.activities);
+  assert.equal(cmdActs.length, 1);
+  assert.equal(cmdActs[0].type, "save");
+
+  const holdPersonPhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Hold Person",
+    chineseName: "定身类人",
+    english: {
+      name: "Hold Person",
+      source: "PHB",
+      level: 2,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }],
+      savingThrow: ["wisdom"],
+      conditionInflict: ["paralyzed"],
+      entries: ["The target must succeed on a Wisdom saving throw or be {@condition paralyzed}. At the end of each of its turns, the target can make another Wisdom saving throw."],
+    },
+  }), { snapshotId: "snap-s1" }).document;
+  const hpActs = Object.values(holdPersonPhb.system.activities);
+  assert.equal(hpActs.length, 2);
+  assert.equal(hpActs[1].consumption.spellSlot, false);
+
+  const wishPhb = convertSpellRecord(makeRecord({
+    source: "PHB",
+    englishName: "Wish",
+    chineseName: "祈愿术",
+    english: {
+      name: "Wish",
+      source: "PHB",
+      level: 9,
+      school: "C",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "self" } },
+      duration: [{ type: "instant" }],
+      damageInflict: ["necrotic"],
+      entries: [
+        "Wish is the mightiest spell a mortal creature can cast.",
+        "Each time you cast a spell until you finish a long rest, you take {@damage 1d10} necrotic damage per level of that spell.",
+      ],
+    },
+  }), { snapshotId: "snap-s1" }).document;
+  const wishActs = Object.values(wishPhb.system.activities);
+  assert.equal(wishActs.length, 1);
+  assert.equal(wishActs[0].type, "utility");
+
+  const synXge = convertSpellRecord(makeRecord({
+    source: "XGE",
+    englishName: "Synaptic Static",
+    chineseName: "突触静滞",
+    english: {
+      name: "Synaptic Static",
+      source: "XGE",
+      level: 5,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 120 } },
+      duration: [{ type: "instant" }],
+      damageInflict: ["psychic"],
+      savingThrow: ["intelligence", "constitution"],
+      areaTags: ["S"],
+      entries: [
+        "Each creature in a 20-foot-radius sphere centered on that point must make an Intelligence saving throw. A target takes {@damage 8d6} psychic damage on a failed save, or half as much damage on a successful one.",
+        "During that time, it rolls a {@dice d6} and subtracts the number rolled from its attack rolls and ability checks, as well as its Constitution saving throws to maintain {@status concentration}.",
+      ],
+    },
+  }), { snapshotId: "snap-s1" }).document;
+  const synActs = Object.values(synXge.system.activities);
+  assert.deepEqual(synActs[0].save.ability, ["int"]);
+});

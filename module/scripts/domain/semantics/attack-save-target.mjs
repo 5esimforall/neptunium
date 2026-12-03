@@ -297,8 +297,15 @@ export function extractSavingThrow({ entries, isSpell = false, fallbackSaveAbili
     }
 
     if (fallbackSaveAbilities?.length) {
+      const joined = strs.join(" ");
+      const hasPassiveConMaint = /constitution\s+saving\s+throws?\s+to\s+maintain\b|维持(?:专注|\{@status\s+concentration)/i.test(joined);
+      const hasActiveConSave = /\b(?:makes?|succeed(?:s|ing)?\s+on)\s+a\s+constitution\s+(?:saving\s+throw|save)\b|\{@actSave\s+con\}|(?:进行|通过|作出|做出)(?:一次)?体质豁免/i.test(joined);
       for (const rawAbility of fallbackSaveAbilities) {
-        pushAbility(toAbilityCode(rawAbility));
+        const code = toAbilityCode(rawAbility);
+        if (code === "con" && collected.length > 0 && hasPassiveConMaint && !hasActiveConSave) {
+          continue;
+        }
+        pushAbility(code);
       }
     }
 

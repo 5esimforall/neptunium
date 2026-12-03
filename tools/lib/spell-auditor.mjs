@@ -234,6 +234,42 @@ export const AUDIT_CHECK_CATALOG = Object.freeze({
     severity: "warning",
     summary: "Ongoing multi-turn combat spell has no non-slot follow-up activity (all activities consume a spell slot).",
   },
+  L2_SAVE_NO_DAMAGE_HALF: {
+    code: "L2_SAVE_NO_DAMAGE_HALF",
+    tier: "L2",
+    severity: "warning",
+    summary: "Save activity has 0 damage parts but sets damage.onSave='half'.",
+  },
+  L2_MULTI_ACT_ALL_SLOT_ONGOING: {
+    code: "L2_MULTI_ACT_ALL_SLOT_ONGOING",
+    tier: "L2",
+    severity: "warning",
+    summary: "Multi-activity leveled spell shows secondary follow-up cues while all activities consume a spell slot.",
+  },
+  L2_ALL_DAMAGE_TYPES_FALLBACK: {
+    code: "L2_ALL_DAMAGE_TYPES_FALLBACK",
+    tier: "L2",
+    severity: "warning",
+    summary: "Activity damage part fell back to >=10 damage types despite fewer source damageInflict types.",
+  },
+  L2_MISSING_SPELL_MOD: {
+    code: "L2_MISSING_SPELL_MOD",
+    tier: "L2",
+    severity: "warning",
+    summary: "Prose adds spellcasting ability modifier directly to damage/healing dice, but no emitted part references @mod.",
+  },
+  L2_SUSPECT_SELF_DAMAGE: {
+    code: "L2_SUSPECT_SELF_DAMAGE",
+    tier: "L2",
+    severity: "warning",
+    summary: "Single damage activity appears to originate from conditional caster self-damage/stress prose.",
+  },
+  L2_EXTERNAL_MODULE_FLAG: {
+    code: "L2_EXTERNAL_MODULE_FLAG",
+    tier: "L2",
+    severity: "warning",
+    summary: "ActiveEffect change mutates an external compendium module flag (flags.dnd-*).",
+  },
   L3_SUMMON_EMPTY_PROFILES: {
     code: "L3_SUMMON_EMPTY_PROFILES",
     tier: "L3",
@@ -245,6 +281,12 @@ export const AUDIT_CHECK_CATALOG = Object.freeze({
     tier: "L3",
     severity: "info",
     summary: "Non-instant buff/protection spell converted to single utility activity with 0 ActiveEffects.",
+  },
+  L3_EXCLUSIVE_MODE_COLLAPSE: {
+    code: "L3_EXCLUSIVE_MODE_COLLAPSE",
+    tier: "L3",
+    severity: "info",
+    summary: "Multi-option exclusive-choice spell collapsed into a single activity with <=1 ActiveEffect.",
   },
   L3_UPCAST_NON_DAMAGE_UNSCALED: {
     code: "L3_UPCAST_NON_DAMAGE_UNSCALED",
@@ -329,6 +371,21 @@ const RE_UPCAST_DAMAGE_PROSE = /@(?:scaledamage|scaledice)\b|\b(?:damage|healing
 const RE_CANTRIP_SCALE_PROSE = /(?:at 5th level|when you reach 5th level|(?:到达|达到|升至|在)\s*第?\s*5\s*级)[^。.。]{0,60}(?:damage|dice|伤害|骰)/i;
 const RE_ONGOING_REPEAT_HINT = /each of your turns|on each of your subsequent turns|as a bonus action on your later turns|as a magic action on your later turns|starts its turn|ends its turn|enters the (?:area|space|wall|sphere|cube|cylinder|zone|emanation)|每(?:个)?回合(?:开始|结束)|后续(?:的)?回合|附赠动作[^。；]{0,12}(?:再次|移动|发动)/i;
 const RE_BUFF_UTILITY_HINT = /armor class|ac becomes|\+\d+ bonus|advantage on|resistance to|immunity to|flying speed|speed (?:is doubled|increases)|护甲等级|AC(?:变为|获得|加值|\+)|优势|抗性|免疫|飞行速度|速度翻倍/i;
+const RE_PASSIVE_CON_MAINT = /constitution\s+saving\s+throws?\s+to\s+maintain\b|维持(?:专注|\{@status\s+concentration)/i;
+const RE_ACTIVE_CON_SAVE = /\b(?:makes?|succeed(?:s|ing)?\s+on)\s+a\s+constitution\s+(?:saving\s+throw|save)\b|\{@actSave\s+con\}|(?:进行|通过|作出|做出)(?:一次)?体质豁免/i;
+const RE_SECONDARY_ACTIVITY_NAME = /^(?:Follow[- ]?Up\b|While Concentrating\b|Create New |Curse New |Move |Reheat\b|Recall |Return from |Withdraw |Consume |Lingering |Start of Turn |End of Turn |On Damage |Probe Deeper\b|Attack:|Indigo Save|Violet Save|Change Conditions\b|Mentally Command\b|Reassert Control\b|Dismissal\b|Break Enchantment\b|Exhale\b|后续|重复|移动|再加热|召回|取出|消耗|残余|回合开始|回合结束|受到伤害时|呼出|深入探测)/i;
+const RE_EN_SPELL_MOD_DIRECT = /(?:\{@(?:damage|dice)\s+[^}]+\}|\d+d\d+)\)?\s*(?:\+|plus)\s*your\s+spellcasting\s+ability\s+mod(?:ifier)?/i;
+const RE_ZH_SPELL_MOD_DIRECT = /(?:\{@(?:damage|dice)\s+[^}]+\}|\d+d\d+)\s*[）)]?\s*(?:\+|加上|外加)\s*你的?施法(?:关键)?属性调整值[^。；]{0,12}(?:伤害|生命值|治疗)/;
+const RE_EN_SPELL_MOD_NON_COMBAT_GUARD = /reducing\s+(?:the\s+)?damage\s+(?:taken\s+)?by\s+(?:\{@(?:damage|dice)\s+[^}]+\}|\d+d\d+)\)?\s*(?:\+|plus)\s*your\s+spellcasting|\b(?:hit points?|HP|AC|Armor Class)[^.!?]{0,40}equal to[^.!?]{0,40}your\s+spellcasting\s+ability\s+mod/i;
+const RE_ZH_SPELL_MOD_NON_COMBAT_GUARD = /(?:减少|减轻)[^。；]{0,16}(?:\{@(?:damage|dice)\s+[^}]+\}|\d+d\d+)[^。；]{0,12}施法(?:关键)?属性调整值|(?:生命值|护甲等级|AC)[^。；]{0,12}(?:等于|等同于)[^。；]{0,20}施法(?:关键)?属性调整值/;
+const RE_SELF_DAMAGE_PROSE = /(?:each\s+time\s+you\s+cast|\bif\b|\bwhen(?:ever)?\b|\bshunted\b|\botherwise\b)[^.!?]{0,140}\byou\s+(?:take|suffer)\b[^.!?]{0,40}\bdamage\b|(?:若(?!干)|如果|一旦|否则|但|则|每当|失败时|被消灭|未被使用)[^。；]{0,48}你(?:自己)?(?:会|将|必须|也会|立刻)?(?:受到|承受)[^。；]{0,20}伤害/i;
+const RE_EXCLUSIVE_CHOICE_CUE = /\bchoose\s+(?:one\s+of\s+the\s+following|either)\b|从以下[^。；]{0,12}中选择|选择以下(?:一|1)项/i;
+const RE_META_OPTION_HEADER = /^(?:升环施法|升阶显现|高环施法|使用更高环阶|更高环阶|戏法强化|At Higher Levels|Using a Higher-Level Spell Slot|Cantrip Upgrade)/i;
+const RE_TRIAGE_SMITE = /\bnext time you hit a creature with a (?:melee )?weapon attack\b|\bimmediately after hitting a target with a (?:Melee weapon|Unarmed Strike)|下一次[^。；]{0,12}(?:近战)?武器攻击命中|当你用[^。；]{0,12}武器(?:或徒手打击)?命中/i;
+const RE_TRIAGE_PHASED = /\b(?:when the spell ends|if it fails (?:two|three)|until it succeeds|each time it fails|for each (?:turn|round) it remains)\b|法术结束时[^。；]{0,20}(?:无法|失能|力竭|受到)|累计失败|连续失败|每次豁免失败|直到该生物(?:成功|通过)/i;
+const RE_TRIAGE_ZONE = /\benters the\b[^.!?]{0,30}\bfor the first time\b|\bends its turn there\b|\bstarts its turn (?:there|in the)\b|首次进入[^。；]{0,12}(?:或在其中)?(?:开始|结束)其回合/i;
+const RE_TRIAGE_ENCHANT = /\b(?:nonmagical |a )(?:weapon|armor|shield|ammunition)\b[^.!?]{0,40}\b(?:becomes? a magic|gains? a \+\d+ bonus|deals? an extra)\b|(?:一件|一把)?(?:非魔法)?(?:武器|护甲|盾牌|弹药)[^。；]{0,20}(?:变为魔法|获得\+\d|额外造成)/i;
+const RE_TRIAGE_HP_POOL = /\b(?:fewer|less) hit points?\b|\broll \d+d\d+[^.!?]{0,30}hit points?\b|生命值(?:不超过|低于|少于|小于)|掷\d+d\d+[^。；]{0,16}生命值总和/i;
 
 /**
  * Flatten raw 5etools `entries` / `entriesHigherLevel` structures into plain text independently.
@@ -531,6 +588,73 @@ export function classifySpellArchetype(rawSpell) {
 }
 
 /**
+ * Independently count named option blocks/items inside raw 5etools `entries` (excluding upcast/cantrip headers).
+ * @param {unknown} rawEntries
+ * @returns {number}
+ */
+function countNamedOptionNodes(rawEntries) {
+  if (!Array.isArray(rawEntries)) return 0;
+  let count = 0;
+  for (const node of rawEntries) {
+    if (!node || typeof node !== "object" || Array.isArray(node)) continue;
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    const name = String(obj.name ?? obj.ENG_name ?? "").trim();
+    if (name && !RE_META_OPTION_HEADER.test(name)) {
+      count += 1;
+    }
+    if (obj.type === "list" && Array.isArray(obj.items)) {
+      for (const item of obj.items) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const itemName = String((/** @type {Record<string, unknown>} */ (item)).name ?? "").trim();
+        if (itemName && !RE_META_OPTION_HEADER.test(itemName)) {
+          count += 1;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Independently identify candidate spell automation templates for spells not yet cleanly covered.
+ * @param {Raw5etoolsSpell | null | undefined} rawSpell
+ * @param {Dnd5eSpellDocumentData | null | undefined} doc
+ * @param {readonly SpellAuditFinding[]} [findings]
+ * @returns {string[]}
+ */
+export function classifyTemplateCandidates(rawSpell, doc, findings = []) {
+  if (!rawSpell || typeof rawSpell !== "object") return [];
+  const autoSrc = String(doc?.flags?.neptunium?.automationSource ?? "");
+  const hasL2OrL3Findings = findings.some(f => f.tier === "L2" || f.tier === "L3");
+  if (autoSrc === "side-data" && !hasL2OrL3Findings) return [];
+
+  const prose = flattenSpellProse(rawSpell.entries);
+  const candidates = [];
+  if (RE_EXCLUSIVE_CHOICE_CUE.test(prose) && countNamedOptionNodes(rawSpell.entries) >= 2) {
+    candidates.push("exclusive-modes");
+  }
+  if (RE_TRIAGE_SMITE.test(prose)) {
+    candidates.push("smite");
+  }
+  if (RE_TRIAGE_PHASED.test(prose)) {
+    candidates.push("phased-state");
+  }
+  if (RE_TRIAGE_ZONE.test(prose)) {
+    candidates.push("zone-hazard");
+  }
+  if (doc?.system?.activation?.type === "reaction") {
+    candidates.push("reaction-counter");
+  }
+  if (RE_TRIAGE_ENCHANT.test(prose)) {
+    candidates.push("enchant-item");
+  }
+  if (RE_TRIAGE_HP_POOL.test(prose)) {
+    candidates.push("hp-pool-threshold");
+  }
+  return candidates;
+}
+
+/**
  * Push a structured finding onto `findings` using `AUDIT_CHECK_CATALOG` defaults unless `severityOverride` is given.
  * @param {SpellAuditFinding[]} findings
  * @param {keyof typeof AUDIT_CHECK_CATALOG} code
@@ -701,7 +825,10 @@ export function auditSingleSpell(entry) {
       );
     } else if (rawSaveSet.size >= 2) {
       const covered = new Set(saveActs.flatMap(a => a.save?.ability ?? []).map(normalizeAbilityToken));
-      const missing = [...rawSaveSet].filter(ab => !covered.has(ab));
+      const ignorePassiveCon = rawSaveSet.has("con")
+        && RE_PASSIVE_CON_MAINT.test(prose)
+        && !RE_ACTIVE_CON_SAVE.test(prose);
+      const missing = [...rawSaveSet].filter(ab => !covered.has(ab) && !(ignorePassiveCon && ab === "con"));
       if (missing.length > 0) {
         addFinding(
           findings,
@@ -854,9 +981,11 @@ export function auditSingleSpell(entry) {
     }
   }
 
+  const isOneRoundDuration = sys.duration?.units === "round" && Number(sys.duration.value || 1) <= 1;
   const isOngoingCombat = sys.level > 0
     && Boolean(sys.duration?.units)
     && sys.duration.units !== "inst"
+    && !isOneRoundDuration
     && acts.some(a => a.type === "attack" || a.type === "save" || a.type === "damage")
     && RE_ONGOING_REPEAT_HINT.test(prose);
   if (isOngoingCombat && acts.length > 0 && acts.every(a => a.consumption?.spellSlot === true)) {
@@ -864,6 +993,80 @@ export function auditSingleSpell(entry) {
       findings,
       "L2_ONGOING_MISSING_REPEAT_ACTIVITY",
       `Ongoing combat spell (${sys.duration.units}) has ${acts.length} activity/activities all consuming a spell slot.`,
+    );
+  }
+
+  if (acts.some(a => a.type === "save" && (a.damage?.parts?.length ?? 0) === 0 && a.damage?.onSave === "half")) {
+    addFinding(
+      findings,
+      "L2_SAVE_NO_DAMAGE_HALF",
+      "Save activity has 0 damage parts but sets damage.onSave='half'.",
+    );
+  }
+
+  if (sys.level > 0 && acts.length >= 2 && acts.every(a => a.consumption?.spellSlot === true)) {
+    const hasReplenishUse = acts.some(
+      a => (a.consumption?.targets ?? []).some(t => t?.type === "itemUses" && String(t.value ?? "").trim().startsWith("-")),
+    );
+    const hasPositiveItemUse = hasReplenishUse && acts.some(
+      a => (a.consumption?.targets ?? []).some(t => t?.type === "itemUses" && !String(t.value ?? "").trim().startsWith("-")),
+    );
+    const hasConcImg = acts.some(a => /statuses\/concentrating\.svg/i.test(String(a.img ?? "")));
+    const parentCond = String(sys.activation?.condition ?? "");
+    const hasSecondaryCond = acts.some(
+      a => Boolean(a.activation?.condition) && String(a.activation?.condition ?? "") !== parentCond,
+    );
+    const hasSecondaryName = acts.some(a => RE_SECONDARY_ACTIVITY_NAME.test(String(a.name ?? "")));
+    if (hasConcImg || hasSecondaryCond || hasPositiveItemUse || hasSecondaryName) {
+      addFinding(
+        findings,
+        "L2_MULTI_ACT_ALL_SLOT_ONGOING",
+        `Multi-activity leveled spell (${acts.length} activities) has secondary follow-up cues while all consume a spell slot.`,
+      );
+    }
+  }
+
+  const rawDamageInflictCount = Array.isArray(raw?.damageInflict) ? raw.damageInflict.length : 0;
+  if (
+    rawDamageInflictCount < 10
+    && acts.some(a => (a.damage?.parts ?? []).some(p => (p?.types?.length ?? 0) >= 10))
+  ) {
+    addFinding(
+      findings,
+      "L2_ALL_DAMAGE_TYPES_FALLBACK",
+      "Activity damage part fell back to >=10 damage types despite fewer source damageInflict types.",
+    );
+  }
+
+  const combatParts = acts.flatMap(a => [...(a.damage?.parts ?? []), ...(a.healing ? [a.healing] : [])]);
+  if (combatParts.length > 0) {
+    const hasAtMod = combatParts.some(
+      p => /@mod\b/.test(String(p?.bonus ?? "")) || /@mod\b/.test(String(p?.custom?.formula ?? "")),
+    );
+    const hasDirectModProse = (RE_EN_SPELL_MOD_DIRECT.test(prose) && !RE_EN_SPELL_MOD_NON_COMBAT_GUARD.test(prose))
+      || (RE_ZH_SPELL_MOD_DIRECT.test(prose) && !RE_ZH_SPELL_MOD_NON_COMBAT_GUARD.test(prose));
+    if (!hasAtMod && hasDirectModProse) {
+      addFinding(
+        findings,
+        "L2_MISSING_SPELL_MOD",
+        "Prose adds spellcasting ability modifier directly to damage/healing dice, but emitted parts lack @mod.",
+      );
+    }
+  }
+
+  if (acts.length === 1 && acts[0].type === "damage" && RE_SELF_DAMAGE_PROSE.test(prose)) {
+    addFinding(
+      findings,
+      "L2_SUSPECT_SELF_DAMAGE",
+      "Single damage activity appears to originate from conditional caster self-damage/stress prose.",
+    );
+  }
+
+  if (effects.some(e => Array.isArray(e.changes) && e.changes.some(c => /^flags\.dnd-[a-z0-9-]+\./i.test(String(c?.key ?? ""))))) {
+    addFinding(
+      findings,
+      "L2_EXTERNAL_MODULE_FLAG",
+      "ActiveEffect change references an external compendium module flag (flags.dnd-*).",
     );
   }
 
@@ -894,6 +1097,22 @@ export function auditSingleSpell(entry) {
       findings,
       "L3_BUFF_UTILITY_NO_EFFECTS",
       `Single utility activity (${sys.duration.units}) with 0 ActiveEffects despite buff/protection cues.`,
+    );
+  }
+
+  const hasAttackTypeChoice = acts[0]?.type === "attack"
+    && (acts[0].damage?.parts ?? []).some(p => (p?.types?.length ?? 0) >= 2);
+  if (
+    RE_EXCLUSIVE_CHOICE_CUE.test(prose)
+    && countNamedOptionNodes(raw?.entries) >= 2
+    && acts.length === 1
+    && effects.length <= 1
+    && !hasAttackTypeChoice
+  ) {
+    addFinding(
+      findings,
+      "L3_EXCLUSIVE_MODE_COLLAPSE",
+      "Multi-option exclusive-choice spell collapsed into a single activity with <=1 ActiveEffect.",
     );
   }
 
@@ -1073,6 +1292,8 @@ export function auditSpellCorpus(entries, options = {}) {
 
   /** @type {Record<string, { code: string, tier: AuditTier, severity: AuditSeverity, count: number, summary: string, samples: string[] }>} */
   const countsByCode = {};
+  /** @type {Record<string, { total: number, official: number, ours: number, thirdParty: number, officialSamples: string[], oursSamples: string[], thirdPartySamples: string[] }>} */
+  const triageAcc = {};
   /** @type {Record<SpellArchetype, SpellAuditRecordReport[]>} */
   const byArchetypeReports = {
     "simple-combat": [],
@@ -1087,6 +1308,35 @@ export function auditSpellCorpus(entries, options = {}) {
     const rep = auditSingleSpell(entry);
     allReports.push(rep);
     byArchetypeReports[rep.archetype].push(rep);
+
+    const rawForTriage = entry.record.english ?? entry.record.chinese ?? null;
+    const candidates = classifyTemplateCandidates(rawForTriage, entry.document, rep.findings);
+    const triageSampleLabel = `${rep.englishName || rep.chineseName || rep.key} (${rep.source}/${rep.pairingStatus}/${rep.automationSource})`;
+    for (const slug of candidates) {
+      if (!triageAcc[slug]) {
+        triageAcc[slug] = {
+          total: 0,
+          official: 0,
+          ours: 0,
+          thirdParty: 0,
+          officialSamples: [],
+          oursSamples: [],
+          thirdPartySamples: [],
+        };
+      }
+      const bucket = triageAcc[slug];
+      bucket.total += 1;
+      if (rep.library === "official") {
+        bucket.official += 1;
+        if (bucket.officialSamples.length < 10) bucket.officialSamples.push(triageSampleLabel);
+      } else if (rep.library === "ours") {
+        bucket.ours += 1;
+        if (bucket.oursSamples.length < 10) bucket.oursSamples.push(triageSampleLabel);
+      } else {
+        bucket.thirdParty += 1;
+        if (bucket.thirdPartySamples.length < 10) bucket.thirdPartySamples.push(triageSampleLabel);
+      }
+    }
 
     if (entry.document) {
       for (const eff of entry.document.effects ?? []) {
@@ -1142,6 +1392,18 @@ export function auditSpellCorpus(entries, options = {}) {
     }
   }
 
+  /** @type {Record<string, { total: number, official: number, ours: number, thirdParty: number, samples: string[] }>} */
+  const templateTriage = {};
+  for (const [slug, bucket] of Object.entries(triageAcc).sort((a, b) => b[1].total - a[1].total)) {
+    templateTriage[slug] = {
+      total: bucket.total,
+      official: bucket.official,
+      ours: bucket.ours,
+      thirdParty: bucket.thirdParty,
+      samples: [...bucket.officialSamples, ...bucket.oursSamples, ...bucket.thirdPartySamples].slice(0, 10),
+    };
+  }
+
   /** @type {Record<string, SpellAuditRecordReport[]>} */
   const stratifiedSample = {};
   for (const [arch, list] of Object.entries(byArchetypeReports)) {
@@ -1161,6 +1423,7 @@ export function auditSpellCorpus(entries, options = {}) {
     effectStats,
     breakdowns,
     countsByCode,
+    templateTriage,
     stratifiedSample,
     recordsWithFindings: allReports.filter(r => r.findings.length > 0),
   };
@@ -1345,14 +1608,29 @@ export function compareAgainstReferenceSpells(entries, referenceDocs) {
     templateType: 0,
     actTypesSet: 0,
     actCount: 0,
+    actSpellSlot: 0,
     saveAbility: 0,
     onSave: 0,
     dmgFormula: 0,
     dmgTypes: 0,
     dmgScaling: 0,
+    dmgHealMod: 0,
     effectsPresence: 0,
     effectsChanges: 0,
   };
+
+  /** @param {Record<string, any>[]} acts */
+  const formatSlotShape = acts =>
+    acts.length === 0
+      ? "none"
+      : `${acts.some(a => Boolean(a?.consumption?.spellSlot)) ? "1" : "0"}:${acts.some(a => a?.consumption?.spellSlot === false) ? "1" : "0"}`;
+  /** @param {Record<string, any>[]} acts */
+  const usesSpellModInParts = acts =>
+    acts.some(a =>
+      [...(Array.isArray(a?.damage?.parts) ? a.damage.parts : []), ...(a?.healing ? [a.healing] : [])].some(
+        p => /@mod\b/.test(String(p?.bonus ?? "")) || /@mod\b/.test(String(p?.custom?.formula ?? "")),
+      ),
+    );
 
   /** @type {string[]} */
   const samples = [];
@@ -1498,6 +1776,14 @@ export function compareAgainstReferenceSpells(entries, referenceDocs) {
 
     const cntOk = rActs.length === nActs.length;
     if (!cntOk) { fieldMismatches.actCount += 1; diffs.push(`actCnt:${rActs.length}!=${nActs.length}`); }
+
+    const rSlotShape = formatSlotShape(rActs);
+    const nSlotShape = formatSlotShape(nActs);
+    if (rSlotShape !== nSlotShape) { fieldMismatches.actSpellSlot += 1; diffs.push(`slot:${rSlotShape}!=${nSlotShape}`); }
+
+    const rUsesMod = usesSpellModInParts(rActs);
+    const nUsesMod = usesSpellModInParts(nActs);
+    if (rUsesMod !== nUsesMod) { fieldMismatches.dmgHealMod += 1; diffs.push(`mod:${rUsesMod}!=${nUsesMod}`); }
 
     const rEffs = Array.isArray(ref.effects) ? ref.effects : [];
     const nEffs = Array.isArray(np.effects) ? np.effects : [];
@@ -1697,6 +1983,22 @@ export function renderSpellAuditMarkdown(report) {
         : "PASS";
       lines.push(
         `| ${label} | ${item.source} / ${item.pairingStatus} / ${item.automationSource} | ${item.level ?? "-"} | ${item.highestCleanTier} | ${summary} | ${findingsStr} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  const triageEntries = Object.entries(report.templateTriage ?? {});
+  if (triageEntries.length > 0) {
+    lines.push(
+      "## 6. 模板候选分诊队列",
+      "",
+      "| 候选模板 | 总数 | Official | Ours | Third-Party | 优先示例 |",
+      "| --- | ---: | ---: | ---: | ---: | --- |",
+    );
+    for (const [slug, bucket] of triageEntries) {
+      lines.push(
+        `| \`${slug}\` | ${bucket.total} | ${bucket.official} | ${bucket.ours} | ${bucket.thirdParty} | ${bucket.samples.slice(0, 4).join("；")} |`,
       );
     }
     lines.push("");

@@ -920,13 +920,21 @@ export function sanitizeIconPath(rawImg, fallbackImg, warnings, contextLabel = "
  *   isSpell?: boolean,
  *   isCreature?: boolean,
  *   isHealing?: boolean,
+ *   fallbackDamageTypes?: string[],
  *   warnings?: string[],
  *   contextLabel?: string,
  * }} [options]
  * @returns {Dnd5eDamagePart}
  */
 export function sanitizeDamagePart(part, options = {}) {
-  const { isSpell = true, isCreature = false, isHealing = false, warnings, contextLabel = "damage" } = options;
+  const {
+    isSpell = true,
+    isCreature = false,
+    isHealing = false,
+    fallbackDamageTypes,
+    warnings,
+    contextLabel = "damage",
+  } = options;
   const out = structuredClone(part);
   const allowedSet = isHealing ? VALID_HEALING_TYPES : VALID_DAMAGE_TYPES;
   const rawTypes = Array.isArray(out.types) ? out.types.filter(t => typeof t === "string" && t.trim()) : [];
@@ -957,9 +965,21 @@ export function sanitizeDamagePart(part, options = {}) {
   }
 
   if (out.types.length === 0 && (out.number || out.bonus || (out.custom?.enabled && out.custom.formula))) {
-    out.types = isHealing
-      ? ["healing"]
-      : [...VALID_DAMAGE_TYPES];
+    if (isHealing) {
+      out.types = ["healing"];
+    } else {
+      /** @type {string[]} */
+      const normalizedFallback = [];
+      if (Array.isArray(fallbackDamageTypes)) {
+        for (const rawFb of fallbackDamageTypes) {
+          const normFb = normalizeDamageTypeToken(rawFb);
+          if (normFb && VALID_DAMAGE_TYPES.has(normFb) && !normalizedFallback.includes(normFb)) {
+            normalizedFallback.push(normFb);
+          }
+        }
+      }
+      out.types = normalizedFallback.length > 0 ? normalizedFallback : [...VALID_DAMAGE_TYPES];
+    }
   }
   if (out.bonus) {
     out.bonus = normalizeDnd5eFormula(out.bonus, { isSpell, isCreature, warnings, contextLabel: `${contextLabel}.bonus` });

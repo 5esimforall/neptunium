@@ -696,3 +696,72 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
     }],
   );
 });
+
+test("Stage 1 semantics fixes: reject non-formula tags, preserve fallback +@mod and Bigby target mod, filter conditional self-damage and concentration con saves", () => {
+  // 1. Non-numeric / non-formula tag text (Rock Slam {@damage 倒地}) yields empty terms
+  assert.deepEqual(parseExpressionToTerms("倒地", []), []);
+
+  // 2. Fallback heal clause preserves +@mod for both '+' and 'plus'
+  const fallbackHealPlus = extractDamageClauses({
+    strs: ["The creature regains {@dice 1d6} plus your spellcasting ability modifier hit points."],
+    mode: "player",
+    isSpell: true,
+  });
+  assert.equal(fallbackHealPlus.length, 1);
+  assert.equal(fallbackHealPlus[0].role, "heal");
+  assert.deepEqual(fallbackHealPlus[0].terms[0].symbolicBonuses, ["spell-mod"]);
+
+  // 3. Leading target phrase ("Bludgeoning damage to the target equal to ...") keeps damage type and +@mod
+  const bigbyCrush = extractDamageClauses({
+    strs: ["While the hand grapples the target, dealing Bludgeoning damage to the target equal to {@damage 4d6} plus your spellcasting ability modifier."],
+    mode: "player",
+    isSpell: true,
+  });
+  assert.equal(bigbyCrush.length, 1);
+  assert.deepEqual(bigbyCrush[0].terms[0].types, ["bludgeoning"]);
+  assert.deepEqual(bigbyCrush[0].terms[0].symbolicBonuses, ["spell-mod"]);
+
+  // 4. Conditional caster self-damage suppressed (Wish, Kinetic Jaunt, Chinese Creeping Touch), unconditional Life Transference kept
+  assert.deepEqual(
+    extractDamageClauses({
+      strs: ["Each time you cast a spell until you finish a long rest, you take {@damage 1d10} necrotic damage per level of that spell."],
+      mode: "player",
+      isSpell: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    extractDamageClauses({
+      strs: ["If you end your turn in an occupied space, you are shunted to the last unoccupied space you occupied, and you take {@damage 1d8} force damage."],
+      mode: "player",
+      isSpell: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    extractDamageClauses({
+      strs: ["若蜘蛛被消灭或无法返回，你的手掌将自动复原，但你会受到1d6心灵伤害。"],
+      mode: "player",
+      isSpell: true,
+    }),
+    [],
+  );
+  const lifeTransf = extractDamageClauses({
+    strs: ["You take {@damage 4d8} necrotic damage, which can't be reduced in any way, and one creature of your choice regains hit points."],
+    mode: "player",
+    isSpell: true,
+  });
+  assert.equal(lifeTransf.length, 1);
+  assert.deepEqual(lifeTransf[0].terms[0].types, ["necrotic"]);
+
+  // 5. Concentration-only CON save in fallbackSaveAbilities excluded when primary save already extracted
+  const synSave = extractSavingThrow({
+    entries: [
+      "Each creature in a 20-foot-radius sphere must make an Intelligence saving throw. A target takes {@damage 8d6} psychic damage on a failed save.",
+      "It subtracts {@dice d6} from its attack rolls and Constitution saving throws to maintain {@status concentration}.",
+    ],
+    isSpell: true,
+    fallbackSaveAbilities: ["intelligence", "constitution"],
+  });
+  assert.deepEqual(synSave?.abilities, ["int"]);
+});

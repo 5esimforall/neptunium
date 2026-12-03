@@ -548,11 +548,18 @@ export function convertSpellRecord(record, options) {
     contextPrefix: "spell",
   });
 
+  const isOngoingDuration = Boolean(
+    duration.units
+    && duration.units !== "inst"
+    && !(duration.units === "round" && seconds !== null && seconds <= 6),
+  );
+  const hasMultipleCastingTimes = Array.isArray(structuralSpell.time) && structuralSpell.time.length > 1;
+
   const generated = buildGeneratedSpellAutomation(semantics, {
     level,
     activation,
     spellDurationSeconds: seconds,
-    isOngoingDuration: Boolean(duration.units && duration.units !== "inst"),
+    isOngoingDuration,
     canonicalKey: record.identity.key,
     buffEffectBaseName: displayName,
     fallbackImg: img,
@@ -602,6 +609,9 @@ export function convertSpellRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: true,
     defaultOnSave: semantics?.defaultOnSave ?? detectSaveDamageMode(JSON.stringify(structuralSpell.entries ?? [])),
+    entityDamageTypes: spellDamageTypes,
+    isOngoingDuration,
+    hasMultipleCastingTimes,
     locale: automationLocale,
     parentEnglishName: englishName,
     parentDisplayName: displayName,

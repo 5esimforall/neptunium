@@ -35,6 +35,9 @@ import {
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
 
 
+const PRIMARY_CAST_NAME_RE = /^(?:Cast\b|Initial\b|Conjure\b|Place Curse\b|Mark Creature\b|Create (?:Cauldron|Wall|Ring|Cage|Solid Box|Single Wall|Segmented Wall|Whirlpool)\b|Inscribe\b|Animate Corpses\b|Summon\b|Hide Chest\b|Sense Thoughts\b|Evoke\b)/i;
+const SECONDARY_FOLLOWUP_NAME_RE = /^(?:Follow[- ]?Up\b|While Concentrating\b|Create New |Curse New |Move |Reheat\b|Recall |Return from |Withdraw |Consume |Lingering |Start of Turn |End of Turn |On Damage |Probe Deeper\b|Attack:|Indigo Save|Violet Save|Change Conditions\b|Mentally Command\b|Reassert Control\b|Dismissal\b|Break Enchantment\b|Exhale\b)/i;
+
 /**
  * Determine whether a side-data activity activation overrides the parent entity's activation.
  * @param {Record<string, unknown> | null | undefined} rawActActivation
@@ -152,6 +155,9 @@ export function normalizeUsesRecoveryList(rawRecovery, ctx) {
  *   isCreature?: boolean,
  *   isClassOrSubclassFeature?: boolean,
  *   defaultOnSave?: "none" | "half" | "full",
+ *   entityDamageTypes?: string[],
+ *   isOngoingDuration?: boolean,
+ *   hasMultipleCastingTimes?: boolean,
  *   resolveSpellUuid?: (ref: { name: string, source: string, rulesEdition: RulesEdition }) => string | null,
  *   locale?: AutomationLabelLocale,
  *   parentEnglishName?: string | null,
@@ -175,14 +181,66 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
       ? Object.entries(rawActivitiesInput)
       : []);
 
+  /** @type {Array<[string | null, Record<string, unknown>]>} */
+  const expandedActivityEntries = [];
+  for (const [rawKey, rawItem] of rawActivityEntries) {
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
+    expandedActivityEntries.push([rawKey, /** @type {Record<string, unknown>} */ (expandDotPathObject(rawItem))]);
+  }
+
+  let hasReplenishUsesActivity = false;
+  let hasSummonOrEvokeSibling = false;
+  let hasPrimaryCastSibling = false;
+
+  if (isSpell && (ctx.level ?? 0) > 0 && expandedActivityEntries.length >= 2) {
+    for (const [, raw] of expandedActivityEntries) {
+      const actType = typeof raw.type === "string" && raw.type ? raw.type : "utility";
+      const rawName = typeof raw.name === "string" ? sanitizeShortText(raw.name) : "";
+      const rawCons = raw.consumption && typeof raw.consumption === "object" && !Array.isArray(raw.consumption)
+        ? /** @type {Record<string, unknown>} */ (raw.consumption)
+        : null;
+      const targets = Array.isArray(rawCons?.targets) ? rawCons.targets : [];
+      if (targets.some(t => t && typeof t === "object" && (/** @type {Record<string, unknown>} */ (t)).type === "itemUses" && String((/** @type {Record<string, unknown>} */ (t)).value ?? "").trim().startsWith("-"))) {
+        hasReplenishUsesActivity = true;
+      }
+      if (actType === "summon" || /^Evoke\b/i.test(rawName)) {
+        hasSummonOrEvokeSibling = true;
+      }
+    }
+
+    for (const [, raw] of expandedActivityEntries) {
+      const actType = typeof raw.type === "string" && raw.type ? raw.type : "utility";
+      const rawName = typeof raw.name === "string" ? sanitizeShortText(raw.name) : "";
+      const rawImg = typeof raw.img === "string" ? raw.img.trim() : "";
+      const rawActActivation = raw.activation && typeof raw.activation === "object" && !Array.isArray(raw.activation)
+        ? /** @type {Record<string, unknown>} */ (raw.activation)
+        : null;
+      const rawCond = typeof rawActActivation?.condition === "string" ? rawActActivation.condition.trim() : "";
+      const rawCons = raw.consumption && typeof raw.consumption === "object" && !Array.isArray(raw.consumption)
+        ? /** @type {Record<string, unknown>} */ (raw.consumption)
+        : null;
+      const targets = Array.isArray(rawCons?.targets) ? rawCons.targets : [];
+      const hasPositiveOnlyItemUse = hasReplenishUsesActivity
+        && targets.some(t => t && typeof t === "object" && (/** @type {Record<string, unknown>} */ (t)).type === "itemUses" && !String((/** @type {Record<string, unknown>} */ (t)).value ?? "").trim().startsWith("-"))
+        && !targets.some(t => t && typeof t === "object" && (/** @type {Record<string, unknown>} */ (t)).type === "itemUses" && String((/** @type {Record<string, unknown>} */ (t)).value ?? "").trim().startsWith("-"));
+
+      if (
+        !rawCond
+        && !/statuses\/concentrating\.svg/i.test(rawImg)
+        && !SECONDARY_FOLLOWUP_NAME_RE.test(rawName)
+        && (actType === "summon" || !hasPositiveOnlyItemUse)
+      ) {
+        hasPrimaryCastSibling = true;
+        break;
+      }
+    }
+  }
+
   /** @type {Record<string, Dnd5eActivity>} */
   const activities = {};
 
-  for (let idx = 0; idx < rawActivityEntries.length; idx += 1) {
-    const [rawKey, rawItem] = rawActivityEntries[idx];
-    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
-
-    const raw = /** @type {Record<string, unknown>} */ (expandDotPathObject(rawItem));
+  for (let idx = 0; idx < expandedActivityEntries.length; idx += 1) {
+    const [rawKey, raw] = expandedActivityEntries[idx];
     let actType = typeof raw.type === "string" && raw.type ? raw.type : "utility";
     const rawActName = typeof raw.name === "string" ? sanitizeShortText(raw.name) : "";
     const actName = localizeSideDataActivityName(rawActName, {
@@ -267,10 +325,17 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
     const rawActActivation = raw.activation && typeof raw.activation === "object" && !Array.isArray(raw.activation)
       ? /** @type {Record<string, unknown>} */ (raw.activation)
       : null;
+    const rawCondText = typeof rawActActivation?.condition === "string"
+      ? sanitizeShortText(rawActActivation.condition)
+      : "";
     const activation = resolveSideDataActivation(rawActActivation, ctx.activation);
     if (activation.condition) {
       activation.condition = formatActivationConditionLabel(activation.condition, locale);
     }
+
+    const rawImg = typeof raw.img === "string" && raw.img.trim()
+      ? sanitizeIconPath(raw.img.trim(), "", ctx.warnings, `activity "${actName || actType}" img`)
+      : "";
 
     const rawCons = raw.consumption && typeof raw.consumption === "object" && !Array.isArray(raw.consumption)
       ? /** @type {Record<string, unknown>} */ (raw.consumption)
@@ -284,11 +349,37 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
       : ((ctx.level ?? 0) > 0 && activation.type !== "");
     if (typeof rawCons?.spellSlot === "boolean") {
       spellSlot = rawCons.spellSlot;
+    } else if (
+      ctx.defaultSpellSlot === undefined
+      && isSpell
+      && (ctx.level ?? 0) > 0
+      && expandedActivityEntries.length >= 2
+      && activation.type !== ""
+      && !PRIMARY_CAST_NAME_RE.test(rawActName)
+    ) {
+      const rawTargets = Array.isArray(rawCons?.targets) ? rawCons.targets : [];
+      const isPositiveItemUseConsumer = hasReplenishUsesActivity
+        && rawTargets.some(t => t && typeof t === "object" && (/** @type {Record<string, unknown>} */ (t)).type === "itemUses" && !String((/** @type {Record<string, unknown>} */ (t)).value ?? "").trim().startsWith("-"))
+        && !rawTargets.some(t => t && typeof t === "object" && (/** @type {Record<string, unknown>} */ (t)).type === "itemUses" && String((/** @type {Record<string, unknown>} */ (t)).value ?? "").trim().startsWith("-"));
+      const isConcentratingImg = /statuses\/concentrating\.svg/i.test(rawImg);
+      const isSecondaryTriggerActivation = hasPrimaryCastSibling && (
+        (Boolean(rawCondText) && rawCondText !== ctx.activation.condition)
+        || (!ctx.hasMultipleCastingTimes && activation.override === true && ["bonus", "reaction", "special"].includes(activation.type) && activation.type !== ctx.activation.type)
+      );
+      const isSecondaryPhaseName = hasPrimaryCastSibling && SECONDARY_FOLLOWUP_NAME_RE.test(rawActName);
+      const isSummonPairedCombatRider = ctx.isOngoingDuration === true
+        && hasSummonOrEvokeSibling
+        && (actType === "save" || actType === "attack" || actType === "damage");
+      if (
+        isPositiveItemUseConsumer
+        || isConcentratingImg
+        || isSecondaryTriggerActivation
+        || isSecondaryPhaseName
+        || isSummonPairedCombatRider
+      ) {
+        spellSlot = false;
+      }
     }
-
-    const rawImg = typeof raw.img === "string" && raw.img.trim()
-      ? sanitizeIconPath(raw.img.trim(), "", ctx.warnings, `activity "${actName || actType}" img`)
-      : "";
 
     const base = createBaseActivity({
       id: _id,
@@ -533,15 +624,18 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
             sanitizeDamagePart(normalizeRawDamagePart(/** @type {Record<string, unknown>} */ (p)), {
               isSpell,
               isCreature,
+              fallbackDamageTypes: ctx.entityDamageTypes,
               warnings: ctx.warnings,
               contextLabel: `activity "${actName || actType}" damage`,
             }),
           )
           .filter(p => Boolean(p.number || p.bonus || (p.custom?.enabled && p.custom.formula)))
         : [];
-      const resolvedOnSave = dmgObj.onSave === "none" || dmgObj.onSave === "half" || dmgObj.onSave === "full"
-        ? (actType === "save" && dmgObj.onSave === "none" && ctx.defaultOnSave === "half" ? "half" : dmgObj.onSave)
-        : (actType === "save" ? (ctx.defaultOnSave ?? (isSpell ? "half" : "none")) : undefined);
+      const resolvedOnSave = actType === "save" && parts.length === 0
+        ? "none"
+        : (dmgObj.onSave === "none" || dmgObj.onSave === "half" || dmgObj.onSave === "full"
+          ? (actType === "save" && dmgObj.onSave === "none" && ctx.defaultOnSave === "half" ? "half" : dmgObj.onSave)
+          : (actType === "save" ? (ctx.defaultOnSave ?? (isSpell ? "half" : "none")) : undefined));
       base.damage = {
         ...(dmgObj.critical && typeof dmgObj.critical === "object"
           ? { critical: structuredClone(/** @type {Record<string, unknown>} */ (dmgObj.critical)) }

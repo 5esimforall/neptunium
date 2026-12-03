@@ -10,6 +10,7 @@ import {
   auditSingleSpell,
   auditSpellCorpus,
   classifySpellArchetype,
+  classifyTemplateCandidates,
   compareAgainstReferenceSpells,
   renderSpellAuditMarkdown,
 } from "../tools/lib/spell-auditor.mjs";
@@ -1186,4 +1187,179 @@ test("exportReferenceSpellsFromPacks exports official spell packs without modify
   assert.equal(savedCalls.length, 1);
   assert.equal(savedCalls[0].contentType, "application/json");
   assert.equal(savedCalls[0].filename, "test-ref.json");
+});
+
+test("Stage 1 auditor precision checks catch all 7 anti-patterns, respect refined exclusions, and populate templateTriage + reference diff fields", () => {
+  // 1. Synaptic Static XPHB (side-data with int only, con concentration mention) must NOT emit L1_MULTI_SAVE_TRUNCATED
+  const synXphb = makeSpellRecord({
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Synaptic Static",
+    chineseName: "突触静滞",
+    english: {
+      name: "Synaptic Static",
+      source: "XPHB",
+      level: 5,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 120 } },
+      duration: [{ type: "instant" }],
+      damageInflict: ["psychic"],
+      savingThrow: ["intelligence", "constitution"],
+      entries: ["Targets make an Intelligence saving throw taking {@damage 8d6} psychic damage, subtracting 1d6 from Constitution saving throws to maintain {@status concentration}."],
+    },
+    sideData: {
+      activities: [{ type: "save", activation: { type: "action" }, save: { ability: ["int"] }, damage: { onSave: "half", parts: [{ number: 8, denomination: 6, types: ["psychic"] }] } }],
+    },
+  });
+  const synReport = convertAndAudit(synXphb).report;
+  assert.equal(synReport.findings.some(f => f.code === "L1_MULTI_SAVE_TRUNCATED"), false);
+
+  // 2. 1-round spell must NOT trigger L2_ONGOING_MISSING_REPEAT_ACTIVITY even with ongoing hint wording
+  const oneRoundRec = makeSpellRecord({
+    source: "PHB",
+    englishName: "Brief Hold",
+    chineseName: "短暂定身",
+    english: {
+      name: "Brief Hold",
+      source: "PHB",
+      level: 1,
+      school: "E",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "round", amount: 1 } }],
+      savingThrow: ["wisdom"],
+      entries: ["At the end of each of its turns, it repeats the save."],
+    },
+  });
+  assert.equal(convertAndAudit(oneRoundRec).report.findings.some(f => f.code === "L2_ONGOING_MISSING_REPEAT_ACTIVITY"), false);
+
+  // 3. Synthetic broken docs trigger all 7 new precision checks
+  const baseRec = makeSpellRecord({
+    source: "PHB",
+    englishName: "Broken Precision Test",
+    chineseName: "精确检查测试",
+    english: {
+      name: "Broken Precision Test",
+      source: "PHB",
+      level: 2,
+      school: "V",
+      time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+      damageInflict: ["fire"],
+      savingThrow: ["dexterity"],
+      entries: [
+        "Choose one of the following: {@damage 2d6} plus your spellcasting ability modifier fire damage. Each time you cast a spell, you take {@damage 1d10} necrotic damage.",
+        {
+          type: "list",
+          items: [
+            { type: "item", name: "Mode A", entries: ["Option A."] },
+            { type: "item", name: "Mode B", entries: ["Option B."] },
+          ],
+        },
+      ],
+    },
+  });
+
+  const brokenDoc = {
+    name: "精确检查测试",
+    type: "spell",
+    img: "icons/magic/fire/flame-burning-eye-red.webp",
+    system: {
+      level: 2,
+      school: "evo",
+      activation: { type: "action", value: 1, condition: "" },
+      duration: { value: "1", units: "minute", special: "" },
+      range: { value: "60", units: "ft", special: "" },
+      properties: [],
+      target: { template: { type: "" }, affects: { type: "creature" } },
+      activities: {
+        act1: {
+          _id: "act1",
+          type: "save",
+          name: "Initial Cast",
+          activation: { type: "action" },
+          consumption: { spellSlot: true, targets: [] },
+          save: { ability: ["dex"], dc: { calculation: "spellcasting", formula: "" } },
+          damage: {
+            onSave: "half",
+            parts: [],
+          },
+        },
+        act2: {
+          _id: "act2",
+          type: "damage",
+          name: "While Concentrating",
+          img: "systems/dnd5e/icons/svg/statuses/concentrating.svg",
+          activation: { type: "bonus", condition: "subsequent turn" },
+          consumption: { spellSlot: true, targets: [] },
+          damage: {
+            parts: [{ number: 2, denomination: 6, bonus: "", types: ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"], custom: { enabled: false, formula: "" } }],
+          },
+        },
+      },
+    },
+    effects: [
+      {
+        _id: "eff1",
+        name: "Mirror",
+        changes: [{ key: "flags.dnd-players-handbook.mirrorImages", mode: 2, value: "1" }],
+        statuses: [],
+      },
+    ],
+    flags: { neptunium: { automationSource: "english-structured" } },
+  };
+
+  const brokenReport = auditSingleSpell({ record: baseRec, document: brokenDoc, warnings: [], degraded: false });
+  const codes = new Set(brokenReport.findings.map(f => f.code));
+  assert.equal(codes.has("L2_SAVE_NO_DAMAGE_HALF"), true);
+  assert.equal(codes.has("L2_MULTI_ACT_ALL_SLOT_ONGOING"), true);
+  assert.equal(codes.has("L2_ALL_DAMAGE_TYPES_FALLBACK"), true);
+  assert.equal(codes.has("L2_MISSING_SPELL_MOD"), true);
+  assert.equal(codes.has("L2_EXTERNAL_MODULE_FLAG"), true);
+
+  // Self-damage + exclusive mode collapse on single-activity docs
+  const selfDmgDoc = structuredClone(brokenDoc);
+  selfDmgDoc.system.activities = {
+    act1: {
+      _id: "act1",
+      type: "damage",
+      name: "Cast",
+      activation: { type: "action" },
+      consumption: { spellSlot: true, targets: [] },
+      damage: { parts: [{ number: 1, denomination: 10, bonus: "", types: ["necrotic"], custom: { enabled: false, formula: "" } }] },
+    },
+  };
+  const selfDmgReport = auditSingleSpell({ record: baseRec, document: selfDmgDoc, warnings: [], degraded: false });
+  const selfCodes = new Set(selfDmgReport.findings.map(f => f.code));
+  assert.equal(selfCodes.has("L2_SUSPECT_SELF_DAMAGE"), true);
+  assert.equal(selfCodes.has("L3_EXCLUSIVE_MODE_COLLAPSE"), true);
+
+  // 4. Template triage classification + corpus prioritization + markdown rendering
+  const cands = classifyTemplateCandidates(baseRec.english, selfDmgDoc, selfDmgReport.findings);
+  assert.equal(cands.includes("exclusive-modes"), true);
+
+  const corpus = auditSpellCorpus([
+    { record: baseRec, document: selfDmgDoc, warnings: [], degraded: false },
+  ]);
+  assert.equal(corpus.templateTriage["exclusive-modes"].official, 1);
+  const md = renderSpellAuditMarkdown(corpus);
+  assert.match(md, /## 6\. 模板候选分诊队列/);
+  assert.match(md, /`exclusive-modes`/);
+
+  // 5. compareAgainstReferenceSpells tracks actSpellSlot & dmgHealMod mismatches
+  const refDoc = structuredClone(selfDmgDoc);
+  refDoc.system.activities.act2 = {
+    _id: "act2",
+    type: "damage",
+    consumption: { spellSlot: false },
+    damage: { parts: [{ number: 1, denomination: 6, bonus: "@mod", types: ["necrotic"] }] },
+  };
+  const diff = compareAgainstReferenceSpells(
+    [{ record: baseRec, document: selfDmgDoc, warnings: [], degraded: false }],
+    [refDoc],
+  );
+  assert.equal(diff.fieldMismatches.actSpellSlot, 1);
+  assert.equal(diff.fieldMismatches.dmgHealMod, 1);
 });

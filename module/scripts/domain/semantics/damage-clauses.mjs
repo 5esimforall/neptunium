@@ -201,6 +201,7 @@ export function parseExpressionToTerms(rawExpr, damageTypes, symbolicBonuses = [
     .filter(t => VALID_DAMAGE_TYPES.has(t) || VALID_HEALING_TYPES.has(t));
 
   if (!cleaned && !sym.length) return [];
+  if (!sym.length && !/\d|@|\b(?:PB|summonSpellLevel)\b/i.test(cleaned)) return [];
 
   if (/^\d+$/.test(cleaned)) {
     return [{
@@ -462,6 +463,7 @@ function extractChineseDamageClausesFromSentence(sentence, onSave, opts = {}) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
     const clauseBefore = sentence.slice(0, start).split(/[，,。；;]/).pop() ?? "";
+    const sentBefore = sentence.slice(0, start);
     const afterMatch = sentence.slice(end);
     if (
       /(?:如果|若(?!干))\s*(?:它|其|该生物)?[^，,]{0,12}(?:受到(?:至少)?|承受(?:至少)?)\s*$/.test(clauseBefore)
@@ -469,6 +471,9 @@ function extractChineseDamageClausesFromSentence(sentence, onSave, opts = {}) {
       || /每?当[^，,。；]{0,12}(?:受到|承受|即将受到|将要受到)\s*$/.test(clauseBefore)
       || /(?:减少|抵消|减免|免疫)\s*$/.test(clauseBefore)
       || (/(?:每?当|如果|若(?!干)|一旦|只要)/.test(clauseBefore) && /^\s*(?:的)?时(?:候)?(?:可用)?(?:\s*[，,。；]|$)/.test(afterMatch))
+      || (opts.mode === "player"
+        && opts.isSpell
+        && /(?:若(?!干)|如果|一旦|否则|但|则|每当|失败时|被消灭|未被使用)[^。；]{0,48}你(?:自己)?(?:会|将|必须|也会|立刻)?(?:受到|承受)\s*$/.test(sentBefore))
     ) {
       continue;
     }
@@ -606,7 +611,7 @@ function findPlayerDamageChunks(str) {
   const ptDamageHealingTypes = `(?:${PT_DAMAGE_TYPES}|${ptHealingType})`;
   const ptPlusYourMod = `(?:(?:\\s*\\+\\s*| plus )(?:your (?:spellcasting ability|${ABILITY_FULL_PATTERN}) mod(?:ifier)?|[^ .!?]+ level|the spell's level))?`;
 
-  const ptLeading = `${ptDamageHealingTypes} equal to ${ptDice}${ptPlusYourMod}`;
+  const ptLeading = `${ptDamageHealingTypes}(?: to (?:the |a |each )?(?:target|creature))? equal to ${ptDice}${ptPlusYourMod}`;
   const ptTrailing = `${ptDice}${ptPlusYourMod} ${ptDamageHealingTypes}(?:,? (?:plus |and |\\+\\s*)${ptDice}${ptPlusYourMod} ${ptDamageHealingTypes})*`;
 
   const reChunks = new RegExp(`(?<chunkLeading>${ptLeading})|(?<chunkTrailing>${ptTrailing})`, "gi");
@@ -681,7 +686,7 @@ function parseChunkTerms(chunk, opts) {
     `(?:(?<dmgFlat${suffix}>\\d+)|\\(?\\{@(?:dice|damage) (?<diceText1${suffix}>[^|}]+)(?:\\|[^}]+)?\\}(?:(?:\\s*\\+\\s*| plus )(?:your (?<plusYourModifier${suffix}>spellcasting ability|${ABILITY_FULL_PATTERN}) mod(?:ifier)?|(?<plusTheSpellsLevel${suffix}>the spell's level)|your (?<plusYourClassLevel${suffix}>[^ .!?]+ level)))?(?: (?:plus|and) \\{@(?:dice|damage) (?<diceText2${suffix}>[^|}]+)(?:\\|[^}]+)?\\})?\\)?)`;
 
   const ptHealType = `(?:temporary )?${PT_HEALING}`;
-  const ptTypeLeading = `(?:(?<typesTextLeading>${PT_DAMAGE_TYPES})|(?<healTextLeading>${ptHealType})) equal to `;
+  const ptTypeLeading = `(?:(?<typesTextLeading>${PT_DAMAGE_TYPES})|(?<healTextLeading>${ptHealType}))(?: to (?:the |a |each )?(?:target|creature))? equal to `;
   const ptDamageLeading = makePtDmg("Leading");
   const ptTypeTrailing = ` (?:(?<typesTextTrailing>${PT_DAMAGE_TYPES})|(?<healTextTrailing>${ptHealType}))`;
   const ptDamageTrailing = makePtDmg("Trailing");
@@ -763,16 +768,17 @@ function parseChunkTerms(chunk, opts) {
  * @returns {DamageClauseIr[]}
  */
 function extractFallbackHealClauses(sentence) {
-  const reDiceHeal = /\b(?:regains?|regaining|restores?|restoring|gains?|gaining)\s+(?:a number of hit points equal to |(?:\d+\s*\())?\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}\)?(?:\s*\+\s*your\s+(?:spellcasting ability|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\s+mod(?:ifier)?)?\s*(?<tempTag>temporary\s+)?(?:hit points?|hp|\{@variantrule Hit Points\|XPHB\})?/i;
+  const reDiceHeal = /\b(?:regains?|regaining|restores?|restoring|gains?|gaining)\s+(?:a number of hit points equal to |(?:\d+\s*\())?\{@(?:dice|damage)\s+(?<expr>[^|}]+)(?:\|[^}]+)?\}\)?(?<plusMod>\s*(?:\+|plus)\s*your\s+(?:spellcasting ability|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\s+mod(?:ifier)?)?\s*(?<tempTag>temporary\s+)?(?:hit points?|hp|\{@variantrule Hit Points\|XPHB\})?/i;
   const mDiceHeal = reDiceHeal.exec(sentence);
   if (mDiceHeal?.groups?.expr) {
     const healType = mDiceHeal.groups.tempTag ? "temphp" : "healing";
     const expr = mDiceHeal.groups.expr.trim();
+    const symbolicBonuses = /** @type {SymbolicBonusRef[]} */ (mDiceHeal.groups.plusMod ? ["spell-mod"] : []);
     const mSingle = /^(\d+)\s*[dD]\s*(\d+)(?:\s*([+-])\s*([^dD()*/@]+))?$/.exec(expr);
     /** @type {DamageTermIr} */
     let term;
     if (/^\d+$/.test(expr)) {
-      term = { kind: "flat", amount: Number(expr), symbolicBonuses: [], types: [healType] };
+      term = { kind: "flat", amount: Number(expr), symbolicBonuses, types: [healType] };
     } else if (mSingle && !/[()*/@]/.test(expr)) {
       const inlineBonus = mSingle[3] && mSingle[4]
         ? (mSingle[3] === "-" ? `-${mSingle[4].trim()}` : mSingle[4].trim())
@@ -782,11 +788,11 @@ function extractFallbackHealClauses(sentence) {
         diceCount: Number(mSingle[1]),
         diceFace: Number(mSingle[2]),
         inlineBonus,
-        symbolicBonuses: [],
+        symbolicBonuses,
         types: [healType],
       };
     } else {
-      term = { kind: "formula", formula: expr, symbolicBonuses: [], types: [healType] };
+      term = { kind: "formula", formula: expr, symbolicBonuses, types: [healType] };
     }
     return [{
       role: "heal",
@@ -890,6 +896,19 @@ function extractFallbackHealClauses(sentence) {
 }
 
 /**
+ * Return `true` when an English player-spell damage chunk is gated caster self-damage
+ * (e.g. *Wish* casting stress or *Kinetic Jaunt* shunt damage) rather than offensive damage.
+ * Unconditional opener `"You take 4d8 necrotic damage"` (*Life Transference*) returns `false`.
+ * @param {string} sentence
+ * @param {number} ixChunkStart
+ * @returns {boolean}
+ */
+function isConditionalEnglishSelfDamage(sentence, ixChunkStart) {
+  const beforeChunk = sentence.slice(0, ixChunkStart);
+  return /(?:each\s+time\s+you\s+cast|until\s+you\s+finish|\bif\b|\bwhen(?:ever)?\b|\bshunted\b|\botherwise\b|\bfail(?:s|ed)?\b)[^.!?]{0,150}\byou\s+(?:take|suffer)\s+(?:an\s+extra\s+)?$/i.test(beforeChunk);
+}
+
+/**
  * Extract pure Foundry-agnostic `DamageClauseIr[]` from English or Chinese 5etools prose strings.
  * @param {{
  *   strs: string[],
@@ -951,6 +970,9 @@ export function extractDamageClauses({
       let foundHealInSentence = false;
 
       for (const chunkInfo of chunkInfos) {
+        if (mode === "player" && isSpell && isConditionalEnglishSelfDamage(sentence, chunkInfo.ixChunkStart)) {
+          continue;
+        }
         const forceCond = "forceConditionalDamage" in chunkInfo && Boolean(chunkInfo.forceConditionalDamage);
         const condLabel = "conditionLabel" in chunkInfo && typeof chunkInfo.conditionLabel === "string"
           ? chunkInfo.conditionLabel

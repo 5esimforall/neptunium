@@ -365,6 +365,7 @@ export async function runAuditSpellsCli(argv) {
           effectStats: fullReport.effectStats,
           breakdowns: fullReport.breakdowns,
           countsByCode: fullReport.countsByCode,
+          templateTriage: fullReport.templateTriage,
           ...(referenceComparison ? { referenceComparison, referenceSources } : {}),
         },
         null,
