@@ -1,18 +1,19 @@
-# Neptunium 开发路线图（规则自动化精确度治理）
+# Neptunium 开发路线图（规则自动化精确度治理与生态协同）
 
-Neptunium 已具备完整的基础内容平台能力（离线双语快照、全局检索、19 类实体转换、官方 SRD 同代际复用、Babele 补缺包、世界可控刷新与独立审计工具链）。当前路线聚焦规则自动化精确度治理，彻底摆脱脆弱文本启发式与不可信的上游 Plutonium 法术 `sideData`，将产品演进至以“免费 SRD 直接复用 + 保守直白推导 + 跨实体纯数据配方与模板编译器”为核心的可扩展自动化体系。产品长期愿景见 [DESIGN.md](DESIGN.md)，跨模组契约见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
+Neptunium 已具备完整的基础内容平台能力（离线双语快照、全局检索、19 类实体转换、官方 SRD 同代际复用、Babele 补缺包、世界可控刷新与独立审计工具链），并已完成前两阶段规则自动化治理底座。当前路线一方面围绕“免费 SRD 直接复用 + 保守直白推导 + 跨实体纯数据配方与模板编译器”继续扩充核心法术配方与回归基线，另一方面进一步打通与 CPR / GPS / MISC 及统一医疗包（Medkit）流程的优先协同与双向管理。产品长期愿景见 [DESIGN.md](DESIGN.md)，跨模组契约见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ---
 
 ## 一、路线动机与治理原则
 
-离线全量审计显示，规则自动化的核心误差主要来自两类旧路径：一是对复合效果、多选一分支与跨回合节奏强行拼装的自然语言正则；二是上游 Plutonium 法术 `sideData` 自身缺失主活动、遗漏次级 `spellSlot: false`、夹带外部标志与伪 UUID，且其中约 80% 的官方条目已由免费 SRD 完整覆盖。
+离线全量审计显示，规则自动化的核心误差主要来自两类旧路径：一是对复合效果、多选一分支与跨回合节奏强行拼装的自然语言正则；二是上游 Plutonium 法术 `sideData` 自身缺失主活动、遗漏次级 `spellSlot: false`、夹带外部标志与伪 UUID，且其中约 80% 的官方条目已由免费 SRD 完整覆盖。同时，在已启用 CPR / GPS 等重度战斗自动化的世界中，桌边仍存在两段衔接断点：导入阶段仍需玩家逐条手动点击 Medkit 移交，而 Neptunium 自身逐步完善的声明式规则配方也尚无法在 Medkit 内被统一选择、切换与感知更新。
 
-因此，本路线确立三项治理边界：
+因此，本路线确立四项治理边界：
 
 1. **免费 SRD 与已安装官方合集优先**：运行期默认复用同代际官方合集产物，避免用手工或启发式结构重造权威轮子，仅在显式标记 `overrideSrd: true` 的勘误或用户配方下阻断覆写。
 2. **直白推导保守留白**：文本推导与通用映射只负责单段、无歧义的攻击、豁免、伤害、治疗与静态单段增益；遇互斥分支或多阶段节奏即停止猜测、保留基础可用结构。
 3. **声明式模板 + 纯数据配方**：跨实体复杂机制、勘误与用户扩展统一采用纯 JSON 可序列化配方与两层规则模板表达，同时提供免重建快照的本地包、`ours/recipes(.json)`、内联字段、模块 API 与世界级自定义设置。
+4. **外部重度自动化优先与统一医疗包双向协同**：在保持对 CPR / GPS / Midi-QOL 零强依赖、可随时干净退场的前提下，支持主持人按需开启导入期自动优先移交 CPR / GPS（同时完整保留 Neptunium 的中文展示名、说明文本、立绘与出处元数据），并以按需虚拟提供方形态将 Neptunium 声明式配方接入统一 Medkit，支持版本追踪与双向无损切换。
 
 ---
 
@@ -22,16 +23,107 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | --- | --- | --- |
 | **阶段 1：共性修复与审计基线** | **已完成**（`6f19315`、`35ad881`） | 修复无伤害 `onSave` 误标减半、侧载无类型全量回落、次级活动误扣法术位、`@mod` 漏提、条件自伤误抽与专注维持豁免误并等问题；升级离线语义审计（7 项高精度检查与模板候选分诊队列）；更新 [DESIGN.md](DESIGN.md) 并确立规则自动化治理新路线。 |
 | **阶段 2：跨实体模板编译器与纯数据配方登记表** | **已完成**（`9c60c79`） | 建立 `types/recipes.d.ts`、`validator.mjs`、`compiler.mjs`、`registry.mjs` 与共享语义原语；实现 `composite` / `patch` 双引擎及 6 类法术原型（`exclusive-modes`、`zone-hazard`、`phased-state`、`mark-rider`、`smite`、`enchant-item`）+ 2 类跨实体模板（`resource-pool`、`ability-cap-asi`）；彻底移除 `curated-side-data.mjs`（迁移全部 17 条核心条目）、单法术/多分支 buff 正则、`ongoingRepeat` 克隆及注水层英文活动名/图标 `spellSlot` 猜测；法术默认跳过上游 Plutonium `record.sideData` 机制（保留安全 `img`、`ours` 本地侧载与内联覆写）；接入 `ours/recipes(.json)`、内联 `neptuniumRecipe`、公开 API（`registerRecipes` 等）与世界自定义 JSON（默认最高优先级与 `overrideSrd: true`，免重建快照配合世界可控刷新）；`flags.neptunium.automationSource` 新增 `"recipe"`（附 `recipeId`/`recipeOrigin`），审计分诊按免费 SRD 覆盖率分流。 |
-| **阶段 3：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
-| **阶段 4：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
+| **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **规划中** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
+| **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
+| **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
 
 ---
 
-## 三、验收门槛
+## 三、阶段 3 详细设计：CPR / GPS 优先协同与 Medkit 双向管理
+
+### 1. 架构路线选型：虚拟按需 Provider vs 导出真实世界合集
+
+对照本机已安装 CPR `1.5.49`（`compendiumUtils.js`、`medkit-item.js`、`itemUtils.js`）及 [fvtt-zh-aliases](../fvtt-zh-aliases/docs/architecture.md) 共享查询路由的实际源码行为，两种潜在接法的能力边界如下：
+
+| 对比维度 | 路线 A：虚拟按需 Provider 接入 Medkit（采用） | 路线 B：同步导出真实合集接入 `additionalCompendiums` |
+| --- | --- | --- |
+| **运行机制** | 通过可选 `cprReady` 桥接注册内存级查询与更新校验，仅在查询或应用时从当前快照与配方表按需编译完整 `Item` 文档，不写入真实世界合集 | 将已定义配方定期导出并维护到世界 Compendium，加入 CPR 的 `additionalCompendiums` 设置 |
+| **CPR `_apply` 兼容性** | **原生兼容**：核实 `ItemMedkit._apply` 直接将 `availableAutomations` 中选中项的 `source.document` 交给 `ItemMedkit.update`（调用 `.toObject()` 复制数据，不依赖 `fromUuid` 拉取磁盘合集） | 原生兼容 |
+| **中文条目与 2014 / 2024 代际隔离** | **100% 精确**：优先按 `flags.neptunium.key` 及 `matchWorldDocumentToSnapshot` 匹配当前快照与规则代际，不依赖字面显示名 | **存在硬伤**：CPR `default:` 合集分支按 `item.name` 字面匹配（纯中文易失配），且 `itemUtils.isUpToDate` 的 `default:` 分支调用 `getItemFromCompendium` 时不传 `rules` 参数，混放 2014 / 2024 条目会版本串台 |
+| **配方变更同步与世界轻盈度** | 修改 `ours/recipes(.json)`、`customRecipesJson` 或调用 `registerRecipes` 后**即时生效**，零合集膨胀，契合按需物化设计原则 | 每次修订配方都需重跑批量导出才能更新合集，偏离零预装、按需到达的设计 |
+| **退场与无副作用保证** | 拆分为纯领域模块（拟规划 `module/scripts/domain/cpr-medkit.mjs`）与运行期可选桥接（拟规划 `module/scripts/runtime/cpr-medkit-bridge.mjs`）；世界未启用 CPR 时完全休眠，停用或卸载即时 `stop()` 还原入口 | 卸载后残留静态世界合集文档，需要额外手动清理 |
+
+因此，阶段 3 确立采用 **路线 A（虚拟按需 Provider + `cprReady` 可选桥接）**。
+
+### 2. 目标一设计：导入期默认优先 CPR / GPS（Neptunium 作为可选替换）
+
+1. **世界设置与作用范围**
+   - 新增世界设置 `preferExternalAutomationOnImport`，可选值：
+     - `"off"`（默认关闭，保持向后兼容与零意外外部写入；当世界检测到已启用 CPR 时，可在模块设置说明与导入预览提示中引导开启）
+     - `"player-and-standalone"`（对法术、特性、物品等独立条目及导入至玩家角色卡的条目启用自动优先移交；批量生成施法 NPC 怪物时默认跳过其逐条法术移交，避免批量导入延时抖动与单条失败放大）
+     - `"all"`（包含施法 NPC 内嵌法术在内统一尝试移交，单条失败仅记录告警且保留原生落盘）
+2. **导入后无缝交接管线**
+   - `importer.mjs` 先按既有转换器完成标准原生文档创建与落盘（确保 `name`、`system.description.value`、`img`、`system.identifier`、`system.source.rules` 与 `flags.neptunium` 完整就位）。
+   - 若命中开启范围且世界已加载可用的 `chrisPremades.utils.compendiumUtils` 与 `ItemMedkit`：
+     1. 调用 `compendiumUtils.getAllAutomations(importedItem, { rules })`（当世界同时安装 `cpr-zh-aliases` / `gps-zh-aliases` / `misc-zh-aliases` 时会自动凭 `flags.neptunium.englishName` 命中英文候选，并严格遵循主持人在 CPR `additionalCompendiums` 中排列的 CPR / GPS / MISC 优先级）。
+     2. 显式排除 `entry.source === "neptunium"` 自身候选，取首条真实外部自动化候选。
+     3. 调用 CPR `ItemMedkit.update(importedItem, candidate.document, { source: candidate.source, version: candidate.version })` 原地完成自动化接管。已对照 CPR `1.5.49` `ItemMedkit.update` 源码核实其 `keepPaths` 会保留目标物品的 `name`、`system.description.value`、`system.source`、`system.prepared`、`system.method`、法术 `system.uses` 与非默认 `img`，同时 Neptunium 的 `preUpdateItem` 守卫（[metadata-guard.mjs](module/scripts/domain/metadata-guard.mjs)）会在其 `{ diff: false, recursive: false }` 全量覆盖中完整保住 `flags.neptunium`。
+     4. 若 `getAllAutomations` 或 `ItemMedkit.update` 抛出异常或返回空候选，记录诊断日志并静默回退，使完整可用的 Neptunium 配方或原生文档保留原样。
+3. **预览探测与单次控制**
+   - 在条目预览面板提供轻量的只读外部可用性探测（仅查询当前激活外部来源是否命中候选，如标记 `CPR` / `GPS` / `MISC`），并提供单次导入覆写开关（“本次保留 Neptunium 版本，不移交 CPR / GPS”）。
+   - 已移交给 CPR / GPS 的条目进入世界或角色卡后，随时可通过目标二的统一 Medkit 流程一键切回 Neptunium 配方或原生兜底。
+
+### 3. 目标二设计：以 CPR Medkit 应用与管理 Neptunium 自动化
+
+1. **统一查询入口接管与 `fvtt-zh-aliases` 加载顺序对称性**
+   - 在 `cprReady` 后，可选桥接按最小侵入原则包装公开入口，并在停用或调用 `stop()` 时严格按链表条件还原原函数（与 [fvtt-zh-aliases/shared/medkit-lookup.mjs](../fvtt-zh-aliases/shared/medkit-lookup.mjs) 采用同款保守还原逻辑）：
+     - `compendiumUtils.getAllAutomations`：先执行前置原生或上游路由查询，再由纯函数裁剪器决定是否追加 `source: "neptunium"` 的按需编译候选，并按配置的优先级权重重新排序。
+     - `compendiumUtils.getPreferredAutomation`：在调用时刻读取公开的 `compendiumUtils.getAllAutomations` 返回首项文档，确保外部状态提示、标题栏图标与 Medkit 首选结果严格一致。
+     - `compendiumUtils.getAppliedOrPreferredAutomation`：当 `itemUtils.getSource(item)` 已为 `"neptunium"` 时，直接通过自身解析器返回最新按需构造的 Neptunium 文档而不切换到其他提供方；为其他来源时保持原有委托。
+     - `itemUtils.isUpToDate`：拦截 `source === "neptunium"`，改由版本指纹对比返回状态码，避免落入 CPR 原生的 `game.packs.get(source)` 合集查找而恒返回 `-1`。
+   - **加载顺序对称性分析**：无论 Neptunium 先加载还是 `fvtt-zh-aliases` 先加载（共享路由使用 `Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`），两者均完全正交：
+     - `fvtt-zh-aliases` 的 `getAllAutomations` 重试逻辑仅收取 `entry.source === provider.source`（即 `chris-premades` / `gambits-premades` / `midi-item-showcase-community`），天然忽略其他来源，不会对 `"neptunium"` 产生重复重试或错归源；
+     - `fvtt-zh-aliases` 的 `getAppliedOrPreferredAutomation` 遇到非己方注册的已应用来源 `"neptunium"` 时，先透传 `originals.getAppliedOrPreferredAutomation`（命中 Neptunium 包装即直接返回，绝不错误切换提供方）；
+     - 两者对最终候选均按 `a.priority - b.priority` 稳定排序。
+2. **候选暴露策略与防黄灯噪音（`medkitProviderScope`）**
+   - 新增世界设置 `medkitProviderScope`，可选值 `"recipes-only"`（默认）、`"all"` 与 `"off"`，以及低优先级数值设置（CPR `getAllAutomations` 按数值升序排列，默认设为低于 CPR / GPS / MISC 的较大值如 `priority: 100`）：
+     - **未接管条目（`isUpToDate === -1` 且无外部自动化标志）**：在默认 `"recipes-only"` 模式下，**仅当**当前快照命中声明式 `recipe`（`automationSource === "recipe"`）时才向上暴露 Neptunium 候选，避免普通直观推导法术使角色卡上满屏 Medkit 图标泛黄。
+     - **已被 CPR / GPS / MISC 接管（或当前 `source === "neptunium"`）的条目**：在 `getAllAutomations` 中允许暴露匹配的 Neptunium `recipe`（若无配方且已有外部接管时可暴露原生兜底候选），供用户在已打开的 Medkit 下拉列表内作为可选替换一键切回；由于该条目已有明确 `source`，其外部状态色仍由现有已应用版本判断主导，不增加额外视觉噪音。
+     - **非 Neptunium 导入的世界既有条目**：先尝试直接凭 `flags.neptunium.key` 定位，否则复用只读 `matchWorldDocumentToSnapshot` 严守规则代际完成无歧义对应；遇重名歧义或缺少对应条目时保持静默退出，不猜测匹配。
+3. **内存文档构造、配方版本追踪与状态徽章**
+   - 根据当前激活快照、生效配方登记表与世界语言策略实时构造标准原生 `Item` 数据结构作为候选 `document`，并生成确定性版本字符串 `<moduleVersion>+<shortConversionHash>`（如 `0.4.0+a1b2c3d4`，可按 `recipeOrigin` 一并纳入指纹）。
+   - `itemUtils.isUpToDate` 对 `source === "neptunium"` 的语义如下：
+     - 指纹与当前按需构造产物的版本一致 → 返回 `1`（匹配 / Up to Date）；
+     - 主持人在 `customRecipesJson`、`ours/recipes.json` 或 API 中修订了配方，或切换了新快照导致 `conversionHash` 变化 → 返回 `0`（过时 / Out of Date，Medkit 状态变为橙色，点击一键更新即可原地升级至最新配方）；
+     - 当前快照中找不到无歧义对应条目，或该条目已被删去对应配方且作用域不允许普通原生项 → 返回 `-1`。
+4. **下拉菜单本地化与双向切换清理**
+   - 注册 CPR 约定的本地化键 `CHRISPREMADES.Medkit.ModuleIds.neptunium`（如英文 `Neptunium Recipe` / 中文 `Neptunium 规则配方`），使 Medkit 下拉菜单直接显示清晰名称。
+   - 从 CPR / GPS 切换至 Neptunium 时，CPR `ItemMedkit.update` 以 `{ diff: false, recursive: false }` 覆写文档、清除 `item.effects` 与缺失的 `flags.midi-qol.onUseMacroName` / `flags.chris-premades.macros`，而由于 Neptunium 构造文档本身仅携带原生 `Activities` / `ActiveEffect` / `flags.neptunium`（及配方自身的 `flags`），外部模块残留 `flags` 被一并清零，同时保留物品显示名、正文、立绘、`system.source` 与受 `preUpdateItem` 守卫保护的 `flags.neptunium`。当用户在 Medkit 中选择 `None` 时，`ItemMedkit._apply` 清除 `flags.chris-premades`，文档立即回归纯原生 `dnd5e` 状态。
+
+### 4. 协同基础加固（同阶段前置必做项）
+
+1. **`world-refresh.mjs` 外部接管语义区分与全量机制保护**
+   - 在 [world-refresh.mjs](module/scripts/domain/world-refresh.mjs) 的 `detectExternalAutomationTakeover` 中，当文档仅携带 `flags["chris-premades"].info.source === "neptunium"`（且无外部 `macros`、其他 `chris-premades` 运行标识或 `gambits-premades` / `midi-item-showcase-community` 接管标志）时，**不判定为外部自动化接管**：
+     - 允许 `scanWorldUpdates` / `applyWorldUpdates` 正常随快照和配方变更刷新机制与版本指纹；
+     - 在刷新计划中同步保持 `flags["chris-premades"].info.version` 为最新指纹，避免 Medkit 误报过时。
+   - 当存在真实外部自动化接管（`chris-premades`、`gambits-premades`、`midi-item-showcase-community`）时，将 `evaluateItemRefresh` 中 `externalTakeover.protectMechanics` 的保护边界从现有的 `activities` / `effects` / `riders` 扩展到完整覆盖顶层机械 `system.*` 字段（包括 `activation`、`target`、`range`、`duration`、`uses`、`damage`、`properties`、`advancement` 等），彻底消除执行 `mechanics` 或 `full` 刷新时“外层系统属性被回写、内层活动与效果停在 CPR/GPS”的半覆写损坏风险；`text` 仅文本刷新继续保持安全放行。
+2. **配方编译器与跨实体 `flags` 透传对称性**
+   - 在 [compiler.mjs](module/scripts/domain/recipes/compiler.mjs) 的 `compileActivitySpec` 扩展属性白名单中补入 `"midiProperties"`，与 [activities.mjs](module/scripts/domain/side-data/activities.mjs) 保持一致，使自定义配方可直接携带 Midi-QOL 活动属性。
+   - 在 [origin-converter.mjs](module/scripts/domain/origin-converter.mjs) 与 [monster-converter.mjs](module/scripts/domain/monster-converter.mjs) 中补齐文档级 `effectiveSideData.flags` 合入逻辑，与 `spell`、`class`、`item` 转换器对齐。
+
+### 5. 明确非目标与跨项目边界
+
+- **零强依赖与无源码补丁**：Neptunium 的 `module.json` 不增加对 CPR、GPS 或 Midi-QOL 的必选或硬性推荐依赖，不修补第三方模组源文件，也不在世界持久化文档中残留 `Compendium.neptunium.*` 虚拟 UUID。
+- **不越界接管怪物主卡与战斗事件字面比较**：NPC 怪物主体 Actor 级 Monster Medkit 以及 GPS 在战斗事件钩子中直接按字面 `item.name` 比较旁观者物品的路径，继续属于 [fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md) 与 [Truesight](../truesight/DESIGN.md) 的协作边界；Neptunium 持续通过受 `preUpdateActor` / `preUpdateItem` 写保护的 `flags.neptunium.englishName` 向上游提供可靠原名证据。
+
+### 6. 阶段 3 验收与测试方案
+
+1. **纯领域单元测试**
+   - `world-refresh` 覆盖：真实外部接管下执行 `mechanics` / `full` 刷新时完整保留顶层 `system.*` 机械字段、`activities` 与 `effects`，以及 `info.source === "neptunium"` 不被误判为外部接管且同步刷新版本指纹。
+   - `recipes` 覆盖：`compileActivitySpec` 保留 `midiProperties`，`origin` 与 `monster` 转换器合入配方 `flags`。
+   - `cpr-medkit` 纯领域逻辑覆盖：未接管普通法术在 `"recipes-only"` 下不暴露候选、配方条目暴露低优先级候选、已外部接管条目允许暴露切换候选、严格代际隔离对应、指纹变更驱动 `isUpToDate`（`1` / `0` / `-1`）判断。
+2. **CPR 源码回放集成测试**
+   - 在隔离 VM 环境中复用本机 CPR 源码（`compendiumUtils`、`itemUtils`、`ItemMedkit`）与 `fvtt-zh-aliases` 共享路由，双向验证两种插件加载顺序下 `getAllAutomations`、`getPreferredAutomation`、`getAppliedOrPreferredAutomation`、`ItemMedkit.update`（`CPR ↔ GPS ↔ Neptunium` 双向切换保留中文展示名/正文与 `flags.neptunium`）、`isUpToDate` 状态迁移及 `stop()` 完全还原。
+3. **Foundry V13 隔离实例实机验收清单**
+   - 在 `node ../../tools/fvtt-dev.mjs` 隔离世界中实机检查：开启导入优先移交后的即拖即用结果、预览取消移交按钮、角色卡法术标题栏/Medkit 状态灯（普通法术不误亮黄灯，配方条目与已接管条目可切换）、修订配方后橙灯升级，以及停用 CPR 或 Neptunium 后已导入文档的无损运行状态。
+
+---
+
+## 四、验收门槛
 
 每个阶段合入主干前均须满足以下检查与基线指标：
 
-- `pnpm test` 全部通过（阶段 2 起强制校验所有内置配方 100% JSON 往返无损、双语 `{ en, zh }` 完备且编译产物通过静态规则校验）。
+- `pnpm test` 全部通过（阶段 2 起强制校验所有内置配方 100% JSON 往返无损、双语 `{ en, zh }` 完备且编译产物通过静态规则校验；阶段 3 起补充外部接管全量刷新保护与 Medkit 桥接对称性回归）。
 - `pnpm run check`（manifest、i18n 键一致性、`node --check` 与根 / `tsconfig.domain.json` / `tsconfig.tools.json` 三份 `tsc --noEmit`）零错误。
 - `pnpm run check:terminology` 零报错。
 - 全量离线语料扫描 `tools/lint-corpus.mjs` 保持 **0 error**。
