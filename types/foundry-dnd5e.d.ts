@@ -631,6 +631,19 @@ export interface CheckboxFacetDescriptor extends FacetDescriptorBase {
 /** Declarative entity-tab filter facet consumed by `createEntityTabShell`. */
 export type FacetDescriptor<TFacets> = SelectFacetDescriptor<TFacets> | CheckboxFacetDescriptor;
 
+/**
+ * What an entity tab contributes to one list row. The shell builds the row around it: the shared
+ * "Chinese name · English name" title, these badges, the source badge, then the meta line.
+ */
+export interface EntityRowDescription {
+  /** Entity type written into the row's drag payload. */
+  prop: EntityType;
+  /** Secondary line under the title (level, school, CR, rarity, …). */
+  meta: string;
+  /** Badges placed between the title and the source badge, such as spell review verdicts. */
+  badges?: HTMLElement[];
+}
+
 export interface ExternalAutomationProbeSummary {
   available: boolean;
   preferredSource: string | null;

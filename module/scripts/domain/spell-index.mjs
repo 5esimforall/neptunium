@@ -7,6 +7,7 @@ import {
   createSourceSortResolver,
   editionSortRank,
   getEntryDisplayName,
+  rankEntriesByRelevance,
 } from "./index-sort.mjs";
 import { sourceSearchTokens } from "./source-catalog.mjs";
 import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
@@ -188,20 +189,25 @@ export function extractSpellFacets(entries) {
 
 /**
  * Sort spell index entries deterministically without mutating the input array.
- * `"default"` preserves snapshot index order; other modes apply domain tie-breakers and canonical key order.
+ * `"default"` ranks by search relevance while `query` is non-empty and otherwise preserves snapshot index order;
+ * explicit modes keep their own order whatever the query, applying domain tie-breakers and canonical key order.
  * @param {readonly SpellIndexEntry[]} entries
  * @param {SpellSortMode | string | null | undefined} [sortMode]
  * @param {{
  *   lang?: string,
  *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
  *   schoolLabel?: ((code: string) => string) | null,
+ *   query?: string | null,
+ *   preferredEdition?: RulesEdition | null,
  * }} [options]
  * @returns {SpellIndexEntry[]}
  */
 export function sortSpellIndex(entries, sortMode = "default", options = {}) {
-  if (!Array.isArray(entries) || entries.length <= 1 || !isSpellSortMode(sortMode) || sortMode === "default") {
-    return Array.isArray(entries) ? [...entries] : [];
+  if (!Array.isArray(entries)) return [];
+  if (!isSpellSortMode(sortMode) || sortMode === "default") {
+    return rankEntriesByRelevance(entries, options.query, { preferredEdition: options.preferredEdition ?? null });
   }
+  if (entries.length <= 1) return [...entries];
 
   const lang = options.lang ?? "en";
   const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);

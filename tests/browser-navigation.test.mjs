@@ -242,7 +242,7 @@ function createNavigationHarness(options = {}) {
 /** @param {unknown} view */
 function selectedKey(view) {
   const row = findAll(view, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0];
-  return row?.dataset.spellKey ?? row?.dataset.key ?? null;
+  return row?.dataset.key ?? null;
 }
 
 /** @param {unknown} root @param {string} cls */

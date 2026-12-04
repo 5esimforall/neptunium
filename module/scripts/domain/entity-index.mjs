@@ -7,6 +7,7 @@ import {
   createSourceSortResolver,
   editionSortRank,
   getEntryDisplayName,
+  rankEntriesByRelevance,
 } from "./index-sort.mjs";
 import { resolveSourceDisplay } from "./source-catalog.mjs";
 
@@ -298,18 +299,24 @@ export function lookupParentDisplayName(names, value) {
 
 /**
  * Sort generic entity index entries deterministically without mutating the input array.
+ * `"default"` ranks by search relevance while `query` is non-empty and otherwise preserves snapshot index order;
+ * explicit modes keep their own order whatever the query.
  * @param {readonly GenericEntityIndexEntry[]} entries
  * @param {GenericEntitySortMode | string | null | undefined} [sortMode]
  * @param {{
  *   lang?: string,
  *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
+ *   query?: string | null,
+ *   preferredEdition?: RulesEdition | null,
  * }} [options]
  * @returns {GenericEntityIndexEntry[]}
  */
 export function sortGenericEntityIndex(entries, sortMode = "default", options = {}) {
-  if (!Array.isArray(entries) || entries.length <= 1 || !isGenericEntitySortMode(sortMode) || sortMode === "default") {
-    return Array.isArray(entries) ? [...entries] : [];
+  if (!Array.isArray(entries)) return [];
+  if (!isGenericEntitySortMode(sortMode) || sortMode === "default") {
+    return rankEntriesByRelevance(entries, options.query, { preferredEdition: options.preferredEdition ?? null });
   }
+  if (entries.length <= 1) return [...entries];
 
   const lang = options.lang ?? "en";
   const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);

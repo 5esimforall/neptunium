@@ -354,7 +354,7 @@ test("browser UI renders source abbreviations and full-title hover tooltips acro
     const root = await app._renderHTML();
 
     // 1. Spell list rows show abbreviation badges with plain-text V13 tooltips and NO native title
-    const spellRows = findAll(root, n => hasClass(n, "np-row") && Boolean(n.dataset.spellKey));
+    const spellRows = findAll(findAll(root, n => hasClass(n, "np-spells-view"))[0], n => hasClass(n, "np-row"));
     assert.equal(spellRows.length, 3);
     const xphbRowBadge = findAll(spellRows[1], n => hasClass(n, "np-source-badge"))[0];
     const oursSpellRowBadge = findAll(spellRows[0], n => hasClass(n, "np-source-badge"))[0];
@@ -397,19 +397,19 @@ test("browser UI renders source abbreviations and full-title hover tooltips acro
     searchInput.value = "塔莎";
     searchInput.oninput();
     assert.deepEqual(
-      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.spellKey),
+      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.key),
       ["spell|tce|mind-sliver"],
     );
     searchInput.value = "Tasha";
     searchInput.oninput();
     assert.deepEqual(
-      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.spellKey),
+      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.key),
       ["spell|tce|mind-sliver"],
     );
     searchInput.value = "PHB'24";
     searchInput.oninput();
     assert.deepEqual(
-      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.spellKey),
+      findAll(spellView, n => hasClass(n, "np-row")).map(r => r.dataset.key),
       ["spell|xphb|fireball"],
     );
     searchInput.value = "";

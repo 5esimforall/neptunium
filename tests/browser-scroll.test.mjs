@@ -420,7 +420,7 @@ test("Monsters and Compendium tabs preserve scroll & row DOM on click, tab switc
 
     // navigate calls scrollIntoView({ block: "nearest" }) on focused row
     await app.navigate({ tab: "spells", key: "spell|phb|spell-55" });
-    const focusedRow = findAll(spellList, n => hasClass(n, "np-row") && n.dataset.spellKey === "spell|phb|spell-55")[0];
+    const focusedRow = findAll(spellList, n => hasClass(n, "np-row") && n.dataset.key === "spell|phb|spell-55")[0];
     assert.deepEqual(focusedRow.scrollIntoViewCalls, [{ block: "nearest" }]);
   } finally {
     restore();

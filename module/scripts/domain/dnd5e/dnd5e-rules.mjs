@@ -101,6 +101,18 @@ export function isValidFoundryIconPath(path) {
   return IMAGE_EXT_RE.test(cleanPath);
 }
 
+/**
+ * Map the world's `dnd5e` `rulesVersion` setting (`"modern"` / `"legacy"`) to the rules edition it plays.
+ * Other values (missing system, unknown choice) have no preferred edition.
+ * @param {unknown} rulesVersion
+ * @returns {RulesEdition | null}
+ */
+export function rulesEditionForDnd5eRulesVersion(rulesVersion) {
+  if (rulesVersion === "modern") return "2024";
+  if (rulesVersion === "legacy") return "2014";
+  return null;
+}
+
 /** Valid actor sizes in `dnd5e` `5.3.x` (`CONFIG.DND5E.actorSizes`, Rule 50). */
 export const VALID_ACTOR_SIZES = Object.freeze(new Set(["tiny", "sm", "med", "lg", "huge", "grg"]));
 

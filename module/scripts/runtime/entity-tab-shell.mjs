@@ -2,6 +2,7 @@
 
 import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
+import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
@@ -10,6 +11,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CheckboxFacetDescriptor} CheckboxFacetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CommonIndexFacets} CommonIndexFacets */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').EntityRowDescription} EntityRowDescription */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').EntityFilterState} EntityFilterState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetOption} FacetOption */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetValue} FacetValue */
@@ -28,6 +30,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {{ mount: (button: HTMLButtonElement, targetsAvailable: boolean) => void }} ImportButtonSlot */
+/** @typedef {(prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null} FindExistingWorldDocument */
 
 export const ENTITY_PAGE_SIZE = 50;
 
@@ -53,7 +56,7 @@ export function translateCode(t, group, code) {
  *   prop: EntityType,
  *   key: string,
  *   getSnapshotId: () => string | null,
- *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   findExistingWorldDocument?: FindExistingWorldDocument | null,
  * }} options
  */
 export function attachEntityDragPayload(node, options) {
@@ -405,15 +408,19 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
 
 /**
  * Create a reusable master-detail browser tab shell: a filter bar generated from declarative facet
- * descriptors, a paginated rail, race-safe async preview loading, the detail state ladder
- * (no snapshot / index loading / empty snapshot / preview loading / preview error / nothing selected),
- * and cross-filter `focusKey` navigation. Tabs describe their facets and render a loaded document.
+ * descriptors, a paginated rail of rows built around one "Chinese name · English name" title, race-safe
+ * async preview loading, the detail state ladder (no snapshot / index loading / empty snapshot / preview
+ * loading / preview error / nothing selected), and cross-filter `focusKey` navigation. Tabs describe their
+ * facets and row extras and render a loaded document.
+ *
+ * The selection stays inside the filtered results: a filter change that removes the selected entry selects
+ * the first result instead, and a change that leaves no results clears the selection.
  *
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
  * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. The import
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
- * @template {{ key: string }} TEntry
+ * @template {{ key: string, chineseName?: string | null, englishName?: string | null, source: string, library: string }} TEntry
  * @template {{ document: { flags: { neptunium: { key: string } } } }} TPreview
  * @template {CommonIndexFacets} TFacets
  * @param {{
@@ -434,7 +441,9 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   isIndexLoading?: () => boolean,
  *   isGM: () => boolean,
  *   openSnapshotsTab: () => void,
- *   renderRow: (entry: TEntry, state: { selectedKey: string | null, selectEntry: (key: string) => void }) => HTMLElement,
+ *   describeRow: (entry: TEntry) => EntityRowDescription,
+ *   createSourceBadge: (rawSource: string, options?: { library?: string, variant?: "row" | "pill" }) => HTMLElement,
+ *   findExistingWorldDocument?: FindExistingWorldDocument | null,
  *   fetchPreview: (key: string, entry: TEntry | null) => Promise<TPreview>,
  *   renderDocument: (detailPane: HTMLElement, previewResult: TPreview, state: {
  *     allEntries: TEntry[],
@@ -474,7 +483,9 @@ export function createEntityTabShell(config) {
     isIndexLoading = () => false,
     isGM,
     openSnapshotsTab,
-    renderRow,
+    describeRow,
+    createSourceBadge,
+    findExistingWorldDocument = null,
     fetchPreview,
     renderDocument,
     initialState = null,
@@ -848,6 +859,35 @@ export function createEntityTabShell(config) {
   };
 
   /**
+   * Build one list row: the shared title, the tab's badges, the source badge, and the tab's meta line.
+   * The title shows the English name after the Chinese name only when the two differ.
+   * @param {TEntry} entry
+   * @returns {HTMLElement}
+   */
+  const buildRow = entry => {
+    const description = describeRow(entry);
+    const row = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
+    row.type = "button";
+    row.dataset.key = entry.key;
+    row.setAttribute("aria-pressed", String(entry.key === selectedKey));
+    attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument });
+
+    const { name, englishName } = getEntryRowTitle(entry);
+    const title = el("strong", null, "np-row-title");
+    title.append(name);
+    if (englishName) title.append(el("span", ` · ${englishName}`, "np-row-title-english"));
+    const head = el("span", null, "np-row-head");
+    head.append(
+      title,
+      ...(description.badges ?? []),
+      createSourceBadge(entry.source, { library: entry.library, variant: "row" }),
+    );
+    row.append(head, el("span", description.meta, "np-row-meta"));
+    row.onclick = () => selectEntry(entry.key);
+    return row;
+  };
+
+  /**
    * @param {{ preserveScroll?: boolean, resetScroll?: boolean }} [options]
    */
   const renderList = (options = {}) => {
@@ -902,7 +942,7 @@ export function createEntityTabShell(config) {
     }
 
     for (const entry of slice) {
-      const rowEl = renderRow(entry, { selectedKey, selectEntry });
+      const rowEl = buildRow(entry);
       renderedRowByKey.set(entry.key, rowEl);
       listContainer.append(rowEl);
     }
@@ -919,11 +959,45 @@ export function createEntityTabShell(config) {
     }
   };
 
+  /**
+   * Drop the selection and any preview, cancelling a preview still loading, and show the unselected state.
+   */
+  const clearSelection = () => {
+    selectedKey = null;
+    previewSeq += 1;
+    previewLoading = false;
+    previewResult = null;
+    previewError = null;
+    savedDetailScrollTop = 0;
+    syncSelectionState();
+    renderDetail({ scrollTop: 0 });
+  };
+
+  /**
+   * Keep the selection inside the filtered results once entries are loaded: a selection the filters removed
+   * (or no selection) moves to the first result, and empty results clear it.
+   * @returns {boolean} Whether the selection changed; the change already re-rendered the detail pane.
+   */
+  const reconcileSelection = () => {
+    if (allEntries.length === 0) return false;
+    if (selectedKey && filteredEntries.some(e => e.key === selectedKey)) return false;
+    if (filteredEntries.length > 0) {
+      selectEntry(filteredEntries[0].key);
+    } else if (selectedKey || previewResult || previewError || previewLoading) {
+      clearSelection();
+      emitStateChange();
+    } else {
+      return false;
+    }
+    return true;
+  };
+
   /** Re-filter from page one after a search, facet, or sort change. */
   function applyFilterChange() {
     hasPendingInitialScroll = false;
     page = 0;
     renderList({ resetScroll: true });
+    if (reconcileSelection()) return;
     renderDetail({ preserveScroll: true });
     emitStateChange();
   }
@@ -1013,7 +1087,7 @@ export function createEntityTabShell(config) {
      * @returns {Promise<void>}
      */
     async onActivate() {
-      if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
+      if (selectedKey && filteredEntries.some(e => e.key === selectedKey)) {
         if (!previewResult || previewResult.document.flags.neptunium.key !== selectedKey) {
           const targetScroll = hasPendingInitialDetailScroll && savedDetailScrollTop > 0
             ? savedDetailScrollTop
@@ -1033,6 +1107,9 @@ export function createEntityTabShell(config) {
           renderList({ preserveScroll: true });
         }
         await loadPreview(selectedKey, { resetDetailScroll: true });
+        emitStateChange();
+      } else if (selectedKey && allEntries.length > 0) {
+        clearSelection();
         emitStateChange();
       }
     },

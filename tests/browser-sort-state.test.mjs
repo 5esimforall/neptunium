@@ -685,13 +685,13 @@ test("sort dropdown is always visible across Spells, Monsters, and Compendium an
     const optGroups = findAll(spellSortSel, n => n.tagName === "OPTGROUP");
     assert.equal(optGroups.length, 2, "Review Mode exposes Review Order + General Sort optgroups");
     const rowsInCurated = findAll(spellView, n => hasClass(n, "np-row"));
-    assert.equal(rowsInCurated[0].dataset.spellKey, "spell|phb|witch bolt");
+    assert.equal(rowsInCurated[0].dataset.key, "spell|phb|witch bolt");
 
     // 3. Can still pick a general sort (e.g. name-asc) inside Review Mode
     spellSortSel.value = "name-asc";
     spellSortSel.onchange();
     const rowsByName = findAll(spellView, n => hasClass(n, "np-row"));
-    assert.equal(rowsByName[0].dataset.spellKey, "spell|xphb|zz-59");
+    assert.equal(rowsByName[0].dataset.key, "spell|xphb|zz-59");
 
     // Switch to pending-first (keeps general sort as secondary ordering for non-curated items)
     spellSortSel.value = "pending-first";
@@ -782,7 +782,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     await flushMicrotasks();
 
     const spellRowsP2 = findAll(spellView1, n => hasClass(n, "np-row"));
-    const targetSpellKey = spellRowsP2[3].dataset.spellKey;
+    const targetSpellKey = spellRowsP2[3].dataset.key;
     spellRowsP2[3].onclick();
     await flushMicrotasks();
 
@@ -859,7 +859,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "pending-first");
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-page-label"))[0].textContent, "2 / 2");
     assert.equal(
-      findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.spellKey,
+      findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
       targetSpellKey,
     );
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-list"))[0].scrollTop, 210);
@@ -918,7 +918,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const fallbackRoot = await fallbackApp._renderHTML();
     const fallbackSpellView = findAll(fallbackRoot, n => hasClass(n, "np-spells-view"))[0];
     assert.equal(
-      findAll(fallbackSpellView, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.spellKey,
+      findAll(fallbackSpellView, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
       "spell|xphb|replacement",
     );
 

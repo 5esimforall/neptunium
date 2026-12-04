@@ -34,7 +34,7 @@ const uniqueSorted = (list, pick) => [...new Set(list.map(pick))].sort();
  * @param {{ initialFilters?: Record<string, unknown>, facets?: unknown[], withImportBar?: boolean }} [options]
  */
 function makeShell(options = {}) {
-  const env = { snapshotId: "snap", loadError: null, indexLoading: false, gm: true, openSnapshots: 0, states: 0 };
+  const env = { snapshotId: "snap", loadError: null, indexLoading: false, gm: true, openSnapshots: 0, states: 0, previewRequests: [] };
   const sortControl = el("select", null, "np-select np-sort-select");
   sortControl.value = "name-desc";
   const shell = createEntityTabShell({
@@ -83,12 +83,10 @@ function makeShell(options = {}) {
     isIndexLoading: () => env.indexLoading,
     isGM: () => env.gm,
     openSnapshotsTab: () => { env.openSnapshots += 1; },
-    renderRow: entry => {
-      const row = el("button", entry.key, "np-row");
-      row.dataset.key = entry.key;
-      return row;
-    },
+    describeRow: entry => ({ prop: "spell", meta: `meta:${entry.key}` }),
+    createSourceBadge: (source, badgeOptions = {}) => el("span", source, `np-source-badge np-source-${badgeOptions.library}`),
     fetchPreview: async key => {
+      env.previewRequests.push(key);
       if (key === "bad") throw new Error("boom");
       return { document: { flags: { neptunium: { key } } } };
     },
@@ -96,7 +94,7 @@ function makeShell(options = {}) {
       pane.append(el("p", `doc:${previewResult.document.flags.neptunium.key}`, "np-test-doc"));
       return options.withImportBar ? el("div", "import", "np-import-controls") : null;
     },
-    initialState: options.initialFilters ? { filters: options.initialFilters } : null,
+    initialState: options.initialState ?? (options.initialFilters ? { filters: options.initialFilters } : null),
     onStateChange: () => { env.states += 1; },
   });
   return { shell, env, sortControl };
@@ -684,4 +682,106 @@ test("stylesheet pins the import bar, keeps captions on one line, and collapses 
   assert.match(rule(".np-control-label-text"), /white-space: nowrap;/);
   assert.match(rule(".np-filter-bar [hidden]"), /display: none;/);
   assert.match(rule(".np-split"), /grid-template-columns: clamp\(/);
+});
+
+const selectedRowKeys = root => findAll(root, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")
+  .map(n => n.dataset.key);
+
+test("shell rows share one title: the Chinese name, then the English name only when it differs", () => {
+  const { shell } = makeShell();
+  shell.setEntries([
+    { ...ENTRIES[0], key: "fireball", chineseName: "火球术", englishName: "Fireball" },
+    { ...ENTRIES[0], key: "same", chineseName: "Shield", englishName: "Shield" },
+    { ...ENTRIES[0], key: "en-only", chineseName: null, englishName: "Wish" },
+    { ...ENTRIES[1], key: "zh-only", chineseName: "自制法术", englishName: "" },
+    { ...ENTRIES[1], key: "nameless" },
+  ]);
+  const rows = findAll(shell.element, n => hasClass(n, "np-row"));
+  const titles = rows.map(row => findAll(row, n => hasClass(n, "np-row-title"))[0].textContent);
+  assert.deepEqual(titles, ["火球术 · Fireball", "Shield", "Wish", "自制法术", "nameless"]);
+  const english = findAll(rows[0], n => hasClass(n, "np-row-title-english"))[0];
+  assert.equal(english.textContent, " · Fireball", "the English part is its own muted span");
+
+  const [head, meta] = rows[0].children;
+  assert.deepEqual(head.children.map(child => child.className), ["np-row-title", "np-source-badge np-source-official"]);
+  assert.equal(meta.textContent, "meta:fireball");
+  assert.equal(rows[0].dataset.key, "fireball");
+  assert.equal(rows[0].draggable, true, "rows carry the drag payload");
+  let payload = "";
+  rows[0].ondragstart({ dataTransfer: { setData: (_type, value) => { payload = value; } } });
+  assert.equal(JSON.parse(payload).key, "fireball");
+});
+
+test("a filter change that removes the selection selects the first result; no results clear it", async () => {
+  const entries = [...ENTRIES, { key: "c", source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", level: 3, tag: "x" }];
+  const { shell, env } = makeShell();
+  shell.setEntries(entries);
+  const root = shell.element;
+  await shell.onActivate();
+  assert.deepEqual(selectedRowKeys(root), ["a"]);
+  assert.equal(detailOf(root).textContent, "doc:a");
+
+  const level = facetControl(root, "level");
+  level.value = "3";
+  level.onchange();
+  await flush();
+  assert.deepEqual(selectedRowKeys(root), ["b"], "the filtered-out selection moves to the first result");
+  assert.equal(detailOf(root).textContent, "doc:b");
+  assert.equal(shell.getViewState().selectedKey, "b");
+
+  const requestsBefore = env.previewRequests.length;
+  findAll(root, n => hasClass(n, "np-row") && n.dataset.key === "c")[0].onclick();
+  await flush();
+  const tagged = findAll(root, n => n.dataset.facet === "tagged")[0];
+  tagged.checked = true;
+  tagged.onchange();
+  await flush();
+  assert.deepEqual(selectedRowKeys(root), ["c"], "a selection that stays in the results is kept");
+  assert.deepEqual(env.previewRequests.slice(requestsBefore), ["c"], "keeping the selection loads nothing new");
+
+  const search = findAll(root, n => hasClass(n, "np-search"))[0];
+  findAll(root, n => hasClass(n, "np-row") && n.dataset.key === "c")[0].onclick();
+  search.value = "zzz";
+  search.oninput();
+  await flush();
+  assert.deepEqual(rowKeys(root), []);
+  assert.equal(listText(root), "no-matches");
+  assert.deepEqual(selectedRowKeys(root), []);
+  assert.equal(detailOf(root).textContent, "select", "empty results show the unselected state");
+  assert.equal(shell.getViewState().selectedKey, null);
+
+  search.value = "";
+  search.oninput();
+  await flush();
+  assert.deepEqual(selectedRowKeys(root), ["c"], "results returning after an empty filter select the first one");
+  assert.equal(detailOf(root).textContent, "doc:c");
+});
+
+test("a preview still loading when the filters empty the list does not render afterwards", async () => {
+  const { shell } = makeShell();
+  shell.setEntries(ENTRIES);
+  const root = shell.element;
+  findAll(root, n => hasClass(n, "np-row") && n.dataset.key === "b")[0].onclick();
+  assert.equal(detailOf(root).textContent, "loading");
+  const search = findAll(root, n => hasClass(n, "np-search"))[0];
+  search.value = "zzz";
+  search.oninput();
+  await flush();
+  assert.equal(detailOf(root).textContent, "select");
+  assert.equal(shell.getViewState().selectedKey, null);
+});
+
+test("activating a tab whose restored selection the restored filters exclude selects the first result", async () => {
+  const restored = makeShell({ initialState: { filters: { level: "3" }, selectedKey: "a" } });
+  restored.shell.setEntries(ENTRIES);
+  await restored.shell.onActivate();
+  assert.deepEqual(selectedRowKeys(restored.shell.element), ["b"]);
+  assert.equal(detailOf(restored.shell.element).textContent, "doc:b");
+
+  const empty = makeShell({ initialState: { filters: { text: "zzz" }, selectedKey: "a" } });
+  empty.shell.setEntries(ENTRIES);
+  await empty.shell.onActivate();
+  assert.equal(empty.shell.getViewState().selectedKey, null);
+  assert.equal(detailOf(empty.shell.element).textContent, "select");
+  assert.deepEqual(empty.env.previewRequests, [], "nothing loads for an excluded selection");
 });

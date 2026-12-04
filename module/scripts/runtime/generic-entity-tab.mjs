@@ -185,6 +185,7 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getLang?: () => string,
+ *   getPreferredEdition?: () => import('../../../types/fiveetools.d.ts').RulesEdition | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
@@ -221,6 +222,7 @@ export function createGenericEntityTabController(ctx) {
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
     getLang = () => "en",
+    getPreferredEdition = () => null,
     initialState = null,
     onStateChange = null,
   } = ctx;
@@ -356,39 +358,23 @@ export function createGenericEntityTabController(ctx) {
       return sortGenericEntityIndex(filtered, sortMode, {
         lang: getLang(),
         sourceCatalog,
+        query: filters.text,
+        preferredEdition: getPreferredEdition(),
       });
     },
-    renderRow: (entry, { selectedKey, selectEntry }) => {
-      const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
-      rowBtn.type = "button";
-      rowBtn.dataset.key = entry.key;
-      rowBtn.dataset.entityType = entry.prop;
-      rowBtn.setAttribute("aria-pressed", String(entry.key === selectedKey));
-      attachEntityDragPayload(rowBtn, {
-        prop: entry.prop,
-        key: entry.key,
-        getSnapshotId: ctx.getSnapshotId,
-        findExistingWorldDocument,
-      });
-
-      const rowHead = el("span", null, "np-row-head");
-      const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");
-      const sourceBadge = createSourceBadge(entry.source, { library: entry.library, variant: "row" });
-      rowHead.append(title, sourceBadge);
-
-      const metaBits = [
+    createSourceBadge,
+    findExistingWorldDocument,
+    describeRow: entry => ({
+      prop: entry.prop,
+      meta: [
         lookupParentDisplayName(parentNames.className, entry.className) ?? entry.className ?? "",
         lookupParentDisplayName(parentNames.subclassShortName, entry.subclassShortName) ?? entry.subclassShortName ?? "",
         typeof entry.level === "number" ? tf("Entity.LevelN", { level: entry.level }) : "",
         entry.rarity && entry.rarity !== "none" ? labels.rarity(entry.rarity) : "",
         entry.subprop && entry.subprop !== entry.prop ? translateCode(t, "Subprop", entry.subprop.toLowerCase()) : "",
         editionLabel(entry.rulesEdition),
-      ].filter(Boolean);
-      const meta = el("span", metaBits.join(" · "), "np-row-meta");
-      rowBtn.append(rowHead, meta);
-      rowBtn.onclick = () => selectEntry(entry.key);
-      return rowBtn;
-    },
+      ].filter(Boolean).join(" · "),
+    }),
     fetchPreview: async (key, entry) => {
       if (typeof importer.loadEntityRecordForKey !== "function" || typeof importer.prepareEntityDocument !== "function") {
         throw new Error("Importer does not support generic entity previews.");

@@ -269,7 +269,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     const spellPageLabel = findAll(spellViewFirst, n => hasClass(n, "np-page-label"))[0];
     assert.equal(spellPageLabel.textContent, "2 / 2");
     const selectedSpellRow = findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0];
-    assert.equal(selectedSpellRow?.dataset.spellKey, "spell|phb|spell-62");
+    assert.equal(selectedSpellRow?.dataset.key, "spell|phb|spell-62");
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术62");
 
     // Apply conflicting spell filter, then focus another spell on page 2 -> resets filter automatically
@@ -281,7 +281,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     await appFromMonster.navigate({ tab: "spells", key: "spell|phb|spell-55" });
     assert.equal(spellSearch.value, "");
     assert.equal(
-      findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.spellKey,
+      findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
       "spell|phb|spell-55",
     );
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术55");

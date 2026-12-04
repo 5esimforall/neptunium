@@ -7,6 +7,7 @@ import {
   createSourceSortResolver,
   editionSortRank,
   getEntryDisplayName,
+  rankEntriesByRelevance,
 } from "./index-sort.mjs";
 import { sourceSearchTokens } from "./source-catalog.mjs";
 
@@ -195,19 +196,24 @@ function resolveMonsterCrNumeric(entry) {
 
 /**
  * Sort monster index entries deterministically without mutating the input array.
- * `"default"` preserves snapshot index order; null/missing CRs always sort last.
+ * `"default"` ranks by search relevance while `query` is non-empty and otherwise preserves snapshot index order;
+ * explicit modes keep their own order whatever the query. Null/missing CRs always sort last.
  * @param {readonly MonsterIndexEntry[]} entries
  * @param {MonsterSortMode | string | null | undefined} [sortMode]
  * @param {{
  *   lang?: string,
  *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
+ *   query?: string | null,
+ *   preferredEdition?: RulesEdition | null,
  * }} [options]
  * @returns {MonsterIndexEntry[]}
  */
 export function sortMonsterIndex(entries, sortMode = "default", options = {}) {
-  if (!Array.isArray(entries) || entries.length <= 1 || !isMonsterSortMode(sortMode) || sortMode === "default") {
-    return Array.isArray(entries) ? [...entries] : [];
+  if (!Array.isArray(entries)) return [];
+  if (!isMonsterSortMode(sortMode) || sortMode === "default") {
+    return rankEntriesByRelevance(entries, options.query, { preferredEdition: options.preferredEdition ?? null });
   }
+  if (entries.length <= 1) return [...entries];
 
   const lang = options.lang ?? "en";
   const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);

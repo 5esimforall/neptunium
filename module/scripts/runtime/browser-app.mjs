@@ -3,6 +3,7 @@
 import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
 import { formatConversionNotice } from "../domain/conversion-notice.mjs";
 import { normalizePreferExternalMode } from "../domain/cpr-medkit.mjs";
+import { rulesEditionForDnd5eRulesVersion } from "../domain/dnd5e/dnd5e-rules.mjs";
 import {
   createSourceCatalogLookup,
   formatSourceFilterOptionLabel,
@@ -29,6 +30,7 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotManager} SnapshotManager */
@@ -120,6 +122,21 @@ function readStoredSpellReviewRecords() {
 }
 
 /**
+ * Read the rules edition the world plays from the `dnd5e` `rulesVersion` setting; search ranking prefers it.
+ * Returns `null` when the system or setting is unavailable (tests, other systems).
+ * @returns {RulesEdition | null}
+ */
+function readWorldRulesEdition() {
+  try {
+    return typeof game !== "undefined"
+      ? rulesEditionForDnd5eRulesVersion(game.settings?.get("dnd5e", "rulesVersion"))
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resolve Foundry ApplicationV2 base class without crashing outside browser globals.
  * @returns {typeof foundry.applications.api.ApplicationV2}
  */
@@ -152,6 +169,7 @@ function getApplicationV2Base() {
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   getUser?: () => { isGM?: boolean } | null | undefined,
  *   getLang?: () => string,
+ *   getPreferredEdition?: () => RulesEdition | null,
  *   localize?: (key: string) => string,
  *   format?: (key: string, data?: Record<string, unknown>) => string,
  *   getDnd5eConfig?: () => unknown,
@@ -170,6 +188,7 @@ export function createNeptuniumBrowserClass(deps) {
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
     getLang = () => (typeof game !== "undefined" ? game.i18n?.lang : undefined) ?? "en",
+    getPreferredEdition = readWorldRulesEdition,
     localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
     format = (key, data = {}) => {
       const i18n = typeof game !== "undefined" ? game.i18n : undefined;
@@ -474,6 +493,7 @@ export function createNeptuniumBrowserClass(deps) {
         libraryLabel,
         pairingLabel,
         getSourceCatalog: () => sourceCatalog,
+        getPreferredEdition,
         resolveSource,
         createSourceBadge,
         buildSourceSelectItems,

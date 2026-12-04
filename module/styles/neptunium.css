@@ -348,6 +348,11 @@
   overflow-wrap: anywhere;
 }
 
+.neptunium-app .np-row-title-english {
+  font-weight: 400;
+  opacity: 0.75;
+}
+
 .neptunium-app .np-source-badge {
   flex: 0 0 auto;
   max-width: 7.5rem;

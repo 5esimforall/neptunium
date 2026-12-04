@@ -40,6 +40,7 @@ import {
 /** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
@@ -80,6 +81,7 @@ import {
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   getLang?: () => string,
+ *   getPreferredEdition?: () => RulesEdition | null,
  *   getReviewMode?: () => boolean,
  *   getReviewRecords?: () => SpellReviewRecordMap,
  *   updateReviewRecord?: (key: string, patch: { verdict?: SpellReviewVerdict | null, note?: string }, options?: { rowsOnly?: boolean }) => void,
@@ -116,6 +118,7 @@ export function createSpellsTabController(ctx) {
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
     getLang = () => "en",
+    getPreferredEdition = () => null,
     getReviewMode = () => false,
     getReviewRecords = () => /** @type {SpellReviewRecordMap} */ ({}),
     updateReviewRecord = null,
@@ -244,27 +247,19 @@ export function createSpellsTabController(ctx) {
         lang: getLang(),
         sourceCatalog: getSourceCatalog(),
         schoolLabel,
+        query: filters.text,
+        preferredEdition: getPreferredEdition(),
       });
       if (reviewActive && isSpellReviewSortMode(activeSort)) {
         return sortSpellEntriesForReview(baseSorted, getReviewRecords(), activeSort);
       }
       return baseSorted;
     },
-    renderRow: (entry, { selectedKey, selectEntry }) => {
-      const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
-      rowBtn.type = "button";
-      rowBtn.dataset.spellKey = entry.key;
-      rowBtn.setAttribute("aria-pressed", String(entry.key === selectedKey));
-      attachEntityDragPayload(rowBtn, {
-        prop: "spell",
-        key: entry.key,
-        getSnapshotId: ctx.getSnapshotId,
-        findExistingWorldDocument,
-      });
-
-      const rowHead = el("span", null, "np-row-head");
-      const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");
-      const sourceBadge = createSourceBadge(entry.source, { library: entry.library, variant: "row" });
+    createSourceBadge,
+    findExistingWorldDocument,
+    describeRow: entry => {
+      /** @type {HTMLElement[]} */
+      const badges = [];
       if (getReviewMode()) {
         const reviewRec = getReviewRecords()[entry.key];
         const preset = getCuratedReviewPreset(entry.key);
@@ -286,21 +281,14 @@ export function createSpellsTabController(ctx) {
             reviewRec?.note ? reviewRec.note : "",
           ].filter(Boolean);
           if (tipParts.length > 0) badge.title = tipParts.join(" · ");
-          rowHead.append(title, badge, sourceBadge);
-        } else {
-          rowHead.append(title, sourceBadge);
+          badges.push(badge);
         }
-      } else {
-        rowHead.append(title, sourceBadge);
       }
-      const meta = el("span", [
-        levelLabel(entry.level),
-        schoolLabel(entry.school),
-        editionLabel(entry.rulesEdition),
-      ].join(" · "), "np-row-meta");
-      rowBtn.append(rowHead, meta);
-      rowBtn.onclick = () => selectEntry(entry.key);
-      return rowBtn;
+      return {
+        prop: "spell",
+        meta: [levelLabel(entry.level), schoolLabel(entry.school), editionLabel(entry.rulesEdition)].join(" · "),
+        badges,
+      };
     },
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadRecordForKey(key, entry);

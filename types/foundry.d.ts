@@ -81,6 +81,8 @@ declare module "fvtt-types/configuration" {
     "neptunium.medkitPriority": number;
     "neptunium.spellReviewRecordsJson": string;
     "neptunium.browserUiStateJson": string;
+    /** `dnd5e` world rules version; the browser's search ranking prefers the matching edition. */
+    "dnd5e.rulesVersion": "modern" | "legacy";
   }
 
   namespace Hooks {

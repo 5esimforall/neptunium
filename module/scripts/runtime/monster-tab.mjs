@@ -20,6 +20,7 @@ import {
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
@@ -110,6 +111,7 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getLang?: () => string,
+ *   getPreferredEdition?: () => RulesEdition | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
@@ -141,6 +143,7 @@ export function createMonsterTabController(ctx) {
     importer,
     findExistingWorldDocument = null,
     getLang = () => "en",
+    getPreferredEdition = () => null,
     initialState = null,
     onStateChange = null,
   } = ctx;
@@ -230,44 +233,16 @@ export function createMonsterTabController(ctx) {
       return sortMonsterIndex(filtered, sortMode, {
         lang: getLang(),
         sourceCatalog,
+        query: filters.text,
+        preferredEdition: getPreferredEdition(),
       });
     },
-    renderRow: (entry, { selectedKey, selectEntry }) => {
-      const row = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
-      row.type = "button";
-      row.dataset.key = entry.key;
-      row.setAttribute("aria-pressed", String(entry.key === selectedKey));
-      attachEntityDragPayload(row, {
-        prop: "monster",
-        key: entry.key,
-        getSnapshotId: ctx.getSnapshotId,
-        findExistingWorldDocument,
-      });
-
-      const primary = entry.chineseName || entry.englishName || entry.key;
-      const secondary = entry.chineseName && entry.englishName && entry.chineseName !== entry.englishName
-        ? ` · ${entry.englishName}`
-        : "";
-      const rowHead = el("span", null, "np-row-head");
-      rowHead.append(
-        el("span", `${primary}${secondary}`, "np-row-title"),
-        createSourceBadge(entry.source, { library: entry.library, variant: "row" }),
-      );
-      row.append(
-        rowHead,
-        el(
-          "span",
-          [
-            crLabel(entry.cr || null),
-            typeLabel(entry.type),
-            editionLabel(entry.rulesEdition),
-          ].join(" · "),
-          "np-row-meta",
-        ),
-      );
-      row.onclick = () => selectEntry(entry.key);
-      return row;
-    },
+    createSourceBadge,
+    findExistingWorldDocument,
+    describeRow: entry => ({
+      prop: "monster",
+      meta: [crLabel(entry.cr || null), typeLabel(entry.type), editionLabel(entry.rulesEdition)].join(" · "),
+    }),
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadMonsterRecordForKey(key, entry);
       return importer.prepareMonsterDocument(record, {
