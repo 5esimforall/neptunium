@@ -50,6 +50,18 @@ body.theme-light .neptunium-app:not(.theme-dark),
   --np-sticky-background: url("../../../ui/parchment.jpg") repeat;
 }
 
+/*
+ * Status text over the light parchment needs a darker mix: at 45% the success, info and warning hues fall to
+ * about 3.7–4.6:1 on the darker parchment patches under their tints; 30% keeps every level at 5:1 or more.
+ */
+body.theme-light .neptunium-app:not(.theme-dark),
+.neptunium-app.theme-light {
+  --np-error-text: color-mix(in oklab, var(--color-level-error) 30%, var(--color-text-primary));
+  --np-warning-text: color-mix(in oklab, var(--color-level-warning) 30%, var(--color-text-primary));
+  --np-success-text: color-mix(in oklab, var(--color-level-success) 30%, var(--color-text-primary));
+  --np-info-text: color-mix(in oklab, var(--color-level-info) 30%, var(--color-text-primary));
+}
+
 .neptunium-app .window-content {
   padding: 0.5rem;
   overflow: hidden;

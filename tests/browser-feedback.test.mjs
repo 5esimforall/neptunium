@@ -488,6 +488,17 @@ test("browser stylesheet derives every colour from Foundry theme variables and s
   assert.deepEqual(backgroundUses, ["--np-sticky-background"], "only the sticky backdrop token reads Foundry's --background");
   const parchmentUrls = [...withoutComments.matchAll(/url\("([^"]*parchment\.jpg)"\)/g)].map(match => match[1]);
   assert.ok(parchmentUrls.length > 0, "the light theme names the parchment explicitly");
+
+  // Status text keeps at least 4.5:1 on the darker parchment patches under its tint only with a darker mix.
+  const lightBlocks = [...withoutComments.matchAll(/body\.theme-light \.neptunium-app:not\(\.theme-dark\),\s*\.neptunium-app\.theme-light \{([^}]*)\}/g)]
+    .map(match => match[1]).join("\n");
+  for (const level of ["error", "warning", "success", "info"]) {
+    assert.match(
+      lightBlocks,
+      new RegExp(`--np-${level}-text: color-mix\\(in oklab, var\\(--color-level-${level}\\) 30%, var\\(--color-text-primary\\)\\)`),
+      `the light theme darkens --np-${level}-text`,
+    );
+  }
   for (const relative of parchmentUrls) {
     const resolved = new URL(relative, "http://localhost:30000/prefix/modules/neptunium/styles/neptunium.css");
     assert.equal(resolved.pathname, "/prefix/ui/parchment.jpg", `${relative} resolves to Foundry's parchment`);
