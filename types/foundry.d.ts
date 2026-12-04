@@ -75,14 +75,11 @@ declare module "fvtt-types/configuration" {
     "neptunium.allowPlayerBrowse": boolean;
     "neptunium.globalSearchEntities": NeptuniumGlobalSearchEntities;
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;
-    "neptunium.babeleOutputPath": string;
-    "neptunium.enableBabeleNameSanitizer": boolean;
     "neptunium.customRecipesJson": string;
     "neptunium.preferExternalAutomationOnImport": PreferExternalAutomationMode;
     "neptunium.medkitProviderScope": MedkitProviderScope;
     "neptunium.medkitPriority": number;
     "neptunium.spellReviewRecordsJson": string;
-    "babele.directory": string;
   }
 
   namespace Hooks {
@@ -100,11 +97,6 @@ declare module "fvtt-types/configuration" {
       "babele.ready": () => void;
       "babele.dataLoaded": () => void;
       "babele.reinitialized": () => void;
-      "babele.translateDocumentData": (context: {
-        source?: Record<string, unknown>;
-        translated?: Record<string, unknown>;
-        metadata?: Record<string, unknown>;
-      }) => void;
       "dnd5e.advancementManagerComplete": (...args: unknown[]) => void;
     }
   }

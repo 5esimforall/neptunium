@@ -1,8 +1,8 @@
 // @ts-check
 
-import { compareCodePoints } from "../identity.mjs";
-import { parseRechargeFromName, stripRechargeTag } from "../monster-features.mjs";
-import { renderEntries } from "../text-renderer.mjs";
+import { compareCodePoints } from "../../../module/scripts/domain/identity.mjs";
+import { parseRechargeFromName, stripRechargeTag } from "../../../module/scripts/domain/monster-features.mjs";
+import { renderEntries } from "../../../module/scripts/domain/text-renderer.mjs";
 import {
   buildCrossPackBabeleIndex,
   buildSnapshotTranslationIndex,
@@ -17,26 +17,26 @@ import {
 } from "./gap-matcher.mjs";
 import { sanitizeBabeleEntry } from "./name-sanitizer.mjs";
 
-/** @typedef {import('../../../../types/babele.d.ts').BabeleCollectionFile} BabeleCollectionFile */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleGapGenerationResult} BabeleGapGenerationResult */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleGapGenerationStats} BabeleGapGenerationStats */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleGapUnmatchedItem} BabeleGapUnmatchedItem */
-/** @typedef {import('../../../../types/babele.d.ts').BabelePackGapSummary} BabelePackGapSummary */
-/** @typedef {import('../../../../types/babele.d.ts').BabelePackManifest} BabelePackManifest */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleScanPack} BabeleScanPack */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
-/** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
-/** @typedef {import('../../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
-/** @typedef {import('../../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
-/** @typedef {import('../../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
+/** @typedef {import('../../../types/babele.d.ts').BabeleCollectionFile} BabeleCollectionFile */
+/** @typedef {import('../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
+/** @typedef {import('../../../types/babele.d.ts').BabeleGapGenerationResult} BabeleGapGenerationResult */
+/** @typedef {import('../../../types/babele.d.ts').BabeleGapGenerationStats} BabeleGapGenerationStats */
+/** @typedef {import('../../../types/babele.d.ts').BabeleGapUnmatchedItem} BabeleGapUnmatchedItem */
+/** @typedef {import('../../../types/babele.d.ts').BabelePackGapSummary} BabelePackGapSummary */
+/** @typedef {import('../../../types/babele.d.ts').BabelePackManifest} BabelePackManifest */
+/** @typedef {import('../../../types/babele.d.ts').BabeleScanPack} BabeleScanPack */
+/** @typedef {import('../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
+/** @typedef {import('../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
+/** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const UTF8_ENCODER = new TextEncoder();
 const TRAILING_PAREN_RE = /\s*\([^)]*\)\s*$/;
 
 /**
- * Yield to event loop so Foundry's UI thread repaints smoothly during large pack scans.
+ * Yield to event loop during long generation passes.
  * @returns {Promise<void>}
  */
 function yieldTick() {
@@ -295,10 +295,10 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
 }
 
 /**
- * Generate a complete, zero-overwrite static Babele gap-fill pack (`translations/<output>/cn/<col>.json`)
- * combining curated overrides (`512-zh-fix` / `curated`), active Neptunium 19-entity snapshot records,
- * cross-pack Babele propagation, optional reference Babele corpus (`library-zh`), CPR/GPS/MISC name protection,
- * stale file neutralization (`{"entries":{}}`), and an unmatched checklist.
+ * Generate a complete, zero-overwrite static Babele gap-fill pack (`<out>/<lang>/<col>.json`)
+ * combining curated overrides, active Neptunium 19-entity snapshot records, cross-pack Babele propagation,
+ * optional reference Babele corpus, CPR/GPS/MISC name protection, stale file neutralization (`{"entries":{}}`),
+ * and an unmatched checklist.
  * @param {{
  *   packs: readonly BabeleScanPack[],
  *   existingBabeleByCollection?: ReadonlyMap<string, BabeleCollectionFile>,
@@ -351,7 +351,6 @@ export async function generateStaticBabeleGapPack({
     packDocsByCollection.set(pack.collection, { docType: pack.docType, docsById });
   }
 
-  // Merge active upstream + curated + optional reference collections solely for cross-pack lookup
   /** @type {Map<string, BabeleCollectionFile>} */
   const crossPackCorpus = new Map();
   for (const sourceMap of [referenceBabeleByCollection, existingBabeleByCollection, curatedOverridesByCollection]) {
@@ -454,7 +453,7 @@ export async function generateStaticBabeleGapPack({
       emittedEntries: 0,
     };
 
-    // 1. Preserve curated overrides (`512-zh-fix` etc.) unconditionally first
+    // 1. Preserve curated overrides unconditionally first
     if (curatedCol?.entries) {
       for (const [entryKey, rawPayload] of Object.entries(curatedCol.entries)) {
         if (!rawPayload || typeof rawPayload !== "object") continue;
@@ -616,7 +615,7 @@ export async function generateStaticBabeleGapPack({
     }
   }
 
-  // 3. Emit preserved curated collections that were not mounted in live `packs` (e.g., disabled Valda/Griffon packs)
+  // 3. Emit preserved curated collections that were not present in mounted `packs`
   if (preserveUnmatchedCurated) {
     const remainingCurated = [...curatedOverridesByCollection.entries()]
       .filter(([col]) => !handledCuratedCollections.has(col))
@@ -657,7 +656,7 @@ export async function generateStaticBabeleGapPack({
     }
   }
 
-  // 4. Neutralize stale previously-generated files (FilePicker cannot delete files)
+  // 4. Neutralize stale previously-generated files cleanly when incremental updates skip empty files
   const neutralizedCollections = (previousManifest?.generatedCollections ?? [])
     .filter(col => col && !generatedCollectionsSet.has(col))
     .sort(compareCodePoints);

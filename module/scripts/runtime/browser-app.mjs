@@ -7,14 +7,12 @@ import {
   formatSourceFilterOptionLabel,
   resolveSourceDisplay,
 } from "../domain/source-catalog.mjs";
-import { createBabeleTabController } from "./babele-tab.mjs";
 import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 
-/** @typedef {import('../../../types/babele.d.ts').BabelePackManager} BabelePackManager */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -29,11 +27,11 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
-/** @typedef {"spells" | "monsters" | "compendium" | "snapshots" | "babele"} BrowserTopTab */
+/** @typedef {"spells" | "monsters" | "compendium" | "snapshots"} BrowserTopTab */
 /** @typedef {BrowserTopTab | EntityType} BrowserTabTarget */
 
 /**
- * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`, `"babele"`,
+ * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`,
  * or any specific M5/M6 `EntityType` like `"item"`, `"class"`, `"table"`) into `{ topTab, entityType }`.
  * @param {unknown} rawTab
  * @returns {{ topTab: BrowserTopTab, entityType: GenericEntityType | null }}
@@ -41,7 +39,6 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 function normalizeBrowserTabTarget(rawTab) {
   if (rawTab === "monsters" || rawTab === "monster") return { topTab: "monsters", entityType: null };
   if (rawTab === "snapshots") return { topTab: "snapshots", entityType: null };
-  if (rawTab === "babele") return { topTab: "babele", entityType: null };
   if (rawTab === "compendium") return { topTab: "compendium", entityType: null };
   if (typeof rawTab === "string" && BROWSABLE_GENERIC_ENTITY_SET.has(rawTab)) {
     return { topTab: "compendium", entityType: /** @type {GenericEntityType} */ (rawTab) };
@@ -100,14 +97,12 @@ function getApplicationV2Base() {
  *   snapshotClient: SnapshotClient,
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
- *   babelePackManager?: BabelePackManager | null,
  *   worldRefreshService?: WorldRefreshService | null,
  *   cprMedkitBridge?: { probeExternalAutomations?: (docData: unknown) => Promise<import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary | null> } | null,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getSettings: () => {
  *     activeSnapshotId: string | null,
  *     snapshotStorePath: string,
- *     babeleOutputPath?: string,
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     reuseOfficialSrd: boolean,
@@ -127,7 +122,6 @@ export function createNeptuniumBrowserClass(deps) {
     snapshotClient,
     importer,
     snapshotManager = null,
-    babelePackManager = null,
     worldRefreshService = null,
     cprMedkitBridge = null,
     findExistingWorldDocument = null,
@@ -278,10 +272,7 @@ export function createNeptuniumBrowserClass(deps) {
       compendiumTabBtn.type = "button";
       const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
       snapshotsTabBtn.type = "button";
-      const babeleTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Babele"), "np-tab-btn np-tab-babele-btn"));
-      babeleTabBtn.type = "button";
-      babeleTabBtn.hidden = !Boolean(getUser()?.isGM) || !babelePackManager;
-      tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn, babeleTabBtn);
+      tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn);
 
       const headerRight = el("div", null, "np-header-right");
       const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
@@ -507,26 +498,6 @@ export function createNeptuniumBrowserClass(deps) {
         },
       });
 
-      const babeleTab = createBabeleTabController({
-        el,
-        t,
-        tf,
-        notify,
-        getSettings,
-        babelePackManager,
-        getBusy: () => busy,
-        setBusy: value => {
-          busy = value;
-        },
-        setStatusBanner: msg => {
-          statusBanner = msg;
-        },
-        setGlobalError,
-        onMutationComplete: () => {
-          renderAll();
-        },
-      });
-
       root.append(
         header,
         statusLine,
@@ -535,7 +506,6 @@ export function createNeptuniumBrowserClass(deps) {
         monsterTab.element,
         compendiumTab.element,
         snapshotsTab.element,
-        babeleTab.element,
       );
 
       const renderAll = () => {
@@ -548,25 +518,16 @@ export function createNeptuniumBrowserClass(deps) {
         reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
         copyReviewBtn.hidden = !(isGm && reviewMode);
 
-        const showBabeleTab = isGm && Boolean(babelePackManager);
-        if (!showBabeleTab && activeTab === "babele") {
-          activeTab = "spells";
-          this._activeTab = "spells";
-        }
-        babeleTabBtn.hidden = !showBabeleTab;
-
         spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
         monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
         compendiumTabBtn.setAttribute("aria-selected", String(activeTab === "compendium"));
         snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
-        babeleTabBtn.setAttribute("aria-selected", String(activeTab === "babele"));
 
         const tabVisibility = [
           { ctrl: spellsTab, nextVisible: activeTab === "spells" },
           { ctrl: monsterTab, nextVisible: activeTab === "monsters" },
           { ctrl: compendiumTab, nextVisible: activeTab === "compendium" },
           { ctrl: snapshotsTab, nextVisible: activeTab === "snapshots" },
-          { ctrl: babeleTab, nextVisible: showBabeleTab && activeTab === "babele" },
         ];
         /** @type {Array<{ restoreScroll?: () => void }>} */
         const revealedTabs = [];
@@ -605,10 +566,6 @@ export function createNeptuniumBrowserClass(deps) {
         }
         snapshotsTab.setState({ registryState, resolvedSnapshotId });
         snapshotsTab.render();
-        babeleTab.setSnapshotId(resolvedSnapshotId);
-        if (showBabeleTab && activeTab === "babele") {
-          babeleTab.render();
-        }
 
         for (const ctrl of revealedTabs) {
           ctrl.restoreScroll?.();
@@ -676,9 +633,7 @@ export function createNeptuniumBrowserClass(deps) {
 
         renderAll();
 
-        if (activeTab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
-          await babeleTab.onActivate();
-        } else if (pendingFocus?.tab === "spells" && spellEntries.some(e => e.key === pendingFocus.key)) {
+        if (pendingFocus?.tab === "spells" && spellEntries.some(e => e.key === pendingFocus.key)) {
           activeTab = "spells";
           this._activeTab = "spells";
           renderAll();
@@ -721,8 +676,6 @@ export function createNeptuniumBrowserClass(deps) {
           } else {
             void compendiumTab.onActivate();
           }
-        } else if (next.topTab === "babele" && Boolean(getUser()?.isGM) && Boolean(babelePackManager)) {
-          void babeleTab.onActivate();
         }
       };
 
@@ -730,7 +683,6 @@ export function createNeptuniumBrowserClass(deps) {
       monstersTabBtn.onclick = () => this._setTabFn("monsters");
       compendiumTabBtn.onclick = () => this._setTabFn("compendium");
       snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
-      babeleTabBtn.onclick = () => this._setTabFn("babele");
       reviewToggleBtn.onclick = () => {
         if (!getUser()?.isGM) return;
         reviewMode = !reviewMode;

@@ -1,6 +1,5 @@
 // @ts-check
 
-import { DEFAULT_SKIP_ASSET_MODULES } from "../domain/babele/gap-matcher.mjs";
 import {
   convertClassRecord,
   convertFeatureRecord,
@@ -47,6 +46,7 @@ import {
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
 import {
   ALL_OFFICIAL_PACK_IDS,
+  DEFAULT_SKIP_ASSET_MODULES,
   applyGenericSrdReuse,
   applyMonsterSrdPortraitReuse,
   applySrdReuse,

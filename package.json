@@ -11,6 +11,7 @@
     "sync:shared": "node tools/sync-shared.mjs",
     "package": "node tools/package.mjs",
     "snapshot": "node tools/snapshot.mjs",
+    "babele:gap": "node tools/babele-gap-pack.mjs",
     "lint:corpus": "node tools/lint-corpus.mjs",
     "audit:spells": "node tools/audit-spells.mjs",
     "verify:foundry": "node tools/verify-foundry.mjs"

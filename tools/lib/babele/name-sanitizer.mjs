@@ -1,7 +1,6 @@
 // @ts-check
 
-/** @typedef {import('../../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
+/** @typedef {import('../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
 
 const WS_CLASS = "[ \\t\\r\\n\\u00a0\\u3000]";
 const TRIM_RE = new RegExp(`^${WS_CLASS}+|${WS_CLASS}+$`, "g");
@@ -133,67 +132,4 @@ export function sanitizeBabeleEntry(entry, sourceInfo = {}, entryKey = "") {
   }
 
   return out;
-}
-
-/**
- * Foundry `babele.translateDocumentData` hook handler replacing `512-zh-fix/scripts/name-fixes.mjs`.
- * Fixes document name, prototypeToken name, and embedded actor item names in place on `context.translated`.
- * @param {{
- *   source?: Record<string, unknown> | null,
- *   translated?: Record<string, unknown> | null,
- *   metadata?: Record<string, unknown> | null,
- * }} context
- * @returns {number} Number of fields modified.
- */
-export function applyNameFixesToBabeleContext(context) {
-  const out = context?.translated;
-  const src = context?.source;
-  if (!out || !src || typeof src.name !== "string") return 0;
-
-  let changed = 0;
-  const kind = resolveItemArmorKind(src);
-
-  if (typeof out.name === "string") {
-    const fixed = fixTranslatedName(out.name, src.name, kind);
-    if (fixed !== out.name) {
-      out.name = fixed;
-      changed += 1;
-    }
-  }
-
-  const token = /** @type {{ name?: unknown } | undefined} */ (out.prototypeToken);
-  if (token && typeof token.name === "string") {
-    const srcToken = /** @type {{ name?: unknown } | undefined} */ (src.prototypeToken);
-    const tokEn = typeof srcToken?.name === "string" && trimWs(srcToken.name) ? srcToken.name : src.name;
-    const fixed = fixTranslatedName(token.name, tokEn, kind);
-    if (fixed !== token.name) {
-      token.name = fixed;
-      changed += 1;
-    }
-  }
-
-  if (Array.isArray(out.items) && Array.isArray(src.items)) {
-    /** @type {Map<string, Record<string, unknown>>} */
-    const originalsById = new Map();
-    for (const orig of src.items) {
-      if (orig && typeof orig === "object" && typeof (/** @type {Record<string, unknown>} */ (orig))._id === "string") {
-        const rec = /** @type {Record<string, unknown>} */ (orig);
-        originalsById.set(/** @type {string} */ (rec._id), rec);
-      }
-    }
-    for (const item of out.items) {
-      if (!item || typeof item !== "object") continue;
-      const rec = /** @type {Record<string, unknown>} */ (item);
-      const id = typeof rec._id === "string" ? rec._id : "";
-      const original = id ? originalsById.get(id) : undefined;
-      if (!original || typeof rec.name !== "string" || typeof original.name !== "string") continue;
-      const fixed = fixTranslatedName(rec.name, original.name, resolveItemArmorKind(original));
-      if (fixed !== rec.name) {
-        rec.name = fixed;
-        changed += 1;
-      }
-    }
-  }
-
-  return changed;
 }

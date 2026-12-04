@@ -4,13 +4,13 @@ import assert from "node:assert/strict";
 import {
   generateStaticBabeleGapPack,
   renderEntityRecordToBabeleEntry,
-} from "../module/scripts/domain/babele/gap-generator.mjs";
+} from "../tools/lib/babele/gap-generator.mjs";
 import {
   buildSnapshotTranslationIndex,
   buildSourceAliasLookup,
   classifyBabeleEntryCoverage,
   matchDocumentToSnapshotIndex,
-} from "../module/scripts/domain/babele/gap-matcher.mjs";
+} from "../tools/lib/babele/gap-matcher.mjs";
 
 test("classifyBabeleEntryCoverage distinguishes native-zh, babele-valid, babele-stub, and untranslated", () => {
   assert.equal(classifyBabeleEntryCoverage({ name: "火球术" }, undefined), "native-zh");

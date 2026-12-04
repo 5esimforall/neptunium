@@ -157,7 +157,7 @@ function buildKnownPublicationChecker(truesightApi) {
  *   canCreateWorldActor: () => boolean,
  *   canCreateWorldTable?: () => boolean,
  *   canCreateWorldJournal?: () => boolean,
- *   openBrowser: (options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "babele" | EntityType, key?: string | null }) => Promise<unknown>,
+ *   openBrowser: (options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | EntityType, key?: string | null }) => Promise<unknown>,
  *   localize?: (key: string, data?: Record<string, unknown>) => string,
  *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
  *   getQuickInsert?: () => QuickInsertApiLike | undefined,

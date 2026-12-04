@@ -1,6 +1,4 @@
 import type { EntityType } from "./fiveetools.d.ts";
-import type { BrowserFileLike } from "./foundry-dnd5e.d.ts";
-import type { SnapshotBuildProgress } from "./snapshot.d.ts";
 
 export interface BabeleEntryPayload {
   name?: string;
@@ -120,44 +118,6 @@ export interface BabeleGapGenerationResult {
   unmatchedChecklist: BabeleGapUnmatchedItem[];
 }
 
-export interface BabeleSeedDiscovery {
-  persistedCuratedFiles: string[];
-  fix512Files: string[];
-  libraryZhFiles: string[];
-  babeleActive: boolean;
-  babeleDirectory: string;
-  coreLanguage: string;
-  coldFishActive: boolean;
-  previousManifest: BabelePackManifest | null;
-}
-
-export interface BabelePackRunOptions {
-  includeColdFish?: boolean;
-  includeFix512Curated?: boolean;
-  persistCurated?: boolean;
-  includeLibraryZhRef?: boolean;
-  localCuratedFiles?: Iterable<BrowserFileLike> | null;
-  protectAutomationNames?: boolean;
-  includeMonsterItems?: boolean;
-  activateInBabele?: boolean;
-  forceOverrideBabeleDirectory?: boolean;
-  onProgress?: (progress: SnapshotBuildProgress) => void;
-}
-
-export interface BabelePackDeployResult extends BabeleGapGenerationResult {
-  uploadedFiles: number;
-  persistedCuratedCount: number;
-  babeleRefreshed: boolean;
-  babeleDirectoryUpdated: boolean;
-  babeleDirectoryConflict: string | null;
-}
-
-export interface BabelePackManager {
-  getStatus(): Promise<BabeleSeedDiscovery>;
-  previewGapPack(options?: BabelePackRunOptions): Promise<BabeleGapGenerationResult>;
-  generateAndDeployGapPack(options?: BabelePackRunOptions): Promise<BabelePackDeployResult>;
-}
-
 export interface SnapshotTranslationCandidate {
   prop: EntityType;
   key: string;
@@ -169,20 +129,4 @@ export interface SnapshotTranslationCandidate {
   level?: number;
   crNumeric?: number | null;
   qualifier?: string;
-}
-
-export interface BabeleFacadeLike {
-  initialized?: Promise<boolean> | boolean | null;
-  packs?: Map<string, unknown>;
-  sourceDiagnostics?(language?: string): Promise<{
-    language?: string;
-    translation?: {
-      packs?: Array<{
-        collection: string;
-        files?: string[];
-        sources?: string[];
-      }>;
-    };
-  }>;
-  refreshTranslationSources?(): Promise<boolean>;
 }

@@ -8,12 +8,12 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 
 | 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
 | --- | --- | --- |
-| **Neptunium** | 5etools 离线双语快照、按需原生转换、Babele 补缺导出、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供含轻量规则分类的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook。 |
+| **Neptunium** | 5etools 离线双语快照、按需原生转换、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供含轻量规则分类的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
 | **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化与人工审核同组关系 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已审核的同组 UUID，不修改 Truesight 状态。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
-| **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 在 Babele 缺口扫描时可选只读读取 Cold Fish 冷库索引并补齐译文，两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
+| **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
-| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport`（默认 `"player-and-standalone"`）在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方（携带 `pack: "neptunium"` 与 `flags["chris-premades"].info` 以兼容 `ItemMedkit` 与 `ActorMedkit`）参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在 Babele 补缺导出与世界可控刷新中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
+| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport`（默认 `"player-and-standalone"`）在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方（携带 `pack: "neptunium"` 与 `flags["chris-premades"].info` 以兼容 `ItemMedkit` 与 `ActorMedkit`）参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在世界可控刷新及离线 Babele 补缺导出中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
 
 所有共享的零依赖跨模组适配层（`truesight-pack-bridge.mjs`、`quick-insert-bridge.mjs`、`drop-interceptor.mjs`、`lru-cache.mjs`）均由 [Bifrost](../bifrost/README.md) 统一维护并同步至 `module/scripts/shared/`，消费方只需依赖稳定契约结构而无需硬编码模块内部实现。
 
@@ -102,11 +102,10 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
 | `matchWorldDocumentToSnapshot(worldDoc, options?)` | 只读 | 统一将带 `flags.neptunium` 或无标记的历史世界文档无歧义对齐至目标快照；默认 `allowVisualSibling: false`，歧义时显式返回候选列表。 |
 | `scanWorldUpdates(options?)` | 只读 | 只读扫描世界文档（可选含角色卡内嵌物品与无标记旧版文档）相对激活快照的差异状态（`up-to-date` / `text-changed` / `mechanics-changed` / `both-changed` / `missing-in-snapshot` / `ambiguous`），绝不触发世界写入或依赖物化。 |
-| `getBabelePackStatus()` / `previewBabeleGapPack(options?)` | 只读 | 检查 Babele 配置与可吸收词库并执行只读缺口预演。 |
 | `openBrowser(options?)` / `syncEcosystem()` | 客户端交互 | 打开并聚焦指定标签页/条目，或显式刷新检索生态同步状态。 |
 | `applyWorldUpdates(options)` | GM 显式写入 | 按 `text` / `mechanics` / `full` 三维度对选定 UUID 执行受控刷新，保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
 | `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
-| `importSpell` / `importMonster` / `importEntity` / `generateBabeleGapPack` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡，或生成并部署静态 Babele 补缺包。 |
+| `importSpell` / `importMonster` / `importEntity` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡。 |
 | `validateRecipe` / `compileRecipe` / `listRecipes` | 只读 / 纯函数 | 校验单条声明式规则配方（`RuleRecipe`）、将其编译为原生 `sideData` 载荷或列举当前已加载配方（`builtin` / `world` / `api`）。 |
 | `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合世界可控刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
 
@@ -118,7 +117,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `neptuniumRecipesChanged` | Neptunium 触发 | 载荷为 `{ origin: "world" \| "api", registeredIds?: string[], removedCount?: number, invalidCount?: number }`。在修改 `customRecipesJson` 世界设置或调用 `registerRecipes` / `unregisterRecipes` 成功变更运行期配方后触发，外部只读监听方可据此提示或刷新派生 preview。 |
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
-| `babele.translateDocumentData` | Neptunium 监听 | 在启用 `enableBabeleNameSanitizer` 且 `512-zh-fix` 未启用时净化外部 Babele 译名中的非法占位符。 |
+| `babele.ready` / `babele.dataLoaded` / `babele.reinitialized` | Neptunium 监听 | 在 Babele 加载或重载译文后使合集对应与 Medkit 缓存失效，保证对第三方合集 `originalName` 的只读识别始终新鲜。 |
 | `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（直连 `import*Data` 写入已内置同步移交并抑制重复触发）。 |
 
 ## 五、干净退场保证
@@ -127,5 +126,5 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 
 1. **已导入文档完全独立**：世界目录、角色卡与自建合集中的 `Item`、`Actor`、`RollTable`、`JournalEntry` 均为标准原生 `dnd5e` `5.3.x` 数据模型；全部 `Activities`、`Advancement`、`ActiveEffect` 与依赖 UUID 均指向真实官方合集或真实世界文档，不含任何 `Compendium.neptunium.*` 或私有脚本依赖。
 2. **角色成长不受影响**：1–20 级职业与子职文档使用原生 `Advancement` 与已落盘的真实特性/法术 UUID，卸载 Neptunium 后仍可正常升级、降级与掷骰结算。
-3. **Babele 静态翻译包独立存续**：由 Neptunium 导出至 `Data/translations/neptunium-babele/` 的标准静态 JSON 与沉淀的 `curated/` 目录不依赖 Neptunium 运行时，卸载模组后 Babele 继续照常加载。
+3. **Babele 静态翻译包独立存续**：由离线 CLI `tools/babele-gap-pack.mjs` 导出的标准静态 JSON 不依赖 Neptunium 运行时，卸载模组后 Babele 继续照常加载。
 4. **零服务端与核心补丁**：Neptunium 不修改 Foundry 服务端代码、不篡改 `CONST` 或全局 `fromUuid`，停用后所有内存虚拟合集与 `fromDropData` 拦截随刷新自动消失，不残留运行时副作用。

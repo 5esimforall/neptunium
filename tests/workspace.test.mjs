@@ -52,7 +52,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
   const registeredMenus = new Map();
   const registeredActions = [];
   const storedValues = new Map();
-  let fix512Active = false;
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
   const sidebarLayoutRecord = {
     id: "sidebar-layout",
@@ -89,9 +88,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
         ? modRecord
         : id === "sidebar-layout"
           ? sidebarLayoutRecord
-          : id === "512-zh-fix"
-            ? { id: "512-zh-fix", active: fix512Active }
-            : undefined),
+          : undefined),
     },
     settings: {
       register(ns, key, def) {
@@ -127,7 +124,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("babele.ready"));
     assert.ok(hooks.has("babele.dataLoaded"));
     assert.ok(hooks.has("babele.reinitialized"));
-    assert.ok(hooks.has("babele.translateDocumentData"));
+    assert.equal(hooks.has("babele.translateDocumentData"), false);
     for (const packHook of [
       "updateItem",
       "deleteItem",
@@ -153,9 +150,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.equal(typeof modRecord.api.archiveSnapshot, "function");
     assert.equal(typeof modRecord.api.unarchiveSnapshot, "function");
     assert.equal(typeof modRecord.api.inspectSnapshotAudit, "function");
-    assert.equal(typeof modRecord.api.getBabelePackStatus, "function");
-    assert.equal(typeof modRecord.api.previewBabeleGapPack, "function");
-    assert.equal(typeof modRecord.api.generateBabeleGapPack, "function");
     assert.equal(typeof modRecord.api.searchSpells, "function");
     assert.equal(typeof modRecord.api.previewSpell, "function");
     assert.equal(typeof modRecord.api.importSpell, "function");
@@ -174,12 +168,11 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.allowPlayerBrowse",
       "neptunium.globalSearchEntities",
       "neptunium.globalSearchLibraries",
-      "neptunium.babeleOutputPath",
-      "neptunium.enableBabeleNameSanitizer",
       "neptunium.customRecipesJson",
       "neptunium.preferExternalAutomationOnImport",
       "neptunium.medkitProviderScope",
       "neptunium.medkitPriority",
+      "neptunium.spellReviewRecordsJson",
     ]) {
       assert.ok(registeredSettings.has(expectedKey), `Missing setting ${expectedKey}`);
     }
@@ -301,27 +294,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       fn(actorDoc, actorChanges, { diff: false, recursive: false });
     }
     assert.deepEqual(actorChanges.flags.neptunium, actorDoc.flags.neptunium);
-
-    // Verify babele.translateDocumentData cleans glued/shield names unless 512-zh-fix active or disabled
-    const makeCtx = () => ({
-      source: { name: "Wooden Shield", system: { type: { value: "shield" } } },
-      translated: { name: "木质护盾术wooden shield" },
-      metadata: { collection: "test.pack" },
-    });
-    const ctxActive = makeCtx();
-    for (const fn of hooks.get("babele.translateDocumentData")) fn(ctxActive);
-    assert.equal(ctxActive.translated.name, "木质盾牌");
-
-    fix512Active = true;
-    const ctxYield512 = makeCtx();
-    for (const fn of hooks.get("babele.translateDocumentData")) fn(ctxYield512);
-    assert.equal(ctxYield512.translated.name, "木质护盾术wooden shield");
-    fix512Active = false;
-
-    await storedValues.set("neptunium.enableBabeleNameSanitizer", false);
-    const ctxDisabled = makeCtx();
-    for (const fn of hooks.get("babele.translateDocumentData")) fn(ctxDisabled);
-    assert.equal(ctxDisabled.translated.name, "木质护盾术wooden shield");
 
     delete globalThis.game;
     assert.deepEqual(mod.getStatus(), {

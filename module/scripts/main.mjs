@@ -1,6 +1,5 @@
 // @ts-check
 
-import { applyNameFixesToBabeleContext } from "./domain/babele/name-sanitizer.mjs";
 import {
   DEFAULT_MEDKIT_PRIORITY,
   DEFAULT_PREFER_EXTERNAL_MODE,
@@ -33,7 +32,6 @@ import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
-import { createBabelePackManager, DEFAULT_BABELE_OUTPUT_PATH } from "./runtime/babele-pack-manager.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
 import { createCprMedkitBridge } from "./runtime/cpr-medkit-bridge.mjs";
 import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
@@ -69,18 +67,16 @@ export const SETTING_REUSE_INSTALLED_PACK_ICONS = "reuseInstalledPackIcons";
 export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
 export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
-export const SETTING_BABELE_OUTPUT_PATH = "babeleOutputPath";
-export const SETTING_ENABLE_BABELE_NAME_SANITIZER = "enableBabeleNameSanitizer";
 export const SETTING_CUSTOM_RECIPES_JSON = "customRecipesJson";
 export const SETTING_PREFER_EXTERNAL_AUTOMATION = "preferExternalAutomationOnImport";
 export const SETTING_MEDKIT_PROVIDER_SCOPE = "medkitProviderScope";
 export const SETTING_MEDKIT_PRIORITY = "medkitPriority";
 export const SETTING_SPELL_REVIEW_RECORDS_JSON = "spellReviewRecordsJson";
 
-export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
+export { DEFAULT_SNAPSHOT_STORE_PATH };
 
 /**
- * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | "babele" | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
+ * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
  */
 
 /**
@@ -122,7 +118,7 @@ function localizeKey(key, data) {
 
 /**
  * Read a world string setting safely if settings have been registered.
- * @param {"activeSnapshotId" | "snapshotStorePath" | "babeleOutputPath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries" | "preferExternalAutomationOnImport" | "medkitProviderScope"} key
+ * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries" | "preferExternalAutomationOnImport" | "medkitProviderScope"} key
  * @param {string | null} fallback
  * @returns {string | null}
  */
@@ -141,7 +137,7 @@ function readStringSetting(key, fallback) {
 
 /**
  * Read a boolean setting safely with fallback before registration.
- * @param {"reuseOfficialSrd" | "reuseInstalledPackIcons" | "allowPlayerBrowse" | "enableBabeleNameSanitizer"} key
+ * @param {"reuseOfficialSrd" | "reuseInstalledPackIcons" | "allowPlayerBrowse"} key
  * @param {boolean} fallback
  * @returns {boolean}
  */
@@ -174,8 +170,6 @@ function readNumberSetting(key, fallback) {
  * @returns {{
  *   activeSnapshotId: string | null,
  *   snapshotStorePath: string,
- *   babeleOutputPath: string,
- *   enableBabeleNameSanitizer: boolean,
  *   defaultNameMode: SpellDisplayNameMode,
  *   defaultDescriptionLanguage: SpellDescriptionLanguage,
  *   reuseOfficialSrd: boolean,
@@ -197,14 +191,6 @@ function getRuntimeSettings() {
     snapshotStorePath = DEFAULT_SNAPSHOT_STORE_PATH;
   }
 
-  const rawBabeleOut = readStringSetting(SETTING_BABELE_OUTPUT_PATH, DEFAULT_BABELE_OUTPUT_PATH);
-  let babeleOutputPath = DEFAULT_BABELE_OUTPUT_PATH;
-  try {
-    babeleOutputPath = normalizeStoreBasePath(rawBabeleOut ?? DEFAULT_BABELE_OUTPUT_PATH);
-  } catch {
-    babeleOutputPath = DEFAULT_BABELE_OUTPUT_PATH;
-  }
-
   const rawNameMode = readStringSetting(SETTING_DEFAULT_NAME_MODE, "zh");
   const defaultNameMode = rawNameMode === "bilingual" || rawNameMode === "en" ? rawNameMode : "zh";
 
@@ -219,8 +205,6 @@ function getRuntimeSettings() {
   return {
     activeSnapshotId: readStringSetting(SETTING_ACTIVE_SNAPSHOT_ID, null),
     snapshotStorePath,
-    babeleOutputPath,
-    enableBabeleNameSanitizer: readBooleanSetting(SETTING_ENABLE_BABELE_NAME_SANITIZER, true),
     defaultNameMode,
     defaultDescriptionLanguage,
     reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
@@ -289,12 +273,6 @@ const snapshotManager = createSnapshotManager({
   snapshotClient,
   getSettings: getRuntimeSettings,
   activateSnapshot,
-  localize: (key, data) => localizeKey(key, data),
-});
-
-const babelePackManager = createBabelePackManager({
-  snapshotClient,
-  getSettings: getRuntimeSettings,
   localize: (key, data) => localizeKey(key, data),
 });
 
@@ -420,29 +398,6 @@ export function inspectSnapshotAudit(snapshotId) {
 }
 
 /**
- * Inspect curated seed files, Babele directory status, and previous static gap-fill manifest.
- */
-export function getBabelePackStatus() {
-  return babelePackManager.getStatus();
-}
-
-/**
- * Dry-run static Babele gap-fill pack analysis (read-only preview).
- * @param {import('../../types/babele.d.ts').BabelePackRunOptions} [options]
- */
-export function previewBabeleGapPack(options = {}) {
-  return babelePackManager.previewGapPack(options);
-}
-
-/**
- * Generate and deploy static Babele gap-fill JSONs via FilePicker and refresh Babele when safe (GM only).
- * @param {import('../../types/babele.d.ts').BabelePackRunOptions} [options]
- */
-export function generateBabeleGapPack(options = {}) {
-  return babelePackManager.generateAndDeployGapPack(options);
-}
-
-/**
  * Open (or focus) the singleton Neptunium browser window.
  * @param {{ tab?: NeptuniumBrowserTabTarget, key?: string | null }} [options]
  * @returns {Promise<unknown>}
@@ -457,7 +412,6 @@ export async function openBrowser(options = {}) {
       snapshotClient,
       importer,
       snapshotManager,
-      babelePackManager,
       worldRefreshService,
       cprMedkitBridge,
       findExistingWorldDocument: (prop, key, snapshotId) =>
@@ -761,9 +715,6 @@ export const api = {
   archiveSnapshot,
   unarchiveSnapshot,
   inspectSnapshotAudit,
-  getBabelePackStatus,
-  previewBabeleGapPack,
-  generateBabeleGapPack,
   searchSpells,
   previewSpell,
   importSpell,
@@ -980,24 +931,6 @@ Hooks.once("init", () => {
     },
     default: "all",
     onChange: () => triggerEcosystemSync("global search library scope change"),
-  });
-
-  game.settings?.register(MODULE_ID, SETTING_BABELE_OUTPUT_PATH, {
-    name: "NEPTUNIUM.Settings.BabeleOutputPath.Name",
-    hint: "NEPTUNIUM.Settings.BabeleOutputPath.Hint",
-    scope: "world",
-    config: true,
-    type: String,
-    default: DEFAULT_BABELE_OUTPUT_PATH,
-  });
-
-  game.settings?.register(MODULE_ID, SETTING_ENABLE_BABELE_NAME_SANITIZER, {
-    name: "NEPTUNIUM.Settings.EnableBabeleNameSanitizer.Name",
-    hint: "NEPTUNIUM.Settings.EnableBabeleNameSanitizer.Hint",
-    scope: "world",
-    config: true,
-    type: Boolean,
-    default: true,
   });
 
   game.settings?.register(MODULE_ID, SETTING_CUSTOM_RECIPES_JSON, {
@@ -1262,9 +1195,3 @@ for (const babeleEvent of ["babele.ready", "babele.dataLoaded", "babele.reinitia
     cprMedkitBridge?.invalidateCache();
   });
 }
-
-Hooks.on("babele.translateDocumentData", context => {
-  if (!getRuntimeSettings().enableBabeleNameSanitizer) return;
-  if (typeof game !== "undefined" && game.modules?.get("512-zh-fix")?.active) return;
-  applyNameFixesToBabeleContext(context);
-});

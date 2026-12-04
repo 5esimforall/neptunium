@@ -7,7 +7,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `module/` | Foundry V13 可安装模块源码（原生 ESM，零构建） |
-| `tools/` | 快照生命周期 CLI、离线双语配对构建、静态校验与打包脚本 |
+| `tools/` | 快照生命周期 CLI、离线双语配对构建、Babele 静态补缺生成器、静态校验与打包脚本 |
 | `types/` | TypeScript 声明契约（不进入发行包） |
 | `tests/` | `node --test` 单元测试与集成测试 |
 | `dist/` | 本地打包产物目录（不纳入 Git） |
@@ -23,15 +23,16 @@ pnpm run audit:spells -- --help
 pnpm run verify:foundry -- --help
 pnpm run package
 pnpm run snapshot -- --help
+pnpm run babele:gap -- --help
 ```
 
 ## 本地不可变快照与 GM 工作台
 
 快照存放在模组目录之外的 Foundry 持久化数据目录，默认相对于 Foundry `Data/` 的路径为 `neptunium-snapshots`（即 `Data/neptunium-snapshots/<snapshot-id>/`），使模组代码升级与规则资料快照生命周期完全分离。
 
-GM 可以在 Foundry 浏览器内打开 Neptunium 窗口，通过 **快照管理** 标签页直接选择本地 5etools 中文目录或 ZIP 构建全实体快照、切换激活版本、归档旧快照与查看过滤审计；也可通过 **Babele 翻译包** 标签页在不覆写既有有效译文与保护自动化模块英文原名（`chris-premades`、`gambits-premades`、`midi-item-showcase-community`）的前提下，吸收 `512-zh-fix` 人工校验集并预演或生成静态 Babele 补全翻译包（默认输出到 Foundry `Data/translations/neptunium-babele/`，包含 `cn/<collection>.json`、`curated/` 与 `neptunium-manifest.json`）。
+GM 可以在 Foundry 浏览器内打开 Neptunium 窗口，通过 **快照管理** 标签页直接选择本地 5etools 中文目录或 ZIP 构建全实体快照、切换激活版本、归档旧快照与查看过滤审计。
 
-需要离线或脚本化构建、查看、切换与清理快照时，仍可使用 CLI（支持全 19 类规则实体与自适应分片）：
+需要离线生成静态 Babele 补全翻译包或构建、查看、切换与清理快照时，可使用 `tools/` 下的命令行工具（Babele 补缺生成器支持从 GM 导出的 Foundry 合集 JSON、已有/精选 Babele 目录与激活快照按需产包，并自动保护 `chris-premades`、`gambits-premades`、`midi-item-showcase-community` 英文原名与清理粘连后缀；`snapshot.mjs` 支持全 19 类规则实体与自适应分片）：
 
 ```bash
 node tools/snapshot.mjs build --store "<Data>/neptunium-snapshots" --id "<snapshot-id>" --chinese-dir "<5etools-local>" --entities all --sharding adaptive
@@ -39,6 +40,7 @@ node tools/snapshot.mjs list --store "<Data>/neptunium-snapshots"
 node tools/snapshot.mjs inspect --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
 node tools/snapshot.mjs activate --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
 node tools/snapshot.mjs delete --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
+node tools/babele-gap-pack.mjs --packs "<exported-packs.json|dir>" --store "<Data>/neptunium-snapshots" --out "<Data>/translations/neptunium-babele"
 ```
 
 ## 规范条目对应与分层视觉富化

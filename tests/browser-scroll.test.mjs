@@ -243,68 +243,10 @@ function createBrowserHarness() {
     },
   };
 
-  const babelePackManager = {
-    async getStatus() {
-      return {
-        babeleActive: true,
-        babeleDirectory: "translations/neptunium-babele",
-        fix512Files: [],
-        libraryZhFiles: [],
-        persistedCuratedFiles: [],
-        coldFishActive: false,
-        previousManifest: null,
-      };
-    },
-    async previewGapPack() {
-      return {
-        manifest: { generatedAt: "2026-12-01T00:00:00Z", snapshotId: "snap-scroll" },
-        stats: {
-          scannedPacks: 2,
-          scannedDocs: 20,
-          filledFromCurated: 5,
-          filledFromSnapshotStrict: 10,
-          filledFromSnapshotName: 0,
-          filledFromCrossPack: 0,
-          filledFromReference: 0,
-          stubsReplaced: 1,
-          protectedNameOnlyDesc: 0,
-          ambiguous: 0,
-          unmatched: 5,
-          totalBytes: 2048,
-          generatedFiles: 2,
-          emittedEntries: 15,
-        },
-        byPack: [
-          {
-            collection: "dnd5e.spells",
-            packageId: "dnd5e",
-            docType: "Item",
-            fromColdFish: false,
-            totalDocs: 10,
-            nativeZh: 0,
-            alreadyTranslated: 2,
-            filledFromCurated: 3,
-            filledFromSnapshot: 5,
-            filledFromCrossPack: 0,
-            filledFromReference: 0,
-            stubsReplaced: 1,
-            ambiguous: 0,
-            unmatched: 0,
-          },
-        ],
-        unmatchedChecklist: [],
-      };
-    },
-    async generateAndDeployGapPack() {
-      throw new Error("not used");
-    },
-  };
-
   const BrowserCls = createNeptuniumBrowserClass({
     snapshotClient,
     importer,
     snapshotManager,
-    babelePackManager,
     getUser: () => ({ isGM: true }),
     getSettings: () => ({
       activeSnapshotId: "snap-scroll",
@@ -641,7 +583,7 @@ test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across 
   }
 });
 
-test("Snapshots and Babele tabs preserve scroll positions across toggles, unrelated renders, and tab switches", async () => {
+test("Snapshots tab preserves scroll positions across toggles, unrelated renders, and tab switches", async () => {
   const restore = installDomStubs();
   try {
     const { BrowserCls } = createBrowserHarness();
@@ -649,8 +591,8 @@ test("Snapshots and Babele tabs preserve scroll positions across toggles, unrela
     const root = await app._renderHTML();
 
     const tabButtons = findAll(root, n => hasClass(n, "np-tab-btn"));
+    const spellsTabBtn = tabButtons[0];
     const snapshotsTabBtn = tabButtons[3];
-    const babeleTabBtn = tabButtons[4];
 
     const snapshotsView = findAll(root, n => hasClass(n, "np-snapshots-view"))[0];
     const auditBtn = findAll(snapshotsView, n => hasClass(n, "np-inspect-audit-btn"))[0];
@@ -674,30 +616,18 @@ test("Snapshots and Babele tabs preserve scroll positions across toggles, unrela
     const breakdownAfter = findAll(snapshotsView, n => hasClass(n, "np-entity-breakdown"))[0];
     assert.equal(breakdownAfter.open, true);
 
-    // Trigger unrelated refresh on Babele tab -> switches to Babele, previews, toggles checkboxes, switches back to Snapshots
-    babeleTabBtn.onclick();
+    // Switch to Spells tab, interact with a spell row, and switch back -> Snapshots scrollTop & auditBody DOM preserved
+    spellsTabBtn.onclick();
     await flushMicrotasks();
     assert.equal(snapshotsView.hidden, true);
     assert.equal(snapshotsView.scrollTop, 0);
     assert.equal(auditBody.scrollTop, 0);
 
-    const babeleView = findAll(root, n => hasClass(n, "np-babele-view"))[0];
-    const previewBtn = findAll(babeleView, n => hasClass(n, "np-babele-preview-btn"))[0];
-    await previewBtn.onclick();
+    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+    const spellRows = findAll(spellView, n => hasClass(n, "np-row"));
+    spellRows[2].onclick();
+    await flushMicrotasks();
 
-    const babeleBody = findAll(babeleView, n => hasClass(n, "np-babele-body"))[0];
-    babeleView.scrollTop = 130;
-    babeleBody.scrollTop = 95;
-    const babeleReplaceBefore = babeleBody.replaceChildrenCount;
-
-    const activateBabeleChk = findAll(babeleView, n => hasClass(n, "np-babele-opt-activate"))[0];
-    activateBabeleChk.checked = false;
-    activateBabeleChk.onchange();
-    assert.equal(babeleView.scrollTop, 130);
-    assert.equal(babeleBody.scrollTop, 95);
-    assert.equal(babeleBody.replaceChildrenCount, babeleReplaceBefore);
-
-    // Switch back to Snapshots -> view & auditBody scrollTop restored, auditBody did NOT call replaceChildren again
     snapshotsTabBtn.onclick();
     await flushMicrotasks();
     assert.equal(snapshotsView.scrollTop, 240);

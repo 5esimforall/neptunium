@@ -12,22 +12,24 @@ import {
   objHasCjk,
   resolveDocumentCandidateEntityTypes,
   slugifyEnglishIdentifier,
-} from "../entry-correspondence.mjs";
+} from "../../../module/scripts/domain/entry-correspondence.mjs";
+import { DEFAULT_SKIP_ASSET_MODULES } from "../../../module/scripts/domain/srd-reuse.mjs";
 import { fixTranslatedName } from "./name-sanitizer.mjs";
 
-/** @typedef {import('../../../../types/babele.d.ts').BabeleCollectionFile} BabeleCollectionFile */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
-/** @typedef {import('../../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
-/** @typedef {import('../../../../types/babele.d.ts').SnapshotTranslationCandidate} SnapshotTranslationCandidate */
-/** @typedef {import('../../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
-/** @typedef {import('../../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
-/** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
-/** @typedef {import('../../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
-/** @typedef {import('../../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
+/** @typedef {import('../../../types/babele.d.ts').BabeleCollectionFile} BabeleCollectionFile */
+/** @typedef {import('../../../types/babele.d.ts').BabeleEntryPayload} BabeleEntryPayload */
+/** @typedef {import('../../../types/babele.d.ts').BabeleSourceDocument} BabeleSourceDocument */
+/** @typedef {import('../../../types/babele.d.ts').SnapshotTranslationCandidate} SnapshotTranslationCandidate */
+/** @typedef {import('../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
+/** @typedef {import('../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
+/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 export {
   BUILTIN_BOOK_SOURCE_ALIASES,
+  DEFAULT_SKIP_ASSET_MODULES,
   buildSourceAliasLookup,
   getDocumentSubtypeBucket,
   hasCjk,
@@ -50,26 +52,6 @@ export const CONTENT_RULE_DOC_TYPES = Object.freeze(new Set([
   "RollTable",
   "Adventure",
   "Cards",
-]));
-
-export const DEFAULT_SKIP_ASSET_MODULES = Object.freeze(new Set([
-  "jb2a_patreon",
-  "psfx",
-  "auraeffects",
-  "boss-loot-assets-premium",
-  "blfx-assets-pack01",
-  "dnd5e-animations",
-  "tokenmagic",
-  "hexcrawl-hex-tiles",
-  "boss-splash",
-  "df-architect",
-  "tile-arsenal",
-  "512-map-library",
-  "local-asset-library",
-  "rutz-diorama",
-  "autoanimations",
-  "sequencer",
-  "canvas3dtokencompendium",
 ]));
 
 const FOUNDRY_ID_RE = /^[A-Za-z0-9]{16}$/;

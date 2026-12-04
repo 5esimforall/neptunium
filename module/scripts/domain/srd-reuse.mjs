@@ -894,3 +894,26 @@ export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc, options = {})
     srdSourceUuid,
   };
 }
+
+/**
+ * Pure asset/sound/tile modules whose packs never contain rule translations worth scanning.
+ */
+export const DEFAULT_SKIP_ASSET_MODULES = Object.freeze(new Set([
+  "jb2a_patreon",
+  "psfx",
+  "auraeffects",
+  "boss-loot-assets-premium",
+  "blfx-assets-pack01",
+  "dnd5e-animations",
+  "tokenmagic",
+  "hexcrawl-hex-tiles",
+  "boss-splash",
+  "df-architect",
+  "tile-arsenal",
+  "512-map-library",
+  "local-asset-library",
+  "rutz-diorama",
+  "autoanimations",
+  "sequencer",
+  "canvas3dtokencompendium",
+]));

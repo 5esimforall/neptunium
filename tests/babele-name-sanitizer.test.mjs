@@ -2,11 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  applyNameFixesToBabeleContext,
   fixTranslatedName,
   resolveItemArmorKind,
   sanitizeBabeleEntry,
-} from "../module/scripts/domain/babele/name-sanitizer.mjs";
+} from "../tools/lib/babele/name-sanitizer.mjs";
 
 test("resolveItemArmorKind reads V13 system.type.value and falls back to legacy system.armor.type", () => {
   assert.equal(resolveItemArmorKind({ system: { type: { value: "shield" } } }), "shield");
@@ -93,37 +92,4 @@ test("sanitizeBabeleEntry cleans top-level, tokenName, and nested items non-dest
   const byKey = sanitizeBabeleEntry({ name: "光亮术light", tokenName: "光亮术light" }, {}, "Light");
   assert.equal(byKey.name, "光亮术");
   assert.equal(byKey.tokenName, "光亮术");
-});
-
-test("applyNameFixesToBabeleContext mutates translated name, token, and matched embedded items", () => {
-  const context = {
-    source: {
-      name: "Animated Shield",
-      system: { type: { value: "shield" } },
-      prototypeToken: { name: "Shield Sentinel" },
-      items: [
-        { _id: "item1", name: "Heavy Shield", system: { armor: { type: "shield" } } },
-        { _id: "item2", name: "Shield", system: { type: { value: "spell" } } },
-        { _id: "item3", name: "Fireball", system: {} },
-      ],
-    },
-    translated: {
-      name: "活化护盾术animated shield",
-      prototypeToken: { name: "护盾哨兵shield sentinel" },
-      items: [
-        { _id: "item1", name: "重型护盾术" },
-        { _id: "item2", name: "护盾术shield" },
-        { _id: "item3", name: "火球术" },
-      ],
-    },
-    metadata: { collection: "test.pack" },
-  };
-
-  const changed = applyNameFixesToBabeleContext(context);
-  assert.equal(changed, 4);
-  assert.equal(context.translated.name, "活化盾牌");
-  assert.equal(context.translated.prototypeToken.name, "护盾哨兵");
-  assert.equal(context.translated.items[0].name, "重型盾牌");
-  assert.equal(context.translated.items[1].name, "护盾术");
-  assert.equal(context.translated.items[2].name, "火球术");
 });

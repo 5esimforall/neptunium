@@ -8,9 +8,9 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 
 | 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
 | --- | --- | --- | --- |
-| **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
-| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、双向条目对应、SRD/视觉复用、差异刷新规划、Medkit 版本指纹与 Babele 补缺生成 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs)、[gap-generator.mjs](module/scripts/domain/babele/gap-generator.mjs) |
-| **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、ApplicationV2 浏览窗口、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护、CPR Medkit 桥接与运行期调度 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs)、[babele-pack-manager.mjs](module/scripts/runtime/babele-pack-manager.mjs) |
+| **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、Babele 静态补缺生成器、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[babele-gap-pack.mjs](tools/babele-gap-pack.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、双向条目对应、SRD/视觉复用、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
+| **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、ApplicationV2 浏览窗口、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与 CPR Medkit 桥接 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
 跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。
 
@@ -18,7 +18,7 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 
 ## 二、全景端到端管线总览
 
-Neptunium 将规则资料流划分为离线不可变快照准备、纯领域按需转换对应，以及运行期四条对外通道（全局检索、按需导入与自动化协同、存量可控刷新、静态 Babele 补缺）。运行期世界定制配方与 API 配方绕过快照构建，直接汇入纯领域裁决链生效。
+Neptunium 将规则资料流划分为离线不可变快照准备、纯领域按需转换对应，以及运行期三条核心通道（全局检索、按需导入与自动化协同、存量可控刷新）和一条离线 CLI 通道（静态 Babele 补缺生成）。运行期世界定制配方与 API 配方绕过快照构建，直接汇入纯领域裁决链生效。
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,10 @@ flowchart TD
         P_IMP["浏览预览、拖放拦截与按需物化导入"]
         P_MED["导入优先移交 + CPR Medkit 虚拟提供方"]
         P_REF["存量世界文档比对与可控刷新"]
-        P_BAB["静态 Babele 补缺包生成与译名净化"]
+    end
+
+    subgraph SG_OFF["离线工具层 (tools/)"]
+        P_BAB["CLI 静态 Babele 补缺生成与译名净化"]
     end
 
     subgraph SG_ECO["5. 世界文档与外部生态"]
@@ -201,9 +204,9 @@ flowchart TD
 
 ---
 
-### 子系统四：生态发现、存量可控刷新与静态 Babele 补缺
+### 子系统四：生态发现、存量可控刷新与离线 Babele 补缺 CLI
 
-除即时导入与战斗自动化协同外，同一套快照索引与规范对应底座还支撑桌边检索聚合、跨快照存量刷新以及静态 Babele 补缺包导出三条独立流水线。
+除即时导入与战斗自动化协同外，同一套快照索引与规范对应底座还支撑运行期的桌边检索聚合、跨快照存量刷新，以及离线 `tools/` 中的静态 Babele 补缺生成 CLI。
 
 ```mermaid
 flowchart TD
@@ -222,13 +225,12 @@ flowchart TD
         S4_APPLY --> S4_PROT["真实 CPR/GPS/MISC 接管全量保护机械字段仅放行 text · Neptunium Medkit 条目同步指纹"]
     end
 
-    subgraph SG_BAB["C. 静态 Babele 补缺导出与译名净化 (babele-pack-manager + babele/)"]
-        S4_PACK["本地热合集与 Cold Fish 冷库扫描"] --> S4_SEED["吸收 512-zh-fix 与 library-zh 已校验词库"]
-        S4_SNAP[("快照双语译名索引")] --> S4_MATCH["gap-matcher 对齐缺口 (严守 CPR/GPS/MISC 合集英文原名不翻译)"]
+    subgraph SG_BAB["C. 离线静态 Babele 补缺 CLI (tools/babele-gap-pack.mjs + tools/lib/babele/)"]
+        S4_PACK["导出合集 JSON (--packs)"] --> S4_SEED["读取 --existing / --curated / --reference 词库"]
+        S4_SNAP[("快照索引 --store / --snapshot")] --> S4_MATCH["gap-matcher 对齐缺口 (严守 CPR/GPS/MISC 合集英文原名不翻译)"]
         S4_SEED --> S4_MATCH
-        S4_MATCH --> S4_GEN["gap-generator 导出 Data/translations/neptunium-babele/"]
-        S4_SAN["name-sanitizer 机械译名净化"] --> S4_GEN
-        S4_SAN --> S4_RT["运行期 Hook: babele.translateDocumentData (512-zh-fix 启用时自动让步)"]
+        S4_MATCH --> S4_GEN["gap-generator 输出 <out>/<lang>/<col>.json + manifest"]
+        S4_SAN["name-sanitizer 静态净化译名"] --> S4_GEN
     end
 
     S4_SL -.->|"Truesight 已审核同组 UUID"| S4_SCAN
@@ -246,6 +248,6 @@ flowchart TD
 | **快照与检索范围** | `activeSnapshotId`、`snapshotStorePath`、`allowPlayerBrowse`、`globalSearchEntities`、`globalSearchLibraries` | 决定现役不可变快照来源及虚拟合集向 Quick Insert / Truesight 暴露的实体与书库范围 |
 | **语言与多层复用** | `defaultNameMode`、`defaultDescriptionLanguage`、`reuseOfficialSrd`、`reuseInstalledPackIcons` | 控制展示名与正文语言轨、是否启用同代际官方 SRD 机制复用及跨代际/本地合集图标富化 |
 | **配方与外部协同** | `customRecipesJson`、`preferExternalAutomationOnImport`、`medkitProviderScope`、`medkitPriority` | 控制世界级自定义配方注入、导入期 CPR/GPS 优先移交策略及统一 Medkit 的暴露防噪范围与优先级 |
-| **Babele 补缺设置** | `babeleOutputPath`、`enableBabeleNameSanitizer` | 指定静态补缺包输出目录，以及是否在 `512-zh-fix` 未启用时净化外部 Babele 译名 |
-| **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、合集文档 `create*/update*/delete*`、`preUpdate*`、`QuickInsert:IndexCompleted`、`sidebarLayoutApplied`、`babele.ready`/`dataLoaded`/`reinitialized`/`translateDocumentData` | 协调快照/配方变更通知、自动移交、写保护守卫、合集/Babele 缓存失效、检索索引回注、侧栏入口同步与译名净化；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |
-| **离线质量防线** | `pnpm test`、`pnpm run check`、`pnpm run check:terminology`、`tools/lint-corpus.mjs`、`tools/audit-spells.mjs`、`tools/verify-foundry.mjs` | 独立于转换器语义提取验证全量 14 类语料结构、L0–L3 分级法术语义准确率与官方参考集差分、官方术语一致性及真实 Foundry `DataModel` / `AdvancementManager` 升降级行为；命令用法见 [README.md](README.md) |
+| **审核与调试设置** | `spellReviewRecordsJson`（隐藏） | 世界级持久化 GM 浏览器法术审核模式的状态与备注 |
+| **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、合集文档 `create*/update*/delete*`、`preUpdate*`、`QuickInsert:IndexCompleted`、`sidebarLayoutApplied`、`babele.ready`/`dataLoaded`/`reinitialized` | 协调快照/配方变更通知、自动移交、写保护守卫、合集/Babele 缓存失效、检索索引回注与侧栏入口同步；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |
+| **离线质量与工具** | `pnpm test`、`pnpm run check`、`pnpm run check:terminology`、`tools/lint-corpus.mjs`、`tools/audit-spells.mjs`、`tools/verify-foundry.mjs`、`tools/babele-gap-pack.mjs` | 独立于转换器语义提取验证全量 14 类语料结构、L0–L3 分级法术语义准确率与官方参考集差分、官方术语一致性、真实 Foundry 升降级行为与离线静态 Babele 补缺生成；命令用法见 [README.md](README.md) |
