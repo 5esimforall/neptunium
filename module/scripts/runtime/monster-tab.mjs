@@ -334,8 +334,6 @@ export function createMonsterTabController(ctx) {
         pairingStatus: npFlags.pairingStatus,
         automationSource: npFlags.automationSource,
         delivery: previewResult.delivery ?? null,
-        externalAutomation: null,
-        preferExternalDefault: false,
         isMonster: true,
       });
 

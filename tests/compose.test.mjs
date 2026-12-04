@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { composeDocument, provenanceToAutomationSource, provenanceToDeliverySummary } from "../module/scripts/domain/compose.mjs";
 import { computeConversionHash } from "../module/scripts/domain/conversion-utils.mjs";
+import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { convertClassRecord } from "../module/scripts/domain/class-converter.mjs";
@@ -108,6 +109,8 @@ test("official mechanics, publisher art and base-language text have independent,
     mechanicsSource: "official-book", mechanicsPackId: book.packId, mechanicsPackLabel: book.packLabel, mechanicsUuid: book.uuid,
     recipeId: null, recipeOrigin: null, existingWorldUuid: world.uuid, rejectedReason: null,
     externalAutomation: { available: true, preferredSource: "CPR", sources: ["CPR", "GPS"] },
+    externalHandoverStatus: "pending",
+    visualSources: [{ source: "publisher-pack", uuid: publisher.uuid, packId: publisher.packId, packLabel: publisher.packLabel }],
   });
   assert.equal(doc.flags.neptunium.conversionHash, computeConversionHash({ name: doc.name, img: doc.img, system: doc.system, effects: doc.effects }));
 
@@ -186,6 +189,18 @@ test("all, official-only and off restrict only mechanisms; a world copy is never
   assert.equal(worldOnly.provenance.visual.uuid, world.uuid);
   assert.equal(reason(worldOnly.provenance.mechanics, world), "world-visual-only");
   assert.equal(provenanceToDeliverySummary(worldOnly.provenance).mechanicsUuid, null);
+});
+
+test("a usable category icon only fills a placeholder if no member supplies specific art", () => {
+  const b = spellBase();
+  b.document.img = placeholder;
+  const book = member("official-book", { img: "systems/dnd5e/icons/svg/schools/evocation.svg", system: { activities } });
+  const illustrated = member("community-pack", { img: art });
+  assert.equal(compose(b, [book]).provenance.visual.uuid, book.uuid);
+  const { document, provenance } = compose(b, [book, illustrated]);
+  assert.equal(provenance.mechanics.uuid, book.uuid);
+  assert.equal(provenance.visual.uuid, illustrated.uuid);
+  assert.equal(document.img, art);
 });
 
 test("ties within a role are stable; a valid publisher precedes a valid community pack", () => {
@@ -268,6 +283,7 @@ test("Actor uses only portrait, token and matched embedded icons, with each dono
   assert.equal(p.visual.assets.portrait.uuid, book.uuid);
   assert.equal(p.visual.assets.token.uuid, hot.uuid);
   assert.equal(p.visual.assets.itemIcons[bite._id].uuid, hot.uuid);
+  assert.deepEqual(provenanceToDeliverySummary(p).visualSources.map(c => c.uuid), [book.uuid, hot.uuid]);
   assert.equal(p.externalHandover.status, "not-applicable");
   assert.equal(provenanceToDeliverySummary(p).mechanicsUuid, null);
   assert.equal(provenanceToDeliverySummary(p).externalAutomation, null);
@@ -276,6 +292,7 @@ test("Actor uses only portrait, token and matched embedded icons, with each dono
   b.document.img = "art/explicit.webp";
   const explicit = compose({ ...b, explicitIcon: true }, [hot]);
   assert.equal(explicit.provenance.visual.source, "explicit");
+  assert.equal(explicit.document.flags.neptunium.srdSourceUuid, hot.uuid);
   assert.deepEqual(explicit.document.prototypeToken, b.document.prototypeToken);
   assert.equal(explicit.document.items[0].img, "art/bite.webp");
 });
@@ -297,7 +314,8 @@ test("no members returns a deep copy, native flags and a nullable legacy summary
     assert.deepEqual(provenanceToDeliverySummary(p), {
       mechanicsSource: source, mechanicsPackId: null, mechanicsPackLabel: null, mechanicsUuid: null,
       recipeId: flags.recipeId ?? null, recipeOrigin: flags.recipeOrigin ?? null,
-      externalAutomation: null, existingWorldUuid: null, rejectedReason: null,
+      externalAutomation: null, externalHandoverStatus: "unavailable", visualSources: [{ source: "base" }],
+      existingWorldUuid: null, rejectedReason: null,
     });
   }
 });
@@ -336,6 +354,8 @@ test("generic advancement reuse respects per-field side-data opt-outs; tables ta
   const table = base("RollTable", convertTableRecord(record("table", "Finds", "发现", { colLabels: ["1d2", "Find"], rows: [["1", "Sun"], ["2", "Moon"]] }), options));
   const donor = member("official-srd", { img: art, formula: "1d100", results: [], system: { activities } });
   const rolled = compose(table, [donor]);
+  assert.equal(rolled.document.flags.neptunium.srdSourceUuid, donor.uuid);
+  assert.equal(rolled.document.name, table.document.name);
   assert.equal(rolled.document.img, art);
   assert.deepEqual(rolled.document.results, table.document.results);
   assert.equal(rolled.document.formula, table.document.formula);
@@ -345,4 +365,69 @@ test("generic advancement reuse respects per-field side-data opt-outs; tables ta
   const unchanged = compose(journal, [donor]);
   assert.deepEqual(unchanged.document, journal.document);
   assert.equal(unchanged.provenance.visual.source, "base");
+});
+
+test("composition keeps native spell effects on opt-out and unwraps V13 activity/effect collections", () => {
+  const b = spellBase();
+  const srd = member("official-srd", {
+    img: art,
+    system: { activities: { toObject: () => [{ _id: "arraySave", type: "save" }] } },
+    effects: { toObject: () => [{ _id: "arrayEffect", origin: "Item.donor" }] },
+  });
+  const result = compose(b, [srd]);
+  assert.equal(result.document.system.activities.arraySave.type, "save");
+  assert.equal(result.document.effects[0]._id, "arrayEffect");
+  assert.equal(result.document.effects[0].origin, null);
+  const excluded = compose({ ...b, reuseExclusions: { ignoreSrdActivities: true } }, [srd]);
+  assert.deepEqual(excluded.document.system.activities, b.document.system.activities);
+  assert.deepEqual(excluded.document.effects, b.document.effects);
+  assert.equal(excluded.provenance.visual.uuid, srd.uuid);
+});
+
+test("an Actor may borrow matched Babele/recharge icons from a Map without replacing any embedded mechanics", () => {
+  const b = actorBase();
+  b.document.items[0].flags.neptunium.englishName = "Bite (Recharge 5–6)";
+  const srd = member("official-srd", {
+    items: new Map([["bite", {
+      name: "撕咬", flags: { babele: { originalName: "Bite" } }, img: art, system: { damage: 999 },
+    }]]),
+  });
+  const { document, provenance } = compose(b, [srd]);
+  assert.equal(document.items[0].img, art);
+  assert.deepEqual(document.items[0].system, b.document.items[0].system);
+  assert.equal(provenance.visual.assets.itemIcons[document.items[0]._id].uuid, srd.uuid);
+  const old = compose(b, [{ ...srd, rulesEdition: "2014" }]);
+  assert.deepEqual(old.document, b.document);
+});
+
+test("composition localizes reused spell and generic item labels, preserving bespoke names and English mode", () => {
+  const b = spellBase();
+  const srd = member("official-srd", {
+    system: { activities: {
+      cast: { type: "utility", name: "Cast Spell", activation: { type: "action", value: 1, condition: "on a hit" } },
+      bespoke: { type: "utility", name: "Prismatic Arcane Surge" },
+    } },
+    effects: [{ name: "Acid Resistance" }, { name: "Signal Flare" }, { name: "Blinded", statuses: ["blinded"] }],
+  });
+  const zh = compose(b, [srd]).document;
+  assert.equal(zh.system.activities.cast.name, "施展法术");
+  assert.equal(zh.system.activities.cast.activation.condition, "命中时");
+  assert.equal(zh.system.activities.bespoke.name, "Prismatic Arcane Surge");
+  assert.deepEqual(zh.effects.map(e => e.name), ["强酸抗性", zh.name, "目盲"]);
+  const en = compose(b, [srd], { nameMode: "en" }).document;
+  assert.equal(en.system.activities.cast.name, "Cast Spell");
+  assert.equal(en.system.activities.cast.activation.condition, "on a hit");
+  assert.equal(en.effects[0].name, "Acid Resistance");
+
+  const item = base("Item", convertItemRecord(record("item", "Signal Torch", "信号火把", { type: "G" }), options));
+  const lit = compose(item, [member("official-srd", {
+    system: { activities: { atk: { type: "attack", name: "Attack" }, light: { type: "utility", name: "Illuminate" } } },
+    effects: [{ name: "Burning Damage", origin: srd.uuid }],
+  })], { nameMode: "bilingual" }).document;
+  assert.equal(lit.name, item.document.name);
+  assert.deepEqual(lit.system.description, item.document.system.description);
+  assert.equal(lit.system.activities.atk.name, "攻击");
+  assert.equal(lit.system.activities.light.name, "照明");
+  assert.equal(lit.effects[0].name, "燃烧伤害");
+  assert.equal(lit.effects[0].origin, null);
 });

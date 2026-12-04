@@ -928,6 +928,22 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
   assert.equal(worldItems.length, 1, "AdvancementCollection SRD class must create 0 orphaned World feature items");
   assert.equal(worldFolders.length, 0);
 
+  // The same SRD member is present but its advancement is explicitly excluded:
+  // the base grant needs a real UUID, and only the import may materialize it.
+  const keepGrants = { ...recordsByType.class["class|phb|cleric"], sideData: { ignoreSrdAdvancement: true } };
+  const grantPreview = await importer.prepareEntityDocument("class", keepGrants);
+  assert.equal(worldItems.length, 1);
+  assert.equal(grantPreview.provenance.mechanics.reusedAdvancement, undefined);
+  assert.equal(grantPreview.provenance.visual.uuid, clericImport.flags.neptunium.srdSourceUuid);
+  const bound = await importer.prepareEntityDocument("class", keepGrants, { materializeDependencies: true });
+  const feature = worldItems.find(item => item.flags.neptunium.englishName === "Harness Divine Power");
+  assert.ok(feature?.uuid);
+  assert.equal(worldItems.length, 2);
+  assert.equal(bound.document.flags.neptunium.srdSourceUuid, null);
+  assert.deepEqual(bound.document.system.advancement.find(a => a.type === "ItemGrant").configuration.items, [
+    { uuid: feature.uuid, optional: false },
+  ]);
+
   // B. Third-party Blood Hunter materializes its own Fighting Style & Extra Attack, NEVER hijacked by Paladin 2 / Fighter 5 SRD
   const bhImport = /** @type {any} */ (await importer.importEntityByKey("class", "class|bh2022|blood hunter", "world"));
   const bhFs = worldItems.find(it => it.flags?.neptunium?.key === "classFeature|bh2022|blood hunter:bh2022@2|fighting style");

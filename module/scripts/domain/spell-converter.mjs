@@ -1,5 +1,6 @@
 // @ts-check
 
+import { converterComposeHints } from "./compose-base.mjs";
 import { conversionNotice } from "./conversion-notice.mjs";
 import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
@@ -698,6 +699,6 @@ export function convertSpellRecord(record, options) {
     document,
     warnings,
     degraded,
-    overrideSrd: resolvedAuto.overrideSrd,
+    ...converterComposeHints(resolvedAuto, img, options.defaultImg),
   };
 }

@@ -1,5 +1,6 @@
 // @ts-check
 
+import { converterComposeHints } from "./compose-base.mjs";
 import {
   resolveBackgroundDefaultIcon,
   resolveEntityIconWithPrecedence,
@@ -965,7 +966,7 @@ export function convertRaceRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded, overrideSrd: resolvedRaceAuto.overrideSrd };
+  return { document, warnings, degraded, ...converterComposeHints(resolvedRaceAuto, img, options.defaultImg) };
 }
 
 /**
@@ -1242,5 +1243,5 @@ export function convertBackgroundRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded, overrideSrd: resolvedBgAuto.overrideSrd };
+  return { document, warnings, degraded, ...converterComposeHints(resolvedBgAuto, img, options.defaultImg) };
 }

@@ -1,3 +1,4 @@
+import type { CompositionProvenance, DimensionSource, VisualSource } from "./compose.d.ts";
 import type { BabeleSourceDocument } from "./babele.d.ts";
 import type { EntityType, LibraryKind, RulesEdition } from "./fiveetools.d.ts";
 import type {
@@ -314,16 +315,10 @@ export interface CorrespondenceMatchCandidate {
   descriptor: FoundryEntryDescriptor<SrdSpellLike>;
 }
 
-export interface CorrespondenceBundle {
-  match: CorrespondenceMatchCandidate | null;
-  existingWorldUuid: string | null;
-  explicitPeerUuids: string[];
-  externalAutomation: ExternalAutomationProbeSummary | null;
-  rejectedReason: string | null;
-}
-
 export interface DeliverySummary {
   mechanicsSource: SpellAutomationSource;
+  visualSources: DimensionSource<VisualSource>[];
+  externalHandoverStatus: CompositionProvenance["externalHandover"]["status"];
   mechanicsPackId: string | null;
   mechanicsPackLabel: string | null;
   mechanicsUuid: string | null;

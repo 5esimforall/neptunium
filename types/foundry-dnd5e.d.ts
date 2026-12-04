@@ -1,5 +1,5 @@
+import type { ComposeHints, CompositionProvenance } from "./compose.d.ts";
 import type {
-  CorrespondenceBundle,
   CorrespondenceMatchResult,
   CorrespondenceTier,
   DeliverySummary,
@@ -414,11 +414,10 @@ export interface ConversionNotice {
   readonly params: ConversionNoticeParams;
 }
 
-export interface SpellConversionResult {
+export interface SpellConversionResult extends ComposeHints {
   document: Dnd5eSpellDocumentData;
   warnings: ConversionNotice[];
   degraded: boolean;
-  overrideSrd?: boolean;
 }
 
 export type SpellSortMode = "default" | "level-asc" | "level-desc" | "name-asc" | "name-desc" | "school-asc" | "source-asc" | "edition-desc";
@@ -473,38 +472,6 @@ export interface SrdSpellLike {
     };
     [moduleId: string]: unknown;
   };
-}
-
-export interface SrdReuseOptions {
-  matchTier?: CorrespondenceTier;
-  reuseIcon?: boolean;
-  reuseActivities?: boolean;
-  ignoreSrdActivities?: boolean;
-  ignoreSrdEffects?: boolean;
-  ignoreSrdAdvancement?: boolean;
-  nameMode?: SpellDisplayNameMode;
-  automationSource?: "official-book" | "srd-reuse" | "installed-pack";
-  sourcePackId?: string | null;
-  sourcePackLabel?: string | null;
-}
-
-export interface SrdReuseResult {
-  document: Dnd5eSpellDocumentData;
-  reusedIcon: boolean;
-  reusedActivities: boolean;
-  srdSourceUuid: string | null;
-}
-
-export interface MonsterPortraitReuseOptions {
-  matchTier?: CorrespondenceTier;
-  reuseIcon?: boolean;
-}
-
-export interface MonsterPortraitReuseResult {
-  document: Dnd5eNpcDocumentData;
-  reusedPortrait: boolean;
-  reusedItemIcons: number;
-  srdSourceUuid: string | null;
 }
 
 export interface WorldDocumentSnapshotMatchOptions {
@@ -729,12 +696,20 @@ export interface ItemImportOptions {
   preferExternalAutomation?: boolean;
 }
 
+/** Transient preparation/creation context; never persisted on an Item. */
+export interface ItemPreparationOptions extends ItemImportOptions {
+  targetId?: string;
+}
+export interface ItemDeliveryOptions extends ItemImportOptions {
+  externalHandover?: CompositionProvenance["externalHandover"];
+}
+
 export interface SpellPreviewResult extends SpellConversionResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
   externalAutomation?: ExternalAutomationProbeSummary | null;
-  correspondence?: CorrespondenceBundle | null;
-  delivery?: DeliverySummary | null;
+  provenance: CompositionProvenance;
+  delivery: DeliverySummary;
 }
 
 export interface MetadataGuardResult {
@@ -1015,12 +990,11 @@ export interface MonsterConversionOptions {
   extraRecipes?: readonly RuleRecipe[];
 }
 
-export interface MonsterConversionResult {
+export interface MonsterConversionResult extends ComposeHints {
   document: Dnd5eNpcDocumentData;
   spellReferences: MonsterSpellReference[];
   warnings: ConversionNotice[];
   degraded: boolean;
-  overrideSrd?: boolean;
 }
 
 export interface MonsterPreviewResult extends MonsterConversionResult {
@@ -1028,8 +1002,8 @@ export interface MonsterPreviewResult extends MonsterConversionResult {
   srdSourceUuid: string | null;
   /** Browser preview only: snapshot spell names aligned with `spellReferences` (`null` when unmatched). */
   spellReferenceNames?: ReadonlyArray<MonsterSpellReferenceName | null>;
-  correspondence?: CorrespondenceBundle | null;
-  delivery?: DeliverySummary | null;
+  provenance: CompositionProvenance;
+  delivery: DeliverySummary;
 }
 
 export type MonsterSortMode = "default" | "cr-asc" | "cr-desc" | "name-asc" | "name-desc" | "source-asc" | "edition-desc";
@@ -1096,8 +1070,8 @@ export interface GenericEntityPreviewResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
   externalAutomation?: ExternalAutomationProbeSummary | null;
-  correspondence?: CorrespondenceBundle | null;
-  delivery?: DeliverySummary | null;
+  provenance: CompositionProvenance;
+  delivery: DeliverySummary;
 }
 
 export interface SpellImporter {
@@ -1114,12 +1088,12 @@ export interface SpellImporter {
     indexEntry?: SpellIndexEntry | null,
     options?: { snapshotId?: string | null },
   ): Promise<{ record: SpellShardRecord; snapshotId: string }>;
-  prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
+  prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions> & ItemPreparationOptions): Promise<SpellPreviewResult>;
   listImportTargets(): ImportTargetDescriptor[];
   importSpellData(
     documentData: Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData,
     targetId?: string,
-    importOptions?: ItemImportOptions,
+    importOptions?: ItemDeliveryOptions,
   ): Promise<unknown>;
   loadMonsterRecordForKey(
     key: string,
@@ -1159,14 +1133,14 @@ export interface SpellImporter {
   prepareEntityDocument?(
     entityType: EntityType,
     record: GenericEntityShardRecord,
-    overrides?: Partial<GenericItemConversionOptions> & { materializeDependencies?: boolean; targetId?: string },
+    overrides?: Partial<GenericItemConversionOptions> & ItemPreparationOptions & { materializeDependencies?: boolean },
   ): Promise<GenericEntityPreviewResult>;
   listEntityImportTargets?(entityType: EntityType): ImportTargetDescriptor[];
   importEntityData?(
     entityType: EntityType,
     documentData: GenericEntityDocumentData,
     targetId?: string,
-    importOptions?: ItemImportOptions,
+    importOptions?: ItemDeliveryOptions,
   ): Promise<unknown>;
   importEntityByKey?(
     entityType: EntityType,
@@ -1373,7 +1347,7 @@ export interface Dnd5eJournalDocumentData {
   };
 }
 
-export interface TableConversionResult {
+export interface TableConversionResult extends ComposeHints {
   document: Dnd5eRollTableDocumentData;
   warnings: ConversionNotice[];
   degraded: boolean;
@@ -1401,11 +1375,10 @@ export interface Dnd5eGenericItemDocumentData {
   };
 }
 
-export interface GenericItemConversionResult {
+export interface GenericItemConversionResult extends ComposeHints {
   document: Dnd5eGenericItemDocumentData;
   warnings: ConversionNotice[];
   degraded: boolean;
-  overrideSrd?: boolean;
 }
 
 export interface LiveClassProgressionBundle {
@@ -1652,7 +1625,7 @@ export interface NeptuniumModuleApi {
   unarchiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
   inspectSnapshotAudit?(snapshotId: string): Promise<SnapshotAuditSummary>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
-  previewSpell(key: string, options?: Partial<SpellConversionOptions>): Promise<SpellPreviewResult>;
+  previewSpell(key: string, options?: Partial<SpellConversionOptions> & ItemPreparationOptions): Promise<SpellPreviewResult>;
   importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions> & ItemImportOptions): Promise<unknown>;
   convertSpellRecord(record: SpellShardRecord, options: SpellConversionOptions): SpellConversionResult;
   searchMonsters(filter?: MonsterIndexFilter): Promise<MonsterIndexEntry[]>;
@@ -1668,7 +1641,7 @@ export interface NeptuniumModuleApi {
   convertTableRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): TableConversionResult;
   convertJournalRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): JournalConversionResult;
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
-  previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions>): Promise<GenericEntityPreviewResult>;
+  previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions> & ItemPreparationOptions): Promise<GenericEntityPreviewResult>;
   importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions> & ItemImportOptions): Promise<unknown>;
   matchWorldDocumentToSnapshot?(
     worldDoc: unknown,
@@ -1684,6 +1657,7 @@ export interface NeptuniumModuleApi {
 }
 
 export interface FoundryPackLike {
+  visible?: boolean;
   collection: string;
   documentName: string;
   locked?: boolean;
@@ -1704,10 +1678,11 @@ export interface FoundryPackLike {
     };
   };
   getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
-  getDocument?(id: string): Promise<SrdSpellLike | null>;
+  getDocument?(id: string): Promise<(SrdSpellLike & { visible?: boolean; toObject?: () => SrdSpellLike }) | null>;
 }
 
 export interface FoundryActorLike {
+  items?: unknown;
   id: string;
   name: string;
   type?: string;

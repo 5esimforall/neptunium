@@ -26,6 +26,7 @@ import {
   buildEntityImportControls,
   createCommonFacets,
   createEntityTabShell,
+  selectedImportTargetId,
   parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
@@ -44,7 +45,6 @@ import { buildDeliverySummary } from "./delivery-summary.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetOption} FacetOption */
 /**
  * @template TFacets
@@ -187,8 +187,6 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   getStorePath: () => string,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   enrichHtml?: HtmlEnricher | null,
- *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
- *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getLang?: () => string,
  *   getPreferredEdition?: () => import('../../../types/fiveetools.d.ts').RulesEdition | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
@@ -226,8 +224,6 @@ export function createGenericEntityTabController(ctx) {
     getStorePath,
     findExistingWorldDocument = null,
     enrichHtml = null,
-    probeExternalAutomations = null,
-    getPreferExternalAutomation = null,
     getLang = () => "en",
     getPreferredEdition = () => null,
     initialState = null,
@@ -390,18 +386,14 @@ export function createGenericEntityTabController(ctx) {
         throw new Error("Importer does not support generic entity previews.");
       }
       const { record } = await importer.loadEntityRecordForKey(activeEntityType, key, entry);
-      const prepared = await importer.prepareEntityDocument(activeEntityType, record, {
+      const targetId = selectedImportTargetId(importer.listEntityImportTargets?.(activeEntityType) ?? [], ctx.getTargetId?.());
+      return importer.prepareEntityDocument(activeEntityType, record, {
+        targetId, ...(targetId ? {} : { preferExternalAutomation: false }),
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
         materializeDependencies: false,
       });
-      const externalAutomation = prepared.externalAutomation !== undefined
-        ? prepared.externalAutomation
-        : (prepared.documentName === "Item" && typeof probeExternalAutomations === "function"
-          ? await probeExternalAutomations(prepared.document).catch(() => null)
-          : null);
-      return { ...prepared, externalAutomation };
     },
     renderDocument: (detailPane, previewResult, { loadPreview, setRichHtml }) => {
       const doc = previewResult.document;
@@ -449,9 +441,7 @@ export function createGenericEntityTabController(ctx) {
         pairingLabel,
         pairingStatus: npFlags.pairingStatus,
         automationSource: npFlags.automationSource,
-        delivery: previewResult.delivery ?? null,
-        externalAutomation: previewResult.externalAutomation ?? null,
-        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
+        delivery: previewResult.delivery,
         isMonster: false,
       });
 
@@ -465,8 +455,7 @@ export function createGenericEntityTabController(ctx) {
         noTargetsHint: t(`ImportTargets.None.${docName}`),
         targets,
         importButtonLabel: t("Actions.ImportEntity"),
-        externalAutomation: previewResult.externalAutomation ?? null,
-        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
+        delivery: previewResult.delivery,
         getNameMode: ctx.getNameMode,
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,
@@ -493,7 +482,9 @@ export function createGenericEntityTabController(ctx) {
                 : {}),
             });
           } else if (typeof importer.importEntityData === "function") {
-            imported = await importer.importEntityData(npFlags.prop, doc, targetId, importOptions);
+            imported = await importer.importEntityData(npFlags.prop, doc, targetId, {
+              ...importOptions, externalHandover: previewResult.provenance?.externalHandover,
+            });
           }
           const appliedSource = getAppliedMedkitSource(/** @type {any} */ (imported)?.flags ?? imported);
           if (appliedSource && appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {

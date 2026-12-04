@@ -1,5 +1,6 @@
 // @ts-check
 
+import { converterComposeHints } from "./compose-base.mjs";
 import { conversionNotice } from "./conversion-notice.mjs";
 import {
   ABILITY_KEYS,
@@ -1167,6 +1168,6 @@ export function convertMonsterRecord(record, options) {
     spellReferences: embedded.spellReferences,
     warnings,
     degraded,
-    overrideSrd: resolvedMonsterAuto.overrideSrd,
+    ...converterComposeHints(resolvedMonsterAuto, actorImg, options.defaultImg),
   };
 }

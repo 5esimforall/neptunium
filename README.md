@@ -47,8 +47,8 @@ node tools/babele-gap-pack.mjs --packs "<exported-packs.json|dir>" --store "<Dat
 
 纯领域双向对应引擎（`entry-correspondence.mjs`）统一归一化英文原名、Babele `originalName`、双语标题、充能/频次后缀、细粒度实体类别、出版物代号、规则代际（`2014` / `2024`）、母职业上下文以及法术环阶、挑战等级与 `baseItem` 不变量，并在运行期可选消费 `truesight` 已确认的同组审核关系：
 
-- **机制与视觉分层复用**：启用 `reuseOfficialSrd` 时，原生 `Activities`、`Advancement` 与 `ActiveEffect` 仅在同代际官方规则书及扩展合集的精确或重印对应（`explicit` / `strict-identity` / `same-edition-reprint`）下继承；未命中同代际合集且无显式 `sideData.img` 时，允许按 `visual-sibling` 借用跨代际同名条目或基础武器/护甲图标（怪物同步只读对齐内嵌动作图标，保留转换后的数值与伤害骰）。
-- **受控本地合集图标借用**：世界设置 `reuseInstalledPackIcons` 默认开启；在官方合集未提供图标时，自动从本机其他已安装内容合集中仅借用图标与立绘（同时作用于 Quick Insert / Slow Insert 虚拟检索索引与按需预览/导入，绝不混入第三方规则机制），并在检测到 `modules/512-zh-fix/thumbs/map.json` 时自动映射为轻量缩略图。
+- **按维度组装**：预览和导入从同代际可见成员中分别选择机制与视觉，摘要分别列出两个来源。世界设置 `localMechanicsReuseMode` 控制机制范围：`all` 接受官方规则书、SRD 与通过 5.3 安全校验的热合集，`official-only` 只接受官方书与 SRD，`off` 保留 Neptunium 机制。显式覆写配方可保留自己的机制。
+- **图标与立绘**：机制设置不拦截组装时借图；优先保留显式图标，不借另一规则代际的同名条目。怪物只借立绘、Token 和对应内嵌条目图标，不修改转换出的数值与动作。全局检索图标只读轻索引，不加载成品文档或冷库。
 - **存量世界文档认领与可控刷新**：`api.matchWorldDocumentToSnapshot(worldDoc, options)` 同时支持凭 `flags.neptunium` 显式回溯及将既有非 Neptunium 文档无歧义对齐至当前快照；配合 `api.scanWorldUpdates(options)`、`api.applyWorldUpdates(options)` 与 GM 专属的 **世界刷新** 标签页，GM 可在切换快照后只读比对差异并按“仅文本 / 仅机制 / 完整刷新”显式更新，同时保留自定义立绘、Token、GM 笔记、外部自动化接管状态与角色已选进度。
 - **跨模组只读协作契约**：面向 Truesight、Slow Insert、Cold Fish、`fvtt-zh-aliases` 与重度自动化模组的 `flags.neptunium` 写保护、虚拟合集 `delivery: "fallback"` 分层、公开 `api`（`apiVersion: 1`）及 `neptuniumSnapshotChanged` Hook 约定见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 

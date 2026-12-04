@@ -1539,6 +1539,20 @@ function classifyFoundryCategoryBucket({
   return { categoryBucket: "unknown", hasExplicitSubtype: false };
 }
 
+/** Read only declared rules, without inferring an edition from a UUID or publication.
+ * @param {unknown} doc @returns {"2014" | "2024" | null}
+ */
+export function readDeclaredRulesEdition(doc) {
+  const rec = asInspectableRecord(doc);
+  if (!rec) return null;
+  const npEd = asInspectableRecord(asInspectableRecord(rec.flags)?.neptunium)?.rulesEdition;
+  if (npEd === "2014" || npEd === "2024") return npEd;
+  if (rec.rulesEdition === "2014" || rec.rulesEdition === "2024") return rec.rulesEdition;
+  const raw = asInspectableRecord(asInspectableRecord(rec.system)?.source)?.rules;
+  const rules = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return rules === "2014" || rules === "classic" ? "2014" : rules === "2024" || rules === "one" ? "2024" : null;
+}
+
 /**
  * Normalize a Foundry compendium index row, full Document, `BabeleSourceDocument`, or World Item/Actor
  * into a unified `FoundryEntryDescriptor`.
@@ -1709,26 +1723,8 @@ export function describeFoundryEntry(docOrRow, options = {}) {
     ?? (typeof sysSource?.custom === "string" && sysSource.custom.trim() ? sysSource.custom.trim() : null)
     ?? packMeta.sourceCode;
 
-  // Rules edition resolution
-  /** @type {RulesEdition} */
-  let rulesEdition = "unknown";
-  const npEd = npFlags?.rulesEdition;
-  const docEd = rec.rulesEdition;
-  const sysRules = typeof sysSource?.rules === "string" ? sysSource.rules.trim().toLowerCase() : "";
-
-  if (npEd === "2014" || npEd === "2024") {
-    rulesEdition = npEd;
-  } else if (docEd === "2014" || docEd === "2024") {
-    rulesEdition = docEd;
-  } else if (sysRules === "2014" || sysRules === "classic") {
-    rulesEdition = "2014";
-  } else if (sysRules === "2024" || sysRules === "one") {
-    rulesEdition = "2024";
-  } else if (packMeta.edition === "2014" || packMeta.edition === "2024") {
-    rulesEdition = packMeta.edition;
-  } else {
-    rulesEdition = inferEditionFromSourceCodes(sourceCodes);
-  }
+  const rulesEdition = readDeclaredRulesEdition(rec)
+    ?? (packMeta.edition === "2014" || packMeta.edition === "2024" ? packMeta.edition : inferEditionFromSourceCodes(sourceCodes));
 
   const npLib = npFlags?.library;
   /** @type {LibraryKind | "unknown"} */
@@ -1867,7 +1863,7 @@ function pushBucketList(map, key, item) {
  * @param {FoundryEntryDescriptor} foundryDesc
  * @returns {boolean}
  */
-function areDescriptorsCategoryCompatible(snapDesc, foundryDesc) {
+export function areDescriptorsCategoryCompatible(snapDesc, foundryDesc) {
   if (!foundryDesc.candidateEntityTypes.includes(snapDesc.prop)) {
     return false;
   }
@@ -2237,6 +2233,37 @@ function selectUniqueFoundryCandidate(pool, packRank) {
   }
 
   return { ambiguous: deduped };
+}
+
+/**
+ * Transitional local group discovery. Run the existing single-hit matcher on the small
+ * same-edition shortlist for each pack, not once on the ranked pool. Never turn a
+ * same-pack collision or incompatible owners into group membership.
+ * @template TRaw
+ * @param {SnapshotEntryDescriptor} snap
+ * @param {FoundryCorrespondenceIndex<TRaw>} index
+ */
+export function collectSameEditionPackMatches(snap, index) {
+  if (snap.rulesEdition === "unknown") return [];
+  const candidates = new Set([
+    ...(index.byPropName.get(`${snap.prop}|${snap.englishNameNorm}`) ?? []),
+    ...(snap.key ? index.byNeptuniumKey.get(snap.key) ?? [] : []),
+    snap.srdSourceUuid ? index.byUuid.get(snap.srdSourceUuid) : null,
+  ]);
+  /** @type {Map<string, FoundryEntryDescriptor<TRaw>[]>} */
+  const byPack = new Map();
+  for (const row of candidates) {
+    if (row?.packId && row.rulesEdition === snap.rulesEdition) pushBucketList(byPack, row.packId, row);
+  }
+  const hits = [];
+  for (const rows of byPack.values()) {
+    const hit = matchSnapshotToFoundryIndex(snap, buildFoundryCorrespondenceIndex(rows), {
+      allowVisualSibling: false, requireConcreteEdition: true,
+    });
+    if (hit.matched) hits.push(hit);
+  }
+  return hits.length > 1 && "ambiguous" in selectUniqueFoundryCandidate(hits.map(hit => hit.candidate), index.packRank)
+    ? [] : hits;
 }
 
 /**

@@ -3,8 +3,8 @@
 import { applyAttackOtherActivityPolicy } from "./dnd5e/dnd5e-rules.mjs";
 import { automationSourceForRole, isPackReuseAutomationSource, validateHotPackMechanismCandidate } from "./source-tier.mjs";
 import {
-  applyGenericSrdReuse, applySrdReuse, computeReuseDocumentHash,
-  getMonsterReuseArt, shouldAdoptReuseIcon,
+  applyItemMechanics, computeReuseDocumentHash,
+  getMonsterReuseArt, isGenericSystemSvgIcon, shouldAdoptReuseIcon,
 } from "./srd-reuse.mjs";
 
 /** @typedef {import('../../../types/compose.d.ts').ComposeBase} ComposeBase */
@@ -112,15 +112,8 @@ function selectMechanics(base, members, preferences, rejected) {
         continue;
       }
     }
-    const options = {
-      ...base.reuseExclusions, reuseIcon: false, nameMode: preferences.nameMode,
-      automationSource: packAutomationSource(role), sourcePackId: member.packId, sourcePackLabel: member.packLabel,
-    };
-    const applied = base.entityType === "spell"
-      ? applySrdReuse(base.document, member.document, options)
-      : applyGenericSrdReuse(base.document, member.document, options);
-    const reusedStructure = "reusedAdvancement" in applied && (applied.reusedAdvancement || applied.reusedEffects);
-    if (!applied.reusedActivities && !reusedStructure) {
+    const applied = applyItemMechanics(base.document, member.document, base.reuseExclusions, preferences.nameMode);
+    if (!applied.reusedActivities && !applied.reusedAdvancement && !applied.reusedEffects) {
       rejected.push({ uuid, reason: "no-reusable-mechanics" });
       continue;
     }
@@ -128,7 +121,7 @@ function selectMechanics(base, members, preferences, rejected) {
       applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (applied.document.system.activities));
     }
     winner = applied.document;
-    source = { source: role, ...memberLocation(member) };
+    source = { source: role, ...memberLocation(member), ...(applied.reusedAdvancement && { reusedAdvancement: true }) };
   }
   return { document: winner ?? structuredClone(base.document), mechanics: { ...source, rejected } };
 }
@@ -191,9 +184,6 @@ function applyActorArt(doc, baseCredit, members, rejected) {
   }
   const primary = assets.portrait.source !== "base" ? assets.portrait
     : assets.token.source !== "base" ? assets.token : firstDonor ?? baseCredit;
-  // The old flag has room for just one compendium UUID, never a world UUID.
-  const packDonor = primary.uuid && primary.source !== "world" ? primary : firstDonor;
-  if (packDonor?.uuid && packDonor.source !== "world") doc.flags.neptunium.srdSourceUuid = packDonor.uuid;
   return { visual: { ...primary, rejected, assets }, reused: firstDonor !== null };
 }
 
@@ -206,7 +196,11 @@ function applyActorArt(doc, baseCredit, members, rejected) {
 function applyVisuals(doc, baseCredit, members, rejected) {
   if ("prototypeToken" in doc) return applyActorArt(doc, baseCredit, members, rejected);
   let source = baseCredit;
-  for (const member of members) {
+  // A system category SVG may fill a placeholder, but not ahead of a specific illustration.
+  // Stable sorting retains role/UUID ordering among assets of the same specificity.
+  const byArt = [...members].sort((a, b) =>
+    Number(isGenericSystemSvgIcon(a.document.img)) - Number(isGenericSystemSvgIcon(b.document.img)));
+  for (const member of byArt) {
     const { img } = member.document;
     if (!("img" in doc) || typeof img !== "string" || !shouldAdoptReuseIcon(img, doc.img)) {
       rejected.push({ uuid: member.uuid, reason: "no-reusable-art" });
@@ -215,7 +209,6 @@ function applyVisuals(doc, baseCredit, members, rejected) {
     } else {
       doc.img = img.trim();
       source = { source: member.role, ...memberLocation(member) };
-      if ("results" in doc && member.role !== "world") doc.flags.neptunium.srdSourceUuid = member.uuid;
     }
   }
   return { visual: { ...source, rejected }, reused: Boolean(source.uuid) };
@@ -244,15 +237,30 @@ export const composeDocument = ({ base, members, preferences }) => {
   if ("img" in document && (mechanics.uuid || reused)) {
     document.flags.neptunium.conversionHash = computeReuseDocumentHash(document);
   }
-  return {
-    document,
-    provenance: {
-      text: { source: "base", englishName: base.document.flags.neptunium.englishName, rejected: [] },
-      mechanics, visual,
-      externalHandover: externalHandover(base, preferences),
-      existingWorldUuid,
-    },
+  /** @type {CompositionProvenance} */
+  const provenance = {
+    text: { source: "base", englishName: base.document.flags.neptunium.englishName, rejected: [] },
+    mechanics, visual, externalHandover: externalHandover(base, preferences), existingWorldUuid,
   };
+  const flags = document.flags.neptunium;
+  flags.automationSource = provenanceToAutomationSource(provenance);
+  if (mechanics.source === "recipe") {
+    if (mechanics.recipeId) flags.recipeId = mechanics.recipeId;
+    if (mechanics.recipeOrigin) flags.recipeOrigin = mechanics.recipeOrigin;
+  } else {
+    delete flags.recipeId;
+    delete flags.recipeOrigin;
+  }
+  if (mechanics.uuid) {
+    flags.srdSourceUuid = mechanics.uuid;
+    if (mechanics.packId) flags.sourcePackId = mechanics.packId;
+    if (mechanics.packLabel) flags.sourcePackLabel = mechanics.packLabel;
+  } else if ("prototypeToken" in document || "results" in document) {
+    // The public Actor/Table flag credits one actual compendium art donor, never a world UUID.
+    const donor = visualCredits(visual).find(credit => credit.uuid && credit.source !== "world");
+    if (donor) flags.srdSourceUuid = donor.uuid;
+  }
+  return { document, provenance };
 };
 
 /** Project the local mechanism, not the deferred handover, to the public flag enum.
@@ -268,8 +276,15 @@ export const provenanceToAutomationSource = ({ mechanics: { source } }) => {
   }
 };
 
-/** Lossy projection for the existing browser UI. It cannot display per-asset credit, policy
- * exclusions or sibling-edition providers; do not present the latter as an available handover.
+/** Distinct sources actually used, in portrait / token / embedded order for Actors.
+ * @param {CompositionProvenance["visual"]} visual @returns {VisualCredit[]} */
+function visualCredits({ rejected, assets, ...primary }) {
+  if (!assets) return [primary];
+  const credits = [assets.portrait, assets.token, ...Object.values(assets.itemIcons)];
+  return [...new Map(credits.map(credit => [credit.uuid ?? credit.source, { ...credit }])).values()];
+}
+
+/** Project credited sources, not the candidate pool, into the browser summary.
  * @type {import('../../../types/compose.d.ts').ProvenanceToDeliverySummary} */
 export const provenanceToDeliverySummary = provenance => {
   const { mechanics, externalHandover: { status, probe }, existingWorldUuid } = provenance;
@@ -282,6 +297,8 @@ export const provenanceToDeliverySummary = provenance => {
     mechanicsUuid: mechanics.uuid ?? null,
     recipeId: mechanics.recipeId ?? null,
     recipeOrigin: mechanics.recipeOrigin ?? null,
+    visualSources: visualCredits(provenance.visual),
+    externalHandoverStatus: status,
     externalAutomation: external,
     existingWorldUuid,
     rejectedReason: mechanics.rejected.find(member => member.gate === "hot-pack-5.3")?.reason ?? null,

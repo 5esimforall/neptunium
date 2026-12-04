@@ -777,18 +777,21 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
     });
 
     // 1. Direct world import hands over to GPS and preserves flags.neptunium + Chinese name
-    const worldImported = await importer.importSpellData(prepared.document, "world");
+    const { externalHandover } = prepared.provenance;
+    assert.equal(externalHandover.status, "pending");
+    assert.equal(externalHandover.probe.rulesEdition, "2014");
+    const worldImported = await importer.importSpellData(prepared.document, "world", { externalHandover });
     assert.equal(getAppliedMedkitSource(worldImported), "gambits-premades");
     assert.equal(worldImported.flags.neptunium.key, "spell|xge|ceremony");
     assert.equal(worldImported.name, "仪式术");
 
     // 2. Single-import opt-out keeps Neptunium recipe intact
-    const optOutImported = await importer.importSpellData(prepared.document, "actor:pc1", { preferExternalAutomation: false });
+    const optOutImported = await importer.importSpellData(prepared.document, "actor:pc1", { externalHandover, preferExternalAutomation: false });
     assert.equal(getAppliedMedkitSource(optOutImported), null);
     assert.equal(optOutImported.flags.neptunium.automationSource, "recipe");
 
     // 3. Compendium pack target NEVER hands over even if preferExternalAutomation: true
-    const packImported = await importer.importSpellData(prepared.document, "pack:world.my-spells", { preferExternalAutomation: true });
+    const packImported = await importer.importSpellData(prepared.document, "pack:world.my-spells", { externalHandover, preferExternalAutomation: true });
     assert.equal(getAppliedMedkitSource(packImported), null);
 
     // 4. Drag-and-drop `createItem` hook runs for creating user, ignores other users & suppressed options
@@ -871,7 +874,6 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
       const BrowserCls = createNeptuniumBrowserClass({
         snapshotClient: createRecipeFixtureSnapshotClient(),
         importer,
-        cprMedkitBridge: bridge,
         getSettings: () => settings,
         activateSnapshot: async () => {},
         format: (k, d = {}) => `${k}:${JSON.stringify(d)}`,
@@ -1174,7 +1176,10 @@ test("installed CPR 1.5.49 source replay executes ItemMedkit switching (CPR <-> 
     // Step 1: Import Ceremony -> auto hands over to CPR while keeping Chinese name, description & flags.neptunium!
     const { record } = await importer.loadRecordForKey("spell|xge|ceremony");
     const prepared = await importer.prepareSpellDocument(record);
-    liveItem = await importer.importSpellData(prepared.document, "world");
+    assert.equal(prepared.provenance.externalHandover.status, "pending");
+    liveItem = await importer.importSpellData(prepared.document, "world", {
+      externalHandover: prepared.provenance.externalHandover,
+    });
 
     assert.equal(ctx.itemUtils.getSource(liveItem), "chris-premades");
     assert.equal(liveItem.name, "仪式术", "Chinese display name must survive CPR handover");
@@ -1621,6 +1626,10 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
     getSettings: () => settings,
     getCprMedkitBridge: () => ({
       async withSuppressedCreateHook(fn) { return fn(); },
+      async probeExternalAutomations(doc) {
+        assert.equal(doc.flags.neptunium.prop, "background", "Managed dependencies must not probe for handover");
+        return { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] };
+      },
       async applyPreferredExternalAutomation() { handoverCalls += 1; return { applied: false }; },
     }),
     getPacks: () => new Map(),

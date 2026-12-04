@@ -3,13 +3,16 @@
 import { NEPTUNIUM_VIRTUAL_COLLECTIONS, buildVirtualCompendiumUuid, parseVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import {
+  areDescriptorsCategoryCompatible,
   buildFoundryCorrespondenceIndex,
+  collectSameEditionPackMatches,
   buildSnapshotCorrespondenceIndex,
   buildSourceAliasLookup,
   describeFoundryEntry,
   describeSnapshotEntry,
   matchFoundryToSnapshotIndex,
   matchSnapshotToFoundryIndex,
+  readDeclaredRulesEdition,
   resolveSourceCodes,
 } from "../domain/entry-correspondence.mjs";
 import { normalizeKeyPart } from "../domain/identity.mjs";
@@ -17,7 +20,8 @@ import { classifyCompendiumPack, normalizeLocalMechanicsReuseMode } from "../dom
 import { isGenericSystemSvgIcon } from "../domain/srd-reuse.mjs";
 import { collectionValues, findWorldNeptuniumDocument } from "./runtime-utils.mjs";
 
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceBundle} CorrespondenceBundle */
+/** @typedef {import('../../../types/compose.d.ts').ComposeMember} ComposeMember */
+/** @typedef {SrdSpellLike & { id?: string, visible?: boolean, toObject?: () => SrdSpellLike }} MemberDocument */
 /** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceMatchCandidate} CorrespondenceMatchCandidate */
 /** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceTier} CorrespondenceTier */
 /** @template [TRaw=unknown] @typedef {import('../../../types/correspondence.d.ts').FoundryCorrespondenceIndex<TRaw>} FoundryCorrespondenceIndex */
@@ -48,6 +52,7 @@ export const PACK_INDEX_FIELDS = Object.freeze([
   "flags.babele.originalName",
   "flags.neptunium.englishName",
   "flags.neptunium.key",
+  "flags.neptunium.rulesEdition",
   "system.identifier",
   "system.classIdentifier",
   "system.requirements",
@@ -92,7 +97,6 @@ function setBoundedMapEntry(map, key, value, maxSize = 4) {
  *   packEntries: Map<string, IndexedPackEntry>,
  *   orderedEntries: IndexedPackEntry[],
  *   orderedPackIds: string[],
- *   hasOfficialPacks: boolean,
  *   index: FoundryCorrespondenceIndex<SrdSpellLike> | null,
  *   byUuid: Map<string, { entry: IndexedPackEntry, descriptor: FoundryEntryDescriptor<SrdSpellLike> }>,
  * }} DocumentEntryPool
@@ -295,29 +299,6 @@ export function createEntryCatalog(deps) {
     }
 
     return result;
-  }
-
-  /**
-   * Read non-virtual Foundry peer UUIDs confirmed by Truesight for one snapshot entry.
-   * @param {EntityType} prop
-   * @param {string | null | undefined} key
-   * @param {string | null} [targetUuid]
-   * @returns {Set<string> | null}
-   */
-  function resolveTruesightPeers(prop, key, targetUuid = null) {
-    /** @type {string[]} */
-    const seeds = [];
-    if (key) {
-      seeds.push(buildVirtualCompendiumUuid(prop, key));
-      if (prop !== "monster") {
-        const existingWorld = findExistingWorldDocument(prop, key, null, { includeHidden: true });
-        if (existingWorld?.uuid) seeds.push(existingWorld.uuid);
-      }
-    }
-    if (targetUuid) seeds.push(targetUuid);
-    if (seeds.length === 0) return null;
-    const peers = collectTruesightPeersBatchInternal([{ key: key ?? seeds[0], seeds }], { includeVirtual: false });
-    return peers.get(key ?? seeds[0]) ?? null;
   }
 
   /**
@@ -618,8 +599,9 @@ export function createEntryCatalog(deps) {
     const packMap = new Map();
     for (const rawPack of packs) {
       const pack = /** @type {FoundryPackLike | null | undefined} */ (rawPack);
-      if (!pack?.collection || pack.documentName !== documentName) continue;
-      if (NEPTUNIUM_VIRTUAL_COLLECTIONS.has(pack.collection)) continue;
+      if (!pack?.collection || pack.documentName !== documentName || pack.visible === false) continue;
+      const catalogFlags = /** @type {{ delivery?: string } | undefined} */ (pack.metadata?.flags?.truesight);
+      if (NEPTUNIUM_VIRTUAL_COLLECTIONS.has(pack.collection) || catalogFlags?.delivery === "cold") continue;
       const classification = classifyCompendiumPack(pack);
       if (
         classification.role === "virtual-self"
@@ -634,37 +616,15 @@ export function createEntryCatalog(deps) {
   }
 
   /**
-   * Collect pack collection IDs referenced by explicit Truesight peer UUIDs.
-   * @param {ReadonlySet<string> | null} peerSet
-   * @param {Map<string, unknown>} eligiblePacks
-   * @returns {Set<string> | null}
-   */
-  function extractExplicitPackIds(peerSet, eligiblePacks) {
-    if (!peerSet || peerSet.size === 0) return null;
-    /** @type {Set<string>} */
-    const packIds = new Set();
-    for (const peerUuid of peerSet) {
-      for (const packId of eligiblePacks.keys()) {
-        if (peerUuid.startsWith(`Compendium.${packId}.`)) {
-          packIds.add(packId);
-          break;
-        }
-      }
-    }
-    return packIds.size > 0 ? packIds : null;
-  }
-
-  /**
    * Build and cache ONE unified `DocumentEntryPool` per `(documentName, aliasId, scope, packSignature)`.
    * @param {string} documentName
    * @param {ReadonlySourceAliasLookup} [sourceAliasMap]
-   * @param {{ includeHotPacks?: boolean, explicitPackIds?: ReadonlySet<string> | null }} [options]
+   * @param {{ includeHotPacks?: boolean }} [options]
    * @returns {Promise<DocumentEntryPool>}
    */
   function getDocumentEntryPool(documentName, sourceAliasMap = defaultSourceAliasMap, options = {}) {
     const aliasId = getAliasId(sourceAliasMap);
     const includeHotPacks = options.includeHotPacks ?? true;
-    const explicitPackIds = options.explicitPackIds ?? null;
     const eligiblePacks = getEligiblePacksForDocName(documentName);
 
     /** @type {string[]} */
@@ -672,7 +632,7 @@ export function createEntryCatalog(deps) {
     for (const [collection, item] of eligiblePacks.entries()) {
       const role = item.classification.role;
       const isOfficial = role === "official-book" || role === "official-srd";
-      if (isOfficial || includeHotPacks || explicitPackIds?.has(collection)) {
+      if (isOfficial || includeHotPacks) {
         includedPackKeys.push(collection);
       }
     }
@@ -686,7 +646,11 @@ export function createEntryCatalog(deps) {
           const builtEntries = await Promise.all(
             includedPackKeys.map(collection => {
               const item = eligiblePacks.get(collection);
-              return item ? getOrBuildPackEntry(item.pack, item.classification, sourceAliasMap, aliasId) : Promise.resolve(null);
+              if (!item) return null;
+              return getOrBuildPackEntry(item.pack, item.classification, sourceAliasMap, aliasId).catch(error => {
+                console.warn(`neptunium | Skipping unavailable compendium index "${collection}":`, error);
+                return null;
+              });
             }),
           );
 
@@ -694,15 +658,11 @@ export function createEntryCatalog(deps) {
           const packEntries = new Map();
           /** @type {IndexedPackEntry[]} */
           const orderedEntries = [];
-          let hasOfficialPacks = false;
 
           for (const entry of builtEntries) {
             if (!entry) continue;
             packEntries.set(entry.pack.collection, entry);
             orderedEntries.push(entry);
-            if (entry.classification.role === "official-book" || entry.classification.role === "official-srd") {
-              hasOfficialPacks = true;
-            }
           }
 
           orderedEntries.sort((a, b) =>
@@ -733,7 +693,6 @@ export function createEntryCatalog(deps) {
             packEntries,
             orderedEntries,
             orderedPackIds,
-            hasOfficialPacks,
             index,
             byUuid,
           };
@@ -855,165 +814,91 @@ export function createEntryCatalog(deps) {
   }
 
   /**
-   * Resolve L3 local correspondence (`Truesight explicit > official-book > official-srd > hot-pack`)
-   * plus world identity and Truesight explicit peer links in a single unified pool lookup.
+   * The only membership adapter for composition; C6 replaces local correspondence here.
+   * Keep all reviewed visible peers, all unambiguous same-edition local pack hits and all
+   * visible world copies of this exact snapshot (including actor-owned Items). No mechanics setting limits art donors.
    * @param {SnapshotEntryDescriptor} snapDesc
-   * @param {{
-   *   entityType: EntityType,
-   *   documentName: "Item" | "Actor" | "RollTable",
-   *   rulesEdition: RulesEdition,
-   *   snapshotId?: string | null,
-   *   sourceAliasMap?: ReadonlySourceAliasLookup,
-   *   mode?: LocalMechanicsReuseMode,
-   *   allowOfficial?: boolean,
-   * }} options
-   * @returns {Promise<CorrespondenceBundle>}
+   * @param {{ snapshotId: string, sourceAliasMap?: ReadonlySourceAliasLookup }} options
+   * @returns {Promise<ComposeMember[]>}
    */
-  async function resolveSnapshotCorrespondence(snapDesc, options) {
-    const {
-      entityType,
-      documentName,
-      rulesEdition,
-      snapshotId = null,
-      sourceAliasMap = defaultSourceAliasMap,
-      mode = "all",
-      allowOfficial = true,
-    } = options;
-
-    const effectiveMode = normalizeLocalMechanicsReuseMode(mode);
-    const existingWorldUuid = snapDesc.key
-      ? (findExistingWorldDocument(entityType, snapDesc.key, snapshotId, { includeHidden: true })?.uuid ?? null)
-      : null;
-
-    const explicitPeerSet = snapDesc.key ? resolveTruesightPeers(entityType, snapDesc.key) : null;
-    const explicitPeerUuids = explicitPeerSet ? [...explicitPeerSet] : [];
-
-    if (effectiveMode === "off") {
-      return {
-        match: null,
-        existingWorldUuid,
-        explicitPeerUuids,
-        externalAutomation: null,
-        rejectedReason: null,
-      };
+  async function resolveComposeMembers(snapDesc, { snapshotId, sourceAliasMap = defaultSourceAliasMap }) {
+    const { prop, key } = snapDesc;
+    const documentName = getEntityDocumentName(prop);
+    /** @type {Map<string, MemberDocument>} */
+    const worldDocs = new Map();
+    /** @type {Set<string>} */
+    const copies = new Set();
+    /** @param {unknown} raw @param {string} prefix */
+    function indexVisibleWorldDoc(raw, prefix) {
+      const doc = /** @type {MemberDocument | null} */ (raw);
+      if (!doc || doc.visible === false) return;
+      const id = doc.id ?? doc._id;
+      const uuid = doc.uuid ?? (id && `${prefix}.${id}`);
+      if (!uuid) return;
+      worldDocs.set(uuid, doc);
+      const np = doc.flags?.neptunium;
+      if (key && np?.key === key && np.prop === prop && np.snapshotId === snapshotId) copies.add(uuid);
     }
-
-    const eligiblePacks = getEligiblePacksForDocName(documentName);
-    const explicitPackIds = extractExplicitPackIds(explicitPeerSet, eligiblePacks);
-    const includeHotPacks = effectiveMode === "all";
-    const pool = await getDocumentEntryPool(documentName, sourceAliasMap, {
-      includeHotPacks,
-      explicitPackIds,
-    });
-
-    /** @type {CorrespondenceMatchCandidate | null} */
-    let match = null;
-    if (pool.index) {
-      const inPoolPeers = filterPeersInPool(explicitPeerSet, pool);
-      const packPriority = computeUnifiedPackPriority(pool, rulesEdition, snapDesc.sourceCodes, allowOfficial);
-      const hit = matchSnapshotToFoundryIndex(snapDesc, pool.index, {
-        allowVisualSibling: false,
-        requireConcreteEdition: false,
-        explicitPeerUuids: inPoolPeers,
-        packPriority,
-        sourceAliasMap,
-      });
-      if (hit.matched) {
-        const cand = buildMatchCandidate(hit.candidate, hit.tier, hit.canReuseMechanics, pool);
-        if (cand) {
-          const rejectHotUnderOfficialOnly = cand.role === "hot-pack" && effectiveMode !== "all" && cand.tier !== "explicit";
-          const rejectUnlinkedOfficial = !allowOfficial
-            && (cand.role === "official-book" || cand.role === "official-srd")
-            && cand.tier !== "explicit";
-          if (!rejectHotUnderOfficialOnly && !rejectUnlinkedOfficial) {
-            match = cand;
-          }
-        }
+    for (const raw of collectionValues(getWorldCollection(documentName))) indexVisibleWorldDoc(raw, documentName);
+    if (documentName === "Item") {
+      for (const raw of collectionValues(getActors())) {
+        const actor = /** @type {MemberDocument | null} */ (raw);
+        if (!actor || actor.visible === false) continue;
+        const actorUuid = actor.uuid ?? (actor.id && `Actor.${actor.id}`);
+        if (actorUuid) for (const item of collectionValues(actor.items)) indexVisibleWorldDoc(item, `${actorUuid}.Item`);
       }
-
-      // Guard strict L3 ordering: an official entry matching a non-explicit hot-pack by source tag
-      // must not shadow an installed official book / SRD match of the same edition.
-      if (
-        match
-        && match.role === "hot-pack"
-        && match.tier !== "explicit"
-        && allowOfficial
-        && pool.hasOfficialPacks
-        && (rulesEdition === "2014" || rulesEdition === "2024")
-      ) {
-        const officialPool = await getDocumentEntryPool(documentName, sourceAliasMap, {
-          includeHotPacks: false,
-          explicitPackIds: null,
-        });
-        if (officialPool.index) {
-          const officialHit = matchSnapshotToFoundryIndex(snapDesc, officialPool.index, {
-            allowVisualSibling: false,
-            requireConcreteEdition: true,
-            explicitPeerUuids: filterPeersInPool(explicitPeerSet, officialPool),
-            packPriority: computeUnifiedPackPriority(officialPool, rulesEdition, snapDesc.sourceCodes),
-            sourceAliasMap,
-          });
-          if (officialHit.matched && officialHit.canReuseMechanics) {
-            const officialCand = buildMatchCandidate(
-              officialHit.candidate,
-              officialHit.tier,
-              officialHit.canReuseMechanics,
-              officialPool,
-            );
-            if (officialCand) match = officialCand;
-          }
-        }
+    }
+    const seeds = key ? [buildVirtualCompendiumUuid(prop, key), ...copies] : [];
+    /** @type {Set<string>} */
+    const peers = (key && collectTruesightPeersBatchInternal([{ key, seeds }]).get(key)) || new Set();
+    /** @type {ComposeMember[]} */
+    const members = [];
+    for (const uuid of new Set([...copies, ...peers])) {
+      const world = worldDocs.get(uuid);
+      if (!world) continue;
+      const desc = describeFoundryEntry(world, { documentName, sourceAliasMap });
+      if (copies.has(uuid) || areDescriptorsCategoryCompatible(snapDesc, desc)) {
+        members.push({ uuid, role: "world", rulesEdition: desc.rulesEdition, document: world.toObject?.() ?? world });
       }
     }
 
-    return {
-      match,
-      existingWorldUuid,
-      explicitPeerUuids,
-      externalAutomation: null,
-      rejectedReason: null,
+    const pool = await getDocumentEntryPool(documentName, sourceAliasMap);
+    if (!pool.index) return members;
+    /** @type {Set<string>} */
+    const uuids = new Set();
+    for (const { candidate, tier } of collectSameEditionPackMatches(snapDesc, pool.index)) {
+      const entry = candidate.packId && pool.packEntries.get(candidate.packId);
+      // Homebrew with an official namesake is not evidence of a shared rule.
+      if (entry && candidate.uuid && (entry.classification.role === "hot-pack" || snapDesc.library === "official" || tier === "explicit")) {
+        uuids.add(candidate.uuid);
+      }
+    }
+    for (const uuid of peers) {
+      const desc = pool.byUuid.get(uuid)?.descriptor;
+      if (desc && areDescriptorsCategoryCompatible(snapDesc, desc)) uuids.add(uuid);
+    }
+    /** @param {string} uuid @returns {Promise<ComposeMember | null>} */
+    const loadMember = async uuid => {
+      const row = pool.byUuid.get(uuid);
+      if (!row?.descriptor.id) return null;
+      const { classification, pack } = row.entry;
+      const role = classification.subRole ?? classification.role;
+      if (role !== "official-book" && role !== "official-srd" && role !== "publisher-pack" && role !== "community-pack") return null;
+      // Keep an unreadable member for the missing-document rejection; don't fail the other donors.
+      let document = null;
+      try {
+        const live = await pack.getDocument?.(row.descriptor.id);
+        if (live?.visible === false) return null;
+        document = live?.toObject?.() ?? live ?? null;
+      } catch { /* document unavailable */ }
+      // The full document may carry a more recent explicit edition than the cached index.
+      const indexedEdition = row.descriptor.rulesEdition;
+      const rulesEdition = readDeclaredRulesEdition(document) ?? (indexedEdition !== "unknown" || !document
+        ? indexedEdition
+        : describeFoundryEntry(document, { documentName, sourceAliasMap }).rulesEdition);
+      return { uuid, role, packId: pack.collection, packLabel: classification.packLabel, rulesEdition, document };
     };
-  }
-
-  /**
-   * Load either a lightweight visual stub directly from the index row (when `fullDocumentRequired` is `false`
-   * and `row.img` is already specific) or the full document via `pack.getDocument(id)`.
-   * @param {CorrespondenceMatchCandidate} candidate
-   * @param {{ fullDocumentRequired: boolean }} options
-   * @returns {Promise<SrdSpellLike | null>}
-   */
-  async function loadCandidateDocument(candidate, { fullDocumentRequired }) {
-    const rawImg = candidate.descriptor.raw?.img;
-    if (!fullDocumentRequired && typeof rawImg === "string" && !isGenericSystemSvgIcon(rawImg)) {
-      return {
-        _id: candidate.id,
-        uuid: candidate.uuid,
-        name: candidate.descriptor.englishName ?? candidate.descriptor.raw?.name ?? "",
-        img: rawImg,
-      };
-    }
-
-    const rawPacks = collectionValues(/** @type {unknown} */ (getPacks()));
-    const pack = rawPacks
-      .map(entry => /** @type {FoundryPackLike | null | undefined} */ (entry))
-      .find(entry => entry?.collection === candidate.packId);
-    if (pack && typeof pack.getDocument === "function" && candidate.id) {
-      const doc = await pack.getDocument(candidate.id);
-      if (doc) {
-        return doc.uuid ? doc : { ...doc, uuid: candidate.uuid };
-      }
-    }
-
-    if (!fullDocumentRequired && typeof rawImg === "string" && rawImg.trim()) {
-      return {
-        _id: candidate.id,
-        uuid: candidate.uuid,
-        name: candidate.descriptor.englishName ?? candidate.descriptor.raw?.name ?? "",
-        img: rawImg,
-      };
-    }
-
-    return null;
+    return members.concat((await Promise.all([...uuids].map(loadMember))).filter(member => member !== null));
   }
 
   /**
@@ -1212,7 +1097,9 @@ export function createEntryCatalog(deps) {
       },
     );
     if (!cand) return null;
-    return loadCandidateDocument(cand, { fullDocumentRequired: true });
+    const pack = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks())).find(p => p.collection === cand.packId);
+    const doc = await pack?.getDocument?.(cand.id);
+    return doc ? (doc.uuid ? doc : { ...doc, uuid: cand.uuid }) : null;
   }
 
   /**
@@ -1319,15 +1206,13 @@ export function createEntryCatalog(deps) {
   return {
     invalidateCache,
     findExistingWorldDocument,
-    resolveTruesightPeers,
     resolveTruesightPeersBatch,
     getSnapshotSourceAliasMap,
     getSnapshotIndexLookup,
     getSnapshotDescriptorsForProp,
     getSnapshotCorrespondencePool,
     getDocumentEntryPool,
-    resolveSnapshotCorrespondence,
-    loadCandidateDocument,
+    resolveComposeMembers,
     resolveDependencyTarget,
     resolveBatchVisuals,
     findOfficialEntityDocument,

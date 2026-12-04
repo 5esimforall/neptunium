@@ -272,7 +272,7 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
   );
 });
 
-test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external isolation, and single localMechanicsReuseMode toggle", async () => {
+test("entry-catalog & importer compose independent dimensions with the 5.3 gate, external isolation, and reuse policy", async () => {
   let settings = {
     activeSnapshotId: "snap-unified",
     snapshotStorePath: "neptunium-snapshots",
@@ -473,7 +473,7 @@ test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external is
     auditNotes: [],
   };
 
-  // 1. L3 Official Paid Book beats Official SRD and sets sourcePackId / sourcePackLabel
+  // 1. Official book mechanics precede SRD and sets sourcePackId / sourcePackLabel
   const fbBook = await importer.prepareSpellDocument(fireball24);
   assert.equal(fbBook.document.flags.neptunium.automationSource, "official-book");
   assert.equal(fbBook.document.flags.neptunium.sourcePackId, "dnd-players-handbook.spells");
@@ -481,7 +481,7 @@ test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external is
   assert.ok(Object.hasOwn(fbBook.document.system.activities, "bookSave001"));
   assert.equal(fbBook.delivery.mechanicsSource, "official-book");
 
-  // 2. L2 errata recipe overrides L3 mechanics while keeping L3 icon (without marking srdReused)
+  // 2. The errata recipe supplies mechanics; the book supplies art.
   const fbRecipe = await importer.prepareSpellDocument(fireball24, {
     extraRecipes: [
       {
@@ -494,13 +494,14 @@ test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external is
       },
     ],
   });
-  assert.equal(fbRecipe.srdReused, false);
+  assert.equal(fbRecipe.provenance.mechanics.source, "recipe");
+  assert.equal(fbRecipe.provenance.visual.source, "official-book");
   assert.equal(fbRecipe.document.flags.neptunium.automationSource, "recipe");
   assert.equal(fbRecipe.document.img, "modules/dnd-players-handbook/assets/fireball-book.webp");
   assert.equal(fbRecipe.delivery.recipeId, "spell.xphb.fireball.test-override");
   assert.equal(fbRecipe.delivery.mechanicsUuid, null);
 
-  // 3. L3 5.3 valid hot-pack reuses mechanics + pack icon in one pass and records installed-pack provenance
+  // 3. A valid 5.3 pack reuses mechanics + pack icon in one pass and records installed-pack provenance
   const boltRec = {
     identity: {
       key: "spell|ghpg|crimson bolt",
@@ -528,21 +529,21 @@ test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external is
     auditNotes: [],
   };
   const boltHot = await importer.prepareSpellDocument(boltRec);
-  assert.equal(boltHot.srdReused, true);
+  assert.equal(boltHot.provenance.mechanics.source, "publisher-pack");
   assert.equal(boltHot.document.flags.neptunium.automationSource, "installed-pack");
   assert.equal(boltHot.document.flags.neptunium.sourcePackId, "grim-hollow.spells");
   assert.equal(boltHot.document.flags.neptunium.sourcePackLabel, "Grim Hollow Spells");
   assert.ok(Object.hasOwn(boltHot.document.system.activities, "ghBoltAct01"));
   assert.equal(boltHot.document.img, "modules/grim-hollow/assets/crimson-bolt.webp");
 
-  // 4. Switching localMechanicsReuseMode -> "official-only" blocks unlinked L3 hot-packs (no independent visual fallback)
+  // 4. Official-only limits mechanics, not visuals.
   settings.localMechanicsReuseMode = "official-only";
   const boltOfficialOnly = await importer.prepareSpellDocument(boltRec);
-  assert.equal(boltOfficialOnly.srdReused, false);
+  assert.equal(boltOfficialOnly.provenance.mechanics.rejected[0].reason, "official-only");
   assert.equal(boltOfficialOnly.document.flags.neptunium.automationSource, "english-structured");
-  assert.notEqual(boltOfficialOnly.document.img, "modules/grim-hollow/assets/crimson-bolt.webp");
+  assert.equal(boltOfficialOnly.document.img, "modules/grim-hollow/assets/crimson-bolt.webp");
 
-  // 5. Rejected legacy 3.x hot-pack under "all" records delivery.rejectedReason and stays L4 native without borrowing art
+  // 5. A 3.x shell cannot supply mechanics; its illustration is still usable.
   settings.localMechanicsReuseMode = "all";
   const blightedRec = {
     ...boltRec,
@@ -556,17 +557,17 @@ test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external is
     chinese: { ...boltRec.chinese, name: "枯萎射线", ENG_name: "Blighted Ray" },
   };
   const blighted = await importer.prepareSpellDocument(blightedRec);
-  assert.equal(blighted.srdReused, false);
+  assert.equal(blighted.provenance.mechanics.rejected[0].gate, "hot-pack-5.3");
   assert.equal(blighted.delivery.rejectedReason, "legacy-3x-shell");
   assert.equal(blighted.document.flags.neptunium.automationSource, "english-structured");
-  assert.notEqual(blighted.document.img, "modules/grim-hollow/assets/blighted-ray.webp");
+  assert.equal(blighted.document.img, "modules/grim-hollow/assets/blighted-ray.webp");
 
-  // 6. "off" disables all local pack alignment completely
+  // 6. Off keeps native mechanics even when a book has reusable activities.
   settings.localMechanicsReuseMode = "off";
   const fbOff = await importer.prepareSpellDocument(fireball24);
-  assert.equal(fbOff.srdReused, false);
+  assert.equal(fbOff.provenance.visual.source, "official-book");
   assert.equal(fbOff.document.flags.neptunium.automationSource, "english-structured");
-  assert.notEqual(fbOff.document.img, "modules/dnd-players-handbook/assets/fireball-book.webp");
+  assert.equal(fbOff.document.img, "modules/dnd-players-handbook/assets/fireball-book.webp");
 
   // 7. Monsters preserve bilingual statblock/action synthesis even with official pack installed
   settings.localMechanicsReuseMode = "all";
@@ -781,12 +782,12 @@ test("buildDeliverySummary renders handover + base, world badge, hot-pack reject
         mechanicsUuid: "Compendium.dnd-players-handbook.spells.Item.1",
         recipeId: null,
         recipeOrigin: null,
+        visualSources: [{ source: "publisher-pack", packLabel: "Illustrated Grimoire" }],
+        externalHandoverStatus: "pending",
         externalAutomation: { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] },
         existingWorldUuid: "Item.world01",
         rejectedReason: "legacy-3x-shell",
       },
-      externalAutomation: { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] },
-      preferExternalDefault: true,
       isMonster: false,
     });
 
@@ -794,6 +795,7 @@ test("buildDeliverySummary renders handover + base, world badge, hot-pack reject
       findAll(handedOverBox, n => hasClass(n, "np-delivery-external-handover"))[0]?.textContent,
       "Import hands over to CPR · Base: Official Rulebook (Player's Handbook)",
     );
+    assert.equal(findAll(handedOverBox, n => hasClass(n, "np-delivery-artwork"))[0]?.textContent, "Artwork: Illustrated Grimoire");
     assert.equal(findAll(handedOverBox, n => hasClass(n, "np-delivery-world"))[0]?.title, "Item.world01");
     assert.equal(
       findAll(handedOverBox, n => hasClass(n, "np-delivery-rejected"))[0]?.title,
@@ -808,12 +810,6 @@ test("buildDeliverySummary renders handover + base, world badge, hot-pack reject
       pairingStatus: "en-only",
       automationSource: "english-structured",
       delivery: null,
-      externalAutomation: {
-        available: false,
-        preferredSource: null,
-        sources: [],
-      },
-      preferExternalDefault: false,
     });
     assert.equal(
       findAll(nativeBox, n => hasClass(n, "np-delivery-primary"))[0]?.textContent,

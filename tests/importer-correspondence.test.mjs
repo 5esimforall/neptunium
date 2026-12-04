@@ -8,7 +8,7 @@ import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosys
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { root } from "../tools/workspace.mjs";
 
-test("importer requests rich pack index fields and enforces single-pass same-edition official reuse without visual-sibling fallback", async () => {
+test("importer requests rich pack index fields and composes same-edition official mechanics and art without visual-sibling fallback", async () => {
   /** @type {string[][]} */
   const requestedFieldCalls = [];
   let spells24GetDocumentCalls = 0;
@@ -221,7 +221,8 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
     auditNotes: [],
   });
 
-  assert.equal(mindWhip.srdReused, true);
+  assert.equal(mindWhip.provenance.mechanics.source, "official-book");
+  assert.equal(mindWhip.provenance.visual.uuid, mindWhip.srdSourceUuid);
   assert.equal(mindWhip.srdSourceUuid, "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001");
   assert.equal(mindWhip.document.img, "modules/dnd-tashas-cauldron/assets/spells/mind-whip.webp");
   assert.ok(Object.hasOwn(mindWhip.document.system.activities, "tcoeAct000000001"));
@@ -277,7 +278,8 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
   });
 
   assert.equal(spells24GetDocumentCalls, 0);
-  assert.equal(counterspell14.srdReused, false);
+  assert.equal(counterspell14.provenance.mechanics.source, "english-structured");
+  assert.equal(counterspell14.provenance.visual.source, "base");
   assert.equal(counterspell14.srdSourceUuid, null);
   assert.notEqual(counterspell14.document.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
   assert.equal(Object.hasOwn(counterspell14.document.system.activities, "srd24ConSave0001"), false);
@@ -313,7 +315,7 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
   };
 
   const flameSwordPrepared = await importer.prepareEntityDocument("item", flameSwordRecord);
-  assert.equal(flameSwordPrepared.srdReused, false);
+  assert.equal(flameSwordPrepared.provenance.visual.source, "base");
   assert.equal(flameSwordPrepared.srdSourceUuid, null);
   assert.notEqual(flameSwordPrepared.document.img, "icons/weapons/swords/sword-broad-steel.webp");
   assert.equal(flameSwordPrepared.document.system.magicalBonus, 1);
@@ -340,7 +342,7 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
     chinese: { name: "奥术书房", ENG_name: "Arcane Study", source: "XDMG", entries: ["用于奥术研究的静谧书房。"] },
     auditNotes: [],
   });
-  assert.equal(bastionPrepared.srdReused, true);
+  assert.equal(bastionPrepared.provenance.mechanics.uuid, bastionPrepared.srdSourceUuid);
   assert.equal(bastionPrepared.srdSourceUuid, "Compendium.dnd-dungeon-masters-guide.bastions.Item.dmgBastArcStudy0");
   assert.equal(bastionPrepared.document.img, "modules/dnd-dungeon-masters-guide/assets/bastions/arcane-study.webp");
   assert.equal(bastionPrepared.document.flags.neptunium.automationSource, "official-book");
@@ -377,7 +379,8 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
     sideData: null,
     auditNotes: [],
   });
-  assert.equal(hellHoundPrepared.srdReused, true);
+  assert.equal(hellHoundPrepared.provenance.mechanics.source, "english-structured");
+  assert.equal(hellHoundPrepared.provenance.visual.assets.token.uuid, hellHoundPrepared.srdSourceUuid);
   assert.equal(hellHoundPrepared.document.img, "tokens/fiend/hell-hound.webp");
   assert.equal(hellHoundPrepared.document.prototypeToken.texture.src, "tokens/fiend/hell-hound-token.webp");
   assert.equal(hellHoundPrepared.document.system.attributes.hp.max, 45);
@@ -388,7 +391,7 @@ test("importer requests rich pack index fields and enforces single-pass same-edi
   assert.equal(saveAct.damage.parts[0].denomination, 6);
 });
 
-test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips virtual/asset packs, and blocks unlinked hot-packs under official-only", async () => {
+test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips virtual/asset packs, and keeps art independent of official-only", async () => {
   /** @type {"all" | "official-only" | "off"} */
   let localMechanicsReuseMode = "official-only";
 
@@ -423,7 +426,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
               name: "鲜血箭 Blood Bolt",
               type: "spell",
               img: "modules/grim-hollow/assets/blood-bolt.webp",
-              system: { level: 1, source: { custom: "GHPG" } },
+              system: { level: 1, source: { custom: "GHPG", rules: "2014" } },
             },
           ],
         ]);
@@ -455,7 +458,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
               name: "Street Bruiser",
               type: "npc",
               img: "modules/pugilist-pack/assets/street-bruiser.webp",
-              system: { details: { cr: 4 }, source: { custom: "PUG" } },
+              system: { details: { cr: 4 }, source: { custom: "PUG", rules: "2014" } },
             },
           ],
         ]);
@@ -496,7 +499,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
       key: "spell|ghpg|blood bolt",
       prop: "spell",
       source: "GHPG",
-      rulesEdition: "unknown",
+      rulesEdition: "2014",
       englishName: "Blood Bolt",
       chineseName: "鲜血箭",
       library: "third-party",
@@ -518,27 +521,33 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
     auditNotes: [],
   };
 
-  // official-only: does not touch unlinked third-party packs (neither mechanics nor icons)
+  // official-only: the same member can supply art, but not mechanics.
   const underOfficialOnly = await importer.prepareSpellDocument(bloodBoltRecord);
-  assert.equal(underOfficialOnly.srdReused, false);
+  assert.equal(underOfficialOnly.provenance.mechanics.rejected[0].reason, "official-only");
   assert.equal(underOfficialOnly.document.flags.neptunium.automationSource, "english-structured");
-  assert.notEqual(underOfficialOnly.document.img, "modules/grim-hollow/assets/blood-bolt.webp");
+  assert.equal(underOfficialOnly.document.img, "modules/grim-hollow/assets/blood-bolt.webp");
 
   // Switching to "all" reuses both 5.3 mechanics and icon in a single pass, plus third-party monster portrait/token/action icon
   localMechanicsReuseMode = "all";
   const underAll = await importer.prepareSpellDocument(bloodBoltRecord);
-  assert.equal(underAll.srdReused, true);
+  assert.equal(underAll.provenance.mechanics.source, "publisher-pack");
   assert.equal(underAll.srdSourceUuid, "Compendium.grim-hollow.spells.Item.ghBloodBolt00001");
   assert.equal(underAll.document.img, "modules/grim-hollow/assets/blood-bolt.webp");
   assert.equal(Object.hasOwn(underAll.document.system.activities, "thirdPartyValidAct"), true);
   assert.equal(underAll.document.flags.neptunium.automationSource, "installed-pack");
+
+  const unknown = await importer.prepareSpellDocument({
+    ...bloodBoltRecord, identity: { ...bloodBoltRecord.identity, rulesEdition: "unknown" },
+  });
+  assert.equal(unknown.provenance.mechanics.source, "english-structured");
+  assert.equal(unknown.provenance.visual.source, "base");
 
   const bruiserPrepared = await importer.prepareMonsterDocument({
     identity: {
       key: "monster|pug|en:street bruiser",
       prop: "monster",
       source: "PUG",
-      rulesEdition: "unknown",
+      rulesEdition: "2014",
       englishName: "Street Bruiser",
       chineseName: "街霸",
       library: "third-party",
@@ -719,6 +728,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
               _id: "customWhip000001",
               uuid: "Compendium.custom-trusted.spells.Item.customWhip000001",
               name: "纯中文心灵鞭",
+              rulesEdition: "2014",
               type: "spell",
               img: "icons/magic/control/energy-stream-link-purple.webp",
             },
@@ -752,7 +762,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      localMechanicsReuseMode: "official-only",
+      localMechanicsReuseMode: "all",
     }),
     getPacks: () => packs,
     getTruesightCatalog: () => truesightCatalog,
@@ -893,7 +903,8 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
     sideData: null,
     auditNotes: [],
   });
-  assert.equal(tsPreparedWhip.srdReused, true);
+  assert.equal(tsPreparedWhip.provenance.mechanics.source, "publisher-pack");
+  assert.equal(tsPreparedWhip.provenance.visual.uuid, tsPreparedWhip.srdSourceUuid);
   assert.equal(tsPreparedWhip.srdSourceUuid, "Compendium.custom-trusted.spells.Item.customWhip000001");
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
@@ -1063,7 +1074,8 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     auditNotes: [],
   });
 
-  assert.equal(pulse.srdReused, true);
+  assert.equal(pulse.provenance.mechanics.source, "official-srd");
+  assert.equal(pulse.provenance.visual.source, "base");
   assert.equal(pulse.srdSourceUuid, "Compendium.dnd5e.spells.Item.srd14SvgSpell001");
   assert.ok(Object.hasOwn(pulse.document.system.activities, "srd14PulseAct001"), "Must keep 2014 SRD mechanics");
   assert.equal(Object.hasOwn(pulse.document.system.activities, "phb24WrongAct001"), false, "Must never adopt 2024 mechanics");
@@ -1192,7 +1204,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     sideData: null,
     auditNotes: [],
   });
-  assert.equal(silveryBarbs.srdReused, false);
+  assert.equal(silveryBarbs.provenance.visual.source, "base");
   assert.notEqual(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
 });
 

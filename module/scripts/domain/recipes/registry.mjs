@@ -409,6 +409,8 @@ export function resolveEffectiveAutomation({
   /** @type {RecipeTemplateName | null} */
   let recipeTemplate = null;
   let overrideSrd = false;
+  /** @type {ResolvedAutomationResult["iconRecipe"]} */
+  let iconRecipe = null;
 
   /** @param {RegisteredRecipeEntry} entry @param {boolean} explicitOverrideSetting */
   const applyEntry = (entry, explicitOverrideSetting) => {
@@ -420,10 +422,14 @@ export function resolveEffectiveAutomation({
       effectiveSideData.ignoreSrdAdvancement = true;
     }
     current = mergeSideDataDefinitions(current, effectiveSideData);
-    usedRecipe = true;
-    recipeId = compiled.recipeId;
-    recipeOrigin = entry.origin;
-    recipeTemplate = compiled.template;
+    if (effectiveSideData.img) iconRecipe = { recipeId: compiled.recipeId, recipeOrigin: entry.origin };
+    // An art-only patch can protect the base, but it did not supply its mechanics.
+    if (Object.keys(compiled.sideData).some(key => !["img", "ignoreSrdActivities", "ignoreSrdEffects", "ignoreSrdAdvancement"].includes(key))) {
+      usedRecipe = true;
+      recipeId = compiled.recipeId;
+      recipeOrigin = entry.origin;
+      recipeTemplate = compiled.template;
+    }
     if (entry.overrideSrd) {
       overrideSrd = true;
     } else if (explicitOverrideSetting && entry.recipe.overrideSrd === false) {
@@ -491,6 +497,7 @@ export function resolveEffectiveAutomation({
   const skipUpstreamSpellSideData = prop === "spell" && library !== "ours" && !useUpstreamSpellSideData;
   if (!skipUpstreamSpellSideData && recordSideData && typeof recordSideData === "object" && !Array.isArray(recordSideData)) {
     current = mergeSideDataDefinitions(current, recordSideData);
+    if (recordSideData.img !== undefined) iconRecipe = null;
     if (hasSubstantiveAutomationSideData(recordSideData)) {
       usedRecipe = false;
       recipeId = null;
@@ -511,6 +518,7 @@ export function resolveEffectiveAutomation({
     const inlineSd = extractInlineSideData(rawNode);
     if (inlineSd) {
       current = mergeSideDataDefinitions(current, inlineSd);
+      if (inlineSd.img !== undefined) iconRecipe = null;
       if (hasSubstantiveAutomationSideData(inlineSd)) {
         usedRecipe = false;
         recipeId = null;
@@ -540,6 +548,7 @@ export function resolveEffectiveAutomation({
   // 5. Explicit extraSideData & extraRecipes
   if (extraSideData && typeof extraSideData === "object" && !Array.isArray(extraSideData)) {
     current = mergeSideDataDefinitions(current, extraSideData);
+    if (extraSideData.img !== undefined) iconRecipe = null;
     if (hasSubstantiveAutomationSideData(extraSideData)) {
       usedRecipe = false;
       recipeId = null;
@@ -561,6 +570,7 @@ export function resolveEffectiveAutomation({
   return {
     sideData: current,
     sideDataImg,
+    iconRecipe,
     usedRecipe,
     recipeId,
     recipeOrigin,

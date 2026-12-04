@@ -9,12 +9,12 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 | 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
 | --- | --- | --- | --- |
 | **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、Babele 静态补缺生成器、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[babele-gap-pack.mjs](tools/babele-gap-pack.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
-| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、双向条目对应、SRD/视觉复用、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、双向条目对应、按维度组装与出处投影、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
 | **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册与一次性遗留迁移、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、统一条目集合发现（`entry-catalog.mjs`）、ApplicationV2 浏览窗口（含客观标签与 `delivery-summary.mjs` 交付摘要，`dnd5e` 枚举标签由 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs) 读取 `CONFIG.DND5E`）、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与 CPR Medkit 桥接 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs)、[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
 跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。拖放拦截在 `ready` 时安装：世界启用 libWrapper 时以 `neptunium` 名义注册 `MIXED` 包装，与 Moulinette 等其他 libWrapper 包装及 Cold Fish 的同类包装共存；未启用时直接替换 `fromDropData` 并逐层透传，机制细节见 Bifrost README。
 
-浏览窗口由 [browser-app.mjs](module/scripts/runtime/browser-app.mjs) 组装法术、怪物、综合条目、本地快照与世界刷新五个标签页并注入共享上下文；世界刷新标签页（[world-refresh-tab.mjs](module/scripts/runtime/world-refresh-tab.mjs)）仅对 GM 且存在刷新服务时可用，不可用的标签按钮隐藏，导航请求与持久化状态中的该标签回落到法术页。页眉只含标签栏、跳转快照页的快照药丸与“重新载入”按钮；法术审核模式开关与复制报告由法术页持有并放在其筛选行。前三个标签页共用 [entity-tab-shell.mjs](module/scripts/runtime/entity-tab-shell.mjs) 的列表—详情壳层与导入控件：标签页以声明式筛选描述（`FacetDescriptor`：键、控件类型、“全部”文案、选项生成、值解析）列出专属维度，规则代际、来源、资料库、配对四个通用维度由 `createCommonFacets` 提供；壳层据此生成控件与无障碍标签，持有并持久化筛选状态，负责回填、重置与事件，并渲染列表空状态与详情状态阶梯（无快照 / 索引载入 / 快照为空 / 预览载入 / 预览失败 / 未选择），标签页只渲染已载入的文档。列表行同样由壳层构建：统一的“中文名 · 英文名”标题、来源徽章与拖放载荷，标签页经 `describeRow` 只提供实体类型、元数据行与额外徽章；筛选变化使选中条目落出结果时，壳层改选首条结果，结果为空则回到未选择状态。列表是单选 `listbox`，选中行以 roving `tabindex` 作为唯一 Tab 停靠点；上下键、PageUp / PageDown 与 Home / End 在筛选结果内移动选中并跨页，壳层截停已处理的按键，避免 Foundry 画布快捷键同时响应；左右键与空格在列表中无动作，同样截停，以免平移画布或暂停游戏。搜索框在输入法组字期间暂缓筛选，`compositionend` 后按提交文本筛选一次。有搜索词且排序为默认时，三个标签页的纯领域排序函数改用 [index-sort.mjs](module/scripts/domain/index-sort.mjs) 的 `rankEntriesByRelevance`（名称精确 > 前缀 > 包含 > 其他字段，同级按官方 > 本地自制 > 第三方、再按偏好代际与原顺序）；偏好代际由浏览窗口读取世界设置 `dnd5e.rulesVersion` 后传入，领域层不触及 Foundry 全局。详情页顶部药丸区（`.np-pills`）仅展示来源+页码、规则代际、环阶/学派/CR/文档类等客观规则身份；机制底板、CPR/GPS 移交与单次保留底板勾选、双语配对、既有世界文档标记与本地合集跳过原因提示统一收拢在紧随其后的 `.np-delivery-summary` 摘要条中（[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)），并从属性表中移除旧 `Field.Automation` 行；法术审核模式下未定论抽样条目显示中性 `"○"`（`.np-review-pending`）。列表下方是三个条目标签页与审计表共用的分页器（[page-navigator.mjs](module/scripts/runtime/page-navigator.mjs)）：页码框为可输入的 `spinbutton`，跳页只换页不改选中，页码随视图状态持久化。筛选栏常显搜索、专属维度与排序，`group: "more"` 的维度收进计数的“更多筛选”折叠区（展开状态随视图状态持久化），并提供“清除筛选”；标签页的 `renderDocument` 返回导入栏，由壳层追加到详情末尾并吸附底部；当前用户没有任何导入目标时，导入栏只保留名称与描述语言选项，以按文档类说明缺少的创建权限代替目标列表与导入按钮。用户操作的结果经共享的 `BrowserFeedback` 汇报：成功与部分成功走 Foundry toast，失败进入唯一一条可关闭的 `role="alert"` 横幅，切换标签页或合集类别、开始下一次操作时清除。带数量的短语经共享上下文的 `tp` 按界面语言的 CLDR 复数类别读取 `NEPTUNIUM.<键>.<类别>`，缺失时回落 `.other`；中文只需提供 `.other`，`tools/check.mjs` 据此比较各语言的键集。详情中的转换 HTML 经壳层的 `setRichHtml` 显示：载入预览后调用 Foundry `TextEditor.enrichHTML`（隐藏密文）渲染内联掷骰与内容链接，结果按原 HTML 缓存，重绘同一预览时同步复用；导入的文档保留未渲染的原文。页眉标签栏采用 `tablist` / `tab` / `tabpanel` 语义，左右键与 Home / End 在标签间切换并移动焦点。Foundry 侧栏的物品、角色、日志与随机表目录各有一个入口按钮（[sidebar-button.mjs](module/scripts/runtime/sidebar-button.mjs) 的 `DIRECTORY_ENTRY_POINTS`），按条目导入后的文档类列出可达的标签与类别：浏览器当前停留的目标属于该目录时保持，否则打开首个目标。`openBrowser`（含 Quick Insert 与目录入口）与标签按钮统一调用 `navigate({ tab, key })`：窗口关闭或快照仍在加载时只记录“标签 + 条目”意图，由下一次完成的快照加载聚焦条目。导入、快照操作与世界刷新共用一个可订阅的忙碌状态（[runtime-utils.mjs](module/scripts/runtime/runtime-utils.mjs) 的 `createBusyState`）；导入按钮、快照卡片与构建器控件以及世界刷新控件经 `createBusyControls` 绑定它，任一操作开始即同步禁用，各控件另按自身前置条件（有导入目标、有激活快照、已选条目等）启用。快照卡片以本地化时间显示创建时刻，并按纯领域 [snapshot-health.mjs](module/scripts/domain/snapshot-health.mjs) 的 `assessSnapshotHealth` 对清单统计的判定显示警示药丸与说明。
+浏览窗口由 [browser-app.mjs](module/scripts/runtime/browser-app.mjs) 组装法术、怪物、综合条目、本地快照与世界刷新五个标签页并注入共享上下文；世界刷新标签页（[world-refresh-tab.mjs](module/scripts/runtime/world-refresh-tab.mjs)）仅对 GM 且存在刷新服务时可用，不可用的标签按钮隐藏，导航请求与持久化状态中的该标签回落到法术页。页眉只含标签栏、跳转快照页的快照药丸与“重新载入”按钮；法术审核模式开关与复制报告由法术页持有并放在其筛选行。前三个标签页共用 [entity-tab-shell.mjs](module/scripts/runtime/entity-tab-shell.mjs) 的列表—详情壳层与导入控件：标签页以声明式筛选描述（`FacetDescriptor`：键、控件类型、“全部”文案、选项生成、值解析）列出专属维度，规则代际、来源、资料库、配对四个通用维度由 `createCommonFacets` 提供；壳层据此生成控件与无障碍标签，持有并持久化筛选状态，负责回填、重置与事件，并渲染列表空状态与详情状态阶梯（无快照 / 索引载入 / 快照为空 / 预览载入 / 预览失败 / 未选择），标签页只渲染已载入的文档。列表行同样由壳层构建：统一的“中文名 · 英文名”标题、来源徽章与拖放载荷，标签页经 `describeRow` 只提供实体类型、元数据行与额外徽章；筛选变化使选中条目落出结果时，壳层改选首条结果，结果为空则回到未选择状态。列表是单选 `listbox`，选中行以 roving `tabindex` 作为唯一 Tab 停靠点；上下键、PageUp / PageDown 与 Home / End 在筛选结果内移动选中并跨页，壳层截停已处理的按键，避免 Foundry 画布快捷键同时响应；左右键与空格在列表中无动作，同样截停，以免平移画布或暂停游戏。搜索框在输入法组字期间暂缓筛选，`compositionend` 后按提交文本筛选一次。有搜索词且排序为默认时，三个标签页的纯领域排序函数改用 [index-sort.mjs](module/scripts/domain/index-sort.mjs) 的 `rankEntriesByRelevance`（名称精确 > 前缀 > 包含 > 其他字段，同级按官方 > 本地自制 > 第三方、再按偏好代际与原顺序）；偏好代际由浏览窗口读取世界设置 `dnd5e.rulesVersion` 后传入，领域层不触及 Foundry 全局。详情页顶部药丸区（`.np-pills`）仅展示来源+页码、规则代际、环阶/学派/CR/文档类等客观规则身份；机制底板、立绘来源、CPR/GPS 移交与单次保留底板勾选、双语配对、既有世界文档标记与本地合集跳过原因提示统一收拢在紧随其后的 `.np-delivery-summary` 摘要条中（[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)），并从属性表中移除旧 `Field.Automation` 行；法术审核模式下未定论抽样条目显示中性 `"○"`（`.np-review-pending`）。列表下方是三个条目标签页与审计表共用的分页器（[page-navigator.mjs](module/scripts/runtime/page-navigator.mjs)）：页码框为可输入的 `spinbutton`，跳页只换页不改选中，页码随视图状态持久化。筛选栏常显搜索、专属维度与排序，`group: "more"` 的维度收进计数的“更多筛选”折叠区（展开状态随视图状态持久化），并提供“清除筛选”；标签页的 `renderDocument` 返回导入栏，由壳层追加到详情末尾并吸附底部；当前用户没有任何导入目标时，导入栏只保留名称与描述语言选项，以按文档类说明缺少的创建权限代替目标列表与导入按钮。用户操作的结果经共享的 `BrowserFeedback` 汇报：成功与部分成功走 Foundry toast，失败进入唯一一条可关闭的 `role="alert"` 横幅，切换标签页或合集类别、开始下一次操作时清除。带数量的短语经共享上下文的 `tp` 按界面语言的 CLDR 复数类别读取 `NEPTUNIUM.<键>.<类别>`，缺失时回落 `.other`；中文只需提供 `.other`，`tools/check.mjs` 据此比较各语言的键集。详情中的转换 HTML 经壳层的 `setRichHtml` 显示：载入预览后调用 Foundry `TextEditor.enrichHTML`（隐藏密文）渲染内联掷骰与内容链接，结果按原 HTML 缓存，重绘同一预览时同步复用；导入的文档保留未渲染的原文。页眉标签栏采用 `tablist` / `tab` / `tabpanel` 语义，左右键与 Home / End 在标签间切换并移动焦点。Foundry 侧栏的物品、角色、日志与随机表目录各有一个入口按钮（[sidebar-button.mjs](module/scripts/runtime/sidebar-button.mjs) 的 `DIRECTORY_ENTRY_POINTS`），按条目导入后的文档类列出可达的标签与类别：浏览器当前停留的目标属于该目录时保持，否则打开首个目标。`openBrowser`（含 Quick Insert 与目录入口）与标签按钮统一调用 `navigate({ tab, key })`：窗口关闭或快照仍在加载时只记录“标签 + 条目”意图，由下一次完成的快照加载聚焦条目。导入、快照操作与世界刷新共用一个可订阅的忙碌状态（[runtime-utils.mjs](module/scripts/runtime/runtime-utils.mjs) 的 `createBusyState`）；导入按钮、快照卡片与构建器控件以及世界刷新控件经 `createBusyControls` 绑定它，任一操作开始即同步禁用，各控件另按自身前置条件（有导入目标、有激活快照、已选条目等）启用。快照卡片以本地化时间显示创建时刻，并按纯领域 [snapshot-health.mjs](module/scripts/domain/snapshot-health.mjs) 的 `assessSnapshotHealth` 对清单统计的判定显示警示药丸与说明。
 
 ---
 
@@ -40,16 +40,17 @@ flowchart TD
     subgraph SG_DOM["3. 纯领域核心引擎 (零 Node/Foundry 依赖)"]
         P_CLI["按需懒加载索引与 LRU 分片缓存"]
         P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
-        P_LAYER["配方/侧载裁决 + source-tier 5.3 安全闸门"]
+        P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
+        P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
         P_CORR["双向规范对应引擎 entry-correspondence"]
         P_QA["离线质量防线: corpus linter · spell auditor"]
     end
 
     subgraph SG_RT["4. Foundry V13 运行壳层"]
-        P_CAT["统一条目集合层 entry-catalog (热合集·世界·Truesight·Cold Fish 只读)"]
+        P_CAT["entry-catalog：本地匹配 + Truesight 已确认成员 + 当前快照世界副本"]
         P_SEARCH["全局检索与 8 类虚拟合集 (delivery: fallback)"]
         P_IMP["浏览预览 (客观药丸 + delivery-summary)、拖放拦截与按需物化导入"]
-        P_MED["同代际导入移交 + 跨代际隔离探测 + CPR Medkit 虚拟提供方"]
+        P_MED["CPR Medkit：同代际只读探测、创建后移交、虚拟提供方"]
         P_REF["存量世界文档比对与可控刷新"]
     end
 
@@ -75,14 +76,16 @@ flowchart TD
     P_REC_RT -->|"免重建快照生效"| P_LAYER
     P_CONV --> P_LAYER
     P_CORR --> P_CAT
-    P_CAT -->|"P2 官方 → P3 5.3 本地热合集 → 视觉"| P_LAYER
+    P_CAT -->|"resolveComposeMembers：已加载的可见成员"| P_COMPOSE
+    P_LAYER -->|"base"| P_COMPOSE
+    P_MED -.->|"只读探测结果与本次目标偏好"| P_COMPOSE
     P_CLI -->|"index/*.json"| P_CAT
     P_CAT -->|"批量视觉索引"| P_SEARCH
     P_SEARCH --> P_ECO_FIND
-    P_ECO_FIND -.->|"Truesight 同组 / Cold Fish searchCatalog"| P_CAT
-    P_LAYER -->|"内存转换产物 + DeliverySummary"| P_IMP
+    P_ECO_FIND -.->|"仅读 Truesight 同组；不读冷库"| P_CAT
+    P_COMPOSE -->|"document + provenance → DeliverySummary"| P_IMP
     P_IMP --> P_WORLD
-    P_IMP -->|"同代际启用移交"| P_MED
+    P_IMP -->|"Item 创建后，按出处与单次选择移交"| P_MED
     P_WORLD <-->|"Medkit 双向切换与写保护"| P_MED
     P_MED <--> P_ECO_AUTO
     P_CORR --> P_REF
@@ -128,42 +131,35 @@ flowchart TD
 
 ---
 
-### 子系统二：按需转换、四层交付优先级与统一条目池
+### 子系统二：成员 → 按维度组装 → 出处与交付摘要
 
-当条目在浏览器被预览、通过虚拟合集拖放或由 API/Medkit 按需请求时，领域转换器从 `ShardRecord` 出发，沿**规则结构轨**、**桌面语言轨**、**配方/侧载裁决链**生成原生底座，再由统一条目集合层 [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs)（每类 `documentName` 维护单一合并索引池）与 [source-tier.mjs](module/scripts/domain/source-tier.mjs) 按 **L1–L4** 四层优先级仲裁、`applyCorrespondenceDelivery` 单次完成机制与非占位图标/立绘复用，并产出精简的 `DeliverySummary`：
-
-1. **来源分级与安全隔离（`classifyCompendiumPack`）**：按合集包名与元数据将本地包划分为 `official-book`（如 `dnd-players-handbook`、`dnd-tashas-cauldron`）、`official-srd`（`dnd5e.*`）、`hot-pack`（含出版商拓展包 `publisher-pack` 与社区合集包 `community-pack`）、`external-automation`（`chris-premades`、`gambits-premades`、`midi-item-showcase-community`、`automated-crafted-creations`，严格隔离至 L1 Medkit 移交，绝不进入条目集合索引与 L3 机制复用）及 `virtual-self`（跳过自身 `neptunium.*` 虚拟合集）。
-2. **四层交付优先级（L1–L4）与 5.3 安全闸门（`validateHotPackMechanismCandidate`）**：
-   - **L1 外部自动化移交**：同代际 CPR / GPS / MISC 自动化在物品写入后经 CPR Medkit 接管（仅在 `preferExternalAutomationOnImport` 启用且用户未于预览取消移交时生效）。
-   - **L2 显式覆盖配方**：`overrideSrd: true` 的高优先级规则配方或显式覆盖侧载（仍可同趟借用同代际本地匹配条目的非占位图标，但不覆盖机制且不标记 `srdReused`）。
-   - **L3 统一本地 5.3 合集池**：由单一 `localMechanicsReuseMode` 控制范围（`"all"` / `"official-only"` / `"off"`），按 **Truesight 显式同组 > `official-book` > `official-srd` > `hot-pack`（`publisher-pack` > `community-pack`）** 仲裁同规则代际无歧义对应（不进行跨代际 `visual-sibling` 回退、不读取 `512-zh-fix` 缩略图映射或 Cold Fish 索引）。命中 `hot-pack` 时须通过同代际、无外部宏标志、非 3.x 旧壳且含合法 5.3 `activities`/`advancement`/`effects` 的安全闸门；被拒原因记入 `delivery.rejectedReason` 并直接保持 L4 原生，不再做独立视觉兜底。怪物 NPC 始终只做立绘/Token/内嵌图标匹配，绝不覆盖双语数值与动作。
-   - **L4 Neptunium 原生**：`default` 层声明式配方、侧载与 5etools 结构化原生推导及按结构细分的内置图标。
-
-转换过程中的回落、改写与降级以 `{ code, params }` 转换说明随结果返回（`warnings`），代码与英文模板登记在 [conversion-notice.mjs](module/scripts/domain/conversion-notice.mjs)。浏览器详情页经 `formatConversionNotice` 按 `NEPTUNIUM.ConversionNotice.<code>` 本地化显示，未登记译文回落英文模板；离线语料检查与法术审计按代码汇总 `noticeCodeCounts`。
+预览与导入共用同一条准备路径。转换器用英文结构（`zh-only` 用中文结构）生成规则，按桌面语言生成名称和正文，合并配方与侧载，产出一份可独立使用的原生底座。运行壳层只负责取得成员、探测本次目标和写入；不再为法术、通用条目或怪物分别挑一个合集并合并。
 
 ```mermaid
 flowchart TD
-    S2_REC["按需拉取 ShardRecord (english / chinese / sideData / recipe)"] --> S2_RULE{"规则结构源判定"}
-    S2_RULE -->|"bilingual / en-only"| S2_EN["英文结构源 record.english"]
-    S2_RULE -->|"zh-only"| S2_ZH["中文结构源 record.chinese"]
-    S2_REC --> S2_LANG["语言渲染轨: text-renderer + automation-labels (按 nameMode / descLang)"]
-    S2_EN --> S2_SEM["原生标准层: semantics/ 保守提取单段语义 → activity-mapper"]
-    S2_ZH --> S2_SEM
-    S2_LANG --> S2_MERGE["mergeSideData 合并基础活动/效果与配方/侧载产物"]
-    S2_SEM --> S2_MERGE
-    S2_RES["配方与侧载裁决 resolveEffectiveAutomation (L2 覆写 / L4 默认)"] --> S2_MERGE
-    S2_CAT["entry-catalog 统一单一合集池: Truesight · official-book · official-srd · hot-pack"] --> S2_MECH_Q{"localMechanicsReuseMode 允许且同代际无歧义命中?"}
-    S2_MERGE --> S2_MECH_Q
-    S2_MECH_Q -->|"L2 overrideSrd: true"| S2_L2["保留 L2 配方机制，仅采纳同代际 L3 非占位图标"]
-    S2_MECH_Q -->|"L3 官方书 / SRD"| S2_SRD["单趟继承官方机制与非占位图标 (official-book / srd-reuse)"]
-    S2_MECH_Q -->|"L3 热合集通过 5.3 安全闸门"| S2_HOT["单趟继承 5.3 合集机制与图标 (installed-pack)"]
-    S2_MECH_Q -->|"未命中 / 闸门拦截 / 关闭"| S2_SELF["直接保留 L4 Neptunium 原生机制与内置/显式图标 (rejectedReason)"]
-    S2_L2 --> S2_EXIT
-    S2_SRD --> S2_EXIT
-    S2_HOT --> S2_EXIT
-    S2_SELF --> S2_EXIT["dnd5e-rules 防线归一化 + 真实依赖物化 + L1 外部单代际探测 (skipExternalProbe 防递归)"]
-    S2_EXIT --> S2_OUT["输出原生 dnd5e 文档 (flags.neptunium + correspondence + DeliverySummary)"]
+    S2_REC["ShardRecord：结构源、双语文本、配方与侧载"] --> S2_BASE["转换器 → base：原生文档、显式图标出处、机制复用约束"]
+    S2_LOCAL["可见热合集索引：同代际、类型与身份无歧义"] --> S2_MEM
+    S2_GROUP["Truesight 已确认同组 UUID + 当前快照世界副本"] --> S2_MEM
+    S2_MEM["resolveComposeMembers：按 UUID 去重，加载成员及其 role"] --> S2_COMPOSE
+    S2_BASE --> S2_COMPOSE["composeDocument({ base, members, preferences })"]
+    S2_PREF["桌面偏好、导入目标、同代际外部探测"] --> S2_COMPOSE
+    S2_COMPOSE --> S2_DOC["document：底座文本 + 实际采用的机制 + 独立挑选的视觉"]
+    S2_COMPOSE --> S2_PROV["provenance：text / mechanics / visual / externalHandover、逐维度拒绝原因"]
+    S2_PROV -->|"provenanceToAutomationSource + 机制来源字段"| S2_DOC
+    S2_PROV -->|"provenanceToDeliverySummary"| S2_SUM["预览：机制底板、立绘、外部移交、既有世界副本"]
+    S2_DOC --> S2_WRITE["显式导入原生文档（创建后移交见子系统三）"]
 ```
+
+| 环节 | 模块与职责 |
+| --- | --- |
+| 底座 | [法术](module/scripts/domain/spell-converter.mjs)、[怪物](module/scripts/domain/monster-converter.mjs)、[物品](module/scripts/domain/item-converter.mjs)、[职业与特性](module/scripts/domain/class-converter.mjs)、[种族与背景](module/scripts/domain/origin-converter.mjs)、[表与日志](module/scripts/domain/table-journal-converter.mjs)。[配方登记表](module/scripts/domain/recipes/registry.mjs) 分开记录实际提供机制与图标的配方；[compose-base.mjs](module/scripts/domain/compose-base.mjs) 将生效的侧载限制与图标出处交给组装器。转换回落与降级仍通过 [conversion-notice.mjs](module/scripts/domain/conversion-notice.mjs) 的 `warnings` 单独报告。 |
+| 成员（C5 过渡） | [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的 `resolveComposeMembers(snapDesc, { snapshotId, sourceAliasMap? }): Promise<ComposeMember[]>` 是组装唯一的成员入口。[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs) 按合集保留每个无歧义的同代际匹配，而非只返回全局最优项；无从区分的同包条目或冲突的母项不按名称猜测。另取 Truesight 已确认的可见同组成员，以及当前快照中 `(prop, key, snapshotId)` 相同的可见世界副本（含可见角色的内嵌 Item）。按 UUID 去重，只加载命中的正文；不采用自身虚拟合集、冷库、外部自动化包或隐藏文档。尚未切换到 Truesight 有效成员投影，未启用 Truesight 时仍有本地匹配；C6 只需替换这一入口的成员发现。 |
+| 组装 | [compose.mjs](module/scripts/domain/compose.mjs) 只接受普通数据（[类型](types/compose.d.ts)）。[source-tier.mjs](module/scripts/domain/source-tier.mjs) 负责来源分类与热合集 5.3 机制闸门；[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs) 仅提供机制字段复制、图标/怪物美术选择与指纹工具，不决定谁胜出。 |
+| 交付 | [importer.mjs](module/scripts/runtime/importer.mjs) 的 `resolveDeliveryInputs` 取成员与本次偏好，`composeDelivery` 返回组装文档、出处及其摘要投影。[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs) 只渲染投影，不再查询合集或再次探测外部提供方。 |
+
+- **文本**始终来自底座，保留英文原名与选定的名称、说明语言。**机制**只接受明确同代际的 Item 成员：官方书 → SRD → 出版商热合集 → 社区热合集，同角色按 UUID 稳定排序；跳过没有实际可复用字段的成员。热合集还须通过 5.3 闸门（原生活动、成长项或效果，拒绝旧结构和外部宏标志）。`localMechanicsReuseMode` 的 `official-only` / `off` 只限制机制；`overrideSrd` 保留底座机制，世界副本从不提供机制。规则代际不符或未知、正文不可用的成员不提供任何维度。
+- **视觉**独立挑选：显式指定的图标保留，否则从同代际成员选可用非占位图，不受机制设置或热合集机制闸门约束。物品与随机表优先具体插图，通用系统分类图仅用于填补占位图。怪物保留底座数值和动作，逐一记录立绘、Token、已匹配内嵌条目图标的出处；随机表只借图，不替换表项；日志保留原生内容。摘要分别列出实际机制与立绘来源，不把“找到了成员”当作“采用了它”。
+- **预览与依赖**：预览只解析可用的真实 UUID，不创建依赖。显式导入职业、子职、种族或背景时，如有缺失依赖且组装未采纳成员的 `advancement`，才物化所需特性/法术，以真实 UUID 重转底座，并用同一批成员和探测结果组装；若已采纳成员的成长项，不留下无用的世界物品。物品附带法术仍按原有绑定路径处理。全局检索列表的批量图标是独立的轻索引路径，不为列表加载完整成员。
 
 #### 配方与侧载裁决优先级（`resolveEffectiveAutomation`）
 
@@ -178,17 +174,18 @@ flowchart TD
 | **5. 调用覆写参数** | 显式传入的 `extraSideData` → `extraRecipes (errata)` | 按参数自身声明 |
 | **6. 运行期最高优先级** | 世界设置 `customRecipesJson` → 公开 API `registerRecipes`（免重建快照即时生效） | **默认 `true`**（显式设为 `false` 可让位给 SRD） |
 
-#### `flags.neptunium.automationSource` 溯源枚举
+#### 从机制出处投影到 `flags.neptunium.automationSource`
 
-| 字段值 | 生效条件 | 附带字段 |
+| `provenance.mechanics.source`（实际采用者） | `automationSource` | 附带字段 |
 | --- | --- | --- |
-| `"official-book"` | 命中同代际已安装官方规则书合集（L3）并继承机制，且未被 L2 配方 `overrideSrd` 阻断；若桌面 `nameMode` 为中文则同步中文化活动/效果标签 | `srdSourceUuid`、`sourcePackId`、`sourcePackLabel` |
-| `"srd-reuse"` | 命中同代际 `dnd5e` 官方 SRD 合集（L3）并继承机制，且未被 `overrideSrd` 阻断 | `srdSourceUuid`、`sourcePackId`、`sourcePackLabel` |
-| `"installed-pack"` | 命中通过 5.3 安全闸门（`validateHotPackMechanismCandidate`）的本地热合集（L3）并继承机制，或经 Truesight 显式同组确认 | `srdSourceUuid`、`sourcePackId`、`sourcePackLabel` |
-| `"recipe"` | 声明式 `RuleRecipe` 编译产物最终主导自动化（L2 覆写或 L4 默认未被 L3 替代） | `recipeId`、`recipeOrigin`（`builtin` / `ours` / `inline` / `world` / `api`） |
-| `"side-data"` | 由非配方的 `recordSideData`、内联 `sideData` 或 `extraSideData` 提供实质自动化 | — |
-| `"english-structured"` | 无外部或配方覆盖，完全由 `record.english` 经语义提取与映射器保守推导（含怪物双语统计/动作） | — |
-| `"chinese-structured"` | 无英文上游的 `zh-only` 条目，依据 `record.chinese` 结构字段与保守中文规则语义直接推导 | — |
+| `official-book` | `"official-book"` | 实际机制成员的 `srdSourceUuid`、`sourcePackId`、`sourcePackLabel` |
+| `official-srd`（`dnd5e.*`） | `"srd-reuse"` | 同上 |
+| `publisher-pack` / `community-pack`（通过 5.3 机制闸门） | `"installed-pack"` | 同上；Truesight 确认身份不豁免机制校验 |
+| `recipe` | `"recipe"` | `recipeId`、`recipeOrigin`；合集接替机制时清理，不因配方只提供图标而保留 |
+| `side-data` | `"side-data"` | — |
+| `english-structured` / `chinese-structured` | 同名枚举值 | 英文结构 / 无英文上游的中文结构 |
+
+Item 仅借图不写合集机制字段。Actor / RollTable 仍可用既有 `srdSourceUuid` 指向实际提供美术的一个真实合集文档，不写世界 UUID。完整的 `visual.assets`、拒绝明细、`existingWorldUuid` 和待执行的外部移交仅在出处/摘要中流转，不冒充已持久化的机制来源。
 
 ---
 
@@ -198,12 +195,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    S3_ENT["入口: importer.mjs 直接导入 或 拖放触发 createItem"] --> S3_SAVE[("标准原生 dnd5e 文档落盘 (flags.neptunium 就位)")]
-    S3_SAVE --> S3_GUARD["metadata-guard 监听 4 类 preUpdate* Hook 防止全量覆写抹除身份"]
-    S3_SAVE --> S3_HAND{"命中 preferExternalAutomationOnImport 且未在预览取消移交?"}
-    S3_HAND -->|"否"| S3_STAY["保持 Neptunium 配方或原生标准结构"]
-    S3_HAND -->|"是"| S3_SUP["抑制自身候选注入并调用 compendiumUtils.getAllAutomations"]
-    S3_SUP --> S3_ALIAS["fvtt-zh-aliases 共享路由凭 flags.neptunium.englishName 命中 CPR/GPS/MISC"]
+    S3_ENT["组装 Item：externalHandover.status + 本次预览选择"] --> S3_SAVE[("创建标准原生文档，保留本地底板与 flags.neptunium")]
+    S3_SAVE --> S3_GUARD["metadata-guard 监听 4 类 preUpdate*，保护既有身份"]
+    S3_SAVE --> S3_HAND{"pending 且未取消，或 available 且本次主动选择？"}
+    S3_HAND -->|"否 / 不同代际 / 禁止目标"| S3_STAY["保留已组装文档，不触发外部移交"]
+    S3_HAND -->|"是"| S3_SUP["创建后经原有 bridge 查询外部候选，抑制自身候选"]
+    S3_DROP["无预览的拖放 createItem：依既有目标策略"] --> S3_SUP
+    S3_SUP --> S3_ALIAS["fvtt-zh-aliases 凭 flags.neptunium.englishName 对齐提供方目录"]
     S3_ALIAS --> S3_PICK{"排除 neptunium 后存在外部候选?"}
     S3_PICK -->|"是"| S3_APPLY["调用 itemUtils.itemUpdate 原地接管自动化 (保留中文名、正文、立绘与出处)"]
     S3_PICK -->|"否 / 异常回退"| S3_STAY
@@ -219,7 +217,8 @@ flowchart TD
 > [!NOTE]
 > 上图中 `computeNeptuniumMedkitVersion` 剥离客户端 `nameMode`、`descriptionLanguage`、显示名称与图标路径，仅对机械字段与配方出处计算确定性指纹 `<originTag>+<8hex>`，避免多语言客户端之间出现虚假过时提醒。
 
-- **导入期移交与依赖抑制**：`preferExternalAutomationOnImport` 默认设为 `"player-and-standalone"`（仅对独立世界物品及导入到玩家角色卡 `character` 或持有职业项的条目自动移交，跳过批量 NPC 怪物的逐条内嵌移交以避免延时，世界未启用 CPR 时无外部开销）；设为 `"all"` 时同时对怪物内嵌法术（`schemaVersion: 1`）与怪物特性（`flags.neptunium.section`）统一尝试移交，单条失败静默保留原生落盘。合集包（`pack`）目标、托管依赖物化（[importer.mjs](module/scripts/runtime/importer.mjs) `resolveEntityDependencies`）及世界刷新内嵌物品创建（[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs)）均显式携带 `neptuniumSkipExternalHandover: true`，并通过按 `key` 作用域隔离的 `withSuppressedCreateHook` 抑制重复 `createItem` 触发。
+- **显式 Item 导入**：[importer.mjs](module/scripts/runtime/importer.mjs) 把同代际探测和实际目标交给组装器。预览显示 `pending`（默认移交，可单次取消）或 `available`（可单次选用），切换目标时重新准备。创建成功后才调用原有桥接，不以移交意向改写本地机制出处；无候选、跨代际、未知代际和合集目标均不移交。
+- **其他创建路径**：无预览的拖放仍使用原 `createItem` Hook。默认 `preferExternalAutomationOnImport = "player-and-standalone"` 适用于独立世界物品、玩家角色或持有职业项的角色。Actor 本身不移交；设为 `"all"` 时，创建 NPC 后才逐条尝试其内嵌法术和怪物特性。合集目标由 Hook 检查 `item.pack` 跳过；托管依赖与[世界刷新内嵌物品](module/scripts/runtime/world-refresh-service.mjs)创建时携带 `neptuniumSkipExternalHandover: true`。显式创建世界/角色物品时另以 `withSuppressedCreateHook` 避免重复触发。
 - **抗噪短路、ActorMedkit、单代际探测与非递归约束**：[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs) 在默认 `recipes-only` 且无外部接管时先查快照索引 `recipeIndexCount`/`hasRecipe` 与注册配方表（并在旧快照加载分片后通过 `hasPotentialRecipeForRecord` 二次预检），直接短路非配方常规物品，并在未显式应用 `"neptunium"` 时跳过非法术 NPC 怪物特性（`flags.neptunium.section`）以免误配；`resolveNeptuniumCandidate` 调用转换/复用管线时固定传递 `skipExternalProbe: true` 防止自包装递归调用 `getAllAutomations`；`probeExternalAutomations` 仅按条目自身规则代际（`2014` / `2024`）探测外部可用提供方摘要。生成的按需合成候选同时携带 `pack: "neptunium"` 与 `flags["chris-premades"].info`，兼容 CPR `ActorMedkit.readyData()` / `_update()` 的整卡检索与批量应用。命中与未命中分别存入 256 槽 LRU 与 2048 槽负缓存。与 `fvtt-zh-aliases` 共享路由（`Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`）互不干扰；前者优先按 `flags.neptunium.key` 或代际隔离的只读对齐函数 `matchWorldDocumentToSnapshot` 匹配当前快照，且在未携带 `flags.neptunium` 的外部世界物品候选文档上不强行认领身份。
 
 ---
@@ -266,7 +265,7 @@ flowchart TD
 | 维度 | 核心标识符 | 管线作用 |
 | --- | --- | --- |
 | **快照与检索范围** | `activeSnapshotId`、`snapshotStorePath`、`allowPlayerBrowse`、`globalSearchEntities`、`globalSearchLibraries` | 决定现役不可变快照来源及虚拟合集向 Quick Insert / Truesight 暴露的实体与书库范围 |
-| **语言与本地复用** | `defaultNameMode`、`defaultDescriptionLanguage`、`localMechanicsReuseMode`（`"all"` / `"official-only"` / `"off"`） | 控制展示名与正文语言轨，以及 L3 统一本地合集池（全部已验证 5.3 本地合集 / 仅官方规则书与 SRD / 关闭）同代际机制与非占位图标/立绘的复用范围 |
+| **语言与本地复用** | `defaultNameMode`、`defaultDescriptionLanguage`、`localMechanicsReuseMode`（`"all"` / `"official-only"` / `"off"`） | 控制展示名与正文语言轨，以及预览与导入的同代际机制范围（全部合格成员 / 仅官方书与 SRD / 关闭）；组装时视觉独立选择 |
 | **配方与外部协同** | `customRecipesJson`、`preferExternalAutomationOnImport`、`medkitProviderScope`、`medkitPriority` | 控制世界级自定义配方注入、导入期 CPR/GPS 优先移交策略及统一 Medkit 的暴露防噪范围与优先级 |
 | **持久化运行状态** | `spellReviewRecordsJson`（世界隐藏）、`browserUiStateJson`（客户端隐藏） | 持久化 GM 法术审核记录与客户端浏览器视图状态 |
 | **发布与监听 Hook** | 发布 `neptuniumSnapshotChanged`、`neptuniumRecipesChanged`；监听 `cprReady`、`createItem`、合集文档 `create*/update*/delete*`、`preUpdate*`、`QuickInsert:IndexCompleted`、`renderSidebar`、`sidebarLayoutApplied`、`render{Item,Actor,Journal,RollTable}Directory`、`babele.ready`/`dataLoaded`/`reinitialized` | 协调快照/配方变更通知、自动移交、写保护守卫、合集/Babele 缓存失效、检索索引回注、侧栏启动按钮与目录入口按钮同步；详细载荷见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md#2-生命周期-hook) |

@@ -2,26 +2,15 @@
 
 import { computeConversionHash } from "./conversion-utils.mjs";
 import { localizeDocumentAutomationLabels, resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
-import {
-  canReuseMechanicsForTier,
-  matchEmbeddedFeatureByName,
-  resolveFoundryOriginalEnglishName,
-} from "./entry-correspondence.mjs";
+import { matchEmbeddedFeatureByName } from "./entry-correspondence.mjs";
 
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceTier} CorrespondenceTier */
 /** @typedef {import('../../../types/correspondence.d.ts').EmbeddedFeatureLike} EmbeddedFeatureLike */
-/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPortraitReuseOptions} MonsterPortraitReuseOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPortraitReuseResult} MonsterPortraitReuseResult */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseOptions} SrdReuseOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdReuseResult} SrdReuseResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
 
 /**
@@ -38,40 +27,6 @@ const NON_SPECIFIC_REUSE_ICON_RE = new RegExp(
 );
 
 const CORE_GENERIC_SVG_PREFIX_RE = /^(?:systems\/dnd5e\/icons\/svg\/|icons\/svg\/)/i;
-
-/**
- * Extract canonical original English name from a compendium index row or document,
- * delegating directly to `resolveFoundryOriginalEnglishName` in `entry-correspondence.mjs`.
- * @param {SrdSpellLike | Record<string, unknown> | null | undefined} row
- * @returns {string}
- */
-export function resolvePackEntryOriginalName(row) {
-  return resolveFoundryOriginalEnglishName(row);
-}
-
-/**
- * Resolve tier gating flags and raw SRD UUID for reuse helpers.
- * Only confirmed or same-edition correspondence tiers (`explicit`, `strict-identity`,
- * `same-edition-reprint`) permit mechanics and icon/portrait reuse.
- * @param {SrdSpellLike} srdDoc
- * @param {{ matchTier?: CorrespondenceTier, reuseIcon?: boolean }} [options]
- * @returns {{
- *   allowMechanics: boolean,
- *   allowVisuals: boolean,
- *   reuseIcon: boolean,
- *   srdSourceUuid: string | null,
- * }}
- */
-function resolveReuseContext(srdDoc, options = {}) {
-  const matchTier = options.matchTier ?? "strict-identity";
-  const allowMatch = canReuseMechanicsForTier(matchTier);
-  const reuseIcon = allowMatch && options.reuseIcon !== false;
-  const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
-    ? srdDoc.uuid.trim()
-    : null;
-  const srdSourceUuid = allowMatch ? rawSrdUuid : null;
-  return { allowMechanics: allowMatch, allowVisuals: allowMatch, reuseIcon, srdSourceUuid };
-}
 
 /**
  * Return `true` when `imgPath` is empty, a placeholder (`mystery-man`, `blank`, `placeholder`),
@@ -313,191 +268,50 @@ export function computeReuseDocumentHash(doc) {
 }
 
 /**
- * Shared Item SRD reuse core used by `applySrdReuse` (`"spell"`) and `applyGenericSrdReuse` (`"generic"`).
- * Preserves Chinese display text, source metadata, `flags.neptunium`, and mode-specific effects/hash contracts.
+ * Try the already eligible donor's native mechanics on a fresh base. No identity matching,
+ * icon selection, hashing or flag attribution here; composition owns those decisions.
  * @template {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData} TDoc
  * @param {TDoc} convertedDoc
- * @param {SrdSpellLike | null | undefined} srdDoc
- * @param {SrdReuseOptions & { reuseAdvancement?: boolean, ignoreSrdAdvancement?: boolean }} options
- * @param {"spell" | "generic"} mode
- * @returns {{
- *   document: TDoc,
- *   reusedIcon: boolean,
- *   reusedActivities: boolean,
- *   reusedAdvancement: boolean,
- *   reusedEffects: boolean,
- *   srdSourceUuid: string | null,
- * }}
+ * @param {SrdSpellLike} donor
+ * @param {import('../../../types/compose.d.ts').ComposeHints["reuseExclusions"]} exclusions
+ * @param {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode | undefined} nameMode
  */
-function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
+export function applyItemMechanics(convertedDoc, donor, exclusions, nameMode) {
   const doc = structuredClone(convertedDoc);
-  if (!srdDoc || typeof srdDoc !== "object") {
-    return {
-      document: doc,
-      reusedIcon: false,
-      reusedActivities: false,
-      reusedAdvancement: false,
-      reusedEffects: false,
-      srdSourceUuid: null,
-    };
-  }
-
-  const { allowMechanics, reuseIcon, srdSourceUuid } = resolveReuseContext(srdDoc, options);
-  const reuseActivities = allowMechanics && options.reuseActivities !== false && !options.ignoreSrdActivities;
-  const reuseAdvancement = mode === "generic" && allowMechanics && options.reuseAdvancement !== false && !options.ignoreSrdAdvancement;
-  const reuseEffects = mode === "spell"
-    ? (reuseActivities && !options.ignoreSrdEffects)
-    : (allowMechanics && !options.ignoreSrdEffects);
-
-  let reusedIcon = false;
+  const isSpell = doc.type === "spell";
   let reusedActivities = false;
   let reusedAdvancement = false;
   let reusedEffects = false;
 
-  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
-    doc.img = srdDoc.img.trim();
-    reusedIcon = true;
-  }
-
-  if (reuseActivities) {
-    const srdActivities = toPlainActivities(srdDoc.system?.activities);
-    const hasActivitiesField = mode === "spell" || "activities" in doc.system;
-    if (Object.keys(srdActivities).length > 0 && hasActivitiesField) {
-      /** @type {{ activities?: Record<string, Dnd5eActivity> }} */ (doc.system).activities = srdActivities;
+  if (!exclusions?.ignoreSrdActivities && "activities" in doc.system) {
+    const activities = toPlainActivities(donor.system?.activities);
+    if (Object.keys(activities).length) {
+      doc.system.activities = activities;
       reusedActivities = true;
-      if (mode === "spell" && reuseEffects && srdDoc.effects != null) {
-        doc.effects = toPlainEffects(srdDoc.effects);
-      }
     }
   }
-
-  if (mode === "generic") {
-    if (reuseAdvancement) {
-      const srdAdvancements = toPlainAdvancements(srdDoc.system?.advancement);
-      const docSys = /** @type {{ advancement?: unknown }} */ (doc.system);
-      if (srdAdvancements.length > 0 && Array.isArray(docSys.advancement)) {
-        docSys.advancement = srdAdvancements;
-        reusedAdvancement = true;
-      }
-    }
-
-    if (reuseEffects && srdDoc.effects != null) {
-      const plainEffects = toPlainEffects(srdDoc.effects);
-      if (plainEffects.length > 0 && (reusedActivities || doc.effects.length === 0)) {
-        doc.effects = plainEffects;
-        reusedEffects = true;
-      }
+  if (!isSpell && !exclusions?.ignoreSrdAdvancement && Array.isArray(doc.system.advancement)) {
+    const advancement = toPlainAdvancements(donor.system?.advancement);
+    if (advancement.length) {
+      doc.system.advancement = advancement;
+      reusedAdvancement = true;
     }
   }
-
-  const shouldLocalizeLabels = mode === "spell"
-    ? (reusedActivities || reuseEffects)
-    : (reusedActivities || reusedEffects);
-  if (options.nameMode && resolveAutomationLocale(options.nameMode) === "zh" && shouldLocalizeLabels) {
+  if (!exclusions?.ignoreSrdEffects && donor.effects != null && (!isSpell || reusedActivities)) {
+    const effects = toPlainEffects(donor.effects);
+    if (isSpell || (effects.length && (reusedActivities || !doc.effects.length))) {
+      doc.effects = effects;
+      reusedEffects = true;
+    }
+  }
+  if (nameMode && resolveAutomationLocale(nameMode) === "zh" && (reusedActivities || reusedEffects)) {
     localizeDocumentAutomationLabels(doc, {
       locale: "zh",
-      parentEnglishName: doc.flags?.neptunium?.englishName ?? null,
+      parentEnglishName: doc.flags.neptunium.englishName,
       parentDisplayName: doc.name,
     });
   }
-
-  const reusedMechanics = mode === "spell"
-    ? reusedActivities
-    : (reusedActivities || reusedAdvancement || reusedEffects);
-  if (reusedMechanics) {
-    doc.flags.neptunium.automationSource = options.automationSource ?? "srd-reuse";
-    if (typeof options.sourcePackId === "string" && options.sourcePackId.trim()) {
-      doc.flags.neptunium.sourcePackId = options.sourcePackId.trim();
-    } else {
-      delete doc.flags.neptunium.sourcePackId;
-    }
-    if (typeof options.sourcePackLabel === "string" && options.sourcePackLabel.trim()) {
-      doc.flags.neptunium.sourcePackLabel = options.sourcePackLabel.trim();
-    } else {
-      delete doc.flags.neptunium.sourcePackLabel;
-    }
-    delete doc.flags.neptunium.recipeId;
-    delete doc.flags.neptunium.recipeOrigin;
-    if (srdSourceUuid) {
-      doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
-    }
-  }
-
-  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
-
-  return {
-    document: doc,
-    reusedIcon,
-    reusedActivities,
-    reusedAdvancement,
-    reusedEffects,
-    srdSourceUuid,
-  };
-}
-
-/**
- * Reuse same-edition pack/SRD icon, native activities, and embedded effects on top of a converted spell
- * while keeping Neptunium's localized name, description, source metadata, and `flags.neptunium`.
- * @param {Dnd5eSpellDocumentData} convertedDoc
- * @param {SrdSpellLike | null | undefined} srdDoc
- * @param {SrdReuseOptions} [options]
- * @returns {SrdReuseResult}
- */
-export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
-  const res = applyItemSrdReuseCore(convertedDoc, srdDoc, options, "spell");
-  return {
-    document: res.document,
-    reusedIcon: res.reusedIcon,
-    reusedActivities: res.reusedActivities,
-    srdSourceUuid: res.srdSourceUuid,
-  };
-}
-
-/**
- * Reuse same-edition pack/SRD icon, native `Activities`, `Advancement`, and `ActiveEffect` on top of any converted M5/M6 Item
- * (`item`, `feat`, `optionalfeature`, `race`, `background`, `class`, `subclass`, `classFeature`, `subclassFeature`, `bastion`)
- * while preserving Chinese display `name`, localized `description`, `source`, and `flags.neptunium`.
- * @param {Dnd5eGenericItemDocumentData} convertedDoc
- * @param {SrdSpellLike | null | undefined} srdDoc
- * @param {SrdReuseOptions & { reuseAdvancement?: boolean, ignoreSrdAdvancement?: boolean }} [options]
- * @returns {{
- *   document: Dnd5eGenericItemDocumentData,
- *   reusedIcon: boolean,
- *   reusedActivities: boolean,
- *   reusedAdvancement: boolean,
- *   reusedEffects: boolean,
- *   srdSourceUuid: string | null,
- * }}
- */
-export function applyGenericSrdReuse(convertedDoc, srdDoc, options = {}) {
-  return applyItemSrdReuseCore(convertedDoc, srdDoc, options, "generic");
-}
-
-/**
- * Reuse official SRD icon on a converted `RollTable` while preserving localized Chinese name, description, and results.
- * @param {Dnd5eRollTableDocumentData} convertedDoc
- * @param {SrdSpellLike | null | undefined} srdDoc
- * @param {{ matchTier?: CorrespondenceTier, reuseIcon?: boolean }} [options]
- * @returns {{ document: Dnd5eRollTableDocumentData, reusedIcon: boolean, srdSourceUuid: string | null }}
- */
-export function applyTableSrdReuse(convertedDoc, srdDoc, options = {}) {
-  const doc = structuredClone(convertedDoc);
-  if (!srdDoc || typeof srdDoc !== "object") {
-    return { document: doc, reusedIcon: false, srdSourceUuid: null };
-  }
-
-  const { reuseIcon, srdSourceUuid } = resolveReuseContext(srdDoc, options);
-  let reusedIcon = false;
-
-  if (reuseIcon && typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
-    doc.img = srdDoc.img.trim();
-    reusedIcon = true;
-  }
-  if (srdSourceUuid) {
-    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
-  }
-  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
-  return { document: doc, reusedIcon, srdSourceUuid };
+  return { document: doc, reusedActivities, reusedAdvancement, reusedEffects };
 }
 
 /**
@@ -505,13 +319,12 @@ export function applyTableSrdReuse(convertedDoc, srdDoc, options = {}) {
  * token separate from a portrait fallback so callers with multiple donors can prefer a real token.
  * @param {Dnd5eNpcDocumentData} doc
  * @param {SrdSpellLike} candidate
- * @param {boolean} [reusePortrait] Allow top-level portrait/token changes; embedded icons are independent.
  */
-export function getMonsterReuseArt(doc, candidate, reusePortrait = true) {
-  const portrait = reusePortrait && typeof candidate.img === "string" && shouldAdoptReuseIcon(candidate.img, doc.img)
+export function getMonsterReuseArt(doc, candidate) {
+  const portrait = typeof candidate.img === "string" && shouldAdoptReuseIcon(candidate.img, doc.img)
     ? candidate.img.trim() : null;
   const src = candidate.prototypeToken?.texture?.src;
-  const token = reusePortrait && typeof src === "string" && shouldAdoptReuseIcon(src, doc.prototypeToken.texture.src)
+  const token = typeof src === "string" && shouldAdoptReuseIcon(src, doc.prototypeToken.texture.src)
     ? src.trim() : null;
   const portraitAsToken = portrait && isNonSpecificReuseIcon(doc.prototypeToken.texture.src) ? portrait : null;
   /** @type {Array<{ index: number, img: string }>} */
@@ -529,57 +342,6 @@ export function getMonsterReuseArt(doc, candidate, reusePortrait = true) {
     }
   }
   return { portrait, token, portraitAsToken, itemIcons };
-}
-
-/**
- * Reuse official SRD portrait, token texture, and embedded action icons ONLY on top of a converted monster NPC,
- * never overwriting converted stats, damage formulas, activities, traits, spells, or `flags.neptunium`.
- * @param {Dnd5eNpcDocumentData} convertedDoc
- * @param {(SrdSpellLike & { prototypeToken?: { texture?: { src?: string } }, items?: unknown }) | null | undefined} srdDoc
- * @param {MonsterPortraitReuseOptions} [options]
- * @returns {MonsterPortraitReuseResult}
- */
-export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc, options = {}) {
-  const doc = structuredClone(convertedDoc);
-  if (!srdDoc || typeof srdDoc !== "object") {
-    return {
-      document: doc,
-      reusedPortrait: false,
-      reusedItemIcons: 0,
-      srdSourceUuid: null,
-    };
-  }
-
-  const { allowMechanics, allowVisuals: allowTierVisuals, reuseIcon: allowTopLevelPortrait, srdSourceUuid } =
-    resolveReuseContext(srdDoc, options);
-
-  if (!allowTierVisuals && !allowMechanics) {
-    return {
-      document: doc,
-      reusedPortrait: false,
-      reusedItemIcons: 0,
-      srdSourceUuid: null,
-    };
-  }
-
-  const art = getMonsterReuseArt(doc, srdDoc, allowTopLevelPortrait);
-  const token = art.token ?? art.portraitAsToken;
-  if (art.portrait) doc.img = art.portrait;
-  if (token) doc.prototypeToken.texture.src = token;
-  for (const { index, img } of art.itemIcons) doc.items[index].img = img;
-
-  if (srdSourceUuid) {
-    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
-  }
-
-  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
-
-  return {
-    document: doc,
-    reusedPortrait: Boolean(art.portrait || token),
-    reusedItemIcons: art.itemIcons.length,
-    srdSourceUuid,
-  };
 }
 
 /**

@@ -7,14 +7,10 @@ import {
   extractClassDependencyRefs,
   resolveParentClassIdentifier,
 } from "../domain/class-converter.mjs";
+import { composeDocument, provenanceToDeliverySummary } from "../domain/compose.mjs";
 import { buildAsciiIdentifier, deterministicFoundryId } from "../domain/conversion-utils.mjs";
 import { normalizePreferExternalMode, shouldHandoverOnImport } from "../domain/cpr-medkit.mjs";
-import {
-  applyAttackOtherActivityPolicy,
-  isValidFoundryIconPath,
-  repairUpstreamIconPath,
-  sanitizeInnateSpellActivities,
-} from "../domain/dnd5e/dnd5e-rules.mjs";
+import { sanitizeInnateSpellActivities } from "../domain/dnd5e/dnd5e-rules.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import {
   buildSnapshotCorrespondenceIndex,
@@ -35,26 +31,15 @@ import {
   extractFeatGrantRefs,
 } from "../domain/origin-converter.mjs";
 import { convertSpellRecord } from "../domain/spell-converter.mjs";
-import {
-  applyGenericSrdReuse,
-  applyMonsterSrdPortraitReuse,
-  applySrdReuse,
-  applyTableSrdReuse,
-  isNonSpecificReuseIcon,
-} from "../domain/srd-reuse.mjs";
-import {
-  automationSourceForRole,
-  normalizeLocalMechanicsReuseMode,
-  validateHotPackMechanismCandidate,
-} from "../domain/source-tier.mjs";
+import { normalizeLocalMechanicsReuseMode } from "../domain/source-tier.mjs";
 import { convertJournalRecord, convertTableRecord } from "../domain/table-journal-converter.mjs";
 import { createEntryCatalog } from "./entry-catalog.mjs";
 import { collectionValues } from "./runtime-utils.mjs";
 
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceBundle} CorrespondenceBundle */
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceMatchCandidate} CorrespondenceMatchCandidate */
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceTier} CorrespondenceTier */
-/** @typedef {import('../../../types/correspondence.d.ts').DeliverySummary} DeliverySummary */
+/** @typedef {import('../../../types/compose.d.ts').ComposeBase} ComposeBase */
+/** @typedef {import('../../../types/compose.d.ts').ComposeInput} ComposeInput */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemPreparationOptions} ItemPreparationOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemDeliveryOptions} ItemDeliveryOptions */
 /** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/correspondence.d.ts').ReadonlySourceAliasLookup} ReadonlySourceAliasLookup */
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
@@ -62,11 +47,8 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryActorLike} FoundryActorLike */
@@ -86,7 +68,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} WorldDocumentSnapshotMatchOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult} WorldDocumentSnapshotMatchResult */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
@@ -111,25 +92,6 @@ function isOfficialSourceRef(rawSource) {
     if (OFFICIAL_SOURCE_CODE_SET.has(code)) return true;
   }
   return false;
-}
-
-/**
- * Determine whether a Foundry Document `system.advancement` container (Array, `AdvancementCollection`/`Map`,
- * DataModel with `.toObject()`, or plain object) has at least one advancement entry.
- * @param {unknown} rawAdv
- * @returns {boolean}
- */
-function hasNonEmptyAdvancement(rawAdv) {
-  if (!rawAdv || typeof rawAdv !== "object") return false;
-  if (Array.isArray(rawAdv)) return rawAdv.length > 0;
-  const coll = /** @type {{ size?: unknown, toObject?: () => unknown }} */ (rawAdv);
-  if (typeof coll.size === "number") return coll.size > 0;
-  if (typeof coll.toObject === "function") {
-    const plain = coll.toObject();
-    if (Array.isArray(plain)) return plain.length > 0;
-    if (plain && typeof plain === "object") return Object.keys(plain).length > 0;
-  }
-  return Object.keys(rawAdv).length > 0;
 }
 
 /**
@@ -177,42 +139,7 @@ function extractSideDataSpellTagRefs(sideData, rulesEdition) {
 }
 
 /**
- * Check whether a shard record or caller options explicitly specified a valid Foundry icon override
- * (`sideData.img`, inline `foundryImg`, or `overrides.defaultImg`) that survives `repairUpstreamIconPath` + `isValidFoundryIconPath`.
- * Rejected/external paths discarded by `sanitizeIconPath` return `false` so SRD and installed-pack icons are not blocked.
- * @param {{
- *   sideData?: { img?: unknown } | null,
- *   english?: Record<string, unknown> | null,
- *   chinese?: Record<string, unknown> | null,
- * }} record
- * @param {{ defaultImg?: unknown } | undefined} overrides
- * @returns {boolean}
- */
-function hasExplicitIconOverride(record, overrides) {
-  if (typeof overrides?.defaultImg === "string" && overrides.defaultImg.trim()) {
-    const repairedOverride = repairUpstreamIconPath(overrides.defaultImg.trim());
-    if (isValidFoundryIconPath(repairedOverride)) return true;
-  }
-
-  const recordCandidates = [
-    record.sideData?.img,
-    record.english?.foundryImg,
-    record.chinese?.foundryImg,
-    /** @type {Record<string, unknown> | undefined} */ (record.english?.sideData)?.img,
-    /** @type {Record<string, unknown> | undefined} */ (record.chinese?.sideData)?.img,
-  ];
-  for (const rawCandidate of recordCandidates) {
-    if (typeof rawCandidate !== "string" || !rawCandidate.trim()) continue;
-    const repaired = repairUpstreamIconPath(rawCandidate.trim());
-    if (isValidFoundryIconPath(repaired) && !isNonSpecificReuseIcon(repaired)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Create an on-demand entity loader, tiered correspondence resolver, M6 dependency materializer, and Foundry Document importer.
+ * Create an on-demand entity loader, document assembler, M6 dependency materializer, and Foundry Document importer.
  * @param {{
  *   snapshotClient: SnapshotClient,
  *   entryCatalog?: ReturnType<typeof createEntryCatalog>,
@@ -383,232 +310,58 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Apply unified P0–P5 mechanism arbitration, visual derivation from `CorrespondenceBundle`,
-   * and optional external automation probing on top of a freshly converted document.
-   * @template {object} TDoc
-   * @param {{
-   *   entityType: EntityType,
-   *   documentName: "Item" | "Actor" | "RollTable",
-   *   snapshotId: string,
-   *   storePath: string,
-   *   record: {
-   *     identity: { key: string, rulesEdition: RulesEdition, library: "official" | "third-party" | "ours" },
-   *   },
-   *   snapDesc: SnapshotEntryDescriptor,
-   *   sourceAliasMap: ReadonlySourceAliasLookup,
-   *   overrideSrd?: boolean,
-   *   explicitIcon: boolean,
-   *   skipExternalProbe?: boolean,
-   *   precomputedBundle?: CorrespondenceBundle | null,
-   *   preloadedDocs?: Map<string, SrdSpellLike | null> | null,
-   *   document: TDoc,
-   *   applyCandidate: (
-   *     doc: TDoc,
-   *     sourceDoc: SrdSpellLike,
-   *     opts: {
-   *       matchTier: CorrespondenceTier,
-   *       reuseIcon: boolean,
-   *       allowMechanics: boolean,
-   *       automationSource?: "official-book" | "srd-reuse" | "installed-pack",
-   *       sourcePackId?: string | null,
-   *       sourcePackLabel?: string | null,
-   *     },
-   *   ) => {
-   *     document: TDoc,
-   *     reusedMechanics: boolean,
-   *     reusedVisual: boolean,
-   *     reusedExtraVisual?: boolean,
-   *     srdSourceUuid: string | null,
-   *   },
-   * }} params
-   * @returns {Promise<{
-   *   document: TDoc,
-   *   srdReused: boolean,
-   *   srdSourceUuid: string | null,
-   *   correspondence: CorrespondenceBundle,
-   *   delivery: DeliverySummary,
-   * }>}
+   * Load the visible group and probe only the edition of this base. Keep this read-only
+   * input around if real dependency UUIDs subsequently require another conversion.
+   * @param {SnapshotEntryDescriptor} snapDesc
+   * @param {ReadonlySourceAliasLookup} sourceAliasMap
+   * @param {ComposeBase["document"]} document
+   * @param {ItemPreparationOptions & { nameMode?: SpellDisplayNameMode, skipExternalProbe?: boolean }} options
+   * @returns {Promise<Omit<ComposeInput, "base">>}
    */
-  async function applyCorrespondenceDelivery({
-    entityType,
-    documentName,
-    snapshotId,
-    storePath: _storePath,
-    record,
-    snapDesc,
-    sourceAliasMap,
-    overrideSrd = false,
-    explicitIcon,
-    skipExternalProbe = false,
-    precomputedBundle = null,
-    preloadedDocs = null,
-    document,
-    applyCandidate,
-  }) {
-    const mode = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode);
-    const bundle = precomputedBundle ?? await entryCatalog.resolveSnapshotCorrespondence(snapDesc, {
-      entityType,
-      documentName,
-      rulesEdition: record.identity.rulesEdition,
-      snapshotId,
-      sourceAliasMap,
-      mode,
-      allowOfficial: record.identity.library === "official",
-    });
-
-    const hasExplicitPeer = bundle.explicitPeerUuids.length > 0;
-    const allowOfficialForEntry = mode !== "off" && (record.identity.library === "official" || hasExplicitPeer);
-    const cand = bundle.match;
-    const allowHotForEntry = Boolean(
-      cand?.role === "hot-pack" && (mode === "all" || (mode !== "off" && cand.tier === "explicit")),
-    );
-    const candAllowed = Boolean(cand && (cand.role === "hot-pack" ? allowHotForEntry : allowOfficialForEntry));
-
-    let currentDoc = document;
-    let reusedMechanics = false;
-    let reusedVisual = false;
-    let reusedExtraVisual = false;
-    let srdSourceUuid = /** @type {string | null} */ (null);
-    /** @type {CorrespondenceMatchCandidate | null} */
-    let winningMechanicsCand = null;
-
-    const loadCandidateDoc = async (/** @type {CorrespondenceMatchCandidate} */ candidate, /** @type {boolean} */ fullDocReq) => {
-      if (preloadedDocs?.has(candidate.uuid)) {
-        const preloaded = preloadedDocs.get(candidate.uuid) ?? null;
-        if (preloaded) return preloaded;
-      }
-      return entryCatalog.loadCandidateDocument(candidate, { fullDocumentRequired: fullDocReq });
+  async function resolveDeliveryInputs(snapDesc, sourceAliasMap, document, options) {
+    const { snapshotId, rulesEdition } = document.flags.neptunium;
+    const settings = getSettings();
+    const preferences = {
+      localMechanicsReuseMode: normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode),
+      nameMode: options.nameMode ?? settings.defaultNameMode,
     };
-
-    if (candAllowed && cand) {
-      if (documentName === "Item" && cand.canReuseMechanics) {
-        if (overrideSrd) {
-          if (!explicitIcon) {
-            const iconDoc = await loadCandidateDoc(cand, false);
-            if (iconDoc) {
-              const applied = applyCandidate(currentDoc, iconDoc, {
-                matchTier: cand.tier,
-                reuseIcon: true,
-                allowMechanics: false,
-              });
-              currentDoc = applied.document;
-            }
-          }
-        } else if (cand.role === "hot-pack") {
-          const hotDoc = await loadCandidateDoc(cand, true);
-          if (hotDoc) {
-            const check = validateHotPackMechanismCandidate({
-              candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (hotDoc)),
-              convertedDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (currentDoc)),
-              entityType,
-              matchTier: cand.tier,
-              candidateEdition: cand.rulesEdition,
-              snapshotEdition: record.identity.rulesEdition,
-              snapshotLibrary: record.identity.library,
-              hasExplicitPeer,
-            });
-            if (!check.eligible) {
-              bundle.rejectedReason = check.reason;
-            } else {
-              const applied = applyCandidate(currentDoc, hotDoc, {
-                matchTier: cand.tier,
-                reuseIcon: !explicitIcon,
-                allowMechanics: true,
-                automationSource: "installed-pack",
-                sourcePackId: cand.packId,
-                sourcePackLabel: cand.packLabel,
-              });
-              currentDoc = applied.document;
-              reusedMechanics = applied.reusedMechanics;
-              reusedVisual = applied.reusedVisual;
-              if (reusedMechanics) {
-                winningMechanicsCand = cand;
-                srdSourceUuid = applied.srdSourceUuid;
-              }
-            }
-          }
-        } else {
-          const offDoc = await loadCandidateDoc(cand, true);
-          if (offDoc) {
-            const applied = applyCandidate(currentDoc, offDoc, {
-              matchTier: cand.tier,
-              reuseIcon: !explicitIcon,
-              allowMechanics: true,
-              automationSource: automationSourceForRole(cand.role),
-              sourcePackId: cand.packId,
-              sourcePackLabel: cand.packLabel,
-            });
-            currentDoc = applied.document;
-            reusedMechanics = applied.reusedMechanics;
-            reusedVisual = applied.reusedVisual;
-            if (reusedMechanics) {
-              winningMechanicsCand = cand;
-              srdSourceUuid = applied.srdSourceUuid;
-            }
-          }
-        }
-      } else if (documentName === "Actor") {
-        const actorDoc = await loadCandidateDoc(cand, true);
-        if (actorDoc) {
-          const applied = applyCandidate(currentDoc, actorDoc, {
-            matchTier: cand.tier,
-            reuseIcon: !explicitIcon,
-            allowMechanics: false,
-          });
-          currentDoc = applied.document;
-          reusedVisual = applied.reusedVisual;
-          reusedExtraVisual = Boolean(applied.reusedExtraVisual);
-          if (applied.srdSourceUuid) srdSourceUuid = applied.srdSourceUuid;
-        }
-      } else if (documentName === "RollTable") {
-        const tableDoc = await loadCandidateDoc(cand, false);
-        if (tableDoc) {
-          const applied = applyCandidate(currentDoc, tableDoc, {
-            matchTier: cand.tier,
-            reuseIcon: !explicitIcon,
-            allowMechanics: false,
-          });
-          currentDoc = applied.document;
-          reusedVisual = applied.reusedVisual;
-          if (applied.srdSourceUuid) srdSourceUuid = applied.srdSourceUuid;
-        }
-      }
+    const members = await entryCatalog.resolveComposeMembers(snapDesc, { snapshotId, sourceAliasMap });
+    if (getEntityDocumentName(snapDesc.prop) !== "Item" || options.skipExternalProbe || options.targetId?.startsWith("pack:")) {
+      return { members, preferences };
     }
-
-    // Optional L1 external handover probe on Item documents
-    const bridge = getCprMedkitBridge?.() ?? null;
-    if (documentName === "Item" && !skipExternalProbe && typeof bridge?.probeExternalAutomations === "function") {
-      bundle.externalAutomation = await bridge.probeExternalAutomations(currentDoc).catch(() => null);
-    }
-
-    const finalNp = (/** @type {{ flags: { neptunium: import('../../../types/foundry-dnd5e.d.ts').NeptuniumFlags } }} */ (
-      /** @type {unknown} */ (currentDoc)
-    )).flags.neptunium;
-
-    /** @type {DeliverySummary} */
-    const delivery = {
-      mechanicsSource: finalNp.automationSource,
-      mechanicsPackId: finalNp.sourcePackId ?? (winningMechanicsCand?.packId ?? null),
-      mechanicsPackLabel: finalNp.sourcePackLabel ?? (winningMechanicsCand?.packLabel ?? null),
-      mechanicsUuid: reusedMechanics ? srdSourceUuid : null,
-      recipeId: finalNp.recipeId ?? null,
-      recipeOrigin: finalNp.recipeOrigin ?? null,
-      externalAutomation: bundle.externalAutomation ?? null,
-      existingWorldUuid: bundle.existingWorldUuid ?? null,
-      rejectedReason: bundle.rejectedReason ?? null,
-    };
-
-    const srdReused = documentName === "Item"
-      ? reusedMechanics
-      : Boolean(reusedVisual || reusedExtraVisual);
-
+    const probe = await getCprMedkitBridge()?.probeExternalAutomations?.(document).catch(() => null);
+    if (!probe) return { members, preferences };
+    const isActorTarget = options.targetId?.startsWith("actor:");
+    const actor = isActorTarget ? /** @type {FoundryActorLike[]} */ (collectionValues(getActors()))
+      .find(entry => entry?.id === options.targetId?.slice("actor:".length)) : null;
     return {
-      document: currentDoc,
-      srdReused,
-      srdSourceUuid,
-      correspondence: bundle,
-      delivery,
+      members,
+      preferences: {
+        ...preferences,
+        externalAutomation: { rulesEdition, ...probe },
+        preferExternalAutomation: shouldHandoverOnImport({
+          mode: normalizePreferExternalMode(settings.preferExternalAutomationOnImport),
+          targetKind: isActorTarget ? "actor" : "world",
+          actorType: actor?.type,
+          hasClassItem: collectionValues(actor?.items).some(item => item?.type === "class"),
+          itemType: "type" in document ? document.type : null,
+          explicitOverride: options.preferExternalAutomation,
+        }),
+      },
     };
+  }
+
+  /**
+   * Project one composition into the preview and the existing import API fields.
+   * @template {ComposeBase} B
+   * @param {B} base
+   * @param {Omit<ComposeInput, "base">} inputs
+   */
+  function composeDelivery(base, inputs) {
+    const { document, provenance } = composeDocument({ base, ...inputs });
+    const delivery = provenanceToDeliverySummary(provenance);
+    const srdSourceUuid = document.flags.neptunium.srdSourceUuid ?? null;
+    return { document, provenance, delivery, srdSourceUuid, srdReused: Boolean(srdSourceUuid), externalAutomation: delivery.externalAutomation };
   }
 
   /**
@@ -883,9 +636,9 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Convert a shard record and enrich mechanics/icons across Two-Stage Official Reuse + optional Installed Pack Visual Fallback.
+   * Compose a spell preview without creating a document or applying external automation.
    * @param {SpellShardRecord} record
-   * @param {Partial<SpellConversionOptions>} [overrides]
+   * @param {Partial<SpellConversionOptions> & ItemPreparationOptions} [overrides]
    * @returns {Promise<SpellPreviewResult>}
    */
   async function prepareSpellDocument(record, overrides = {}) {
@@ -908,53 +661,11 @@ export function createSpellImporter(deps) {
 
     const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
     const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
-    const explicitIcon = hasExplicitIconOverride(record, overrides);
-
-    const deliveryRes = await applyCorrespondenceDelivery({
-      entityType: "spell",
-      documentName: "Item",
-      snapshotId,
-      storePath: ctx.storePath,
-      record,
-      snapDesc,
-      sourceAliasMap,
-      overrideSrd: Boolean(converted.overrideSrd),
-      explicitIcon,
-      skipExternalProbe: Boolean(overrides.skipExternalProbe),
-      document: converted.document,
-      applyCandidate: (doc, srdDoc, opts) => {
-        const skipUpstreamSpellSideData = record.identity.library !== "ours" && !overrides.useUpstreamSpellSideData;
-        const reused = applySrdReuse(doc, srdDoc, {
-          matchTier: opts.matchTier,
-          reuseIcon: opts.reuseIcon,
-          ignoreSrdActivities: Boolean(!opts.allowMechanics || converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdActivities)),
-          ignoreSrdEffects: Boolean(!opts.allowMechanics || converted.overrideSrd || (!skipUpstreamSpellSideData && record.sideData?.ignoreSrdEffects)),
-          automationSource: opts.automationSource,
-          sourcePackId: opts.sourcePackId,
-          sourcePackLabel: opts.sourcePackLabel,
-          nameMode,
-        });
-        if (reused.reusedActivities) {
-          applyAttackOtherActivityPolicy(reused.document.system.activities);
-        }
-        return {
-          document: reused.document,
-          reusedMechanics: reused.reusedActivities,
-          reusedVisual: reused.reusedIcon,
-          srdSourceUuid: reused.srdSourceUuid,
-        };
-      },
-    });
-
+    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
     return {
-      document: deliveryRes.document,
+      ...composeDelivery({ ...record.identity, ...converted, entityType: "spell", documentName: "Item" }, inputs),
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused: deliveryRes.srdReused,
-      srdSourceUuid: deliveryRes.srdSourceUuid,
-      correspondence: deliveryRes.correspondence,
-      delivery: deliveryRes.delivery,
-      externalAutomation: deliveryRes.correspondence.externalAutomation ?? null,
     };
   }
 
@@ -1033,13 +744,16 @@ export function createSpellImporter(deps) {
    * Materialize converted Item document data into a World Item, owned Actor, or unlocked Compendium.
    * @param {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData} documentData
    * @param {string} [targetId]
-   * @param {ItemImportOptions} [importOptions]
+   * @param {ItemDeliveryOptions} [importOptions]
    * @returns {Promise<unknown>}
    */
   async function importSpellData(documentData, targetId = "world", importOptions = {}) {
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(documentData)));
     stripVirtualCompendiumSource(payload);
     const bridge = getCprMedkitBridge?.() ?? null;
+    const status = importOptions.externalHandover?.status;
+    const handover = (status === "pending" && importOptions.preferExternalAutomation !== false)
+      || (status === "available" && importOptions.preferExternalAutomation === true);
     const payloadNp = payload.flags && typeof payload.flags === "object"
       ? (/** @type {Record<string, unknown>} */ (payload.flags)).neptunium
       : null;
@@ -1054,7 +768,7 @@ export function createSpellImporter(deps) {
       const created = await runWithCreateSuppression(() =>
         createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
       suppressKey);
-      if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && created) {
+      if (handover && bridge?.applyPreferredExternalAutomation && created) {
         await bridge.applyPreferredExternalAutomation(created, {
           targetKind: "world",
           preferExternalAutomation: importOptions?.preferExternalAutomation,
@@ -1077,7 +791,7 @@ export function createSpellImporter(deps) {
         }),
       suppressKey);
       const itemDoc = Array.isArray(created) ? (created[0] ?? created) : created;
-      if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && itemDoc) {
+      if (handover && bridge?.applyPreferredExternalAutomation && itemDoc) {
         const actorRec = /** @type {{ type?: string, items?: unknown }} */ (/** @type {unknown} */ (actor));
         const hasClassItem = collectionValues(actorRec.items).some(
           entry => entry && typeof entry === "object" && (/** @type {{ type?: unknown }} */ (entry)).type === "class",
@@ -1167,43 +881,12 @@ export function createSpellImporter(deps) {
 
     const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
     const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
-    const explicitIcon = hasExplicitIconOverride(record, overrides);
-
-    const deliveryRes = await applyCorrespondenceDelivery({
-      entityType: "monster",
-      documentName: "Actor",
-      snapshotId,
-      storePath: ctx.storePath,
-      record,
-      snapDesc,
-      sourceAliasMap,
-      explicitIcon,
-      skipExternalProbe: true,
-      document: converted.document,
-      applyCandidate: (doc, srdDoc, opts) => {
-        const reused = applyMonsterSrdPortraitReuse(doc, srdDoc, {
-          matchTier: opts.matchTier,
-          reuseIcon: opts.reuseIcon,
-        });
-        return {
-          document: reused.document,
-          reusedMechanics: false,
-          reusedVisual: reused.reusedPortrait,
-          reusedExtraVisual: reused.reusedItemIcons > 0,
-          srdSourceUuid: reused.srdSourceUuid,
-        };
-      },
-    });
-
+    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
     return {
-      document: deliveryRes.document,
+      ...composeDelivery({ ...record.identity, ...converted, entityType: "monster", documentName: "Actor" }, inputs),
       spellReferences: converted.spellReferences,
       warnings: converted.warnings,
       degraded: converted.degraded,
-      srdReused: deliveryRes.srdReused,
-      srdSourceUuid: deliveryRes.srdSourceUuid,
-      correspondence: deliveryRes.correspondence,
-      delivery: deliveryRes.delivery,
     };
   }
 
@@ -1283,7 +966,7 @@ export function createSpellImporter(deps) {
   /**
    * Resolve and optionally materialize referenced feature & spell UUIDs for `class`, `subclass`, `background`, `race`, or `item`.
    * Priority:
-   * 1. Edition-matching official compendium UUID (`Compendium.<pkg>.<pack>.Item.<id>`) when `reuseOfficialSrd` is enabled;
+   * 1. Same-edition official compendium UUID when the parent's source and mechanics setting allow it;
    * 2. Existing World `Item` matching `flags.neptunium.key` (`Item.<id>`);
    * 3. When `materializeDependencies` is true, idempotently create the dependency `Item` inside a managed World Folder
    *    and bind its real persisted `Item.<id>` UUID. Never returns `Compendium.neptunium.*` or `@spell[...]`.
@@ -1298,6 +981,7 @@ export function createSpellImporter(deps) {
    *   sourceAliasMap: ReadonlySourceAliasLookup,
    * }} ctx
    * @returns {Promise<{
+   *   missingDependencies: boolean,
    *   resolveFeatureUuid: NonNullable<GenericItemConversionOptions["resolveFeatureUuid"]>,
    *   resolveSpellUuid: NonNullable<GenericItemConversionOptions["resolveSpellUuid"]>,
    * }>}
@@ -1353,6 +1037,7 @@ export function createSpellImporter(deps) {
       `${normalizeKeyPart(r.name)}|${normalizeKeyPart(r.source)}`;
 
     // 1. Resolve feature dependencies
+    let missingDependencies = false;
     const parentIsOfficial = record.identity.library === "official";
     for (const fRef of featureRefs) {
       const fKey = makeFeatureLookupKey(fRef);
@@ -1406,6 +1091,7 @@ export function createSpellImporter(deps) {
           resolvedUuid = materializedByKey.get(`${fRef.prop}|${matched.key}`)
             ?? entryCatalog.findExistingWorldDocument(fRef.prop, matched.key, null, { includeHidden: true })?.uuid
             ?? null;
+          if (!resolvedUuid) missingDependencies = true;
           if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
             try {
               const { record: depRecord } = await loadEntityRecordForKey(fRef.prop, matched.key, matched, {
@@ -1416,6 +1102,7 @@ export function createSpellImporter(deps) {
                 nameMode: ctx.nameMode,
                 descriptionLanguage: ctx.descriptionLanguage,
                 materializeDependencies: false,
+                skipExternalProbe: true,
               });
               const folderId = await ensureManagedDependencyFolder("features");
               const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(depPrepared.document)));
@@ -1490,6 +1177,7 @@ export function createSpellImporter(deps) {
           resolvedUuid = materializedByKey.get(`spell|${matched.key}`)
             ?? entryCatalog.findExistingWorldDocument("spell", matched.key, null, { includeHidden: true })?.uuid
             ?? null;
+          if (!resolvedUuid) missingDependencies = true;
           if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
             try {
               const { record: spRecord } = await loadRecordForKey(matched.key, matched, { snapshotId: ctx.snapshotId });
@@ -1530,6 +1218,7 @@ export function createSpellImporter(deps) {
     }
 
     return {
+      missingDependencies,
       resolveFeatureUuid: ref => featureUuidMap.get(makeFeatureLookupKey(ref)) ?? null,
       resolveSpellUuid: ref =>
         spellUuidMap.get(makeSpellLookupKey(ref))
@@ -1610,10 +1299,10 @@ export function createSpellImporter(deps) {
 
   /**
    * Convert a generic M5/M6 entity shard record, resolving dependencies (SRD-first + idempotent World materialization
-   * when `overrides.materializeDependencies === true`) and applying Two-Stage Official Reuse + Installed Pack Visual Fallback.
+   * when requested). Only materialize missing grants when composition actually keeps base advancement.
    * @param {EntityType} entityType
    * @param {GenericEntityShardRecord} record
-   * @param {Partial<GenericItemConversionOptions> & { materializeDependencies?: boolean }} [overrides]
+   * @param {Partial<GenericItemConversionOptions> & ItemPreparationOptions & { materializeDependencies?: boolean }} [overrides]
    * @returns {Promise<GenericEntityPreviewResult>}
    */
   async function prepareEntityDocument(entityType, record, overrides = {}) {
@@ -1626,78 +1315,24 @@ export function createSpellImporter(deps) {
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const descriptionLanguage = overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage;
 
-    // 1. Action / Condition -> Foundry V13 JournalEntry (never fake Items)
-    if (entityType === "action" || entityType === "condition") {
-      const converted = convertJournalRecord(record, { snapshotId, nameMode, descriptionLanguage });
-      const existingWorld = entryCatalog.findExistingWorldDocument(entityType, record.identity.key, snapshotId, { includeHidden: true });
-      return {
-        prop: entityType,
-        documentName: "JournalEntry",
-        document: converted.document,
-        warnings: converted.warnings,
-        degraded: converted.degraded,
-        srdReused: false,
-        srdSourceUuid: null,
-        correspondence: null,
-        delivery: {
-          mechanicsSource: converted.document.flags.neptunium.automationSource,
-          mechanicsPackId: null,
-          mechanicsPackLabel: null,
-          mechanicsUuid: null,
-          recipeId: null,
-          recipeOrigin: null,
-          externalAutomation: null,
-          existingWorldUuid: existingWorld?.uuid ?? null,
-          rejectedReason: null,
-        },
-      };
-    }
-
-    const mode = normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode);
     const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
-    const explicitIcon = hasExplicitIconOverride(record, overrides);
-
-    // 2. Table -> Foundry V13 RollTable
-    if (entityType === "table") {
-      const converted = convertTableRecord(record, { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg });
+    if (entityType === "action" || entityType === "condition" || entityType === "table") {
       const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
-      const deliveryRes = await applyCorrespondenceDelivery({
-        entityType: "table",
-        documentName: "RollTable",
-        snapshotId,
-        storePath: ctx.storePath,
-        record,
-        snapDesc,
-        sourceAliasMap,
-        explicitIcon,
-        skipExternalProbe: true,
-        document: converted.document,
-        applyCandidate: (doc, srdDoc, opts) => {
-          const reused = applyTableSrdReuse(doc, srdDoc, { matchTier: opts.matchTier, reuseIcon: opts.reuseIcon });
-          return {
-            document: reused.document,
-            reusedMechanics: false,
-            reusedVisual: reused.reusedIcon,
-            srdSourceUuid: reused.srdSourceUuid,
-          };
-        },
-      });
-
+      const options = { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg };
+      const base = entityType === "table"
+        ? { ...convertTableRecord(record, options), ...record.identity, entityType, documentName: /** @type {const} */ ("RollTable") }
+        : { ...convertJournalRecord(record, options), ...record.identity, entityType, documentName: /** @type {const} */ ("JournalEntry") };
+      const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, base.document, overrides);
       return {
-        prop: "table",
-        documentName: "RollTable",
-        document: deliveryRes.document,
-        warnings: converted.warnings,
-        degraded: converted.degraded,
-        srdReused: deliveryRes.srdReused,
-        srdSourceUuid: deliveryRes.srdSourceUuid,
-        correspondence: deliveryRes.correspondence,
-        delivery: deliveryRes.delivery,
+        prop: entityType, documentName: base.documentName,
+        ...composeDelivery(base, inputs),
+        warnings: base.warnings, degraded: base.degraded,
       };
     }
+    if (entityType === "spell" || entityType === "monster") {
+      throw new Error(localize("NEPTUNIUM.Error.UnsupportedEntityType", { type: entityType }));
+    }
 
-    // 3. Item entities: probe P2 Official / P3 5.3 Hot Pack first so classes/subclasses/origins with reused Advancements
-    //    do not materialize redundant World dependency Items.
     const parentClsIdent = entityType === "classFeature" || entityType === "subclassFeature" || entityType === "subclass"
       ? resolveParentClassIdentifier(
           (record.english ?? record.chinese)?.className,
@@ -1711,145 +1346,40 @@ export function createSpellImporter(deps) {
       { sourceAliasMap },
     );
 
-    const precomputedBundle = await entryCatalog.resolveSnapshotCorrespondence(snapDesc, {
-      entityType,
-      documentName: "Item",
-      rulesEdition: record.identity.rulesEdition,
-      snapshotId,
-      sourceAliasMap,
-      mode,
-      allowOfficial: record.identity.library === "official",
-    });
-
-    const hasExplicitPeer = precomputedBundle.explicitPeerUuids.length > 0;
-    const allowOfficialForEntry = mode !== "off" && (record.identity.library === "official" || hasExplicitPeer);
-    const cand = precomputedBundle.match;
-    const allowHotForEntry = Boolean(
-      cand?.role === "hot-pack" && (mode === "all" || (mode !== "off" && cand.tier === "explicit")),
-    );
-    const candAllowed = Boolean(cand && (cand.role === "hot-pack" ? allowHotForEntry : allowOfficialForEntry));
-
-    /** @type {Map<string, SrdSpellLike | null>} */
-    const preloadedDocs = new Map();
-    /** @type {SrdSpellLike | null} */
-    let advSourceDoc = null;
-    if (candAllowed && cand && cand.canReuseMechanics) {
-      const candDoc = await entryCatalog.loadCandidateDocument(cand, { fullDocumentRequired: true });
-      preloadedDocs.set(cand.uuid, candDoc);
-      if (candDoc) {
-        let eligible = true;
-        if (cand.role === "hot-pack") {
-          const check = validateHotPackMechanismCandidate({
-            candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (candDoc)),
-            convertedDoc: null,
-            entityType,
-            matchTier: cand.tier,
-            candidateEdition: cand.rulesEdition,
-            snapshotEdition: record.identity.rulesEdition,
-            snapshotLibrary: record.identity.library,
-            hasExplicitPeer,
-          });
-          eligible = check.eligible;
-        }
-        if (eligible && hasNonEmptyAdvancement(candDoc.system?.advancement)) {
-          advSourceDoc = candDoc;
-        }
-      }
-    }
-
-    const srdHasAdvancement = hasNonEmptyAdvancement(advSourceDoc?.system?.advancement);
-    const needsDependencies = ["class", "subclass", "background", "race", "item"].includes(entityType);
-    const shouldMaterialize = Boolean(overrides.materializeDependencies)
-      && !(srdHasAdvancement && ["class", "subclass", "background", "race"].includes(entityType));
-
-    const depResolvers = needsDependencies
-      ? await resolveEntityDependencies(entityType, record, {
-          snapshotId,
-          storePath: ctx.storePath,
-          materializeDependencies: shouldMaterialize,
-          nameMode,
-          descriptionLanguage,
-          sourceAliasMap,
-        })
-      : null;
-
     const parentRace = entityType === "race"
       ? (overrides.parentRace ?? await loadParentRaceIfNeeded(record, ctx.storePath, snapshotId, sourceAliasMap))
       : null;
 
-    /** @type {GenericItemConversionOptions} */
-    const convOpts = {
-      snapshotId,
-      nameMode,
-      descriptionLanguage,
-      defaultImg: overrides.defaultImg,
-      extraRecipes: overrides.extraRecipes,
+    const converter = entityType === "item" ? convertItemRecord
+      : entityType === "class" ? convertClassRecord
+      : entityType === "subclass" ? convertSubclassRecord
+      : entityType === "race" ? convertRaceRecord
+      : entityType === "background" ? convertBackgroundRecord : convertFeatureRecord;
+    const needsBindings = ["class", "subclass", "background", "race", "item"].includes(entityType);
+    const bindingContext = { snapshotId, storePath: ctx.storePath, nameMode, descriptionLanguage, sourceAliasMap };
+    const bindings = needsBindings ? await resolveEntityDependencies(entityType, record, {
+      ...bindingContext, materializeDependencies: entityType === "item" && Boolean(overrides.materializeDependencies),
+    }) : null;
+    /** @param {typeof bindings} refs */
+    const convert = refs => converter(record, {
+      snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg, extraRecipes: overrides.extraRecipes,
       parentRace,
-      resolveFeatureUuid: overrides.resolveFeatureUuid ?? depResolvers?.resolveFeatureUuid,
-      resolveSpellUuid: overrides.resolveSpellUuid ?? depResolvers?.resolveSpellUuid,
-    };
-
-    const converted = entityType === "item"
-      ? convertItemRecord(record, convOpts)
-      : entityType === "class"
-        ? convertClassRecord(record, convOpts)
-        : entityType === "subclass"
-          ? convertSubclassRecord(record, convOpts)
-          : entityType === "race"
-            ? convertRaceRecord(record, convOpts)
-            : entityType === "background"
-              ? convertBackgroundRecord(record, convOpts)
-              : convertFeatureRecord(record, convOpts);
-
-    const deliveryRes = await applyCorrespondenceDelivery({
-      entityType,
-      documentName: "Item",
-      snapshotId,
-      storePath: ctx.storePath,
-      record,
-      snapDesc,
-      sourceAliasMap,
-      overrideSrd: Boolean(converted.overrideSrd),
-      explicitIcon,
-      skipExternalProbe: Boolean(overrides.skipExternalProbe),
-      precomputedBundle,
-      preloadedDocs,
-      document: converted.document,
-      applyCandidate: (doc, srdDoc, opts) => {
-        const reused = applyGenericSrdReuse(doc, srdDoc, {
-          matchTier: opts.matchTier,
-          reuseIcon: opts.reuseIcon,
-          ignoreSrdActivities: Boolean(!opts.allowMechanics || converted.overrideSrd || record.sideData?.ignoreSrdActivities),
-          ignoreSrdEffects: Boolean(!opts.allowMechanics || converted.overrideSrd || record.sideData?.ignoreSrdEffects),
-          ignoreSrdAdvancement: Boolean(!opts.allowMechanics || converted.overrideSrd || record.sideData?.ignoreSrdAdvancement),
-          automationSource: opts.automationSource,
-          sourcePackId: opts.sourcePackId,
-          sourcePackLabel: opts.sourcePackLabel,
-          nameMode,
-        });
-        if (reused.reusedActivities && reused.document.system.activities && typeof reused.document.system.activities === "object") {
-          applyAttackOtherActivityPolicy(/** @type {Record<string, Dnd5eActivity>} */ (reused.document.system.activities));
-        }
-        return {
-          document: reused.document,
-          reusedMechanics: reused.reusedActivities || reused.reusedAdvancement || reused.reusedEffects,
-          reusedVisual: reused.reusedIcon,
-          srdSourceUuid: reused.srdSourceUuid,
-        };
-      },
+      resolveFeatureUuid: overrides.resolveFeatureUuid ?? refs?.resolveFeatureUuid,
+      resolveSpellUuid: overrides.resolveSpellUuid ?? refs?.resolveSpellUuid,
     });
-
+    let converted = convert(bindings);
+    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
+    const assemble = () => composeDelivery({ ...record.identity, ...converted, entityType, documentName: "Item" }, inputs);
+    let result = assemble();
+    if (overrides.materializeDependencies && entityType !== "item" && bindings?.missingDependencies
+      && !result.provenance.mechanics.reusedAdvancement) {
+      const bound = await resolveEntityDependencies(entityType, record, { ...bindingContext, materializeDependencies: true });
+      converted = convert(bound);
+      result = assemble();
+    }
     return {
-      prop: entityType,
-      documentName: "Item",
-      document: deliveryRes.document,
-      warnings: converted.warnings,
-      degraded: converted.degraded,
-      srdReused: deliveryRes.srdReused,
-      srdSourceUuid: deliveryRes.srdSourceUuid,
-      correspondence: deliveryRes.correspondence,
-      delivery: deliveryRes.delivery,
-      externalAutomation: deliveryRes.correspondence.externalAutomation ?? null,
+      prop: entityType, documentName: "Item", ...result,
+      warnings: converted.warnings, degraded: converted.degraded,
     };
   }
 
@@ -1898,7 +1428,7 @@ export function createSpellImporter(deps) {
    * @param {EntityType} entityType
    * @param {GenericEntityDocumentData} documentData
    * @param {string} [targetId]
-   * @param {ItemImportOptions} [importOptions]
+   * @param {ItemDeliveryOptions} [importOptions]
    * @returns {Promise<unknown>}
    */
   async function importEntityData(entityType, documentData, targetId = "world", importOptions = {}) {
@@ -1969,8 +1499,10 @@ export function createSpellImporter(deps) {
       ...overrides,
       snapshotId,
       materializeDependencies: true,
+      targetId,
     });
     return importEntityData(entityType, prepared.document, targetId, {
+      externalHandover: prepared.provenance.externalHandover,
       preferExternalAutomation: overrides.preferExternalAutomation,
     });
   }

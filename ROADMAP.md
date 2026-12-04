@@ -26,7 +26,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **已完成** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
-| **架构收敛：收集、认定与组装** | **规划中**（设计已确定） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
+| **架构收敛：收集、认定与组装** | **进行中**（导入与预览已接入组装） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
 
 ### 架构收敛：收集、认定与组装
 
@@ -34,9 +34,9 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 | 现状 | 目标 |
 | --- | --- |
-| [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 直接扫描已安装合集与世界文档，[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs) 自行完成书目别名、英文名归一、代际判断与外部条目匹配；L3 先查 Truesight 同组，再以自身规则兜底 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
+| [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的过渡入口 `resolveComposeMembers` 归集 [本地同代际对应](module/scripts/domain/entry-correspondence.mjs)、Truesight 已确认同组成员及当前快照的既有世界副本 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
 | Truesight 只发布 GM 审核过的分组 | 确定性对应（出版来源、英文原名、规则代际、类型与类型专属上下文一致，且身份在两侧唯一）随索引免审核生效；GM 的分开决定可以覆盖 |
-| L1–L4、六级配方阶梯与 [srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs) 分别裁决，视觉随机制胜出者借用；结果由 `automationSource` 枚举与 `DeliverySummary` 分别描述 | 纯领域组装函数按文本、规则机制、视觉三个维度独立挑选，输出文档与逐维度出处表；配方是规则机制维度的候选，交付摘要只渲染出处表 |
+| 导入与预览已接入 [compose.mjs](module/scripts/domain/compose.mjs)：文本、机制与视觉分开记账；`automationSource` 和 `DeliverySummary` 均投影自出处。配方阶梯只在原生底座内生效 | 纯领域组装函数按文本、规则机制、视觉三个维度独立挑选，输出文档与逐维度出处表；配方是规则机制维度的候选，交付摘要只渲染出处表 |
 | 世界刷新经 `matchWorldDocumentToSnapshot`（底层为 `matchFoundryToSnapshotIndex`）自行对齐未标记文档 | 刷新即对 Truesight 认定的成员重新组装，再逐维度比较 |
 | Medkit 候选靠 `skipExternalProbe` 阻止递归探测外部自动化 | Medkit 候选是“规则机制维度固定为 Neptunium”的一次组装，结构上不再回调 Medkit |
 

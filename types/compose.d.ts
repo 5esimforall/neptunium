@@ -3,7 +3,7 @@ import type { EntityType, LibraryKind, RulesEdition } from "./fiveetools.d.ts";
 import type {
   Dnd5eGenericItemDocumentData, Dnd5eJournalDocumentData, Dnd5eNpcDocumentData,
   Dnd5eRollTableDocumentData, Dnd5eSpellDocumentData, ExternalAutomationProbeSummary,
-  SpellAutomationSource, SpellDescriptionLanguage, SpellDisplayNameMode, SrdReuseOptions, SrdSpellLike,
+  SpellAutomationSource, SpellDescriptionLanguage, SpellDisplayNameMode, SrdSpellLike,
 } from "./foundry-dnd5e.d.ts";
 import type { RecipeOrigin } from "./recipes.d.ts";
 
@@ -13,15 +13,18 @@ type NativeMechanics = Exclude<SpellAutomationSource, "official-book" | "srd-reu
 export type MechanicsSource = NativeMechanics | PackRole;
 export type VisualSource = "base" | "explicit" | "recipe" | ComposeMemberRole;
 
-/** Fresh converter output; native automationSource, recipeId/origin and englishName live in its flags. */
-export type ComposeBase = {
-  readonly rulesEdition: RulesEdition;
-  readonly library: LibraryKind;
+export interface ComposeHints {
   readonly overrideSrd?: boolean;
   /** A resolved entry/side-data override, or the identity of a recipe known to have supplied the icon. */
   readonly explicitIcon?: boolean | { readonly recipeId: string; readonly recipeOrigin?: RecipeOrigin };
   /** Effective side-data opt-outs, after the converter's upstream-side-data policy. */
-  readonly reuseExclusions?: Pick<SrdReuseOptions, "ignoreSrdActivities" | "ignoreSrdEffects" | "ignoreSrdAdvancement">;
+  readonly reuseExclusions?: Partial<Record<"ignoreSrdActivities" | "ignoreSrdEffects" | "ignoreSrdAdvancement", boolean>>;
+}
+
+/** Fresh converter output; native automationSource, recipeId/origin and englishName live in its flags. */
+export type ComposeBase = ComposeHints & {
+  readonly rulesEdition: RulesEdition;
+  readonly library: LibraryKind;
 } & (
   | { readonly documentName: "Item"; readonly entityType: "spell"; readonly document: Dnd5eSpellDocumentData }
   | { readonly documentName: "Item"; readonly entityType: Exclude<EntityType, "spell" | "monster" | "action" | "condition" | "table">; readonly document: Dnd5eGenericItemDocumentData }
@@ -71,7 +74,7 @@ export type DimensionProvenance<S extends string> = DimensionSource<S> & { rejec
 export interface CompositionProvenance {
   text: DimensionProvenance<"base"> & { englishName: string | null };
   /** The mechanism actually present in the returned document, even while handover is pending. */
-  mechanics: DimensionProvenance<MechanicsSource>;
+  mechanics: DimensionProvenance<MechanicsSource> & { reusedAdvancement?: true };
   visual: DimensionProvenance<VisualSource> & {
     /** Actor art can be mixed. Unlisted embedded icons are unchanged from base. */
     assets?: {

@@ -56,6 +56,7 @@ import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 /** @typedef {import('../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemPreparationOptions} ItemPreparationOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MedkitProviderScope} MedkitProviderScope */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
@@ -423,7 +424,6 @@ export async function openBrowser(options = {}) {
       importer,
       snapshotManager,
       worldRefreshService,
-      cprMedkitBridge,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
       getSettings: getRuntimeSettings,
@@ -483,7 +483,7 @@ export async function searchSpells(filter = {}) {
 /**
  * Fetch a single shard on demand and convert the spell preview document.
  * @param {string} key
- * @param {Partial<SpellConversionOptions>} [options]
+ * @param {Partial<SpellConversionOptions> & ItemPreparationOptions} [options]
  */
 export async function previewSpell(key, options = {}) {
   const ctx = await importer.resolveActiveContext();
@@ -510,8 +510,9 @@ export async function previewSpell(key, options = {}) {
  * @returns {Promise<unknown>}
  */
 export async function importSpell(key, targetId = "world", options = {}) {
-  const prepared = await previewSpell(key, options);
+  const prepared = await previewSpell(key, { ...options, targetId });
   return importer.importSpellData(prepared.document, targetId, {
+    externalHandover: prepared.provenance.externalHandover,
     preferExternalAutomation: options.preferExternalAutomation,
   });
 }
@@ -585,7 +586,7 @@ export async function searchEntities(entityType, filter = {}) {
  * Fetch a single M5/M6 entity shard on demand and convert its preview document without mutating World state.
  * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
  * @param {string} key
- * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions>} [options]
+ * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions> & ItemPreparationOptions} [options]
  */
 export async function previewEntity(entityType, key, options = {}) {
   const ctx = await importer.resolveActiveContext();

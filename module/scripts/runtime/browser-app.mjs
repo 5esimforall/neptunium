@@ -3,7 +3,6 @@
 import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
 import { formatSourceWarning } from "../domain/builder/source-warning.mjs";
 import { formatConversionNotice } from "../domain/conversion-notice.mjs";
-import { normalizePreferExternalMode } from "../domain/cpr-medkit.mjs";
 import { rulesEditionForDnd5eRulesVersion } from "../domain/dnd5e/dnd5e-rules.mjs";
 import {
   createSourceCatalogLookup,
@@ -184,7 +183,6 @@ function getApplicationV2Base() {
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
  *   worldRefreshService?: WorldRefreshService | null,
- *   cprMedkitBridge?: { probeExternalAutomations?: (docData: unknown) => Promise<import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary | null> } | null,
  *     findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *     getSettings: () => {
  *       activeSnapshotId: string | null,
@@ -212,7 +210,6 @@ export function createNeptuniumBrowserClass(deps) {
     importer,
     snapshotManager = null,
     worldRefreshService = null,
-    cprMedkitBridge = null,
     findExistingWorldDocument = null,
     getSettings,
     activateSnapshot,
@@ -555,12 +552,6 @@ export function createNeptuniumBrowserClass(deps) {
         importer,
         findExistingWorldDocument,
         enrichHtml,
-        probeExternalAutomations: (/** @type {unknown} */ docData) =>
-          cprMedkitBridge?.probeExternalAutomations
-            ? cprMedkitBridge.probeExternalAutomations(docData)
-            : Promise.resolve(null),
-        getPreferExternalAutomation: () =>
-          normalizePreferExternalMode(getSettings().preferExternalAutomationOnImport) !== "off",
         feedback,
         getUser,
         openSnapshotsTab: () => {

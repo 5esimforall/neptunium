@@ -557,6 +557,7 @@ export interface RegisteredRecipeEntry {
 export interface ResolvedAutomationResult {
   readonly sideData: Record<string, unknown> | null;
   readonly sideDataImg: string | null;
+  readonly iconRecipe: { recipeId: string; recipeOrigin: RecipeOrigin } | null;
   readonly usedRecipe: boolean;
   readonly recipeId: string | null;
   readonly recipeOrigin: RecipeOrigin | null;

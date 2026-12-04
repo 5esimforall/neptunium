@@ -4,7 +4,6 @@ import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
 
 /** @typedef {import('../../../types/correspondence.d.ts').DeliverySummary} DeliverySummary */
 /** @typedef {import('../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellAutomationSource} SpellAutomationSource */
 
 /**
@@ -21,11 +20,12 @@ export function formatDeliveryBaseLabel({ delivery, automationSource, t, tf }) {
   const effectiveSource = delivery?.mechanicsSource ?? automationSource;
   const base = t(`Automation.${effectiveSource}`);
 
+  const pack = delivery?.mechanicsPackLabel || delivery?.mechanicsPackId || delivery?.mechanicsUuid;
   if (
     (effectiveSource === "official-book" || effectiveSource === "srd-reuse" || effectiveSource === "installed-pack")
-    && delivery?.mechanicsPackLabel
+    && pack
   ) {
-    return tf("Delivery.BaseWithPack", { base, pack: delivery.mechanicsPackLabel });
+    return tf("Delivery.BaseWithPack", { base, pack });
   }
 
   if (effectiveSource === "recipe" && delivery?.recipeId) {
@@ -36,7 +36,7 @@ export function formatDeliveryBaseLabel({ delivery, automationSource, t, tf }) {
 }
 
 /**
- * Build the restrained two-line delivery & correspondence summary panel placed directly under objective pills.
+ * Render credited mechanics, artwork and deferred handover below the objective pills.
  * @param {{
  *   el: (tag: string, text?: string | null, className?: string) => HTMLElement,
  *   t: (suffix: string) => string,
@@ -45,8 +45,6 @@ export function formatDeliveryBaseLabel({ delivery, automationSource, t, tf }) {
  *   pairingStatus: PairingStatus,
  *   automationSource: SpellAutomationSource,
  *   delivery?: DeliverySummary | null,
- *   externalAutomation?: ExternalAutomationProbeSummary | null,
- *   preferExternalDefault?: boolean,
  *   isMonster?: boolean,
  * }} params
  * @returns {HTMLElement}
@@ -59,21 +57,19 @@ export function buildDeliverySummary({
   pairingStatus,
   automationSource,
   delivery = null,
-  externalAutomation = null,
-  preferExternalDefault = false,
   isMonster = false,
 }) {
   const box = el("aside", null, "np-delivery-summary");
   box.setAttribute("aria-label", t("Delivery.Label"));
 
-  const effectiveExternal = externalAutomation ?? delivery?.externalAutomation ?? null;
+  const effectiveExternal = delivery?.externalAutomation;
   const baseLabel = formatDeliveryBaseLabel({ delivery, automationSource, t, tf });
 
   const mainRow = el("div", null, "np-delivery-main");
   if (!isMonster && effectiveExternal?.available && effectiveExternal.sources.length > 0) {
     const extLabels = effectiveExternal.sources.map(formatExternalSourceShortLabel).join(" / ");
     const preferredLabel = formatExternalSourceShortLabel(effectiveExternal.preferredSource) || extLabels;
-    if (preferExternalDefault) {
+    if (delivery?.externalHandoverStatus === "pending") {
       mainRow.append(
         el(
           "span",
@@ -110,6 +106,18 @@ export function buildDeliverySummary({
     metaRow.append(rejChip);
   }
 
-  box.append(mainRow, metaRow);
+  box.append(mainRow);
+  if (delivery) {
+    const labels = delivery.visualSources.map(credit => {
+      if (credit.source === "base") return t("Delivery.VisualBase");
+      if (credit.source === "world") return t("Delivery.VisualWorld");
+      if (credit.source === "explicit") return t("Delivery.VisualExplicit");
+      if (credit.source === "recipe") return tf("Delivery.BaseWithRecipe", { base: t("Automation.recipe"), recipeId: credit.recipeId });
+      return credit.packLabel || credit.packId || credit.uuid;
+    });
+    const row = el("div", tf("Delivery.Artwork", { sources: [...new Set(labels)].join(" / ") }), "np-delivery-artwork");
+    box.append(row);
+  }
+  box.append(metaRow);
   return box;
 }

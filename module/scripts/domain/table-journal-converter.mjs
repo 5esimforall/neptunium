@@ -1,5 +1,6 @@
 // @ts-check
 
+import { converterComposeHints } from "./compose-base.mjs";
 import {
   DEFAULT_TABLE_IMG,
   computeConversionHash,
@@ -332,7 +333,7 @@ export function convertTableRecord(record, options) {
     results: document.results,
   });
 
-  return { document, warnings, degraded };
+  return { document, warnings, degraded, ...converterComposeHints({ sideDataImg: record.sideData?.img }, img, options.defaultImg) };
 }
 
 /**

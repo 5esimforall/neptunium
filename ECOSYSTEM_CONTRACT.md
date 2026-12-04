@@ -37,14 +37,14 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
 | `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
 | `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
-| `automationSource` | `"official-book" \| "srd-reuse" \| "installed-pack" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用已安装官方规则书、官方 SRD、通过 5.3 安全校验的本地热合集、声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
+| `automationSource` | `"official-book" \| "srd-reuse" \| "installed-pack" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 组装文档实际采用的本地规则机制来源，不含单次外部移交意向或图标来源。标明是否复用已安装官方规则书、官方 SRD、通过 5.3 安全校验的本地热合集、声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
 | `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被更高或已让位复用取代时自动清理。 |
 | `recipeOrigin` | `"builtin" \| "ours" \| "inline" \| "world" \| "api" \| null \| undefined` | 当 `automationSource === "recipe"` 时记录最终生效的配方登记来源层。 |
 | `degraded` | `boolean` | 是否发生实际结构截断或必要机制缺失（如超九环法术截断，而非仅因缺少英文上游）。 |
 | `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
-| `srdSourceUuid` | `string \| null \| undefined` | 启用本地合集同代际机制复用或怪物立绘复用时记录的真实来源 UUID（`official-book` / `official-srd` / 已验证 `hot-pack` UUID）。 |
+| `srdSourceUuid` | `string \| null \| undefined` | Item 记录实际提供同代际机制的真实合集 UUID，仅借图时不填；Actor / RollTable 保留兼容语义，记录实际提供美术的一份合集文档。不写入世界副本或虚拟合集 UUID。 |
 | `sourcePackId` | `string \| null \| undefined` | 当继承本地合集机制（`official-book` / `srd-reuse` / `installed-pack`）时记录来源合集的 `collection` ID。 |
-| `sourcePackLabel` | `string \| null \| undefined` | 对应来源合集的可读名称，用于预览交付摘要与存量刷新比对说明。 |
+| `sourcePackLabel` | `string \| null \| undefined` | 提供机制的合集可读名称，不随独立挑选的图标改变。 |
 
 怪物 NPC 的内嵌特性／动作（`Dnd5eNpcEmbeddedItemFlags.neptunium`）采用轻量的节段身份结构（不带 `schemaVersion` 与 `key`）：`{ section: NpcFeatureSection, englishName: string | null, rawEnglishName?: string, chineseName: string | null }`，同样作为纯中文显示下的英文原名溯源依据。
 
@@ -100,7 +100,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
 | `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
 | `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量 `index/*.json` 离线检索，不加载正文分片。 |
-| `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 按需拉取单条分片并在内存中完成原生文档转换，不写入世界或依赖文档。 |
+| `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 只读组装单条原生文档，同时返回逐维度出处 `provenance`（文本、机制、视觉、外部移交及拒绝原因）与投影 `delivery`（含 `visualSources`）；原单一候选诊断 `correspondence` 不再返回。完整出处不写入 flags，预览不创建文档或移交。 |
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
 | `matchWorldDocumentToSnapshot(worldDoc, options?)` | 只读 | 统一将带 `flags.neptunium` 或无标记的历史世界文档无歧义对齐至目标快照；默认 `allowVisualSibling: false`，歧义时显式返回候选列表。 |
 | `scanWorldUpdates(options?)` | 只读 | 只读扫描世界文档（可选含角色卡内嵌物品与无标记旧版文档）相对激活快照的差异状态（`up-to-date` / `text-changed` / `mechanics-changed` / `both-changed` / `missing-in-snapshot` / `ambiguous`），绝不触发世界写入或依赖物化。 |
@@ -120,7 +120,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
 | `babele.ready` / `babele.dataLoaded` / `babele.reinitialized` | Neptunium 监听 | 在 Babele 加载或重载译文后使合集对应与 Medkit 缓存失效，保证对第三方合集 `originalName` 的只读识别始终新鲜。 |
-| `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（直连 `import*Data` 写入已内置同步移交并抑制重复触发）。 |
+| `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（显式导入 Item 依据组装时的目标、同代际探测和本次预览选择在创建后移交，抑制重复触发）。 |
 
 ## 五、干净退场保证
 

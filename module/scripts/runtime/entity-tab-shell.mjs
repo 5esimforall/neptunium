@@ -28,7 +28,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
  * @typedef {import('../../../types/foundry-dnd5e.d.ts').SelectFacetDescriptor<TFacets>} SelectFacetDescriptor
  */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
+/** @typedef {import('../../../types/correspondence.d.ts').DeliverySummary} DeliverySummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
@@ -123,6 +123,12 @@ function buildControlLabel(el, caption) {
   return label;
 }
 
+/** Match the destination that the import select will actually display.
+ * @param {ImportTargetDescriptor[]} targets @param {string | null | undefined} preferred */
+export function selectedImportTargetId(targets, preferred) {
+  return targets.find(target => target.id === preferred)?.id ?? targets[0]?.id;
+}
+
 /**
  * Build the shared NameMode / DescriptionLanguage / Target / Import control bar for entity detail panes.
  * Tabs return it from `renderDocument`; the shell appends it last so it stays pinned to the pane bottom.
@@ -135,8 +141,7 @@ function buildControlLabel(el, caption) {
  *   targets: ImportTargetDescriptor[],
  *   noTargetsHint: string,
  *   importButtonLabel: string,
- *   externalAutomation?: ExternalAutomationProbeSummary | null,
- *   preferExternalDefault?: boolean,
+ *   delivery?: DeliverySummary | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
@@ -160,8 +165,7 @@ export function buildEntityImportControls(options) {
     targets,
     noTargetsHint,
     importButtonLabel,
-    externalAutomation = null,
-    preferExternalDefault = false,
+    delivery = null,
     getNameMode,
     setNameMode,
     getDescLang,
@@ -220,10 +224,11 @@ export function buildEntityImportControls(options) {
     el,
     "np-select np-target-select",
     targets.map(target => ({ value: target.id, label: target.label })),
-    getTargetId?.(),
+    selectedImportTargetId(targets, getTargetId?.()),
   );
   targetSel.onchange = () => {
     setTargetId?.(targetSel.value);
+    if (delivery && delivery.externalHandoverStatus !== "not-applicable") onPreviewOptionChange();
   };
   targetLabel.append(targetSel);
 
@@ -231,19 +236,21 @@ export function buildEntityImportControls(options) {
   let externalToggleLabel = null;
   /** @type {() => boolean | undefined} */
   let readPreferExternalOverride = () => undefined;
-  if (externalAutomation?.available) {
+  const externalAutomation = delivery?.externalAutomation;
+  const pending = delivery?.externalHandoverStatus === "pending";
+  if (externalAutomation && (pending || delivery?.externalHandoverStatus === "available")) {
     const toggleLabel = el("label", null, "np-control-label np-external-toggle");
     const toggleInput = /** @type {HTMLInputElement} */ (el("input"));
     toggleInput.type = "checkbox";
     toggleInput.checked = false;
     const preferredLabel = formatExternalSourceShortLabel(externalAutomation.preferredSource) || "CPR";
-    const toggleText = preferExternalDefault
+    const toggleText = pending
       ? tf("ExternalAutomation.KeepBase", { source: preferredLabel })
       : tf("ExternalAutomation.UseExternal", { source: preferredLabel });
     toggleLabel.append(toggleInput, el("span", toggleText));
     externalToggleLabel = toggleLabel;
     readPreferExternalOverride = () => (
-      preferExternalDefault
+      pending
         ? (toggleInput.checked ? false : undefined)
         : (toggleInput.checked ? true : undefined)
     );

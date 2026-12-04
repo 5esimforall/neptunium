@@ -1,5 +1,6 @@
 // @ts-check
 
+import { converterComposeHints } from "./compose-base.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
@@ -1049,7 +1050,7 @@ export function convertClassRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
+  return { document, warnings, degraded, ...converterComposeHints(resolvedAuto, img, options.defaultImg) };
 }
 
 /**
@@ -1285,7 +1286,7 @@ export function convertSubclassRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
+  return { document, warnings, degraded, ...converterComposeHints(resolvedAuto, img, options.defaultImg) };
 }
 
 /**
@@ -1557,5 +1558,5 @@ export function convertFeatureRecord(record, options) {
     effects: document.effects,
   });
 
-  return { document, warnings, degraded, overrideSrd: resolvedAuto.overrideSrd };
+  return { document, warnings, degraded, ...converterComposeHints(resolvedAuto, img, options.defaultImg) };
 }
