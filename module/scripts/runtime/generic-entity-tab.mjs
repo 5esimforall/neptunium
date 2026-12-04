@@ -244,6 +244,7 @@ export function createGenericEntityTabController(ctx) {
 
   // Top entity-category switcher bar
   const switcherBar = el("nav", null, "np-entity-switcher");
+  switcherBar.setAttribute("aria-label", t("Browser.CategoryNavLabel"));
   /** @type {Map<GenericEntityType, HTMLButtonElement>} */
   const categoryButtons = new Map();
   for (const prop of BROWSABLE_GENERIC_ENTITY_TYPES) {
@@ -328,6 +329,7 @@ export function createGenericEntityTabController(ctx) {
     tf,
     viewClass: "np-entities-view",
     detailAriaLabel: t("Browser.EntityDetailLabel"),
+    listAriaLabel: t("Browser.EntityListLabel"),
     countSummaryKey: "Filter.EntityCountSummary",
     searchPlaceholder: t("Filter.SearchPlaceholder"),
     facets: [...categoryFacets, ...createCommonFacets(ctx)],

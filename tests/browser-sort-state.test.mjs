@@ -845,7 +845,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(compViewReopen.hidden, false);
     assert.equal(findAll(compViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "name-desc");
     assert.equal(
-      findAll(compViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(compViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "class|phb|bard",
     );
 
@@ -859,7 +859,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "pending-first");
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-page-label"))[0].textContent, "2 / 2");
     assert.equal(
-      findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       targetSpellKey,
     );
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-list"))[0].scrollTop, 210);
@@ -918,7 +918,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const fallbackRoot = await fallbackApp._renderHTML();
     const fallbackSpellView = findAll(fallbackRoot, n => hasClass(n, "np-spells-view"))[0];
     assert.equal(
-      findAll(fallbackSpellView, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(fallbackSpellView, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "spell|xphb|replacement",
     );
 
@@ -928,7 +928,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(overrideApp.tab, "monsters");
     const overrideMonsterView = findAll(overrideRoot, n => hasClass(n, "np-monsters-view"))[0];
     assert.equal(
-      findAll(overrideMonsterView, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(overrideMonsterView, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "monster|xmm|dragon",
     );
   } finally {

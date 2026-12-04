@@ -208,6 +208,7 @@ export function createMonsterTabController(ctx) {
     tf,
     viewClass: "np-monsters-view",
     detailAriaLabel: t("Browser.MonsterDetailLabel"),
+    listAriaLabel: t("Browser.MonsterListLabel"),
     countSummaryKey: "Filter.MonsterCountSummary",
     searchPlaceholder: t("Filter.MonsterSearchPlaceholder"),
     facets,

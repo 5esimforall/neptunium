@@ -250,7 +250,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
 
     const monsterPageLabel = findAll(monsterViewFirst, n => hasClass(n, "np-page-label"))[0];
     assert.equal(monsterPageLabel.textContent, "2 / 2");
-    const selectedMonsterRow = findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0];
+    const selectedMonsterRow = findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedMonsterRow?.dataset.key, "monster|mm|monster-63");
     const monsterTitle = findAll(monsterViewFirst, n => hasClass(n, "np-detail-title"))[0];
     assert.equal(monsterTitle?.textContent, "怪物63");
@@ -268,7 +268,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
 
     const spellPageLabel = findAll(spellViewFirst, n => hasClass(n, "np-page-label"))[0];
     assert.equal(spellPageLabel.textContent, "2 / 2");
-    const selectedSpellRow = findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0];
+    const selectedSpellRow = findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedSpellRow?.dataset.key, "spell|phb|spell-62");
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术62");
 
@@ -281,7 +281,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     await appFromMonster.navigate({ tab: "spells", key: "spell|phb|spell-55" });
     assert.equal(spellSearch.value, "");
     assert.equal(
-      findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "spell|phb|spell-55",
     );
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术55");
@@ -292,7 +292,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(appFromMonster.tab, "monsters");
     assert.equal(monsterViewFirst.hidden, false);
     assert.equal(
-      findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.key,
+      findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "monster|mm|monster-63",
     );
     assert.equal(findAll(monsterViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "怪物63");

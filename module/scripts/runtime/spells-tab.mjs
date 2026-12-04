@@ -217,6 +217,7 @@ export function createSpellsTabController(ctx) {
     tf,
     viewClass: "np-spells-view",
     detailAriaLabel: t("Browser.DetailLabel"),
+    listAriaLabel: t("Browser.SpellListLabel"),
     countSummaryKey: "Filter.CountSummary",
     searchPlaceholder: t("Filter.SearchPlaceholder"),
     facets,

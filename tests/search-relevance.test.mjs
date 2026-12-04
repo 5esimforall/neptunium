@@ -276,14 +276,14 @@ test("the Spells tab ranks a search by relevance for the world's edition and kee
     assert.deepEqual(rowTitles(view).slice(0, 3), ["火球术 · Fireball", "火球术 · Fireball", "火球术（修订版） · Fireball (Revised)"]);
     const rows = findAll(view, n => hasClass(n, "np-row"));
     assert.deepEqual(rows.slice(0, 2).map(row => row.dataset.key), ["spell|xphb|fireball", "spell|phb|fireball"]);
-    const selected = rows.filter(row => row.getAttribute("aria-pressed") === "true").map(row => row.dataset.key);
+    const selected = rows.filter(row => row.getAttribute("aria-selected") === "true").map(row => row.dataset.key);
     assert.deepEqual(selected, ["spell|kcc|illusory-fireball"], "the first selection still matches, so it stays");
 
     search.value = "延迟";
     search.oninput();
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual(
-      findAll(view, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true").map(row => row.dataset.key),
+      findAll(view, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true").map(row => row.dataset.key),
       ["spell|xphb|delayed-blast-fireball"],
       "a selection the search removed moves to the top hit",
     );

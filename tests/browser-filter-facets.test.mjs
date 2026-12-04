@@ -684,7 +684,7 @@ test("stylesheet pins the import bar, keeps captions on one line, and collapses 
   assert.match(rule(".np-split"), /grid-template-columns: clamp\(/);
 });
 
-const selectedRowKeys = root => findAll(root, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")
+const selectedRowKeys = root => findAll(root, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")
   .map(n => n.dataset.key);
 
 test("shell rows share one title: the Chinese name, then the English name only when it differs", () => {

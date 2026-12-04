@@ -285,8 +285,8 @@ test("entity tabs preserve list scroll and row DOM nodes on row clicks, re-click
     assert.equal(initialRows.length, 50);
     const row0 = initialRows[0];
     const row15 = initialRows[15];
-    assert.equal(row0.getAttribute("aria-pressed"), "true");
-    assert.equal(row15.getAttribute("aria-pressed"), "false");
+    assert.equal(row0.getAttribute("aria-selected"), "true");
+    assert.equal(row15.getAttribute("aria-selected"), "false");
 
     // 1. Scroll list and detail, then click another row -> list scroll & row DOM preserved, detail resets to 0
     listContainer.scrollTop = 420;
@@ -301,8 +301,8 @@ test("entity tabs preserve list scroll and row DOM nodes on row clicks, re-click
     const rowsAfterClick = findAll(listContainer, n => hasClass(n, "np-row"));
     assert.equal(rowsAfterClick[0], row0);
     assert.equal(rowsAfterClick[15], row15);
-    assert.equal(row0.getAttribute("aria-pressed"), "false");
-    assert.equal(row15.getAttribute("aria-pressed"), "true");
+    assert.equal(row0.getAttribute("aria-selected"), "false");
+    assert.equal(row15.getAttribute("aria-selected"), "true");
 
     // 2. Clicking the already-selected row again preserves list & detail scroll without re-fetching
     detailPane.scrollTop = 260;

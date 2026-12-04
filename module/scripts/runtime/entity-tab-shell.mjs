@@ -416,6 +416,10 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * The selection stays inside the filtered results: a filter change that removes the selected entry selects
  * the first result instead, and a change that leaves no results clears the selection.
  *
+ * The list is a single-select listbox with one tab stop (roving `tabindex`): arrow keys, Home / End, and
+ * PageUp / PageDown move the selection across pages and focus the new row. Search waits while an IME
+ * composition is running and filters once it ends.
+ *
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
  * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. The import
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
@@ -429,6 +433,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   viewClass: string,
  *   detailAriaLabel: string,
+ *   listAriaLabel: string,
  *   countSummaryKey: string,
  *   searchPlaceholder: string,
  *   facets: ReadonlyArray<FacetDescriptor<TFacets>>,
@@ -471,6 +476,7 @@ export function createEntityTabShell(config) {
     tf,
     viewClass,
     detailAriaLabel,
+    listAriaLabel,
     countSummaryKey,
     searchPlaceholder,
     facets,
@@ -612,6 +618,7 @@ export function createEntityTabShell(config) {
   const splitBody = el("div", null, "np-split");
   const rail = el("aside", null, "np-rail");
   const listContainer = el("div", null, "np-list");
+  listContainer.setAttribute("aria-label", listAriaLabel);
   const pagination = el("nav", null, "np-pagination");
   const prevBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Prev"), "np-btn np-btn-secondary"));
   prevBtn.type = "button";
@@ -697,11 +704,20 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Synchronize `aria-pressed` selection state on rendered list rows without recreating DOM nodes.
+   * Synchronize option state on rendered rows without recreating DOM nodes: `aria-selected`, the position
+   * within all filtered results, and the single tab stop, which sits on the selected row when it is on this
+   * page and on the first row otherwise.
    */
   const syncSelectionState = () => {
+    const firstKey = renderedRowByKey.keys().next().value ?? null;
+    const tabStopKey = selectedKey && renderedRowByKey.has(selectedKey) ? selectedKey : firstKey;
+    let position = page * ENTITY_PAGE_SIZE;
     for (const [key, rowEl] of renderedRowByKey.entries()) {
-      rowEl.setAttribute("aria-pressed", String(key === selectedKey));
+      position += 1;
+      rowEl.setAttribute("aria-selected", String(key === selectedKey));
+      rowEl.setAttribute("tabindex", key === tabStopKey ? "0" : "-1");
+      rowEl.setAttribute("aria-posinset", String(position));
+      rowEl.setAttribute("aria-setsize", String(filteredEntries.length));
     }
   };
 
@@ -869,7 +885,7 @@ export function createEntityTabShell(config) {
     const row = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
     row.type = "button";
     row.dataset.key = entry.key;
-    row.setAttribute("aria-pressed", String(entry.key === selectedKey));
+    row.setAttribute("role", "option");
     attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument });
 
     const { name, englishName } = getEntryRowTitle(entry);
@@ -933,6 +949,7 @@ export function createEntityTabShell(config) {
     if (slice.length === 0) {
       renderedEntriesRef = null;
       renderedSliceKeys = null;
+      listContainer.removeAttribute("role");
       listContainer.append(el("p", describeEmptyList(), "np-muted np-list-empty"));
       writeScrollTop(listContainer, 0);
       if (!hasPendingInitialScroll) {
@@ -948,6 +965,8 @@ export function createEntityTabShell(config) {
     }
     renderedEntriesRef = allEntries;
     renderedSliceKeys = slice.map(e => e.key);
+    listContainer.setAttribute("role", "listbox");
+    syncSelectionState();
 
     if (options.resetScroll) {
       writeScrollTop(listContainer, 0);
@@ -1002,9 +1021,74 @@ export function createEntityTabShell(config) {
     emitStateChange();
   }
 
-  searchInput.oninput = () => {
+  /** Filter by the search box text unless it already matches the filter state. */
+  const applySearchText = () => {
+    if (searchInput.value === filters.text) return;
     filters.text = searchInput.value;
     applyFilterChange();
+  };
+
+  // IME composition (e.g. Chinese pinyin) emits input events for intermediate text; filter once it commits.
+  let composing = false;
+  searchInput.addEventListener("compositionstart", () => {
+    composing = true;
+  });
+  searchInput.addEventListener("compositionend", () => {
+    composing = false;
+    applySearchText();
+  });
+  searchInput.oninput = event => {
+    if (composing || /** @type {InputEvent | undefined} */ (event)?.isComposing) return;
+    applySearchText();
+  };
+
+  /**
+   * Select the filtered result at `index`, turning to its page when needed, and move focus to its row so the
+   * list's single tab stop follows the selection.
+   * @param {number} index
+   */
+  const moveSelectionTo = index => {
+    const entry = filteredEntries[index];
+    if (!entry) return;
+    const targetPage = Math.floor(index / ENTITY_PAGE_SIZE);
+    if (targetPage !== page) {
+      hasPendingInitialScroll = false;
+      page = targetPage;
+      renderList({ resetScroll: true });
+    }
+    selectEntry(entry.key);
+    const row = renderedRowByKey.get(entry.key);
+    row?.focus?.();
+    row?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  /**
+   * Listbox keys: Up / Down step one row, PageUp / PageDown step one page, Home / End jump to the first or
+   * last result; all of them cross page boundaries. Steps start from the focused row, or from the selection
+   * when focus is elsewhere. Handled keys stop here so Foundry's canvas keybindings do not also act on them.
+   * @param {KeyboardEvent} event
+   */
+  listContainer.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || filteredEntries.length === 0) return;
+    const focusedKey = /** @type {HTMLElement | null} */ (event.target)?.dataset?.key;
+    const currentKey = focusedKey && renderedRowByKey.has(focusedKey) ? focusedKey : selectedKey;
+    const current = filteredEntries.findIndex(e => e.key === currentKey);
+    const last = filteredEntries.length - 1;
+    const pageStart = page * ENTITY_PAGE_SIZE;
+    /** @type {Record<string, () => number>} */
+    const targets = {
+      ArrowDown: () => (current < 0 ? pageStart : current + 1),
+      ArrowUp: () => (current < 0 ? pageStart : current - 1),
+      PageDown: () => (current < 0 ? pageStart : current + ENTITY_PAGE_SIZE),
+      PageUp: () => (current < 0 ? pageStart : current - ENTITY_PAGE_SIZE),
+      Home: () => 0,
+      End: () => last,
+    };
+    const target = Object.hasOwn(targets, event.key) ? targets[event.key] : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveSelectionTo(Math.max(0, Math.min(last, target())));
   };
 
   moreToggle.onclick = () => {

@@ -17,6 +17,7 @@ export class StubDomElement {
     /** @type {Record<string, string>} */
     this.dataset = {};
     this.className = "";
+    this.id = "";
     this.type = "";
     this.value = "";
     this.placeholder = "";
@@ -47,6 +48,12 @@ export class StubDomElement {
     this.oninput = null;
     /** @type {((event?: unknown) => unknown) | null} */
     this.ontoggle = null;
+    /** @type {((event?: unknown) => unknown) | null} */
+    this.onkeydown = null;
+    /** @type {Map<string, Array<(event?: unknown) => unknown>>} */
+    this.listeners = new Map();
+    /** @type {StubDomElement | null} */
+    this.parent = null;
   }
 
   get hidden() {
@@ -87,6 +94,7 @@ export class StubDomElement {
   append(...nodes) {
     for (const node of nodes) {
       if (node !== null && node !== undefined) {
+        if (node instanceof StubDomElement) node.parent = this;
         this.children.push(node);
       }
     }
@@ -127,7 +135,33 @@ export class StubDomElement {
    */
   getAttribute(name) {
     if (name === "title") return this.title || null;
+    if (name === "id") return this.id || null;
     return this.attributes.get(name) ?? null;
+  }
+
+  /**
+   * @param {string} name
+   */
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  /**
+   * @param {string} type
+   * @param {(event?: unknown) => unknown} listener
+   */
+  addEventListener(type, listener) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  /**
+   * @param {string} type
+   * @param {(event?: unknown) => unknown} listener
+   */
+  removeEventListener(type, listener) {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter(fn => fn !== listener));
   }
 
   click() {
@@ -136,9 +170,37 @@ export class StubDomElement {
 
   focus() {
     this.focusCount += 1;
+    if (globalThis.document) /** @type {any} */ (globalThis.document).activeElement = this;
   }
 
   remove() {}
+}
+
+/**
+ * Dispatch a stub event to `target`: the `on<type>` property and registered listeners run on the target, then
+ * on each ancestor while the event bubbles. Returns the event so callers can inspect `defaultPrevented` and
+ * `propagationStopped`.
+ * @param {StubDomElement} target
+ * @param {string} type
+ * @param {Record<string, unknown>} [init]
+ * @returns {{ type: string, target: StubDomElement, defaultPrevented: boolean, propagationStopped: boolean } & Record<string, unknown>}
+ */
+export function dispatchStubEvent(target, type, init = {}) {
+  const event = {
+    ...init,
+    type,
+    target,
+    defaultPrevented: false,
+    propagationStopped: false,
+    preventDefault() { event.defaultPrevented = true; },
+    stopPropagation() { event.propagationStopped = true; },
+  };
+  for (let node = /** @type {StubDomElement | null} */ (target); node && !event.propagationStopped; node = node.parent) {
+    const handler = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (node))[`on${type}`];
+    if (typeof handler === "function") handler.call(node, event);
+    for (const listener of node.listeners.get(type) ?? []) listener.call(node, event);
+  }
+  return event;
 }
 
 /**
@@ -190,6 +252,7 @@ export function installDomStubs(options = {}) {
   globalThis.HTMLElement = /** @type {any} */ (StubDomElement);
   globalThis.document = /** @type {any} */ ({
     body: { appendChild() {} },
+    activeElement: null,
     /** @param {string} tag */
     createElement(tag) {
       const node = new StubDomElement(tag);

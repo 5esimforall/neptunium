@@ -46,6 +46,12 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {BrowserTopTab | EntityType} BrowserTabTarget */
 /** @typedef {{ message: string }} BrowserFailure */
 
+/** Top tabs in header order; arrow keys in the tab list move through this order. @type {readonly BrowserTopTab[]} */
+const BROWSER_TOP_TABS = Object.freeze(["spells", "monsters", "compendium", "snapshots"]);
+
+/** Prefix of the header tab and tab panel element ids that link each tab to its panel. */
+const BROWSER_TAB_ID_PREFIX = "neptunium-browser";
+
 /**
  * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`,
  * or any specific M5/M6 `EntityType` like `"item"`, `"class"`, `"table"`) into `{ topTab, entityType }`.
@@ -317,23 +323,29 @@ export function createNeptuniumBrowserClass(deps) {
       let selectedImportTargetId = this._uiState.targetId;
 
       const header = el("header", null, "np-header");
-      const tabsNav = el("nav", null, "np-tabs");
-      const spellsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Spells"), "np-tab-btn"));
-      spellsTabBtn.type = "button";
-      const monstersTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Monsters"), "np-tab-btn"));
-      monstersTabBtn.type = "button";
-      const compendiumTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Compendium"), "np-tab-btn"));
-      compendiumTabBtn.type = "button";
-      const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
-      snapshotsTabBtn.type = "button";
-      tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn);
-      /** @type {Record<BrowserTopTab, HTMLButtonElement>} */
-      const tabButtons = {
-        spells: spellsTabBtn,
-        monsters: monstersTabBtn,
-        compendium: compendiumTabBtn,
-        snapshots: snapshotsTabBtn,
+      const tabsNav = el("div", null, "np-tabs");
+      tabsNav.setAttribute("role", "tablist");
+      tabsNav.setAttribute("aria-label", t("Browser.TabsLabel"));
+      /** @type {Record<BrowserTopTab, string>} */
+      const tabCaptionKeys = {
+        spells: "Tabs.Spells",
+        monsters: "Tabs.Monsters",
+        compendium: "Tabs.Compendium",
+        snapshots: "Tabs.Snapshots",
       };
+      /** @type {Record<BrowserTopTab, HTMLButtonElement>} */
+      const tabButtons = /** @type {Record<BrowserTopTab, HTMLButtonElement>} */ ({});
+      for (const tab of BROWSER_TOP_TABS) {
+        const button = /** @type {HTMLButtonElement} */ (el("button", t(tabCaptionKeys[tab]), "np-tab-btn"));
+        button.type = "button";
+        button.id = `${BROWSER_TAB_ID_PREFIX}-tab-${tab}`;
+        button.dataset.tab = tab;
+        button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", `${BROWSER_TAB_ID_PREFIX}-panel-${tab}`);
+        button.onclick = () => void this.navigate({ tab });
+        tabButtons[tab] = button;
+        tabsNav.append(button);
+      }
 
       const headerRight = el("div", null, "np-header-right");
       const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
@@ -617,14 +629,21 @@ export function createNeptuniumBrowserClass(deps) {
         },
       });
 
-      root.append(
-        header,
-        errorBanner,
-        spellsTab.element,
-        monsterTab.element,
-        compendiumTab.element,
-        snapshotsTab.element,
-      );
+      /** @type {Record<BrowserTopTab, HTMLElement>} */
+      const tabPanels = {
+        spells: spellsTab.element,
+        monsters: monsterTab.element,
+        compendium: compendiumTab.element,
+        snapshots: snapshotsTab.element,
+      };
+      for (const tab of BROWSER_TOP_TABS) {
+        const panel = tabPanels[tab];
+        panel.id = `${BROWSER_TAB_ID_PREFIX}-panel-${tab}`;
+        panel.setAttribute("role", "tabpanel");
+        panel.setAttribute("aria-labelledby", tabButtons[tab].id);
+      }
+
+      root.append(header, errorBanner, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
 
       const renderAll = () => {
         const activeTab = this._activeTab;
@@ -637,10 +656,10 @@ export function createNeptuniumBrowserClass(deps) {
         reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
         copyReviewBtn.hidden = !(isGm && reviewMode);
 
-        spellsTabBtn.setAttribute("aria-selected", String(activeTab === "spells"));
-        monstersTabBtn.setAttribute("aria-selected", String(activeTab === "monsters"));
-        compendiumTabBtn.setAttribute("aria-selected", String(activeTab === "compendium"));
-        snapshotsTabBtn.setAttribute("aria-selected", String(activeTab === "snapshots"));
+        for (const tab of BROWSER_TOP_TABS) {
+          tabButtons[tab].setAttribute("aria-selected", String(tab === activeTab));
+          tabButtons[tab].setAttribute("tabindex", tab === activeTab ? "0" : "-1");
+        }
 
         const tabVisibility = [
           { ctrl: spellsTab, nextVisible: activeTab === "spells" },
@@ -773,10 +792,33 @@ export function createNeptuniumBrowserClass(deps) {
         await settleNavigation(intent);
       };
 
-      spellsTabBtn.onclick = () => void this.navigate({ tab: "spells" });
-      monstersTabBtn.onclick = () => void this.navigate({ tab: "monsters" });
-      compendiumTabBtn.onclick = () => void this.navigate({ tab: "compendium" });
-      snapshotsTabBtn.onclick = () => void this.navigate({ tab: "snapshots" });
+      /**
+       * Tab list keys: Left / Right move to the previous or next tab (wrapping), Home / End to the first or
+       * last; the focused tab is shown at once. Handled keys stop here so Foundry's canvas keybindings do not
+       * also act on them.
+       * @param {KeyboardEvent} event
+       */
+      tabsNav.onkeydown = event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const focusedTab = /** @type {HTMLElement | null} */ (event.target)?.dataset?.tab;
+        const current = BROWSER_TOP_TABS.indexOf(
+          BROWSER_TOP_TABS.find(tab => tab === focusedTab) ?? this._activeTab,
+        );
+        const count = BROWSER_TOP_TABS.length;
+        /** @type {Record<string, number>} */
+        const targets = {
+          ArrowRight: (current + 1) % count,
+          ArrowLeft: (current - 1 + count) % count,
+          Home: 0,
+          End: count - 1,
+        };
+        if (!Object.hasOwn(targets, event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const next = BROWSER_TOP_TABS[targets[event.key]];
+        tabButtons[next].focus?.();
+        void this.navigate({ tab: next });
+      };
       reviewToggleBtn.onclick = () => {
         if (!getUser()?.isGM) return;
         reviewMode = !reviewMode;

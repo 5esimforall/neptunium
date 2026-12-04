@@ -328,7 +328,7 @@
   cursor: pointer;
 }
 
-.neptunium-app .np-row[aria-pressed="true"] {
+.neptunium-app .np-row[aria-selected="true"] {
   background: var(--np-accent-tint);
   border-color: var(--color-warm-2);
 }

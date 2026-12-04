@@ -180,7 +180,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 - **现象**：标签按钮使用 `aria-selected` 却没有 `tablist` / `tab` 角色；列表不支持方向键，每页 50 个 Tab 停靠点；综合条目的类别下拉框缺少 `aria-label`；中文输入法组字期间按拼音中间态逐键筛选。
 - **方案**：标签栏采用 `tablist` / `tab` / `tabpanel` 语义与方向键切换；列表采用单一 Tab 停靠点（roving tabindex），支持上下、Home / End、PageUp / PageDown 并跨页；搜索在 `isComposing` 期间暂缓，`compositionend` 后筛选。
-- **状态**：待实施。
+- **状态**：已完成（夹具测试；读屏与实机键盘走查待隔离实例）。页眉标签栏为带 `aria-label` 的 `tablist`，标签以 `aria-controls` / `aria-labelledby` 与面板互联，左右键循环切换、Home / End 跳到首尾，焦点随之移动。列表为带 `aria-label` 的单选 `listbox`，行为 `option`（`aria-selected` 取代 `aria-pressed`，`aria-posinset` / `aria-setsize` 给出在全部筛选结果中的位置）；Tab 停靠点在本页的选中行，选中行不在本页时落在首行。上下键一次一行、PageUp / PageDown 一次 50 行（每页条数）、Home / End 到首尾，跨页时自动翻页并聚焦新行；修饰键组合与其他按键不处理，已处理的按键停止冒泡以免 Foundry 画布快捷键平移视图。点击与拖放不变。搜索框以 `compositionstart` / `compositionend` 与 `isComposing` 判断组字，组字结束后筛选一次，随后同文本的 `input` 不重复筛选。综合条目的类别筛选下拉框已在 B5 获得 `aria-label`，类别切换栏补充 `aria-label`。
 
 ### B9 标签命名与入口
 
