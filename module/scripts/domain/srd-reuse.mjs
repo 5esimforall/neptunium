@@ -296,6 +296,23 @@ function unwrapInspectableEmbeddedItems(rawItems) {
 }
 
 /**
+ * Hash the same native fields as the converter, after the *last* mechanism or art edit.
+ * @param {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData | Dnd5eRollTableDocumentData | Dnd5eNpcDocumentData} doc
+ */
+export function computeReuseDocumentHash(doc) {
+  if ("prototypeToken" in doc) {
+    const { name, img, prototypeToken, system, items, effects } = doc;
+    return computeConversionHash({ name, img, prototypeToken, system, items, effects });
+  }
+  if ("results" in doc) {
+    const { name, img, description, formula, results } = doc;
+    return computeConversionHash({ name, img, description, formula, results });
+  }
+  const { name, type, img, system, effects } = doc;
+  return computeConversionHash(type === "spell" ? { name, img, system, effects } : { name, type, img, system, effects });
+}
+
+/**
  * Shared Item SRD reuse core used by `applySrdReuse` (`"spell"`) and `applyGenericSrdReuse` (`"generic"`).
  * Preserves Chinese display text, source metadata, `flags.neptunium`, and mode-specific effects/hash contracts.
  * @template {Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData} TDoc
@@ -406,17 +423,7 @@ function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
     }
   }
 
-  doc.flags.neptunium.conversionHash = computeConversionHash(
-    mode === "spell"
-      ? { name: doc.name, img: doc.img, system: doc.system, effects: doc.effects }
-      : {
-          name: doc.name,
-          type: /** @type {Dnd5eGenericItemDocumentData} */ (doc).type,
-          img: doc.img,
-          system: doc.system,
-          effects: doc.effects,
-        },
-  );
+  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
 
   return {
     document: doc,
@@ -489,14 +496,39 @@ export function applyTableSrdReuse(convertedDoc, srdDoc, options = {}) {
   if (srdSourceUuid) {
     doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
   }
-  doc.flags.neptunium.conversionHash = computeConversionHash({
-    name: doc.name,
-    img: doc.img,
-    description: doc.description,
-    formula: doc.formula,
-    results: doc.results,
-  });
+  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
   return { document: doc, reusedIcon, srdSourceUuid };
+}
+
+/**
+ * Inspect an already eligible actor without cloning or importing its mechanics. Keep a real
+ * token separate from a portrait fallback so callers with multiple donors can prefer a real token.
+ * @param {Dnd5eNpcDocumentData} doc
+ * @param {SrdSpellLike} candidate
+ * @param {boolean} [reusePortrait] Allow top-level portrait/token changes; embedded icons are independent.
+ */
+export function getMonsterReuseArt(doc, candidate, reusePortrait = true) {
+  const portrait = reusePortrait && typeof candidate.img === "string" && shouldAdoptReuseIcon(candidate.img, doc.img)
+    ? candidate.img.trim() : null;
+  const src = candidate.prototypeToken?.texture?.src;
+  const token = reusePortrait && typeof src === "string" && shouldAdoptReuseIcon(src, doc.prototypeToken.texture.src)
+    ? src.trim() : null;
+  const portraitAsToken = portrait && isNonSpecificReuseIcon(doc.prototypeToken.texture.src) ? portrait : null;
+  /** @type {Array<{ index: number, img: string }>} */
+  const itemIcons = [];
+  const items = unwrapInspectableEmbeddedItems(candidate.items);
+  if (items.length && Array.isArray(doc.items)) {
+    for (const [index, item] of doc.items.entries()) {
+      if (!item || typeof item !== "object") continue;
+      const matched = matchEmbeddedFeatureByName(
+        /** @type {EmbeddedFeatureLike} */ (/** @type {unknown} */ (item)), items,
+      );
+      if (typeof matched?.img === "string" && shouldAdoptReuseIcon(matched.img, item.img)) {
+        itemIcons.push({ index, img: matched.img.trim() });
+      }
+    }
+  }
+  return { portrait, token, portraitAsToken, itemIcons };
 }
 
 /**
@@ -530,62 +562,22 @@ export function applyMonsterSrdPortraitReuse(convertedDoc, srdDoc, options = {})
     };
   }
 
-  let reusedImg = false;
-  let reusedToken = false;
-  let reusedItemIcons = 0;
-
-  if (allowTopLevelPortrait) {
-    if (typeof srdDoc.img === "string" && shouldAdoptReuseIcon(srdDoc.img, doc.img)) {
-      doc.img = srdDoc.img.trim();
-      reusedImg = true;
-    }
-
-    const tokenSrc = typeof srdDoc.prototypeToken?.texture?.src === "string"
-      ? srdDoc.prototypeToken.texture.src.trim()
-      : "";
-    if (tokenSrc && shouldAdoptReuseIcon(tokenSrc, doc.prototypeToken.texture.src)) {
-      doc.prototypeToken.texture.src = tokenSrc;
-      reusedToken = true;
-    } else if (reusedImg && isNonSpecificReuseIcon(doc.prototypeToken.texture.src)) {
-      doc.prototypeToken.texture.src = doc.img;
-      reusedToken = true;
-    }
-  }
-
-  if (allowTierVisuals && srdDoc.items != null && Array.isArray(doc.items) && doc.items.length > 0) {
-    const candidateItems = unwrapInspectableEmbeddedItems(srdDoc.items);
-    if (candidateItems.length > 0) {
-      for (const targetItem of doc.items) {
-        if (!targetItem || typeof targetItem !== "object") continue;
-        const matched = matchEmbeddedFeatureByName(
-          /** @type {EmbeddedFeatureLike} */ (/** @type {unknown} */ (targetItem)),
-          candidateItems,
-        );
-        if (matched && typeof matched.img === "string" && shouldAdoptReuseIcon(matched.img, targetItem.img)) {
-          targetItem.img = matched.img.trim();
-          reusedItemIcons += 1;
-        }
-      }
-    }
-  }
+  const art = getMonsterReuseArt(doc, srdDoc, allowTopLevelPortrait);
+  const token = art.token ?? art.portraitAsToken;
+  if (art.portrait) doc.img = art.portrait;
+  if (token) doc.prototypeToken.texture.src = token;
+  for (const { index, img } of art.itemIcons) doc.items[index].img = img;
 
   if (srdSourceUuid) {
     doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
   }
 
-  doc.flags.neptunium.conversionHash = computeConversionHash({
-    name: doc.name,
-    img: doc.img,
-    prototypeToken: doc.prototypeToken,
-    system: doc.system,
-    items: doc.items,
-    effects: doc.effects,
-  });
+  doc.flags.neptunium.conversionHash = computeReuseDocumentHash(doc);
 
   return {
     document: doc,
-    reusedPortrait: reusedImg || reusedToken,
-    reusedItemIcons,
+    reusedPortrait: Boolean(art.portrait || token),
+    reusedItemIcons: art.itemIcons.length,
     srdSourceUuid,
   };
 }
