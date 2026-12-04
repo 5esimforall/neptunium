@@ -188,8 +188,8 @@ test("importer requests rich pack index fields and enforces two-stage official r
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
-      reuseInstalledPackIcons: false,
+      localMechanicsReuseMode: "official-only",
+      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
   });
@@ -226,7 +226,8 @@ test("importer requests rich pack index fields and enforces two-stage official r
   assert.equal(mindWhip.srdSourceUuid, "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001");
   assert.equal(mindWhip.document.img, "modules/dnd-tashas-cauldron/assets/spells/mind-whip.webp");
   assert.ok(Object.hasOwn(mindWhip.document.system.activities, "tcoeAct000000001"));
-  assert.equal(mindWhip.document.flags.neptunium.automationSource, "srd-reuse");
+  assert.equal(mindWhip.document.flags.neptunium.automationSource, "official-book");
+  assert.equal(mindWhip.document.flags.neptunium.sourcePackId, "dnd-tashas-cauldron.tcoe-character-options");
 
   // Verify rich index fields were requested
   assert.ok(requestedFieldCalls.length > 0);
@@ -345,6 +346,7 @@ test("importer requests rich pack index fields and enforces two-stage official r
   assert.equal(bastionPrepared.srdReused, true);
   assert.equal(bastionPrepared.srdSourceUuid, "Compendium.dnd-dungeon-masters-guide.bastions.Item.dmgBastArcStudy0");
   assert.equal(bastionPrepared.document.img, "modules/dnd-dungeon-masters-guide/assets/bastions/arcane-study.webp");
+  assert.equal(bastionPrepared.document.flags.neptunium.automationSource, "official-book");
 
   // 5. Monster prepareMonsterDocument inherits portrait, token, AND embedded Fire Breath icon without altering damage
   const hellHoundPrepared = await importer.prepareMonsterDocument({
@@ -389,8 +391,8 @@ test("importer requests rich pack index fields and enforces two-stage official r
   assert.equal(saveAct.damage.parts[0].denomination, 6);
 });
 
-test("reuseInstalledPackIcons borrows visuals ONLY (never third-party mechanics), skips virtual/asset packs, and lazily rewrites 512-zh-fix thumbnails", async () => {
-  let reuseInstalledPackIcons = false;
+test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (never third-party mechanics), skips virtual/asset packs, and lazily rewrites 512-zh-fix thumbnails", async () => {
+  let reuseLocalVisuals = false;
   let thumbFetchCount = 0;
 
   const packs = [
@@ -487,8 +489,8 @@ test("reuseInstalledPackIcons borrows visuals ONLY (never third-party mechanics)
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
-      reuseInstalledPackIcons,
+      localMechanicsReuseMode: "official-only",
+      reuseLocalVisuals,
     }),
     getPacks: () => packs,
     fetchThumbMap: async () => {
@@ -536,8 +538,8 @@ test("reuseInstalledPackIcons borrows visuals ONLY (never third-party mechanics)
   assert.equal(thumbFetchCount, 0);
   assert.notEqual(whenDisabled.document.img, "modules/512-zh-fix/thumbs/aa11bb22cc33dd44.webp");
 
-  // Enabled: borrows icon, rewrites to lightweight thumbnail, NEVER imports third-party activities!
-  reuseInstalledPackIcons = true;
+  // Enabled with official-only mechanics: borrows icon, rewrites to lightweight thumbnail, NEVER imports third-party activities!
+  reuseLocalVisuals = true;
   const whenEnabled = await importer.prepareSpellDocument(bloodBoltRecord);
   assert.equal(thumbFetchCount, 1);
   assert.equal(whenEnabled.srdReused, false);
@@ -767,8 +769,8 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
-      reuseInstalledPackIcons: false,
+      localMechanicsReuseMode: "official-only",
+      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
     getTruesightCatalog: () => truesightCatalog,
@@ -914,7 +916,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
 
-test("main.mjs registers reuseInstalledPackIcons world setting (default true) with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
+test("main.mjs registers localMechanicsReuseMode & reuseLocalVisuals world settings with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
   const registeredSettings = new Map();
   const hooks = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
@@ -954,14 +956,22 @@ test("main.mjs registers reuseInstalledPackIcons world setting (default true) wi
     const mod = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?m7=${Date.now()}`);
     for (const fn of hooks.get("init") ?? []) fn();
 
-    const settingDef = registeredSettings.get("neptunium.reuseInstalledPackIcons");
-    assert.ok(settingDef, "Expected neptunium.reuseInstalledPackIcons to be registered");
-    assert.equal(settingDef.scope, "world");
-    assert.equal(settingDef.default, true);
-    assert.equal(settingDef.type, Boolean);
-    assert.equal(typeof settingDef.onChange, "function");
-    const srdDef = registeredSettings.get("neptunium.reuseOfficialSrd");
-    assert.equal(typeof srdDef?.onChange, "function");
+    const visualsDef = registeredSettings.get("neptunium.reuseLocalVisuals");
+    assert.ok(visualsDef, "Expected neptunium.reuseLocalVisuals to be registered");
+    assert.equal(visualsDef.scope, "world");
+    assert.equal(visualsDef.default, true);
+    assert.equal(visualsDef.type, Boolean);
+    assert.equal(typeof visualsDef.onChange, "function");
+    const mechDef = registeredSettings.get("neptunium.localMechanicsReuseMode");
+    assert.ok(mechDef, "Expected neptunium.localMechanicsReuseMode to be registered");
+    assert.equal(mechDef.scope, "world");
+    assert.equal(mechDef.default, "all");
+    assert.equal(mechDef.type, String);
+    assert.deepEqual(Object.keys(mechDef.choices), ["all", "official-only", "off"]);
+    assert.equal(typeof mechDef.onChange, "function");
+    const migratedDef = registeredSettings.get("neptunium.reuseSettingsMigratedV2");
+    assert.ok(migratedDef, "Expected neptunium.reuseSettingsMigratedV2 to be registered");
+    assert.equal(migratedDef.config, false);
     assert.equal(typeof mod.api.matchWorldDocumentToSnapshot, "function");
   } finally {
     globalThis.Hooks = prevHooks;
@@ -1044,8 +1054,8 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
-      reuseInstalledPackIcons: false,
+      localMechanicsReuseMode: "official-only",
+      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
   });
@@ -1142,8 +1152,8 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
-      reuseInstalledPackIcons: true,
+      localMechanicsReuseMode: "all",
+      reuseLocalVisuals: true,
     }),
     getPacks: () => [
       {
@@ -1214,7 +1224,7 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
 });
 
 test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs from official and installed compendiums with thumb rewrites", async () => {
-  let reuseInstalledPackIcons = true;
+  let reuseLocalVisuals = true;
 
   const packs = [
     {
@@ -1371,8 +1381,8 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: true,
-    reuseInstalledPackIcons,
+    localMechanicsReuseMode: "all",
+    reuseLocalVisuals,
     allowPlayerBrowse: true,
     globalSearchEntities: "all",
     globalSearchLibraries: "all",
@@ -1437,14 +1447,14 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
   );
 
-  // 5. Turning reuseInstalledPackIcons = false and re-syncing invalidates dataset cache and drops 3rd-party borrowed icons
-  reuseInstalledPackIcons = false;
+  // 5. Turning reuseLocalVisuals = false and re-syncing invalidates dataset cache and disables all local pack icons
+  reuseLocalVisuals = false;
   await bridge.syncEcosystem();
   const spellPackAfterOff = registeredPacks.get("neptunium.spells");
   const monsterPackAfterOff = registeredPacks.get("neptunium.monsters");
   assert.equal(
     spellPackAfterOff.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
-    "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
+    "icons/magic/fire/projectile-fireball-smoke-strong-orange.webp",
   );
   assert.equal(
     spellPackAfterOff.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
@@ -1553,8 +1563,8 @@ test("importer.invalidateCache refreshes pack descriptors and snapshot source/en
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: false,
-      reuseInstalledPackIcons: true,
+      localMechanicsReuseMode: "off",
+      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
       globalSearchEntities: "all",
       globalSearchLibraries: "all",

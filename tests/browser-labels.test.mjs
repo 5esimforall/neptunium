@@ -143,6 +143,7 @@ function makeFlags(key, prop) {
 function makeHarness({
   lang = "cn",
   spellActivities = {},
+  monsterUses = { max: "", recovery: [{ period: "recharge", formula: "5" }] },
   spellDescription = "<p>火焰爆发。</p>",
   enrichHtml = null,
   extraSpellEntries = [],
@@ -225,7 +226,7 @@ function makeHarness({
           atk: { type: "attack", attack: { bonus: "14" } },
           save: { type: "save", save: { ability: ["dex"], dc: { formula: "21" } } },
         },
-        uses: { max: "", recovery: [{ period: "recharge", formula: "5" }] },
+        uses: monsterUses,
       },
     }],
     effects: [],
@@ -306,7 +307,8 @@ function makeHarness({
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
+      localMechanicsReuseMode: "all",
+      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {},
@@ -397,14 +399,33 @@ test("browser detail panes and filters show dnd5e labels and Neptunium fragments
 test("count phrases follow the UI language's plural rules", async () => {
   const restore = installDomStubs();
   try {
-    const activity = { type: "damage" };
-    const enApp = new (makeHarness({ lang: "en", spellActivities: { a1: activity } }))({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
-    const enProps = readPropsGrid(findAll(await enApp._renderHTML(), n => hasClass(n, "np-spells-view"))[0]);
-    assert.equal(enProps.Automation, "English Structured Native · 1 activity · 0 effects");
+    const enOne = new (makeHarness({ lang: "en", monsterUses: { max: "1", recovery: [] } }))({
+      initialTab: "monsters",
+      initialKey: "monster|xmm|red dragon",
+    });
+    const enOnePills = findAll(await enOne._renderHTML(), n => hasClass(n, "np-pill-auto")).map(n => n.textContent);
+    assert.ok(enOnePills.some(text => text.startsWith("1 use")), `English singular uses .one: ${enOnePills.join(" | ")}`);
 
-    const cnApp = new (makeHarness({ spellActivities: { a1: activity } }))({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
-    const cnProps = readPropsGrid(findAll(await cnApp._renderHTML(), n => hasClass(n, "np-spells-view"))[0]);
-    assert.match(cnProps["自动化层级"], / · 1 个动作 · 0 个效果$/, "Chinese uses the shared .other phrase");
+    const enMany = new (makeHarness({ lang: "en", monsterUses: { max: "2", recovery: [] } }))({
+      initialTab: "monsters",
+      initialKey: "monster|xmm|red dragon",
+    });
+    const enManyPills = findAll(await enMany._renderHTML(), n => hasClass(n, "np-pill-auto")).map(n => n.textContent);
+    assert.ok(enManyPills.some(text => text.startsWith("2 uses")), `English plural uses .other: ${enManyPills.join(" | ")}`);
+
+    const cnOne = new (makeHarness({ monsterUses: { max: "1", recovery: [] } }))({
+      initialTab: "monsters",
+      initialKey: "monster|xmm|red dragon",
+    });
+    const cnPills = findAll(await cnOne._renderHTML(), n => hasClass(n, "np-pill-auto")).map(n => n.textContent);
+    assert.ok(cnPills.some(text => text.startsWith("1 次")), `Chinese uses shared .other phrase: ${cnPills.join(" | ")}`);
+
+    const enSpell = new (makeHarness({ lang: "en", spellActivities: { a1: { type: "damage" } } }))({
+      initialTab: "spells",
+      initialKey: "spell|xphb|fireball",
+    });
+    const enSummary = findAll(await enSpell._renderHTML(), n => hasClass(n, "np-delivery-summary"))[0];
+    assert.ok(enSummary?.textContent.includes("Mechanics Base: English Structured Native"));
   } finally {
     restore();
   }

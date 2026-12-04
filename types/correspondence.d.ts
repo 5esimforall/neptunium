@@ -1,6 +1,11 @@
 import type { BabeleSourceDocument } from "./babele.d.ts";
 import type { EntityType, LibraryKind, RulesEdition } from "./fiveetools.d.ts";
-import type { SrdSpellLike } from "./foundry-dnd5e.d.ts";
+import type {
+  ExternalAutomationProbeSummary,
+  SpellAutomationSource,
+  SrdSpellLike,
+} from "./foundry-dnd5e.d.ts";
+import type { RecipeOrigin } from "./recipes.d.ts";
 import type {
   GenericEntityIndexEntry,
   GenericEntityShardRecord,
@@ -265,5 +270,95 @@ export interface EmbeddedFeatureObjectLike {
 }
 
 export type EmbeddedFeatureLike = string | EmbeddedFeatureObjectLike;
+
+export type EntrySourceRole =
+  | "official-book"
+  | "official-srd"
+  | "hot-pack"
+  | "external-automation"
+  | "cold-vault"
+  | "world"
+  | "virtual-self"
+  | "skip-asset";
+
+export type HotPackSubRole = "publisher-pack" | "community-pack";
+
+export type LocalMechanicsReuseMode = "all" | "official-only" | "off";
+
+export interface PackClassification {
+  packId: string;
+  packageName: string;
+  role: EntrySourceRole;
+  subRole?: HotPackSubRole;
+  packLabel: string;
+  officialEdition: "2014" | "2024" | null;
+  priorityRank: number;
+}
+
+export interface HotPackSafetyCheckResult {
+  eligible: boolean;
+  reason: string | null;
+}
+
+export interface CorrespondenceMatchCandidate {
+  role: "official-book" | "official-srd" | "hot-pack";
+  packId: string;
+  packLabel: string;
+  packageName: string;
+  uuid: string;
+  id: string;
+  tier: CorrespondenceTier;
+  canReuseMechanics: boolean;
+  canReuseVisuals: boolean;
+  rulesEdition: RulesEdition;
+  img: string | null;
+  descriptor: FoundryEntryDescriptor<SrdSpellLike>;
+}
+
+export interface ColdVaultCorrespondenceMatch {
+  uuid: string;
+  collection: string;
+  moduleId: string;
+  packLabel: string;
+  name: string;
+  originalName: string | null;
+  img: string | null;
+  tier: CorrespondenceTier;
+  rulesEdition: RulesEdition;
+}
+
+export interface VisualProvenance {
+  kind: "explicit" | "official-book" | "official-srd" | "hot-pack" | "cold-vault" | "thumb-map" | "builtin";
+  packId?: string | null;
+  packLabel?: string | null;
+  tier?: CorrespondenceTier | null;
+  img: string;
+}
+
+export interface CorrespondenceBundle {
+  officialMatch: CorrespondenceMatchCandidate | null;
+  officialVisualMatch: CorrespondenceMatchCandidate | null;
+  hotPackMatch: CorrespondenceMatchCandidate | null;
+  hotPackVisualMatch: CorrespondenceMatchCandidate | null;
+  coldVaultMatch: ColdVaultCorrespondenceMatch | null;
+  existingWorldUuid: string | null;
+  explicitPeerUuids: string[];
+  externalAutomation: ExternalAutomationProbeSummary | null;
+  hotPackRejectedReason?: string | null;
+}
+
+export interface DeliverySummary {
+  mechanicsSource: SpellAutomationSource;
+  mechanicsPackId: string | null;
+  mechanicsPackLabel: string | null;
+  mechanicsUuid: string | null;
+  recipeId: string | null;
+  recipeOrigin: RecipeOrigin | null;
+  visualSource: VisualProvenance;
+  externalAutomation: ExternalAutomationProbeSummary | null;
+  coldVaultMatch: ColdVaultCorrespondenceMatch | null;
+  existingWorldUuid: string | null;
+  hotPackRejectedReason?: string | null;
+}
 
 export type { SourceCatalogEntry };

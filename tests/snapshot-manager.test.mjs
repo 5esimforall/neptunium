@@ -132,7 +132,8 @@ function createMemoryEnvironment() {
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: true,
+    localMechanicsReuseMode: "all",
+    reuseLocalVisuals: true,
     allowPlayerBrowse: true,
   });
 

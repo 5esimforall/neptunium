@@ -11,7 +11,7 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 | **Neptunium** | 5etools 离线双语快照、按需原生转换、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供含轻量规则分类的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
 | **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化与人工审核同组关系 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已审核的同组 UUID，不修改 Truesight 状态。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
-| **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；两者在 Truesight 中依靠独立 `delivery` 分层共存，互不侵入冷库或快照目录。 |
+| **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 仅在条目的统一发现阶段以只读方式调用公开 `getManifest()` 与轻量 `searchCatalog()` 匹配冷库参考与图标，并通过可选 `openPreview(uuid)` 跳转预览，绝不读取冷库分片正文或主动触发解冻。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
 | **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport`（默认 `"player-and-standalone"`）在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方（携带 `pack: "neptunium"` 与 `flags["chris-premades"].info` 以兼容 `ItemMedkit` 与 `ActorMedkit`）参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在世界可控刷新及离线 Babele 补缺导出中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
 
@@ -37,12 +37,14 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
 | `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
 | `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
-| `automationSource` | `"srd-reuse" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用官方 SRD、命中声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
-| `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被 SRD 复用取代时自动清理。 |
+| `automationSource` | `"official-book" \| "srd-reuse" \| "installed-pack" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 规则机制来源分级，标明是否复用已安装官方规则书、官方 SRD、通过 5.3 安全校验的本地热合集、声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
+| `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被更高或已让位复用取代时自动清理。 |
 | `recipeOrigin` | `"builtin" \| "ours" \| "inline" \| "world" \| "api" \| null \| undefined` | 当 `automationSource === "recipe"` 时记录最终生效的配方登记来源层。 |
 | `degraded` | `boolean` | 是否发生实际结构截断或必要机制缺失（如超九环法术截断，而非仅因缺少英文上游）。 |
 | `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
-| `srdSourceUuid` | `string \| null \| undefined` | 启用官方 SRD 同代际机制复用时记录的权威来源 UUID（仅限真实官方合集 UUID）。 |
+| `srdSourceUuid` | `string \| null \| undefined` | 启用本地合集同代际机制复用或怪物立绘复用时记录的真实来源 UUID（`official-book` / `official-srd` / 已验证 `hot-pack` UUID）。 |
+| `sourcePackId` | `string \| null \| undefined` | 当继承本地合集机制（`official-book` / `srd-reuse` / `installed-pack`）时记录来源合集的 `collection` ID。 |
+| `sourcePackLabel` | `string \| null \| undefined` | 对应来源合集的可读名称，用于预览交付摘要与存量刷新比对说明。 |
 
 怪物 NPC 的内嵌特性／动作（`Dnd5eNpcEmbeddedItemFlags.neptunium`）采用轻量的节段身份结构（不带 `schemaVersion` 与 `key`）：`{ section: NpcFeatureSection, englishName: string | null, rawEnglishName?: string, chineseName: string | null }`，同样作为纯中文显示下的英文原名溯源依据。
 
@@ -92,7 +94,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 
 | 接口 | 性质 | 权限与用途 |
 | --- | --- | --- |
-| `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及核心开关摘要。 |
+| `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及 `localMechanicsReuseMode`、`reuseLocalVisuals`、`allowPlayerBrowse` 等核心开关摘要。 |
 | `getCprMedkitStatus()` | 只读 | 返回可选 CPR / GPS 医疗包桥接的安装、激活与配置状态摘要。 |
 | `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数。 |
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |

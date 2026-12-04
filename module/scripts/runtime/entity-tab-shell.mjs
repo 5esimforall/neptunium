@@ -238,7 +238,7 @@ export function buildEntityImportControls(options) {
     toggleInput.checked = false;
     const preferredLabel = formatExternalSourceShortLabel(externalAutomation.preferredSource) || "CPR";
     const toggleText = preferExternalDefault
-      ? t("ExternalAutomation.KeepNeptunium")
+      ? tf("ExternalAutomation.KeepBase", { source: preferredLabel })
       : tf("ExternalAutomation.UseExternal", { source: preferredLabel });
     toggleLabel.append(toggleInput, el("span", toggleText));
     externalToggleLabel = toggleLabel;

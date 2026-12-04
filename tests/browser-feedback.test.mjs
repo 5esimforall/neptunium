@@ -153,7 +153,8 @@ function createFeedbackHarness({ targets = [{ id: "world", kind: "world", label:
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: true,
+      localMechanicsReuseMode: "all",
+      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {

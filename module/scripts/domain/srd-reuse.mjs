@@ -449,7 +449,7 @@ function unwrapPlainObject(entry) {
  * @param {unknown} rawActivities
  * @returns {Record<string, Dnd5eActivity>}
  */
-function toPlainActivities(rawActivities) {
+export function toPlainActivities(rawActivities) {
   if (!rawActivities || typeof rawActivities !== "object") return {};
 
   const maybeCollection = /** @type {{ toObject?: () => unknown }} */ (rawActivities);
@@ -504,7 +504,7 @@ function toPlainActivities(rawActivities) {
  * @param {unknown} rawAdvancement
  * @returns {Record<string, unknown>[]}
  */
-function toPlainAdvancements(rawAdvancement) {
+export function toPlainAdvancements(rawAdvancement) {
   if (!rawAdvancement || typeof rawAdvancement !== "object") return [];
   const maybeColl = /** @type {{ toObject?: () => unknown, [Symbol.iterator]?: () => Iterator<unknown> }} */ (rawAdvancement);
   const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : rawAdvancement;
@@ -538,7 +538,7 @@ function toPlainAdvancements(rawAdvancement) {
  * @param {unknown} rawEffects
  * @returns {Dnd5eActiveEffectData[]}
  */
-function toPlainEffects(rawEffects) {
+export function toPlainEffects(rawEffects) {
   if (!rawEffects || typeof rawEffects !== "object") return [];
   const maybeColl = /** @type {{ toObject?: () => unknown, contents?: unknown[], [Symbol.iterator]?: () => Iterator<unknown> }} */ (rawEffects);
   const unwrapped = typeof maybeColl.toObject === "function" ? maybeColl.toObject() : rawEffects;
@@ -701,7 +701,17 @@ function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
     ? reusedActivities
     : (reusedActivities || reusedAdvancement || reusedEffects);
   if (reusedMechanics) {
-    doc.flags.neptunium.automationSource = "srd-reuse";
+    doc.flags.neptunium.automationSource = options.automationSource ?? "srd-reuse";
+    if (typeof options.sourcePackId === "string" && options.sourcePackId.trim()) {
+      doc.flags.neptunium.sourcePackId = options.sourcePackId.trim();
+    } else {
+      delete doc.flags.neptunium.sourcePackId;
+    }
+    if (typeof options.sourcePackLabel === "string" && options.sourcePackLabel.trim()) {
+      doc.flags.neptunium.sourcePackLabel = options.sourcePackLabel.trim();
+    } else {
+      delete doc.flags.neptunium.sourcePackLabel;
+    }
     delete doc.flags.neptunium.recipeId;
     delete doc.flags.neptunium.recipeOrigin;
   }

@@ -3,6 +3,7 @@
  * Core Foundry globals and types are provided by `fvtt-types`.
  */
 
+import type { LocalMechanicsReuseMode } from "./correspondence.d.ts";
 import type {
   MedkitProviderScope,
   NeptuniumGlobalSearchEntities,
@@ -62,6 +63,8 @@ declare module "fvtt-types/configuration" {
           filter?: Record<string, unknown>,
           options?: Record<string, unknown>,
         ) => Promise<Record<string, unknown>>;
+        getCatalogEntry?: (uuid: string, options?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+        openPreview?: (uuid: string, options?: Record<string, unknown>) => Promise<unknown>;
       };
     };
   }
@@ -71,7 +74,9 @@ declare module "fvtt-types/configuration" {
     "neptunium.snapshotStorePath": string;
     "neptunium.defaultNameMode": SpellDisplayNameMode;
     "neptunium.defaultDescriptionLanguage": SpellDescriptionLanguage;
-    "neptunium.reuseOfficialSrd": boolean;
+    "neptunium.localMechanicsReuseMode": LocalMechanicsReuseMode;
+    "neptunium.reuseLocalVisuals": boolean;
+    "neptunium.reuseSettingsMigratedV2": boolean;
     "neptunium.allowPlayerBrowse": boolean;
     "neptunium.globalSearchEntities": NeptuniumGlobalSearchEntities;
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;

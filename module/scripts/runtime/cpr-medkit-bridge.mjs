@@ -27,8 +27,11 @@ import {
   hasPotentialRecipeForRecord,
   hasRegisteredRecipeFor,
 } from "../domain/recipes/index.mjs";
+import { normalizeReuseSettings } from "../domain/source-tier.mjs";
 
+/** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CprAutomationCandidate} CprAutomationCandidate */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -280,6 +283,8 @@ function defaultCreateSyntheticItem(itemData) {
  *     medkitPriority?: number,
  *     defaultNameMode?: SpellDisplayNameMode,
  *     defaultDescriptionLanguage?: SpellDescriptionLanguage,
+ *     localMechanicsReuseMode?: LocalMechanicsReuseMode,
+ *     reuseLocalVisuals?: boolean,
  *     reuseOfficialSrd?: boolean,
  *     reuseInstalledPackIcons?: boolean,
  *   },
@@ -481,14 +486,15 @@ export function createCprMedkitBridge(deps) {
    */
   function readBridgeSettings() {
     const raw = getSettings() ?? {};
+    const reuse = normalizeReuseSettings(raw);
     return {
       preferExternalAutomationOnImport: normalizePreferExternalMode(raw.preferExternalAutomationOnImport),
       medkitProviderScope: normalizeMedkitProviderScope(raw.medkitProviderScope),
       medkitPriority: normalizeMedkitPriority(raw.medkitPriority),
       defaultNameMode: raw.defaultNameMode ?? "zh",
       defaultDescriptionLanguage: raw.defaultDescriptionLanguage ?? "zh",
-      reuseOfficialSrd: raw.reuseOfficialSrd ?? true,
-      reuseInstalledPackIcons: raw.reuseInstalledPackIcons ?? true,
+      localMechanicsReuseMode: reuse.localMechanicsReuseMode,
+      reuseLocalVisuals: reuse.reuseLocalVisuals,
     };
   }
 
@@ -617,8 +623,8 @@ export function createCprMedkitBridge(deps) {
       hasExistingNpFlags ? "claimed" : "unclaimed",
       settings.defaultNameMode,
       existingTextLang,
-      settings.reuseOfficialSrd ? 1 : 0,
-      settings.reuseInstalledPackIcons ? 1 : 0,
+      settings.localMechanicsReuseMode,
+      settings.reuseLocalVisuals ? 1 : 0,
     ].join("|");
 
     let cached = getCachedCandidate(cacheKey);
@@ -694,6 +700,7 @@ export function createCprMedkitBridge(deps) {
           snapshotId,
           nameMode: settings.defaultNameMode,
           descriptionLanguage: existingTextLang,
+          skipExternalProbe: true,
         });
         preparedDoc = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document));
       } else if (
@@ -716,6 +723,7 @@ export function createCprMedkitBridge(deps) {
           nameMode: settings.defaultNameMode,
           descriptionLanguage: existingTextLang,
           materializeDependencies: false,
+          skipExternalProbe: true,
         });
         if (prepared.documentName === "Item") {
           preparedDoc = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document));
@@ -800,12 +808,14 @@ export function createCprMedkitBridge(deps) {
   /**
    * Read-only availability check for Browser preview tabs (`CPR` / `GPS` / `MISC`),
    * strictly suppressing Neptunium candidate injection so only external automations appear.
+   * When the document has a concrete rules edition (`2014` / `2024`), also probes the sibling edition
+   * so the UI can transparently show external providers isolated by rules edition.
    * @param {unknown} docData
    * @returns {Promise<ExternalAutomationProbeSummary>}
    */
   async function probeExternalAutomations(docData) {
     if (!isBridgeActive() || !docData || typeof docData !== "object") {
-      return { available: false, preferredSource: null, sources: [] };
+      return { available: false, preferredSource: null, sources: [], edition: "unknown", isolatedOtherEdition: null };
     }
     const cpr = getCprGlobal();
     const utils = cpr && typeof cpr.utils === "object" ? /** @type {Record<string, unknown>} */ (cpr.utils) : null;
@@ -814,29 +824,48 @@ export function createCprMedkitBridge(deps) {
       : null;
     const getAllAutomations = compendiumUtils?.getAllAutomations;
     if (typeof getAllAutomations !== "function") {
-      return { available: false, preferredSource: null, sources: [] };
+      return { available: false, preferredSource: null, sources: [], edition: "unknown", isolatedOtherEdition: null };
     }
 
-    const probeObj = toPlainItemForMatch(docData, "unknown");
+    const buildProbePayload = (/** @type {RulesEdition} */ overrideEdition, /** @type {string} */ probePrefix) => {
+      const probeObj = toPlainItemForMatch(docData, overrideEdition);
+      const npFlags = probeObj.flags && typeof probeObj.flags === "object"
+        ? (/** @type {Record<string, unknown>} */ (probeObj.flags)).neptunium
+        : null;
+      if ((overrideEdition === "2014" || overrideEdition === "2024") && npFlags && typeof npFlags === "object") {
+        (/** @type {Record<string, unknown>} */ (npFlags)).rulesEdition = overrideEdition;
+      }
+      if (!probeObj.documentName) probeObj.documentName = "Item";
+      if (!probeObj.uuid || overrideEdition !== "unknown") {
+        probeObj.uuid = `${probePrefix}:${deterministicFoundryId(JSON.stringify(npFlags ?? probeObj.name ?? "probe"))}`;
+      }
+      if (!probeObj.actor) {
+        probeObj.actor = {
+          type: "character",
+          flags: {},
+          items: { find: () => ({ type: "class" }) },
+        };
+      }
+      return probeObj;
+    };
+
+    const probeObj = buildProbePayload("unknown", "neptunium-probe");
     const npFlags = probeObj.flags && typeof probeObj.flags === "object"
       ? (/** @type {Record<string, unknown>} */ (probeObj.flags)).neptunium
       : null;
-    const ed = npFlags && typeof npFlags === "object"
-      ? /** @type {Record<string, unknown>} */ (npFlags).rulesEdition
-      : undefined;
-    const rules = editionToCprRules(ed);
-
-    if (!probeObj.documentName) probeObj.documentName = "Item";
-    if (!probeObj.uuid) {
-      probeObj.uuid = `neptunium-probe:${deterministicFoundryId(JSON.stringify(npFlags ?? probeObj.name ?? "probe"))}`;
-    }
-    if (!probeObj.actor) {
-      probeObj.actor = {
-        type: "character",
-        flags: {},
-        items: { find: () => ({ type: "class" }) },
-      };
-    }
+    const docSys = probeObj.system && typeof probeObj.system === "object"
+      ? /** @type {Record<string, unknown>} */ (probeObj.system)
+      : null;
+    const docSrc = docSys?.source && typeof docSys.source === "object"
+      ? /** @type {Record<string, unknown>} */ (docSys.source)
+      : null;
+    const rawEd = (npFlags && typeof npFlags === "object" ? /** @type {Record<string, unknown>} */ (npFlags).rulesEdition : undefined)
+      ?? docSrc?.rules;
+    /** @type {RulesEdition} */
+    const normalizedEd = rawEd === "2014" || rawEd === "legacy"
+      ? "2014"
+      : (rawEd === "2024" || rawEd === "modern" ? "2024" : "unknown");
+    const rules = editionToCprRules(normalizedEd);
 
     try {
       const results = await withSuppressedItem(probeObj, () =>
@@ -844,9 +873,41 @@ export function createCprMedkitBridge(deps) {
           getAllAutomations
         ).call(compendiumUtils, probeObj, rules ? { rules } : {}),
       );
-      return summarizeExternalAutomations(results);
+      const summary = summarizeExternalAutomations(results);
+      /** @type {{ edition: "2014" | "2024", sources: string[] } | null} */
+      let isolatedOtherEdition = null;
+
+      if (normalizedEd === "2014" || normalizedEd === "2024") {
+        /** @type {"2014" | "2024"} */
+        const siblingEdition = normalizedEd === "2024" ? "2014" : "2024";
+        const siblingRules = editionToCprRules(siblingEdition);
+        const siblingObj = buildProbePayload(siblingEdition, "neptunium-probe-sibling");
+        try {
+          const siblingResults = await withSuppressedItem(siblingObj, () =>
+            /** @type {(item: unknown, opts?: Record<string, unknown>) => Promise<CprAutomationCandidate[]>} */ (
+              getAllAutomations
+            ).call(compendiumUtils, siblingObj, siblingRules ? { rules: siblingRules } : {}),
+          );
+          const siblingSummary = summarizeExternalAutomations(siblingResults);
+          const isolatedSources = siblingSummary.sources.filter(src => !summary.sources.includes(src));
+          if (isolatedSources.length > 0) {
+            isolatedOtherEdition = {
+              edition: siblingEdition,
+              sources: isolatedSources,
+            };
+          }
+        } catch {
+          // Sibling edition diagnostic probe is strictly best-effort.
+        }
+      }
+
+      return {
+        ...summary,
+        edition: normalizedEd,
+        isolatedOtherEdition,
+      };
     } catch {
-      return { available: false, preferredSource: null, sources: [] };
+      return { available: false, preferredSource: null, sources: [], edition: normalizedEd, isolatedOtherEdition: null };
     }
   }
 

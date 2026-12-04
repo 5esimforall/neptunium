@@ -6,6 +6,7 @@
   },
   "include": [
     "types/babele.d.ts",
+    "types/correspondence.d.ts",
     "types/fiveetools.d.ts",
     "types/foundry-dnd5e.d.ts",
     "types/recipes.d.ts",

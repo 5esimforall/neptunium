@@ -18,6 +18,7 @@ import {
   translateCode,
 } from "./entity-tab-shell.mjs";
 import { createBusyControls } from "./runtime-utils.mjs";
+import { buildDeliverySummary } from "./delivery-summary.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -133,6 +134,7 @@ function summarizeItemActivity(system, { tf, tp, labels }) {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   getLang?: () => string,
  *   getPreferredEdition?: () => RulesEdition | null,
@@ -167,6 +169,7 @@ export function createMonsterTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
+    openColdFishPreview = null,
     enrichHtml = null,
     getLang = () => "en",
     getPreferredEdition = () => null,
@@ -322,10 +325,22 @@ export function createMonsterTabController(ctx) {
           variant: "pill",
         }),
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
-        el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
-        el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
         el("span", crLabel(entryMeta?.cr ?? doc.system.details.cr), "np-pill"),
       );
+
+      const deliveryBox = buildDeliverySummary({
+        el,
+        t,
+        tf,
+        pairingLabel,
+        pairingStatus: npFlags.pairingStatus,
+        automationSource: npFlags.automationSource,
+        delivery: previewResult.delivery ?? null,
+        externalAutomation: null,
+        preferExternalDefault: false,
+        isMonster: true,
+        openColdFishPreview,
+      });
 
       const controls = buildEntityImportControls({
         el,
@@ -362,7 +377,7 @@ export function createMonsterTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills);
+      detailPane.append(detailHeader, pills, deliveryBox);
 
       const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);

@@ -846,8 +846,8 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
         snapshotStorePath: "neptunium-snapshots",
         defaultNameMode: "zh",
         defaultDescriptionLanguage: "zh",
-        reuseOfficialSrd: true,
-        reuseInstalledPackIcons: false,
+        localMechanicsReuseMode: "official-only",
+        reuseLocalVisuals: true,
       }),
       getPacks: () => packs,
     });
@@ -887,7 +887,7 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
       ],
     });
     assert.equal(yieldedToSrd.srdReused, true);
-    assert.equal(yieldedToSrd.document.flags.neptunium.automationSource, "srd-reuse");
+    assert.equal(yieldedToSrd.document.flags.neptunium.automationSource, "official-book");
     assert.equal(yieldedToSrd.document.flags.neptunium.recipeId, undefined);
     assert.equal(yieldedToSrd.document.flags.neptunium.recipeOrigin, undefined);
     assert.equal(Object.hasOwn(yieldedToSrd.document.system.activities, "srdSave000000001"), true);

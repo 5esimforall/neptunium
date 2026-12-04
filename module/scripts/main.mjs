@@ -30,6 +30,7 @@ import {
 } from "./domain/recipes/index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
+import { normalizeLocalMechanicsReuseMode, normalizeReuseSettings } from "./domain/source-tier.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
@@ -52,6 +53,7 @@ import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 import { createSnapshotManager } from "./runtime/snapshot-manager.mjs";
 import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 
+/** @typedef {import('../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MedkitProviderScope} MedkitProviderScope */
@@ -73,8 +75,9 @@ export const SETTING_ACTIVE_SNAPSHOT_ID = "activeSnapshotId";
 export const SETTING_SNAPSHOT_STORE_PATH = "snapshotStorePath";
 export const SETTING_DEFAULT_NAME_MODE = "defaultNameMode";
 export const SETTING_DEFAULT_DESCRIPTION_LANGUAGE = "defaultDescriptionLanguage";
-export const SETTING_REUSE_OFFICIAL_SRD = "reuseOfficialSrd";
-export const SETTING_REUSE_INSTALLED_PACK_ICONS = "reuseInstalledPackIcons";
+export const SETTING_LOCAL_MECHANICS_REUSE = "localMechanicsReuseMode";
+export const SETTING_REUSE_LOCAL_VISUALS = "reuseLocalVisuals";
+export const SETTING_REUSE_SETTINGS_MIGRATED_V2 = "reuseSettingsMigratedV2";
 export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
 export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
@@ -129,7 +132,7 @@ function localizeKey(key, data) {
 
 /**
  * Read a world string setting safely if settings have been registered.
- * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage" | "globalSearchEntities" | "globalSearchLibraries" | "preferExternalAutomationOnImport" | "medkitProviderScope"} key
+ * @param {"activeSnapshotId" | "snapshotStorePath" | "defaultNameMode" | "defaultDescriptionLanguage" | "localMechanicsReuseMode" | "globalSearchEntities" | "globalSearchLibraries" | "preferExternalAutomationOnImport" | "medkitProviderScope"} key
  * @param {string | null} fallback
  * @returns {string | null}
  */
@@ -148,7 +151,7 @@ function readStringSetting(key, fallback) {
 
 /**
  * Read a boolean setting safely with fallback before registration.
- * @param {"reuseOfficialSrd" | "reuseInstalledPackIcons" | "allowPlayerBrowse"} key
+ * @param {"reuseLocalVisuals" | "reuseSettingsMigratedV2" | "allowPlayerBrowse"} key
  * @param {boolean} fallback
  * @returns {boolean}
  */
@@ -183,8 +186,8 @@ function readNumberSetting(key, fallback) {
  *   snapshotStorePath: string,
  *   defaultNameMode: SpellDisplayNameMode,
  *   defaultDescriptionLanguage: SpellDescriptionLanguage,
- *   reuseOfficialSrd: boolean,
- *   reuseInstalledPackIcons: boolean,
+ *   localMechanicsReuseMode: LocalMechanicsReuseMode,
+ *   reuseLocalVisuals: boolean,
  *   allowPlayerBrowse: boolean,
  *   globalSearchEntities: NeptuniumGlobalSearchEntities,
  *   globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -218,8 +221,8 @@ function getRuntimeSettings() {
     snapshotStorePath,
     defaultNameMode,
     defaultDescriptionLanguage,
-    reuseOfficialSrd: readBooleanSetting(SETTING_REUSE_OFFICIAL_SRD, true),
-    reuseInstalledPackIcons: readBooleanSetting(SETTING_REUSE_INSTALLED_PACK_ICONS, true),
+    localMechanicsReuseMode: normalizeLocalMechanicsReuseMode(readStringSetting(SETTING_LOCAL_MECHANICS_REUSE, "all")),
+    reuseLocalVisuals: readBooleanSetting(SETTING_REUSE_LOCAL_VISUALS, true),
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
@@ -307,7 +310,8 @@ export function getStatus() {
     ready: isReady,
     activeSnapshotId: settings.activeSnapshotId,
     snapshotStorePath: settings.snapshotStorePath,
-    reuseOfficialSrd: settings.reuseOfficialSrd,
+    localMechanicsReuseMode: settings.localMechanicsReuseMode,
+    reuseLocalVisuals: settings.reuseLocalVisuals,
     allowPlayerBrowse: settings.allowPlayerBrowse,
   };
 }
@@ -427,6 +431,11 @@ export async function openBrowser(options = {}) {
       cprMedkitBridge,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
+      openColdFishPreview: async uuid => {
+        const cf = typeof game !== "undefined" ? game.modules?.get("cold-fish") : undefined;
+        if (!cf?.active || typeof cf.api?.openPreview !== "function") return null;
+        return cf.api.openPreview(uuid);
+      },
       getSettings: getRuntimeSettings,
       activateSnapshot,
     });
@@ -863,30 +872,44 @@ Hooks.once("init", () => {
     onChange: () => cprMedkitBridge?.invalidateCache(),
   });
 
-  game.settings?.register(MODULE_ID, SETTING_REUSE_OFFICIAL_SRD, {
-    name: "NEPTUNIUM.Settings.ReuseOfficialSrd.Name",
-    hint: "NEPTUNIUM.Settings.ReuseOfficialSrd.Hint",
+  game.settings?.register(MODULE_ID, SETTING_LOCAL_MECHANICS_REUSE, {
+    name: "NEPTUNIUM.Settings.LocalMechanicsReuse.Name",
+    hint: "NEPTUNIUM.Settings.LocalMechanicsReuse.Hint",
     scope: "world",
     config: true,
-    type: Boolean,
-    default: true,
+    type: String,
+    choices: {
+      all: "NEPTUNIUM.Settings.LocalMechanicsReuse.All",
+      "official-only": "NEPTUNIUM.Settings.LocalMechanicsReuse.OfficialOnly",
+      off: "NEPTUNIUM.Settings.LocalMechanicsReuse.Off",
+    },
+    default: "all",
     onChange: () => {
       cprMedkitBridge?.invalidateCache();
-      triggerEcosystemSync("official srd reuse change");
+      triggerEcosystemSync("local mechanics reuse change");
     },
   });
 
-  game.settings?.register(MODULE_ID, SETTING_REUSE_INSTALLED_PACK_ICONS, {
-    name: "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Name",
-    hint: "NEPTUNIUM.Settings.ReuseInstalledPackIcons.Hint",
+  game.settings?.register(MODULE_ID, SETTING_REUSE_LOCAL_VISUALS, {
+    name: "NEPTUNIUM.Settings.ReuseLocalVisuals.Name",
+    hint: "NEPTUNIUM.Settings.ReuseLocalVisuals.Hint",
     scope: "world",
     config: true,
     type: Boolean,
     default: true,
     onChange: () => {
       cprMedkitBridge?.invalidateCache();
-      triggerEcosystemSync("installed pack icon reuse change");
+      triggerEcosystemSync("local visual reuse change");
     },
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_REUSE_SETTINGS_MIGRATED_V2, {
+    name: "NEPTUNIUM.Settings.ReuseSettingsMigratedV2.Name",
+    hint: "NEPTUNIUM.Settings.ReuseSettingsMigratedV2.Hint",
+    scope: "world",
+    config: false,
+    type: Boolean,
+    default: false,
   });
 
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {
@@ -1066,8 +1089,127 @@ Hooks.once("cprReady", () => {
   cprMedkitBridge?.install();
 });
 
+/**
+ * Parse a stored boolean setting value (boolean literal or JSON-stringified boolean) fail-soft.
+ * @param {unknown} raw
+ * @returns {boolean | undefined}
+ */
+function parseStoredBoolean(raw) {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
+  }
+  return undefined;
+}
+
+/**
+ * Migrate legacy world settings (`reuseOfficialSrd`, `reuseInstalledPackIcons`) once for the active GM
+ * to `localMechanicsReuseMode` + `reuseLocalVisuals`, failing soft without interrupting startup.
+ * @param {{
+ *   settings?: {
+ *     get?: (namespace: string, key: string) => unknown,
+ *     set?: (namespace: string, key: string, value: unknown) => Promise<unknown>,
+ *     storage?: { get?: (scope: string) => unknown },
+ *   } | null,
+ *   isGM?: boolean,
+ * }} [options]
+ * @returns {Promise<{ migrated: boolean, localMechanicsReuseMode?: LocalMechanicsReuseMode, reuseLocalVisuals?: boolean }>}
+ */
+export async function migrateLegacyReuseSettingsIfNeeded(options = {}) {
+  const settings = options.settings !== undefined
+    ? options.settings
+    : (typeof game !== "undefined" ? game.settings : undefined);
+  const isGM = options.isGM !== undefined
+    ? options.isGM
+    : (typeof game !== "undefined" ? Boolean(game.user?.isGM) : false);
+
+  if (!isGM || !settings || typeof settings.set !== "function") {
+    return { migrated: false };
+  }
+
+  try {
+    if (typeof settings.get === "function" && settings.get(MODULE_ID, SETTING_REUSE_SETTINGS_MIGRATED_V2) === true) {
+      return { migrated: false };
+    }
+  } catch {
+    // Continue; setting may be uninitialized in mocks.
+  }
+
+  try {
+    const worldStorage = settings.storage?.get?.("world");
+    /** @type {unknown[]} */
+    const entries = Array.isArray(worldStorage)
+      ? worldStorage
+      : (worldStorage && typeof worldStorage === "object"
+        ? (Array.isArray((/** @type {{ contents?: unknown }} */ (worldStorage)).contents)
+          ? /** @type {unknown[]} */ ((/** @type {{ contents: unknown[] }} */ (worldStorage)).contents)
+          : (typeof (/** @type {{ [Symbol.iterator]?: unknown }} */ (worldStorage))[Symbol.iterator] === "function"
+            ? [.../** @type {Iterable<unknown>} */ (worldStorage)]
+            : []))
+        : []);
+
+    /** @type {Map<string, unknown>} */
+    const storedByKey = new Map();
+    for (const item of entries) {
+      if (Array.isArray(item) && typeof item[0] === "string") {
+        storedByKey.set(item[0], item[1]);
+        continue;
+      }
+      if (item && typeof item === "object" && typeof (/** @type {{ key?: unknown }} */ (item)).key === "string") {
+        const rec = /** @type {{ key: string, value?: unknown }} */ (item);
+        storedByKey.set(rec.key, rec.value);
+      }
+    }
+
+    const legacySrd = parseStoredBoolean(storedByKey.get(`${MODULE_ID}.reuseOfficialSrd`));
+    const legacyIcons = parseStoredBoolean(storedByKey.get(`${MODULE_ID}.reuseInstalledPackIcons`));
+    const hasNewMechanics = storedByKey.has(`${MODULE_ID}.${SETTING_LOCAL_MECHANICS_REUSE}`);
+    const hasNewVisuals = storedByKey.has(`${MODULE_ID}.${SETTING_REUSE_LOCAL_VISUALS}`);
+
+    if ((legacySrd !== undefined || legacyIcons !== undefined) && !hasNewMechanics && !hasNewVisuals) {
+      const normalized = normalizeReuseSettings({
+        reuseOfficialSrd: legacySrd,
+        reuseInstalledPackIcons: legacyIcons,
+      });
+      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
+        MODULE_ID,
+        SETTING_LOCAL_MECHANICS_REUSE,
+        normalized.localMechanicsReuseMode,
+      );
+      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
+        MODULE_ID,
+        SETTING_REUSE_LOCAL_VISUALS,
+        normalized.reuseLocalVisuals,
+      );
+      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
+        MODULE_ID,
+        SETTING_REUSE_SETTINGS_MIGRATED_V2,
+        true,
+      );
+      return {
+        migrated: true,
+        localMechanicsReuseMode: normalized.localMechanicsReuseMode,
+        reuseLocalVisuals: normalized.reuseLocalVisuals,
+      };
+    }
+
+    await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
+      MODULE_ID,
+      SETTING_REUSE_SETTINGS_MIGRATED_V2,
+      true,
+    );
+    return { migrated: false };
+  } catch (err) {
+    console.warn(`${MODULE_ID} | Legacy reuse settings migration skipped`, err);
+    return { migrated: false };
+  }
+}
+
 Hooks.once("ready", () => {
   isReady = true;
+  void migrateLegacyReuseSettingsIfNeeded();
   cprMedkitBridge?.install();
   ecosystemBridge.installDropInterceptors();
   const scope = parseGlobalSearchScope(

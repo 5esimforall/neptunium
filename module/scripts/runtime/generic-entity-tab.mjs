@@ -30,6 +30,7 @@ import {
   translateCode,
 } from "./entity-tab-shell.mjs";
 import { createBusyControls } from "./runtime-utils.mjs";
+import { buildDeliverySummary } from "./delivery-summary.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -185,6 +186,7 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   importer: SpellImporter,
  *   getStorePath: () => string,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
@@ -224,6 +226,7 @@ export function createGenericEntityTabController(ctx) {
     importer,
     getStorePath,
     findExistingWorldDocument = null,
+    openColdFishPreview = null,
     enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
@@ -395,9 +398,11 @@ export function createGenericEntityTabController(ctx) {
         descriptionLanguage: ctx.getDescLang(),
         materializeDependencies: false,
       });
-      const externalAutomation = prepared.documentName === "Item" && typeof probeExternalAutomations === "function"
-        ? await probeExternalAutomations(prepared.document).catch(() => null)
-        : null;
+      const externalAutomation = prepared.externalAutomation !== undefined
+        ? prepared.externalAutomation
+        : (prepared.documentName === "Item" && typeof probeExternalAutomations === "function"
+          ? await probeExternalAutomations(prepared.document).catch(() => null)
+          : null);
       return { ...prepared, externalAutomation };
     },
     renderDocument: (detailPane, previewResult, { loadPreview, setRichHtml }) => {
@@ -436,14 +441,22 @@ export function createGenericEntityTabController(ctx) {
           variant: "pill",
         }),
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
-        el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
-        el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
         el("span", labels.documentName(docName), "np-pill"),
       );
-      if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
-        const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
-        pills.append(el("span", tf("ExternalAutomation.Badge", { sources: externalLabels }), "np-pill np-pill-external"));
-      }
+
+      const deliveryBox = buildDeliverySummary({
+        el,
+        t,
+        tf,
+        pairingLabel,
+        pairingStatus: npFlags.pairingStatus,
+        automationSource: npFlags.automationSource,
+        delivery: previewResult.delivery ?? null,
+        externalAutomation: previewResult.externalAutomation ?? null,
+        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
+        isMonster: false,
+        openColdFishPreview,
+      });
 
       const targets = typeof importer.listEntityImportTargets === "function"
         ? importer.listEntityImportTargets(npFlags.prop)
@@ -496,7 +509,7 @@ export function createGenericEntityTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills);
+      detailPane.append(detailHeader, pills, deliveryBox);
 
       const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
@@ -568,17 +581,6 @@ export function createGenericEntityTabController(ctx) {
           `${labels.sense("darkvision")} ${sys.senses.ranges.darkvision} ${labels.distanceUnit(sys.senses.units || "ft")}`,
         );
       }
-      const actCount = sys.activities && typeof sys.activities === "object" ? Object.keys(sys.activities).length : 0;
-      const advCount = Array.isArray(sys.advancement) ? sys.advancement.length : 0;
-      addProp(
-        t("Field.Automation"),
-        [
-          t(`Automation.${npFlags.automationSource}`),
-          tp("Count.Activities", actCount),
-          tp("Count.Advancements", advCount),
-          tp("Count.Effects", itemDoc.effects.length),
-        ].join(" · "),
-      );
       detailPane.append(propsGrid);
 
       const progBlock = buildProgressionPreview(el, t, tf, labels, itemDoc);

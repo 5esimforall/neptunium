@@ -1,7 +1,10 @@
 import type {
+  CorrespondenceBundle,
   CorrespondenceMatchResult,
   CorrespondenceTier,
+  DeliverySummary,
   FoundryEntryDescriptor,
+  LocalMechanicsReuseMode,
   ReadonlySourceAliasLookup,
   SnapshotEntryDescriptor,
 } from "./correspondence.d.ts";
@@ -36,7 +39,14 @@ export type SpellDisplayNameMode = "zh" | "bilingual" | "en";
 
 export type SpellDescriptionLanguage = "zh" | "en" | "bilingual";
 
-export type SpellAutomationSource = "srd-reuse" | "recipe" | "side-data" | "english-structured" | "chinese-structured";
+export type SpellAutomationSource =
+  | "official-book"
+  | "srd-reuse"
+  | "installed-pack"
+  | "recipe"
+  | "side-data"
+  | "english-structured"
+  | "chinese-structured";
 
 export type NeptuniumGlobalSearchEntities = "all" | "spells" | "monsters" | "none";
 
@@ -319,6 +329,8 @@ export interface NeptuniumFlags {
   degraded: boolean;
   degradationReasons: string[];
   srdSourceUuid?: string | null;
+  sourcePackId?: string | null;
+  sourcePackLabel?: string | null;
   recipeId?: string | null;
   recipeOrigin?: RecipeOrigin | null;
 }
@@ -342,6 +354,7 @@ export interface SpellConversionOptions {
   defaultImg?: string;
   useUpstreamSpellSideData?: boolean;
   extraRecipes?: readonly RuleRecipe[];
+  skipExternalProbe?: boolean;
 }
 
 /** Stable codes for conversion notices emitted by domain converters (templates in `conversion-notice.mjs`). */
@@ -470,6 +483,9 @@ export interface SrdReuseOptions {
   ignoreSrdEffects?: boolean;
   ignoreSrdAdvancement?: boolean;
   nameMode?: SpellDisplayNameMode;
+  automationSource?: "official-book" | "srd-reuse" | "installed-pack";
+  sourcePackId?: string | null;
+  sourcePackLabel?: string | null;
 }
 
 export interface SrdReuseResult {
@@ -681,6 +697,11 @@ export interface ExternalAutomationProbeSummary {
   available: boolean;
   preferredSource: string | null;
   sources: string[];
+  edition?: RulesEdition;
+  isolatedOtherEdition?: {
+    edition: "2014" | "2024";
+    sources: string[];
+  } | null;
 }
 
 export interface CprAutomationCandidate {
@@ -717,6 +738,8 @@ export interface SpellPreviewResult extends SpellConversionResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
   externalAutomation?: ExternalAutomationProbeSummary | null;
+  correspondence?: CorrespondenceBundle | null;
+  delivery?: DeliverySummary | null;
 }
 
 export interface MetadataGuardResult {
@@ -1010,6 +1033,8 @@ export interface MonsterPreviewResult extends MonsterConversionResult {
   srdSourceUuid: string | null;
   /** Browser preview only: snapshot spell names aligned with `spellReferences` (`null` when unmatched). */
   spellReferenceNames?: ReadonlyArray<MonsterSpellReferenceName | null>;
+  correspondence?: CorrespondenceBundle | null;
+  delivery?: DeliverySummary | null;
 }
 
 export type MonsterSortMode = "default" | "cr-asc" | "cr-desc" | "name-asc" | "name-desc" | "source-asc" | "edition-desc";
@@ -1076,6 +1101,8 @@ export interface GenericEntityPreviewResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
   externalAutomation?: ExternalAutomationProbeSummary | null;
+  correspondence?: CorrespondenceBundle | null;
+  delivery?: DeliverySummary | null;
 }
 
 export interface SpellImporter {
@@ -1165,6 +1192,12 @@ export interface SpellImporter {
     snapshotHasAnyRecipes: boolean;
     indexEntry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null;
   }>;
+  findExistingWorldDocument?(
+    prop: EntityType,
+    key: string,
+    preferredSnapshotId?: string | null,
+    options?: { includeHidden?: boolean },
+  ): { uuid: string; id: string; document: unknown } | null;
   invalidateCache?(options?: {
     snapshots?: boolean;
     packs?: boolean;
@@ -1179,7 +1212,8 @@ export interface NeptuniumStatus {
   ready: boolean;
   activeSnapshotId: string | null;
   snapshotStorePath: string;
-  reuseOfficialSrd: boolean;
+  localMechanicsReuseMode: LocalMechanicsReuseMode;
+  reuseLocalVisuals: boolean;
   allowPlayerBrowse: boolean;
 }
 
@@ -1285,6 +1319,7 @@ export interface GenericItemConversionOptions {
   defaultImg?: string;
   parentRace?: GenericEntityShardRecord | null;
   extraRecipes?: readonly RuleRecipe[];
+  skipExternalProbe?: boolean;
   resolveSpellUuid?: (ref: { name: string; source: string; rulesEdition: RulesEdition }) => string | null;
   resolveFeatureUuid?: (ref: {
     prop: "classFeature" | "subclassFeature" | "feat" | "optionalfeature";
@@ -1654,12 +1689,6 @@ export interface NeptuniumModuleApi {
   compileRecipe?(recipe: RuleRecipe, context?: RecipeCompileContext): CompiledRecipeOutput;
 }
 
-declare global {
-  interface SettingConfig {
-    "neptunium.reuseInstalledPackIcons": boolean;
-  }
-}
-
 export interface FoundryPackLike {
   collection: string;
   documentName: string;
@@ -1670,6 +1699,15 @@ export interface FoundryPackLike {
     packageName?: string;
     packageType?: string;
     type?: string;
+    flags?: {
+      dnd5e?: {
+        sourceBook?: string;
+        sourceBooks?: Record<string, string>;
+        rules?: string;
+        [key: string]: unknown;
+      };
+      [moduleId: string]: unknown;
+    };
   };
   getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
   getDocument?(id: string): Promise<SrdSpellLike | null>;

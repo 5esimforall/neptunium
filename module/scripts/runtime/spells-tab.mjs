@@ -23,6 +23,7 @@ import {
   parseIntegerFacet,
 } from "./entity-tab-shell.mjs";
 import { createBusyControls } from "./runtime-utils.mjs";
+import { buildDeliverySummary } from "./delivery-summary.mjs";
 import {
   SPELL_REVIEW_SORT_MODES,
   copyOrDownloadReviewReport,
@@ -81,6 +82,7 @@ import {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
@@ -121,6 +123,7 @@ export function createSpellsTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
+    openColdFishPreview = null,
     enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
@@ -309,14 +312,14 @@ export function createSpellsTabController(ctx) {
           const verdict = reviewRec?.verdict;
           const badgeCls = verdict
             ? `np-review-badge np-review-${verdict}`
-            : "np-review-badge np-review-curated";
+            : "np-review-badge np-review-pending";
           const badgeText = verdict === "pass"
             ? "✓"
             : verdict === "fail"
               ? "✗"
               : verdict === "skip"
                 ? "−"
-                : (preset?.shortTag ?? "");
+                : "○";
           const badge = el("span", badgeText, badgeCls);
           const tipParts = [
             preset ? (isZhUi() ? preset.hintZh : preset.hintEn) : "",
@@ -339,9 +342,11 @@ export function createSpellsTabController(ctx) {
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
       });
-      const externalAutomation = typeof probeExternalAutomations === "function"
-        ? await probeExternalAutomations(prepared.document).catch(() => null)
-        : null;
+      const externalAutomation = prepared.externalAutomation !== undefined
+        ? prepared.externalAutomation
+        : (typeof probeExternalAutomations === "function"
+          ? await probeExternalAutomations(prepared.document).catch(() => null)
+          : null);
       return { ...prepared, externalAutomation };
     },
     renderDocument: (detailPane, previewResult, { allEntries, loadPreview, setRichHtml }) => {
@@ -375,15 +380,23 @@ export function createSpellsTabController(ctx) {
           variant: "pill",
         }),
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
-        el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
-        el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
         el("span", levelLabel(doc.system.level), "np-pill"),
         el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school, npFlags.source), "np-pill"),
       );
-      if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
-        const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
-        pills.append(el("span", tf("ExternalAutomation.Badge", { sources: externalLabels }), "np-pill np-pill-external"));
-      }
+
+      const deliveryBox = buildDeliverySummary({
+        el,
+        t,
+        tf,
+        pairingLabel,
+        pairingStatus: npFlags.pairingStatus,
+        automationSource: npFlags.automationSource,
+        delivery: previewResult.delivery ?? null,
+        externalAutomation: previewResult.externalAutomation ?? null,
+        preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
+        isMonster: false,
+        openColdFishPreview,
+      });
 
       const controls = buildEntityImportControls({
         el,
@@ -420,7 +433,7 @@ export function createSpellsTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills);
+      detailPane.append(detailHeader, pills, deliveryBox);
 
       if (getReviewMode()) {
         const reviewBar = el("div", null, "np-review-bar");
@@ -505,17 +518,6 @@ export function createSpellsTabController(ctx) {
         doc.system.materials.value ? `(${doc.system.materials.value})` : "",
       ].filter(Boolean).join(" ");
       addProp(t("Field.Components"), compText);
-
-      const actCount = Object.keys(doc.system.activities).length;
-      const effCount = doc.effects.length;
-      addProp(
-        t("Field.Automation"),
-        [
-          t(`Automation.${npFlags.automationSource}`),
-          tp("Count.Activities", actCount),
-          tp("Count.Effects", effCount),
-        ].join(" · "),
-      );
       detailPane.append(propsGrid);
 
       const descSection = el("div", null, "np-description");

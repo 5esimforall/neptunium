@@ -306,8 +306,8 @@ test("runtime cpr-medkit-bridge provides recipe-only yellow status, fallback swi
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "off",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -507,8 +507,8 @@ test("dual load-order integration with sibling fvtt-zh-aliases shared router kee
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      reuseOfficialSrd: false,
-      reuseInstalledPackIcons: false,
+      localMechanicsReuseMode: "off",
+      reuseLocalVisuals: false,
     }),
     getPacks: () => new Map(),
   });
@@ -639,8 +639,8 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "player-and-standalone",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -773,7 +773,13 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
 
     // Probe external automation shows GPS without leaking "neptunium"
     const probe = await bridge.probeExternalAutomations(prepared.document);
-    assert.deepEqual(probe, { available: true, preferredSource: "gambits-premades", sources: ["gambits-premades"] });
+    assert.deepEqual(probe, {
+      available: true,
+      preferredSource: "gambits-premades",
+      sources: ["gambits-premades"],
+      edition: "2014",
+      isolatedOtherEdition: null,
+    });
 
     // 1. Direct world import hands over to GPS and preserves flags.neptunium + Chinese name
     const worldImported = await importer.importSpellData(prepared.document, "world");
@@ -885,9 +891,9 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
         return acc;
       };
       const allNodes = walk(rootEl);
-      const extPill = allNodes.find(n => n.className.includes("np-pill-external"));
-      assert.ok(extPill, "Expected external automation availability pill in detail view");
-      assert.ok(extPill.textContent.includes("GPS"));
+      const handoverSummary = allNodes.find(n => n.className.includes("np-delivery-external-handover"));
+      assert.ok(handoverSummary, "Expected external automation handover summary in detail view");
+      assert.ok(handoverSummary.textContent.includes("GPS"));
 
       const extToggleLabel = allNodes.find(n => n.className.includes("np-external-toggle"));
       assert.ok(extToggleLabel, "Expected external automation toggle control in detail view");
@@ -1082,8 +1088,8 @@ test("installed CPR 1.5.49 source replay executes ItemMedkit switching (CPR <-> 
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "player-and-standalone",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -1242,8 +1248,8 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "off",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -1539,8 +1545,8 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "player-and-standalone",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -1667,8 +1673,8 @@ test("resolveNeptuniumCandidate attaches ActorMedkit pack/info metadata, falls b
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "all",
     medkitProviderScope: "all",
     medkitPriority: 100,
@@ -2020,8 +2026,8 @@ test("installed CPR ActorMedkit real source replay resolves Chinese Mimic monste
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    reuseOfficialSrd: false,
-    reuseInstalledPackIcons: false,
+    localMechanicsReuseMode: "off",
+    reuseLocalVisuals: false,
     preferExternalAutomationOnImport: "player-and-standalone",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
