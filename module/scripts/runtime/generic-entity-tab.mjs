@@ -452,6 +452,7 @@ export function createGenericEntityTabController(ctx) {
         el,
         t,
         tf,
+        noTargetsHint: t(`ImportTargets.None.${docName}`),
         targets,
         importButtonLabel: t("Actions.ImportEntity"),
         externalAutomation: previewResult.externalAutomation ?? null,

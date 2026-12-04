@@ -401,14 +401,16 @@ test("busy changes reach every tab's import button, including actions started on
   }
 });
 
-test("an import button without targets stays disabled when the busy flag clears", async () => {
+test("an import bar without targets explains the missing permission and gains no button when the busy flag clears", async () => {
   const restore = installDomStubs();
   try {
     const { BrowserCls, gates } = createNavigationHarness({ monsterTargets: [] });
     const app = new BrowserCls({ initialTab: "monsters", initialKey: MONSTERS[0].key });
     const root = await app._renderHTML();
     const monsterImport = () => findAll(viewOf(root, "np-monsters-view"), n => hasClass(n, "np-btn-primary"))[0];
-    assert.equal(monsterImport().disabled, true);
+    const monsterHint = () => findAll(viewOf(root, "np-monsters-view"), n => hasClass(n, "np-import-unavailable"))[0];
+    assert.equal(monsterImport(), undefined);
+    assert.equal(monsterHint()?.textContent, "NEPTUNIUM.ImportTargets.None.Actor");
 
     await app.navigate({ tab: "spells", key: SPELLS[0].key });
     const importGate = deferred();
@@ -417,7 +419,8 @@ test("an import button without targets stays disabled when the busy flag clears"
     const runningImport = spellImport.onclick();
     importGate.resolve();
     await runningImport;
-    assert.equal(monsterImport().disabled, true);
+    assert.equal(monsterImport(), undefined);
+    assert.ok(monsterHint());
   } finally {
     restore();
   }

@@ -331,6 +331,7 @@ export function createMonsterTabController(ctx) {
         el,
         t,
         tf,
+        noTargetsHint: t("ImportTargets.None.Actor"),
         targets: importer.listMonsterImportTargets(),
         importButtonLabel: t("Actions.ImportMonster"),
         getNameMode: ctx.getNameMode,

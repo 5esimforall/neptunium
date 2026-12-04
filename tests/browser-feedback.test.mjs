@@ -86,7 +86,7 @@ const SNAPSHOT_COUNTS = { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflict
 /**
  * Browser harness whose snapshot, import, and activation outcomes are switched through `failures`.
  */
-function createFeedbackHarness() {
+function createFeedbackHarness({ targets = [{ id: "world", kind: "world", label: "World" }] } = {}) {
   /** @type {Array<{ level: string, msg: string }>} */
   const toasts = [];
   /** @type {{ manifest: string | null, spellImport: string | null, activation: string | null, tableIndex: string | null }} */
@@ -136,7 +136,7 @@ function createFeedbackHarness() {
       async resolveActiveContext() { return { snapshotId: "snap-a", storePath: "neptunium-snapshots" }; },
       async loadRecordForKey(key) { return { record: { key }, snapshotId: "snap-a" }; },
       async prepareSpellDocument() { return makeSpellPreview(); },
-      listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
+      listImportTargets() { return targets; },
       async importSpellData() {
         if (failures.spellImport) throw new Error(failures.spellImport);
         return { flags: {} };
@@ -248,6 +248,23 @@ test("browser announces success through toasts only and keeps one dismissible al
     await importButton().onclick();
     assert.equal(findAll(root, n => hasClass(n, "np-error-banner")).length, 1);
     assert.equal(bannerMessage(banner), 'NEPTUNIUM.Error.ImportFailed:{"message":"second"}');
+  } finally {
+    restore();
+  }
+});
+
+test("an import bar without destinations explains why instead of offering an empty list and a dead button", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls } = createFeedbackHarness({ targets: [] });
+    const app = new BrowserCls({ initialTab: "spells", initialKey: SPELL.key });
+    const root = await app._renderHTML();
+    const bar = findAll(root, n => hasClass(n, "np-import-controls"))[0];
+    assert.ok(bar, "the import bar still offers the name and description options");
+    assert.equal(findAll(bar, n => hasClass(n, "np-target-select")).length, 0);
+    assert.equal(findAll(bar, n => n.tagName === "BUTTON").length, 0);
+    assert.equal(findAll(bar, n => hasClass(n, "np-import-unavailable"))[0]?.textContent, "NEPTUNIUM.ImportTargets.None.Item");
+    assert.equal(findAll(bar, n => n.tagName === "SELECT").length, 2);
   } finally {
     restore();
   }

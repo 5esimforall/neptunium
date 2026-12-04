@@ -372,6 +372,7 @@ export function createSpellsTabController(ctx) {
         el,
         t,
         tf,
+        noTargetsHint: t("ImportTargets.None.Item"),
         targets: importer.listImportTargets(),
         importButtonLabel: t("Actions.Import"),
         externalAutomation: previewResult.externalAutomation ?? null,

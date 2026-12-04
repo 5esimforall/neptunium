@@ -133,6 +133,7 @@ function buildControlLabel(el, caption) {
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   targets: ImportTargetDescriptor[],
+ *   noTargetsHint: string,
  *   importButtonLabel: string,
  *   externalAutomation?: ExternalAutomationProbeSummary | null,
  *   preferExternalDefault?: boolean,
@@ -157,6 +158,7 @@ export function buildEntityImportControls(options) {
     t,
     tf,
     targets,
+    noTargetsHint,
     importButtonLabel,
     externalAutomation = null,
     preferExternalDefault = false,
@@ -206,6 +208,13 @@ export function buildEntityImportControls(options) {
   };
   descLangLabel.append(descLangSel);
 
+  // Without a destination the bar explains why instead of showing an empty target list and a dead button.
+  if (targets.length === 0) {
+    importBusyControls.reset();
+    controls.append(nameModeLabel, descLangLabel, el("p", noTargetsHint, "np-import-unavailable"));
+    return controls;
+  }
+
   const targetLabel = buildControlLabel(el, t("Controls.Target"));
   const targetSel = buildOptionSelect(
     el,
@@ -243,9 +252,9 @@ export function buildEntityImportControls(options) {
   const importBtn = /** @type {HTMLButtonElement} */ (el("button", importButtonLabel, "np-btn np-btn-primary"));
   importBtn.type = "button";
   importBusyControls.reset();
-  importBusyControls.bind(importBtn, () => targets.length > 0);
+  importBusyControls.bind(importBtn);
   importBtn.onclick = async () => {
-    if (busy.active || targets.length === 0) return;
+    if (busy.active) return;
     busy.set(true);
     feedback.clear();
     try {

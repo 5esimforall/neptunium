@@ -532,6 +532,15 @@ body.theme-light .neptunium-app:not(.theme-dark),
   background: var(--np-sticky-background);
 }
 
+/* Shown in place of the target list and import button when the user has nowhere to import. */
+.neptunium-app .np-import-unavailable {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
 /* Captions never wrap per character; whole controls wrap onto the next line instead. */
 .neptunium-app .np-control-label {
   display: inline-flex;
