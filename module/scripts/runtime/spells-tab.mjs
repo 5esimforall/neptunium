@@ -61,7 +61,8 @@ import {
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 /**
- * Create the interactive controller and DOM subtree for the Neptunium Spells tab.
+ * Create the interactive controller and DOM subtree for the Neptunium Spells tab. GMs get the spell review
+ * toolbar (Review Mode toggle and Copy Report) in the tab's filter row; players never enter Review Mode.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
@@ -82,7 +83,7 @@ import {
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   getLang?: () => string,
  *   getPreferredEdition?: () => RulesEdition | null,
- *   getReviewMode?: () => boolean,
+ *   initialReviewMode?: boolean,
  *   getReviewRecords?: () => SpellReviewRecordMap,
  *   updateReviewRecord?: (key: string, patch: { verdict?: SpellReviewVerdict | null, note?: string }, options?: { rowsOnly?: boolean }) => void,
  *   openSnapshotsTab: () => void,
@@ -119,12 +120,16 @@ export function createSpellsTabController(ctx) {
     getPreferExternalAutomation = null,
     getLang = () => "en",
     getPreferredEdition = () => null,
-    getReviewMode = () => false,
+    initialReviewMode = false,
     getReviewRecords = () => /** @type {SpellReviewRecordMap} */ ({}),
     updateReviewRecord = null,
     initialState = null,
     onStateChange = null,
   } = ctx;
+
+  const isGM = () => Boolean(ctx.getUser()?.isGM);
+  let reviewMode = Boolean(initialReviewMode) && isGM();
+  const getReviewMode = () => reviewMode;
 
   /** @type {SpellSortMode} */
   let generalSortMode = isSpellSortMode(initialState?.sortMode) ? initialState.sortMode : "default";
@@ -192,6 +197,23 @@ export function createSpellsTabController(ctx) {
 
   const importButtonSlot = createImportButtonSlot(ctx.busy);
 
+  const reviewToggleBtn = /** @type {HTMLButtonElement} */ (
+    el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn")
+  );
+  reviewToggleBtn.type = "button";
+  const copyReviewBtn = /** @type {HTMLButtonElement} */ (
+    el("button", t("Review.CopyReport"), "np-btn np-btn-secondary np-review-copy-btn")
+  );
+  copyReviewBtn.type = "button";
+
+  /** Show the review toolbar to GMs only, with the toggle's pressed state and Copy Report while reviewing. */
+  const syncReviewControls = () => {
+    reviewToggleBtn.hidden = !isGM();
+    reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
+    copyReviewBtn.hidden = !(isGM() && reviewMode);
+  };
+  syncReviewControls();
+
   /** @type {Array<FacetDescriptor<SpellIndexFacets>>} */
   const facets = [
     {
@@ -223,6 +245,7 @@ export function createSpellsTabController(ctx) {
     facets,
     extractFacets: extractSpellFacets,
     sortControl: sortSelect,
+    toolbarActions: [reviewToggleBtn, copyReviewBtn],
     messages: () => ({
       loading: t("Browser.LoadingSpell"),
       select: t("Browser.SelectSpell"),
@@ -231,7 +254,7 @@ export function createSpellsTabController(ctx) {
     }),
     getSnapshotId: ctx.getSnapshotId,
     getLoadError: ctx.getSnapshotLoadError,
-    isGM: () => Boolean(ctx.getUser()?.isGM),
+    isGM,
     openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
     onStateChange: () => {
@@ -510,22 +533,68 @@ export function createSpellsTabController(ctx) {
     onStateChange?.(getState());
   };
 
+  /**
+   * Enter or leave Review Mode: swap the sort options, re-sort the list, and report the state change.
+   * @param {boolean} enabled
+   * @param {{ skipRender?: boolean }} [options]
+   */
+  const setReviewMode = (enabled, options = {}) => {
+    reviewMode = enabled;
+    syncReviewControls();
+    rebuildSortOptions(enabled);
+    shell.invalidateRows();
+    if (!options.skipRender) {
+      shell.onFilterChange();
+    } else {
+      emitTabState();
+    }
+  };
+
+  reviewToggleBtn.onclick = () => {
+    if (!isGM()) return;
+    setReviewMode(!reviewMode);
+  };
+  copyReviewBtn.onclick = () => {
+    void copyReviewReport();
+  };
+
+  /**
+   * Copy the Markdown review report to clipboard (or download fallback) and announce result.
+   */
+  async function copyReviewReport() {
+    ctx.feedback.clear();
+    const markdown = formatSpellReviewMarkdown({
+      entries: shell.getEntries(),
+      records: getReviewRecords(),
+      snapshotId: ctx.getSnapshotId(),
+      lang: getLang(),
+    });
+    const filename = `neptunium-spell-review-${ctx.getSnapshotId() || "snapshot"}.md`;
+    const method = await copyOrDownloadReviewReport(markdown, filename);
+    const msg = method === "download"
+      ? tf("Review.Notice.Downloaded", { filename })
+      : method === "clipboard"
+        ? t("Review.Notice.Copied")
+        : t("Review.Notice.CopyFailed");
+    if (method === "none") {
+      ctx.feedback.failure(msg);
+    } else {
+      ctx.feedback.success(msg);
+    }
+  }
+
   return {
     ...shell,
     getState,
+    /** Whether Review Mode is on; it is only ever on for a GM. */
+    isReviewMode: () => reviewMode,
     /**
-     * Enable or disable Spell Review Mode cleanly and refresh sort controls + list order.
-     * @param {boolean} enabled
-     * @param {{ skipRender?: boolean }} [options]
+     * Render the tab; a user who lost GM rights leaves Review Mode first.
      */
-    setReviewMode(enabled, options = {}) {
-      rebuildSortOptions(enabled);
-      shell.invalidateRows();
-      if (!options.skipRender) {
-        shell.onFilterChange();
-      } else {
-        emitTabState();
-      }
+    render() {
+      if (reviewMode && !isGM()) setReviewMode(false, { skipRender: true });
+      syncReviewControls();
+      shell.render();
     },
     /**
      * Refresh review row badges and (unless `rowsOnly`) detail review controls after state updates.
@@ -538,30 +607,6 @@ export function createSpellsTabController(ctx) {
       }
       shell.invalidateRows();
       shell.render();
-    },
-    /**
-     * Copy the Markdown review report to clipboard (or download fallback) and announce result.
-     */
-    async copyReviewReport() {
-      ctx.feedback.clear();
-      const markdown = formatSpellReviewMarkdown({
-        entries: shell.getEntries(),
-        records: getReviewRecords(),
-        snapshotId: ctx.getSnapshotId(),
-        lang: getLang(),
-      });
-      const filename = `neptunium-spell-review-${ctx.getSnapshotId() || "snapshot"}.md`;
-      const method = await copyOrDownloadReviewReport(markdown, filename);
-      const msg = method === "download"
-        ? tf("Review.Notice.Downloaded", { filename })
-        : method === "clipboard"
-          ? t("Review.Notice.Copied")
-          : t("Review.Notice.CopyFailed");
-      if (method === "none") {
-        ctx.feedback.failure(msg);
-      } else {
-        ctx.feedback.success(msg);
-      }
     },
   };
 }

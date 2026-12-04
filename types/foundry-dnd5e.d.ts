@@ -1557,7 +1557,7 @@ export interface NeptuniumModuleApi {
   getCprMedkitStatus?(): CprMedkitBridgeStatus;
   getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
   syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
-  openBrowser(options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | EntityType, key?: string | null }): Promise<unknown>;
+  openBrowser(options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "worldRefresh" | EntityType, key?: string | null }): Promise<unknown>;
   listSnapshots(): Promise<RegistryFetchResult>;
   activateSnapshot(snapshotId: string): Promise<void>;
   buildSnapshot?(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;

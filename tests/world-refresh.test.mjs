@@ -1160,7 +1160,7 @@ test("world refresh service passes materializeDependencies=false during scan/tex
   assert.equal(liveClass._data.system.levels, 3, "class levels preserved after mechanics refresh");
 });
 
-test("GM world refresh panel mounts in snapshots tab, scans, filters modes, applies selected refresh, and hides for non-GM", async () => {
+test("GM world refresh tab scans, filters modes, applies selected refresh, and stays out of reach for players", async () => {
   const restoreDom = installDomStubs({
     hooks: {
       on: () => 1,
@@ -1336,13 +1336,20 @@ test("GM world refresh panel mounts in snapshots tab, scans, filters modes, appl
       notify: () => {},
     });
 
-    const app = new BrowserCls({ initialTab: "snapshots" });
+    const app = new BrowserCls({ initialTab: "worldRefresh" });
     const root = await app._renderHTML();
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    const refreshCard = findAll(root, n => hasClass(n, "np-refresh-card"))[0];
-    assert.ok(refreshCard);
-    assert.equal(refreshCard.hidden, false);
+    assert.equal(app.tab, "worldRefresh");
+    const refreshView = findAll(root, n => hasClass(n, "np-world-refresh-view"))[0];
+    assert.ok(refreshView);
+    assert.equal(refreshView.hidden, false);
+    assert.equal(refreshView.getAttribute("role"), "tabpanel");
+    const refreshTabButton = findAll(root, n => hasClass(n, "np-tab-btn") && n.dataset.tab === "worldRefresh")[0];
+    assert.equal(refreshTabButton.hidden, false);
+    assert.equal(refreshTabButton.textContent, "NEPTUNIUM.Tabs.WorldRefresh");
+    const snapshotsView = findAll(root, n => hasClass(n, "np-snapshots-view"))[0];
+    assert.equal(findAll(snapshotsView, n => hasClass(n, "np-refresh-scan-btn")).length, 0, "the snapshots tab no longer hosts the refresh panel");
 
     // Click Scan
     const scanBtn = findAll(root, n => hasClass(n, "np-refresh-scan-btn"))[0];
@@ -1369,13 +1376,20 @@ test("GM world refresh panel mounts in snapshots tab, scans, filters modes, appl
     assert.equal(applyCalls.length, 2);
     assert.deepEqual(applyCalls[1], { uuids: ["Item.textDoc1", "Actor.mechDoc1"], mode: "full" });
 
-    // Non-GM user sees the refresh card hidden
+    // A player cannot reach the tab: the button is hidden and requests for it open the Spells tab
     isGM = false;
-    const playerApp = new BrowserCls({ initialTab: "snapshots" });
+    const playerApp = new BrowserCls({ initialTab: "worldRefresh" });
+    assert.equal(playerApp.tab, "spells");
     const playerRoot = await playerApp._renderHTML();
     await new Promise(resolve => setTimeout(resolve, 20));
-    const playerCard = findAll(playerRoot, n => hasClass(n, "np-refresh-card"))[0];
-    assert.equal(playerCard.hidden, true);
+    const playerTabButton = findAll(playerRoot, n => hasClass(n, "np-tab-btn") && n.dataset.tab === "worldRefresh")[0];
+    assert.equal(playerTabButton.hidden, true);
+    const playerView = findAll(playerRoot, n => hasClass(n, "np-world-refresh-view"))[0];
+    assert.equal(playerView.hidden, true);
+    assert.equal(findAll(playerView, n => hasClass(n, "np-refresh-row")).length, 0, "nothing renders for a player");
+    await playerApp.navigate({ tab: "worldRefresh" });
+    assert.equal(playerApp.tab, "spells");
+    assert.equal(playerView.hidden, true);
   } finally {
     restoreDom();
   }

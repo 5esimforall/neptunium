@@ -362,7 +362,7 @@ test("Snapshots workbench UI adapts for GM build/archive/audit vs non-GM player 
       englishMode: "offline",
       activate: false,
     });
-    await findAll(root, n => n.tagName === "BUTTON" && n.textContent === "NEPTUNIUM.Actions.Refresh")[0].onclick();
+    await findAll(root, n => hasClass(n, "np-reload-btn"))[0].onclick();
     await new Promise(resolve => setTimeout(resolve, 20));
 
     assert.equal(findAll(snapView, n => hasClass(n, "np-snapshot-card")).length, 2);

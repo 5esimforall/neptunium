@@ -33,11 +33,21 @@ import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
-import { SETTING_BROWSER_UI_STATE_JSON } from "./runtime/browser-ui-state.mjs";
+import {
+  SETTING_BROWSER_UI_STATE_JSON,
+  getBrowserUiStateTarget,
+  readStoredBrowserUiState,
+} from "./runtime/browser-ui-state.mjs";
 import { createCprMedkitBridge } from "./runtime/cpr-medkit-bridge.mjs";
 import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
-import { registerSidebarLayoutAction, syncSidebarLauncherButton } from "./runtime/sidebar-button.mjs";
+import {
+  DIRECTORY_ENTRY_POINTS,
+  registerSidebarLayoutAction,
+  resolveDirectoryTarget,
+  syncDirectoryOpenButton,
+  syncSidebarLauncherButton,
+} from "./runtime/sidebar-button.mjs";
 import { createSnapshotClient } from "./runtime/snapshot-client.mjs";
 import { createSnapshotManager } from "./runtime/snapshot-manager.mjs";
 import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
@@ -77,12 +87,13 @@ export const SETTING_SPELL_REVIEW_RECORDS_JSON = "spellReviewRecordsJson";
 export { DEFAULT_SNAPSHOT_STORE_PATH, SETTING_BROWSER_UI_STATE_JSON };
 
 /**
- * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
+ * @typedef {import('./runtime/browser-ui-state.mjs').BrowserTopTab | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
  */
 
 /**
  * @typedef {{
  *   tab?: NeptuniumBrowserTabTarget,
+ *   target?: NeptuniumBrowserTabTarget,
  *   rendered?: boolean,
  *   minimized?: boolean,
  *   navigate: (target: { tab: NeptuniumBrowserTabTarget, key?: string | null }) => Promise<void>,
@@ -1083,31 +1094,13 @@ Hooks.on("QuickInsert:IndexCompleted", qi => {
 });
 
 /**
- * Attach a Neptunium browser trigger button to a Foundry sidebar directory header.
- * @param {unknown} html
- * @param {"spells" | "monsters"} tab
- * @param {string} labelKey
+ * Browser target the open window shows, or the one the stored UI state reopens on.
+ * @returns {NeptuniumBrowserTabTarget | null}
  */
-function attachDirectoryOpenButton(html, tab, labelKey) {
-  if (typeof document === "undefined") return;
-  if (!canBrowse()) return;
-  const rootEl = resolveHtmlElement(html);
-  if (!rootEl || rootEl.querySelector(".neptunium-open-btn")) return;
-
-  const actionsContainer = rootEl.querySelector(".directory-header .header-actions")
-    ?? rootEl.querySelector(".directory-header");
-  if (!actionsContainer) return;
-
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "neptunium-open-btn";
-  const icon = document.createElement("i");
-  icon.className = tab === "monsters" ? "fa-solid fa-dragon" : "fa-solid fa-book-sparkles";
-  btn.append(icon, ` ${localizeKey(labelKey)}`);
-  btn.addEventListener("click", () => {
-    void openBrowser({ tab });
-  });
-  actionsContainer.append(btn);
+function currentBrowserTarget() {
+  if (browserInstance?.target) return browserInstance.target;
+  const stored = readStoredBrowserUiState();
+  return stored ? getBrowserUiStateTarget(stored) : null;
 }
 
 /**
@@ -1126,13 +1119,16 @@ function guardNeptuniumFlags(doc, changes, options) {
   );
 }
 
-Hooks.on("renderItemDirectory", (_app, html) => {
-  attachDirectoryOpenButton(html, "spells", "NEPTUNIUM.Browser.OpenButton");
-});
-
-Hooks.on("renderActorDirectory", (_app, html) => {
-  attachDirectoryOpenButton(html, "monsters", "NEPTUNIUM.Browser.OpenMonstersButton");
-});
+for (const entryPoint of DIRECTORY_ENTRY_POINTS) {
+  Hooks.on(/** @type {"renderItemDirectory"} */ (entryPoint.hook), (_app, html) => {
+    syncDirectoryOpenButton(resolveHtmlElement(html), entryPoint, {
+      canBrowse,
+      getLabel: ({ labelKey }) => localizeKey(labelKey),
+      onOpen: target => openBrowser({ tab: resolveDirectoryTarget(target, currentBrowserTarget()) }),
+      onError: handleSidebarLauncherError,
+    });
+  });
+}
 
 Hooks.on("renderSidebar", (app, html) => {
   syncSidebarLauncher(html ?? app?.element);

@@ -72,6 +72,11 @@
   gap: 0.4rem;
 }
 
+/* Tabs the user cannot open (World Refresh for players) stay out of the header. */
+.neptunium-app .np-header [hidden] {
+  display: none;
+}
+
 .neptunium-app .np-tab-btn[aria-selected="true"],
 .neptunium-app .np-cat-btn[aria-pressed="true"],
 .neptunium-app .np-review-toggle-btn[aria-pressed="true"] {
@@ -108,6 +113,24 @@
   border-radius: 999px;
   font-size: 0.78rem;
   border: 1px solid var(--np-line);
+}
+
+/* The header snapshot pill is a button that opens the Snapshots tab; it keeps the pill shape. */
+.neptunium-app button.np-snapshot-pill {
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  line-height: 1.3;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.neptunium-app button.np-snapshot-pill:hover,
+.neptunium-app button.np-snapshot-pill:focus-visible {
+  background: var(--np-accent-tint);
+  border-color: var(--color-warm-2);
 }
 
 .neptunium-app .np-pill-active {
@@ -545,6 +568,9 @@
 
 .neptunium-open-btn {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .neptunium-app .np-checkbox-label {
@@ -810,22 +836,18 @@
   line-height: 1.45;
 }
 
-.neptunium-app .np-refresh-card {
-  border: 1px solid var(--np-line);
-  border-radius: 5px;
-  padding: 0.55rem 0.75rem;
-}
-
-.neptunium-app .np-refresh-summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.neptunium-app .np-refresh-content {
-  display: flex;
-  flex-direction: column;
+/* World Refresh tab: the scan controls stay at the top and the diff table takes the remaining height. */
+.neptunium-app .np-world-refresh-view {
   gap: 0.45rem;
-  margin-top: 0.45rem;
+}
+
+.neptunium-app .np-world-refresh-view [hidden] {
+  display: none;
+}
+
+.neptunium-app .np-refresh-heading {
+  margin: 0;
+  font-size: 0.94rem;
 }
 
 .neptunium-app .np-refresh-toolbar,
@@ -837,7 +859,8 @@
 }
 
 .neptunium-app .np-refresh-table-wrap {
-  max-height: 300px;
+  flex: 1 1 auto;
+  min-height: 8rem;
   overflow-y: auto;
 }
 

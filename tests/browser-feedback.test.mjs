@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
-import { createWorldRefreshPanel } from "../module/scripts/runtime/world-refresh-panel.mjs";
+import { createWorldRefreshTabController } from "../module/scripts/runtime/world-refresh-tab.mjs";
 import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
@@ -307,9 +307,10 @@ test("snapshot load failures retract on the next committed load while action fai
     assert.equal(bannerMessage(banner), "Snapshot snap-b is missing its manifest");
     assert.equal(toasts.length, 0);
 
-    // Header refresh is an action: it clears the failure before reloading
-    const refreshButton = findAll(root, n => n.tagName === "BUTTON" && n.textContent === "NEPTUNIUM.Actions.Refresh")[0];
-    refreshButton.onclick();
+    // Header reload is an action: it clears the failure before reloading
+    const reloadButton = findAll(root, n => hasClass(n, "np-reload-btn"))[0];
+    assert.equal(reloadButton.textContent, "NEPTUNIUM.Actions.Reload");
+    reloadButton.onclick();
     assert.equal(banner.hidden, true);
     await flush();
   } finally {
@@ -344,7 +345,7 @@ test("compendium index failures show immediately and a category switch clears th
   }
 });
 
-test("world refresh panel reports scan and apply outcomes through the shared feedback contract", async () => {
+test("world refresh tab reports scan and apply outcomes through the shared feedback contract", async () => {
   const restore = installDomStubs();
   try {
     /** @type {Array<[string, string?]>} */
@@ -375,7 +376,7 @@ test("world refresh panel reports scan and apply outcomes through the shared fee
       error: null,
     };
     let scanError = null;
-    const panel = createWorldRefreshPanel({
+    const panel = createWorldRefreshTabController({
       el: (tag, text = null, cls = null) => {
         const node = document.createElement(tag);
         if (text !== null && text !== undefined) node.textContent = text;

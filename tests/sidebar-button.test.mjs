@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DIRECTORY_ENTRY_POINTS,
   NEPTUNIUM_SIDEBAR_ACTION_ID,
   NEPTUNIUM_SIDEBAR_ICON,
   NEPTUNIUM_SIDEBAR_MARKER,
   registerSidebarLayoutAction,
+  resolveDirectoryTarget,
+  syncDirectoryOpenButton,
   syncSidebarLauncherButton,
 } from "../module/scripts/runtime/sidebar-button.mjs";
 
@@ -573,4 +576,131 @@ test("registerSidebarLayoutAction registers when sidebar-layout is active and sk
   } finally {
     globalThis.game = prevGame;
   }
+});
+
+/** @param {"Item" | "Actor" | "JournalEntry" | "RollTable"} documentName */
+function entryPointFor(documentName) {
+  const entryPoint = DIRECTORY_ENTRY_POINTS.find(point => point.documentName === documentName);
+  assert.ok(entryPoint, `${documentName} has an entry point`);
+  return entryPoint;
+}
+
+function createDirectoryFixture({ withActions = true } = {}) {
+  const doc = createDocumentStub();
+  const root = doc.createElement("section");
+  const header = doc.createElement("header");
+  header.className = "directory-header";
+  root.append(header);
+  let actions = null;
+  if (withActions) {
+    actions = doc.createElement("div");
+    actions.className = "header-actions action-buttons";
+    header.append(actions);
+  }
+  return { root, header, actions };
+}
+
+test("directory entry points cover every browsable target by the document class it imports as", () => {
+  assert.deepEqual(DIRECTORY_ENTRY_POINTS.map(point => [point.hook, point.documentName]), [
+    ["renderItemDirectory", "Item"],
+    ["renderActorDirectory", "Actor"],
+    ["renderJournalDirectory", "JournalEntry"],
+    ["renderRollTableDirectory", "RollTable"],
+  ]);
+  assert.deepEqual(entryPointFor("Item").targets, [
+    "spells", "item", "class", "subclass", "classFeature", "subclassFeature", "feat", "optionalfeature", "race", "background",
+  ]);
+  assert.deepEqual(entryPointFor("Actor").targets, ["monsters"]);
+  assert.deepEqual(entryPointFor("JournalEntry").targets, ["action", "condition"]);
+  assert.deepEqual(entryPointFor("RollTable").targets, ["table"]);
+  assert.deepEqual(
+    DIRECTORY_ENTRY_POINTS.map(point => point.labelKey),
+    ["Item", "Actor", "JournalEntry", "RollTable"].map(name => `NEPTUNIUM.Browser.Directory.${name}`),
+  );
+});
+
+test("a directory button keeps the browser's current target when it belongs to the directory, otherwise opens the first", () => {
+  const items = entryPointFor("Item");
+  assert.equal(resolveDirectoryTarget(items, "class"), "class", "browsing classes stays on classes");
+  assert.equal(resolveDirectoryTarget(items, "spells"), "spells");
+  assert.equal(resolveDirectoryTarget(items, "monsters"), "spells", "a target of another directory falls back");
+  assert.equal(resolveDirectoryTarget(items, "table"), "spells");
+  assert.equal(resolveDirectoryTarget(items, "snapshots"), "spells");
+  assert.equal(resolveDirectoryTarget(items, null), "spells", "a browser never opened starts on the first target");
+
+  const journal = entryPointFor("JournalEntry");
+  assert.equal(resolveDirectoryTarget(journal, "condition"), "condition");
+  assert.equal(resolveDirectoryTarget(journal, "item"), "action");
+  assert.equal(resolveDirectoryTarget(journal, "worldRefresh"), "action");
+  assert.equal(resolveDirectoryTarget(entryPointFor("RollTable"), "action"), "table");
+  assert.equal(resolveDirectoryTarget(entryPointFor("Actor"), undefined), "monsters");
+});
+
+test("syncDirectoryOpenButton adds one labelled button per directory header and opens its entry point", () => {
+  const { root, actions } = createDirectoryFixture();
+  const journal = entryPointFor("JournalEntry");
+  /** @type {unknown[]} */
+  const opened = [];
+  let label = "Neptunium 动作与状态";
+  const options = {
+    canBrowse: () => true,
+    getLabel: point => (point === journal ? label : "wrong"),
+    onOpen: point => {
+      opened.push(point);
+    },
+  };
+
+  const button = syncDirectoryOpenButton(root, journal, options);
+  assert.ok(button);
+  assert.equal(button.parentElement, actions);
+  assert.equal(button.type, "button");
+  assert.equal(button.className, "neptunium-open-btn");
+  assert.equal(button.getAttribute("data-neptunium-directory"), "JournalEntry");
+  const [icon, caption] = button.children;
+  assert.equal(icon.className, "fa-solid fa-book-open");
+  assert.equal(icon.getAttribute("aria-hidden"), "true");
+  assert.equal(caption.textContent, "Neptunium 动作与状态");
+
+  // A directory re-render reuses the button and refreshes its label
+  label = "Neptunium Actions & Conditions";
+  assert.equal(syncDirectoryOpenButton(root, journal, options), button);
+  assert.equal(actions.children.length, 1);
+  assert.equal(caption.textContent, "Neptunium Actions & Conditions");
+
+  button.click();
+  assert.deepEqual(opened, [journal]);
+});
+
+test("syncDirectoryOpenButton removes the button for users who cannot browse and reports open failures", async () => {
+  const { root, actions } = createDirectoryFixture();
+  const items = entryPointFor("Item");
+  let allowed = true;
+  /** @type {unknown[]} */
+  const errors = [];
+  const options = {
+    canBrowse: () => allowed,
+    getLabel: () => "Neptunium 法术与物品",
+    onOpen: () => Promise.reject(new Error("forbidden")),
+    onError: err => {
+      errors.push(err);
+    },
+  };
+  const button = syncDirectoryOpenButton(root, items, options);
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(errors.length, 1);
+  assert.match(String(errors[0]), /forbidden/);
+
+  allowed = false;
+  assert.equal(syncDirectoryOpenButton(root, items, options), null);
+  assert.equal(actions.children.length, 0);
+
+  // Headers without an actions container fall back to the header itself; no header means no button
+  const { root: bareRoot, header } = createDirectoryFixture({ withActions: false });
+  allowed = true;
+  const fallback = syncDirectoryOpenButton(bareRoot, items, options);
+  assert.equal(fallback?.parentElement, header);
+  const emptyRoot = createDocumentStub().createElement("section");
+  assert.equal(syncDirectoryOpenButton(emptyRoot, items, options), null);
+  assert.equal(syncDirectoryOpenButton(null, items, options), null);
 });

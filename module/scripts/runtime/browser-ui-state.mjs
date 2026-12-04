@@ -24,7 +24,15 @@ import { isSpellReviewSortMode } from "./spell-review.mjs";
 
 export const SETTING_BROWSER_UI_STATE_JSON = "browserUiStateJson";
 
-const ACTIVE_TABS = new Set(["spells", "monsters", "compendium", "snapshots"]);
+/**
+ * Browser header tabs in header order. `worldRefresh` is GM-only; the browser checks availability before
+ * showing a stored or requested tab.
+ * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | "worldRefresh"} BrowserTopTab
+ */
+
+/** @type {readonly BrowserTopTab[]} */
+export const BROWSER_TOP_TABS = Object.freeze(["spells", "monsters", "compendium", "snapshots", "worldRefresh"]);
+const ACTIVE_TABS = /** @type {ReadonlySet<string>} */ (new Set(BROWSER_TOP_TABS));
 const NAME_MODES = new Set(["zh", "bilingual", "en"]);
 const DESC_LANGS = new Set(["zh", "en", "bilingual"]);
 /** Rules editions, libraries, and pairing states accepted for persisted filters and the shared filter facets. */
@@ -67,7 +75,7 @@ export const PAIRING_STATUSES = /** @type {ReadonlySet<string>} */ (new Set(["bi
 /**
  * @typedef {{
  *   version: 1,
- *   activeTab: "spells" | "monsters" | "compendium" | "snapshots",
+ *   activeTab: BrowserTopTab,
  *   reviewMode: boolean,
  *   nameMode: SpellDisplayNameMode | null,
  *   descLang: SpellDescriptionLanguage | null,
@@ -233,6 +241,15 @@ export function createDefaultBrowserUiState() {
       detailScrollTop: 0,
     },
   };
+}
+
+/**
+ * The tab target a UI state shows: the active category on the Compendium tab, otherwise the top tab itself.
+ * @param {Pick<BrowserUiState, "activeTab" | "compendium">} state
+ * @returns {BrowserTopTab | GenericEntityType}
+ */
+export function getBrowserUiStateTarget(state) {
+  return state.activeTab === "compendium" ? state.compendium.entityType : state.activeTab;
 }
 
 /**

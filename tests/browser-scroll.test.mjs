@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
-import { createWorldRefreshPanel } from "../module/scripts/runtime/world-refresh-panel.mjs";
+import { createWorldRefreshTabController } from "../module/scripts/runtime/world-refresh-tab.mjs";
 import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
 import { findAll, hasClass, installDomStubs, StubDomElement } from "./helpers/dom-stub.mjs";
 
@@ -427,7 +427,7 @@ test("Monsters and Compendium tabs preserve scroll & row DOM on click, tab switc
   }
 });
 
-test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across selection and mode changes, resetting on status filter", async () => {
+test("World refresh tab preserves table scrollTop and checkbox DOM nodes across selection and mode changes, resetting on status filter", async () => {
   const restore = installDomStubs();
   try {
     const entries = [
@@ -471,7 +471,7 @@ test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across 
       },
     ];
 
-    const panel = createWorldRefreshPanel({
+    const panel = createWorldRefreshTabController({
       el: (tag, text = null, cls = null) => {
         const n = new StubDomElement(tag);
         if (text !== null && text !== undefined) n.textContent = text;

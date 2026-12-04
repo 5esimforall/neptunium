@@ -6,7 +6,6 @@ import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
-import { createWorldRefreshPanel } from "./world-refresh-panel.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
@@ -16,7 +15,6 @@ import { createWorldRefreshPanel } from "./world-refresh-panel.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotAuditSummary} SnapshotAuditSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotManager} SnapshotManager */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshService} WorldRefreshService */
 /** @typedef {import('../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotCounts} SnapshotCounts */
@@ -59,7 +57,6 @@ function defaultDownloadText(filename, text, mimeType) {
  *   getSettings: () => { snapshotStorePath: string, activeSnapshotId: string | null },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   snapshotManager?: SnapshotManager | null,
- *   worldRefreshService?: WorldRefreshService | null,
  *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   reloadAll: () => Promise<void>,
@@ -77,7 +74,6 @@ export function createSnapshotsTabController(ctx) {
     getSettings,
     activateSnapshot,
     snapshotManager = null,
-    worldRefreshService = null,
     busy,
     feedback,
     reloadAll,
@@ -284,19 +280,7 @@ export function createSnapshotsTabController(ctx) {
 
   auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody, auditPagination);
 
-  const worldRefreshPanel = createWorldRefreshPanel({
-    el,
-    fillSelect,
-    t,
-    tf,
-    getUser,
-    worldRefreshService,
-    busy,
-    feedback,
-    onMutationComplete,
-  });
-
-  view.append(builderCard, listToolbar, snapshotsList, worldRefreshPanel.element, auditPanel, snapshotsNote);
+  view.append(builderCard, listToolbar, snapshotsList, auditPanel, snapshotsNote);
 
   /** @param {string} prop */
   function entityLabel(prop) {
@@ -1025,14 +1009,12 @@ export function createSnapshotsTabController(ctx) {
   function setState(nextState) {
     registryState = nextState.registryState;
     resolvedSnapshotId = nextState.resolvedSnapshotId;
-    worldRefreshPanel.setSnapshotId(resolvedSnapshotId);
   }
 
   function render() {
     const prevViewScroll = readScrollTop(view);
     updateBuilderState();
     renderSnapshotsList();
-    worldRefreshPanel.render();
     renderAuditInspector();
     writeScrollTop(view, prevViewScroll);
   }
@@ -1046,12 +1028,10 @@ export function createSnapshotsTabController(ctx) {
     captureScroll() {
       savedViewScrollTop = readScrollTop(view);
       savedAuditScrollTop = readScrollTop(auditBody);
-      worldRefreshPanel.captureScroll();
     },
     restoreScroll() {
       writeScrollTop(view, savedViewScrollTop);
       writeScrollTop(auditBody, savedAuditScrollTop);
-      worldRefreshPanel.restoreScroll();
     },
     render,
   };

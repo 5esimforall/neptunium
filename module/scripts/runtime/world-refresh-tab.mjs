@@ -27,8 +27,9 @@ function isEntryApplicableForMode(entry, mode) {
 }
 
 /**
- * Create the restrained GM-only World Document Diff & Controlled Refresh panel
- * mounted inside the Snapshots workbench tab.
+ * Create the GM-only World Refresh tab: a read-only diff scan of imported World documents against the active
+ * snapshot and an explicit, mode-scoped refresh of the selected rows. The browser shows the tab only to a GM
+ * with the refresh service; the controller renders nothing for anyone else.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
@@ -41,7 +42,7 @@ function isEntryApplicableForMode(entry, mode) {
  *   onMutationComplete: () => void,
  * }} ctx
  */
-export function createWorldRefreshPanel(ctx) {
+export function createWorldRefreshTabController(ctx) {
   const {
     el,
     fillSelect,
@@ -75,10 +76,8 @@ export function createWorldRefreshPanel(ctx) {
   let renderedStatusFilter = "";
   let savedTableScrollTop = 0;
 
-  const card = el("section", null, "np-refresh-card");
-  const details = /** @type {HTMLDetailsElement} */ (el("details", null, "np-refresh-details"));
-  const summary = el("summary", t("WorldRefresh.Title"), "np-refresh-summary");
-  const body = el("div", null, "np-refresh-content");
+  const view = el("section", null, "np-view np-world-refresh-view");
+  const heading = el("h3", t("WorldRefresh.Title"), "np-refresh-heading");
 
   const hint = el("p", t("WorldRefresh.Hint"), "np-muted np-refresh-hint");
 
@@ -127,9 +126,7 @@ export function createWorldRefreshPanel(ctx) {
 
   const tableContainer = el("div", null, "np-refresh-table-wrap");
 
-  body.append(hint, scanToolbar, summaryPills, actionBar, applyReportBox, tableContainer);
-  details.append(summary, body);
-  card.append(details);
+  view.append(heading, hint, scanToolbar, summaryPills, actionBar, applyReportBox, tableContainer);
 
   /**
    * Localize a diff status token cleanly.
@@ -226,10 +223,7 @@ export function createWorldRefreshPanel(ctx) {
   }
 
   function render() {
-    const isGM = Boolean(getUser()?.isGM);
-    const available = isGM && Boolean(worldRefreshService);
-    card.hidden = !available;
-    if (!available) return;
+    if (!getUser()?.isGM || !worldRefreshService) return;
 
     const actionRunning = busy.active || scanning || applying;
     const hasSnapshot = Boolean(activeSnapshotId);
@@ -430,7 +424,6 @@ export function createWorldRefreshPanel(ctx) {
           selectedUuids.add(entry.uuid);
         }
       }
-      details.open = true;
       const msg = tf("WorldRefresh.Notice.ScanDone", {
         scanned: res.scannedCount,
         changed: res.counts["text-changed"] + res.counts["mechanics-changed"] + res.counts["both-changed"],
@@ -541,7 +534,7 @@ export function createWorldRefreshPanel(ctx) {
   };
 
   /**
-   * Sync the active snapshot ID from the parent Snapshots tab; resets stale scan results on snapshot switch.
+   * Sync the active snapshot ID from the browser; a snapshot switch drops the stale scan results.
    * @param {string | null} nextSnapshotId
    */
   function setSnapshotId(nextSnapshotId) {
@@ -558,7 +551,7 @@ export function createWorldRefreshPanel(ctx) {
   }
 
   return {
-    element: card,
+    element: view,
     setSnapshotId,
     captureScroll() {
       savedTableScrollTop = readScrollTop(tableContainer);

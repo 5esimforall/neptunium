@@ -13,7 +13,9 @@ import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 import {
+  BROWSER_TOP_TABS,
   createDefaultBrowserUiState,
+  getBrowserUiStateTarget,
   normalizeBrowserUiState,
   readStoredBrowserUiState,
   serializeBrowserUiState,
@@ -23,7 +25,9 @@ import { createDnd5eLabelResolver } from "./dnd5e-labels.mjs";
 import { createBusyState } from "./runtime-utils.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
+import { createWorldRefreshTabController } from "./world-refresh-tab.mjs";
 
+/** @typedef {import('./browser-ui-state.mjs').BrowserTopTab} BrowserTopTab */
 /** @typedef {import('./browser-ui-state.mjs').BrowserUiState} BrowserUiState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 
@@ -42,26 +46,27 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
-/** @typedef {"spells" | "monsters" | "compendium" | "snapshots"} BrowserTopTab */
 /** @typedef {BrowserTopTab | EntityType} BrowserTabTarget */
 /** @typedef {{ message: string }} BrowserFailure */
 
-/** Top tabs in header order; arrow keys in the tab list move through this order. @type {readonly BrowserTopTab[]} */
-const BROWSER_TOP_TABS = Object.freeze(["spells", "monsters", "compendium", "snapshots"]);
+/** Top tabs that only list snapshot or world state; navigation to them carries no entry key. */
+const KEYLESS_TOP_TABS = /** @type {ReadonlySet<BrowserTopTab>} */ (new Set(["snapshots", "worldRefresh"]));
 
 /** Prefix of the header tab and tab panel element ids that link each tab to its panel. */
 const BROWSER_TAB_ID_PREFIX = "neptunium-browser";
 
 /**
- * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`,
+ * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`, `"worldRefresh"`,
  * or any specific M5/M6 `EntityType` like `"item"`, `"class"`, `"table"`) into `{ topTab, entityType }`.
+ * Unknown targets open the Spells tab.
  * @param {unknown} rawTab
  * @returns {{ topTab: BrowserTopTab, entityType: GenericEntityType | null }}
  */
 function normalizeBrowserTabTarget(rawTab) {
   if (rawTab === "monsters" || rawTab === "monster") return { topTab: "monsters", entityType: null };
-  if (rawTab === "snapshots") return { topTab: "snapshots", entityType: null };
-  if (rawTab === "compendium") return { topTab: "compendium", entityType: null };
+  if (rawTab === "snapshots" || rawTab === "worldRefresh" || rawTab === "compendium") {
+    return { topTab: rawTab, entityType: null };
+  }
   if (typeof rawTab === "string" && BROWSABLE_GENERIC_ENTITY_SET.has(rawTab)) {
     return { topTab: "compendium", entityType: /** @type {GenericEntityType} */ (rawTab) };
   }
@@ -83,15 +88,19 @@ function normalizeBrowserTabTarget(rawTab) {
  */
 
 /**
- * Build a navigation intent from a tab target and an optional entry key. Snapshots have no entries to focus.
+ * Build a navigation intent from a tab target and an optional entry key. A tab the current user cannot open
+ * (the GM-only World Refresh tab for a player) becomes the Spells tab. Snapshot and World Refresh tabs have
+ * no entries to focus.
  * @param {unknown} tab
- * @param {unknown} [key]
+ * @param {unknown} key
+ * @param {(tab: BrowserTopTab) => boolean} isTabAvailable
  * @returns {BrowserNavigationIntent}
  */
-function createNavigationIntent(tab, key = null) {
-  const { topTab, entityType } = normalizeBrowserTabTarget(tab);
+function createNavigationIntent(tab, key, isTabAvailable) {
+  const target = normalizeBrowserTabTarget(tab);
+  const { topTab, entityType } = isTabAvailable(target.topTab) ? target : normalizeBrowserTabTarget("spells");
   const trimmedKey = typeof key === "string" ? key.trim() : "";
-  return { topTab, entityType, key: trimmedKey && topTab !== "snapshots" ? trimmedKey : null };
+  return { topTab, entityType, key: trimmedKey && !KEYLESS_TOP_TABS.has(topTab) ? trimmedKey : null };
 }
 
 /**
@@ -216,6 +225,13 @@ export function createNeptuniumBrowserClass(deps) {
   const formatNotice = (/** @type {{ code: string, params?: Readonly<Record<string, string | number>> }} */ notice) =>
     formatConversionNotice(notice, localize);
 
+  /**
+   * Whether the current user may open `tab`: World Refresh needs a GM and the refresh service.
+   * @param {BrowserTopTab} tab
+   * @returns {boolean}
+   */
+  const isTabAvailable = tab => tab !== "worldRefresh" || (Boolean(getUser()?.isGM) && Boolean(worldRefreshService));
+
   const BaseApp = getApplicationV2Base();
 
   return class NeptuniumBrowserApp extends BaseApp {
@@ -250,10 +266,11 @@ export function createNeptuniumBrowserClass(deps) {
        * @type {BrowserNavigationIntent | null}
        */
       this._pendingNavigation = requestsTab || requestsKey
-        ? createNavigationIntent(requestsTab ? options.initialTab : this._uiState.activeTab, options.initialKey)
+        ? createNavigationIntent(requestsTab ? options.initialTab : this._uiState.activeTab, options.initialKey, isTabAvailable)
         : null;
       /** @type {BrowserTopTab} */
-      this._activeTab = this._pendingNavigation?.topTab ?? this._uiState.activeTab;
+      this._activeTab = this._pendingNavigation?.topTab
+        ?? createNavigationIntent(this._uiState.activeTab, null, isTabAvailable).topTab;
       /** @type {number | null} */
       this._changeHookId = null;
       /** @type {BrowserMountedView | null} */
@@ -269,13 +286,21 @@ export function createNeptuniumBrowserClass(deps) {
     }
 
     /**
+     * Target the browser currently shows: the active category on the Compendium tab, otherwise the tab.
+     * @returns {BrowserTabTarget}
+     */
+    get target() {
+      return getBrowserUiStateTarget({ activeTab: this._activeTab, compendium: this._uiState.compendium });
+    }
+
+    /**
      * Show a tab (or an M5/M6 entity category) and optionally focus one entry by canonical key.
      * While the window is closed or loading its snapshot, the request waits and the next completed load applies it.
      * @param {{ tab: BrowserTabTarget, key?: string | null }} target
      * @returns {Promise<void>}
      */
     async navigate({ tab, key = null }) {
-      this._pendingNavigation = createNavigationIntent(tab, key);
+      this._pendingNavigation = createNavigationIntent(tab, key, isTabAvailable);
       if (this._mountedView) {
         await this._mountedView.applyPendingNavigation();
       } else {
@@ -316,7 +341,6 @@ export function createNeptuniumBrowserClass(deps) {
       let nameMode = this._uiState.nameMode ?? initSettings.defaultNameMode;
       /** @type {SpellDescriptionLanguage} */
       let descLang = this._uiState.descLang ?? initSettings.defaultDescriptionLanguage;
-      let reviewMode = Boolean(getUser()?.isGM && this._uiState.reviewMode);
       /** @type {SpellReviewRecordMap} */
       let spellReviewRecords = readStoredSpellReviewRecords();
       /** @type {string | null} */
@@ -332,6 +356,7 @@ export function createNeptuniumBrowserClass(deps) {
         monsters: "Tabs.Monsters",
         compendium: "Tabs.Compendium",
         snapshots: "Tabs.Snapshots",
+        worldRefresh: "Tabs.WorldRefresh",
       };
       /** @type {Record<BrowserTopTab, HTMLButtonElement>} */
       const tabButtons = /** @type {Record<BrowserTopTab, HTMLButtonElement>} */ ({});
@@ -348,19 +373,13 @@ export function createNeptuniumBrowserClass(deps) {
       }
 
       const headerRight = el("div", null, "np-header-right");
-      const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
-      reviewToggleBtn.type = "button";
-      reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
-      reviewToggleBtn.hidden = !Boolean(getUser()?.isGM);
-
-      const copyReviewBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.CopyReport"), "np-btn np-btn-secondary np-review-copy-btn"));
-      copyReviewBtn.type = "button";
-      copyReviewBtn.hidden = !(Boolean(getUser()?.isGM) && reviewMode);
-
-      const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
-      const refreshBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Refresh"), "np-btn np-btn-secondary"));
-      refreshBtn.type = "button";
-      headerRight.append(reviewToggleBtn, copyReviewBtn, activeBadge, refreshBtn);
+      const snapshotPill = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.None"), "np-snapshot-pill"));
+      snapshotPill.type = "button";
+      snapshotPill.dataset.tooltip = t("Snapshot.PillTooltip");
+      const reloadBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Reload"), "np-btn np-btn-secondary np-reload-btn"));
+      reloadBtn.type = "button";
+      reloadBtn.dataset.tooltip = t("Actions.ReloadHint");
+      headerRight.append(snapshotPill, reloadBtn);
       header.append(tabsNav, headerRight);
 
       const errorBanner = el("div", null, "np-error-banner");
@@ -475,7 +494,7 @@ export function createNeptuniumBrowserClass(deps) {
         const nextState = normalizeBrowserUiState({
           version: 1,
           activeTab: this._activeTab,
-          reviewMode: Boolean(getUser()?.isGM && reviewMode),
+          reviewMode: spellsTab.isReviewMode(),
           nameMode: hasCustomNameMode ? nameMode : null,
           descLang: hasCustomDescLang ? descLang : null,
           targetId: selectedImportTargetId,
@@ -588,7 +607,7 @@ export function createNeptuniumBrowserClass(deps) {
       const spellsTab = createSpellsTabController({
         ...sharedEntityCtx,
         getLang,
-        getReviewMode: () => reviewMode,
+        initialReviewMode: this._uiState.reviewMode,
         getReviewRecords: () => spellReviewRecords,
         updateReviewRecord: persistSpellReviewRecord,
         initialState: this._uiState.spells,
@@ -621,7 +640,6 @@ export function createNeptuniumBrowserClass(deps) {
         getSettings,
         activateSnapshot,
         snapshotManager,
-        worldRefreshService,
         busy,
         reloadAll: () => loadAll(),
         onMutationComplete: () => {
@@ -629,12 +647,35 @@ export function createNeptuniumBrowserClass(deps) {
         },
       });
 
+      const worldRefreshTab = createWorldRefreshTabController({
+        el,
+        fillSelect,
+        t,
+        tf,
+        getUser,
+        worldRefreshService,
+        busy,
+        feedback,
+        onMutationComplete: () => {
+          renderAll();
+        },
+      });
+
+      /** @type {Record<BrowserTopTab, { element: HTMLElement, captureScroll?: () => void, restoreScroll?: () => void }>} */
+      const tabControllers = {
+        spells: spellsTab,
+        monsters: monsterTab,
+        compendium: compendiumTab,
+        snapshots: snapshotsTab,
+        worldRefresh: worldRefreshTab,
+      };
       /** @type {Record<BrowserTopTab, HTMLElement>} */
       const tabPanels = {
         spells: spellsTab.element,
         monsters: monsterTab.element,
         compendium: compendiumTab.element,
         snapshots: snapshotsTab.element,
+        worldRefresh: worldRefreshTab.element,
       };
       for (const tab of BROWSER_TOP_TABS) {
         const panel = tabPanels[tab];
@@ -646,30 +687,17 @@ export function createNeptuniumBrowserClass(deps) {
       root.append(header, errorBanner, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
 
       const renderAll = () => {
+        if (!isTabAvailable(this._activeTab)) this._activeTab = "spells";
         const activeTab = this._activeTab;
-        const isGm = Boolean(getUser()?.isGM);
-        if (!isGm && reviewMode) {
-          reviewMode = false;
-          spellsTab.setReviewMode(false, { skipRender: true });
-        }
-        reviewToggleBtn.hidden = !isGm;
-        reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
-        copyReviewBtn.hidden = !(isGm && reviewMode);
 
-        for (const tab of BROWSER_TOP_TABS) {
-          tabButtons[tab].setAttribute("aria-selected", String(tab === activeTab));
-          tabButtons[tab].setAttribute("tabindex", tab === activeTab ? "0" : "-1");
-        }
-
-        const tabVisibility = [
-          { ctrl: spellsTab, nextVisible: activeTab === "spells" },
-          { ctrl: monsterTab, nextVisible: activeTab === "monsters" },
-          { ctrl: compendiumTab, nextVisible: activeTab === "compendium" },
-          { ctrl: snapshotsTab, nextVisible: activeTab === "snapshots" },
-        ];
         /** @type {Array<{ restoreScroll?: () => void }>} */
         const revealedTabs = [];
-        for (const { ctrl, nextVisible } of tabVisibility) {
+        for (const tab of BROWSER_TOP_TABS) {
+          const ctrl = tabControllers[tab];
+          const nextVisible = tab === activeTab;
+          tabButtons[tab].hidden = !isTabAvailable(tab);
+          tabButtons[tab].setAttribute("aria-selected", String(nextVisible));
+          tabButtons[tab].setAttribute("tabindex", nextVisible ? "0" : "-1");
           const wasHidden = Boolean(ctrl.element.hidden);
           if (!wasHidden && !nextVisible) {
             ctrl.captureScroll?.();
@@ -679,7 +707,7 @@ export function createNeptuniumBrowserClass(deps) {
           ctrl.element.hidden = !nextVisible;
         }
 
-        activeBadge.textContent = resolvedSnapshotId
+        snapshotPill.textContent = resolvedSnapshotId
           ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
           : t("Snapshot.None");
 
@@ -690,6 +718,8 @@ export function createNeptuniumBrowserClass(deps) {
         }
         snapshotsTab.setState({ registryState, resolvedSnapshotId });
         snapshotsTab.render();
+        worldRefreshTab.setSnapshotId(resolvedSnapshotId);
+        worldRefreshTab.render();
 
         for (const ctrl of revealedTabs) {
           ctrl.restoreScroll?.();
@@ -793,18 +823,17 @@ export function createNeptuniumBrowserClass(deps) {
       };
 
       /**
-       * Tab list keys: Left / Right move to the previous or next tab (wrapping), Home / End to the first or
-       * last; the focused tab is shown at once. Handled keys stop here so Foundry's canvas keybindings do not
-       * also act on them.
+       * Tab list keys: Left / Right move to the previous or next available tab (wrapping), Home / End to the
+       * first or last; the focused tab is shown at once. Handled keys stop here so Foundry's canvas keybindings
+       * do not also act on them.
        * @param {KeyboardEvent} event
        */
       tabsNav.onkeydown = event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const tabs = BROWSER_TOP_TABS.filter(isTabAvailable);
         const focusedTab = /** @type {HTMLElement | null} */ (event.target)?.dataset?.tab;
-        const current = BROWSER_TOP_TABS.indexOf(
-          BROWSER_TOP_TABS.find(tab => tab === focusedTab) ?? this._activeTab,
-        );
-        const count = BROWSER_TOP_TABS.length;
+        const current = tabs.indexOf(tabs.find(tab => tab === focusedTab) ?? this._activeTab);
+        const count = tabs.length;
         /** @type {Record<string, number>} */
         const targets = {
           ArrowRight: (current + 1) % count,
@@ -815,25 +844,14 @@ export function createNeptuniumBrowserClass(deps) {
         if (!Object.hasOwn(targets, event.key)) return;
         event.preventDefault();
         event.stopPropagation();
-        const next = BROWSER_TOP_TABS[targets[event.key]];
+        const next = tabs[targets[event.key]];
         tabButtons[next].focus?.();
         void this.navigate({ tab: next });
       };
-      reviewToggleBtn.onclick = () => {
-        if (!getUser()?.isGM) return;
-        reviewMode = !reviewMode;
-        spellsTab.setReviewMode(reviewMode);
-        if (reviewMode && this._activeTab !== "spells") {
-          void this.navigate({ tab: "spells" });
-          return;
-        }
-        renderAll();
-        captureUiState();
+      snapshotPill.onclick = () => {
+        void this.navigate({ tab: "snapshots" });
       };
-      copyReviewBtn.onclick = () => {
-        void spellsTab.copyReviewReport();
-      };
-      refreshBtn.onclick = () => {
+      reloadBtn.onclick = () => {
         feedback.clear();
         snapshotClient.clearCache();
         void loadAll();
@@ -856,9 +874,7 @@ export function createNeptuniumBrowserClass(deps) {
         applyPendingNavigation,
         persistUiState: () => captureUiState({ persist: true }),
         restoreScroll: () => {
-          if (this._activeTab === "spells") spellsTab.restoreScroll();
-          else if (this._activeTab === "monsters") monsterTab.restoreScroll();
-          else if (this._activeTab === "compendium") compendiumTab.restoreScroll();
+          tabControllers[this._activeTab].restoreScroll?.();
         },
       };
       this._mountedView = mountedView;

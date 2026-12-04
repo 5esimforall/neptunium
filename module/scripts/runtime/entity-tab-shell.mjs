@@ -421,7 +421,8 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * composition is running and filters once it ends.
  *
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
- * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. The import
+ * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. Tab-specific
+ * toolbar actions (such as the GM spell review controls) follow Clear Filters in the same row. The import
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
  * @template {{ key: string, chineseName?: string | null, englishName?: string | null, source: string, library: string }} TEntry
@@ -439,6 +440,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   facets: ReadonlyArray<FacetDescriptor<TFacets>>,
  *   extractFacets: (allEntries: TEntry[]) => TFacets,
  *   sortControl: HTMLElement,
+ *   toolbarActions?: readonly HTMLElement[],
  *   filterEntries: (allEntries: TEntry[], filters: EntityFilterState) => TEntry[],
  *   messages: () => EntityTabStateMessages,
  *   getSnapshotId: () => string | null,
@@ -482,6 +484,7 @@ export function createEntityTabShell(config) {
     facets,
     extractFacets,
     sortControl,
+    toolbarActions = [],
     filterEntries: filterEntriesImpl,
     messages,
     getSnapshotId,
@@ -609,6 +612,7 @@ export function createEntityTabShell(config) {
     sortControl,
     moreToggle,
     clearButton,
+    ...toolbarActions,
     countSummary,
   );
   moreRow.append(...facetElements.filter(control => isMoreFacet(control.facet)).map(control => control.element));

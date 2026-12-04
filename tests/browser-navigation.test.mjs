@@ -2,6 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
+import {
+  SETTING_BROWSER_UI_STATE_JSON,
+  createDefaultBrowserUiState,
+  getBrowserUiStateTarget,
+  normalizeBrowserUiState,
+  serializeBrowserUiState,
+} from "../module/scripts/runtime/browser-ui-state.mjs";
 import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
@@ -154,10 +161,18 @@ function makeMonsterPreview(entry) {
 
 /**
  * Browser harness whose registry fetch, spell import, and snapshot activation can be held open by gates.
- * @param {{ monsterTargets?: Array<{ id: string, kind: string, label: string }> }} [options]
+ * @param {{
+ *   monsterTargets?: Array<{ id: string, kind: string, label: string }>,
+ *   isGM?: boolean,
+ *   worldRefreshService?: object | null,
+ * }} [options]
  */
 function createNavigationHarness(options = {}) {
-  const { monsterTargets = [{ id: "world", kind: "world", label: "World" }] } = options;
+  const {
+    monsterTargets = [{ id: "world", kind: "world", label: "World" }],
+    isGM = true,
+    worldRefreshService = null,
+  } = options;
   /** @type {{ registry: Promise<unknown> | null, spellImport: Promise<unknown> | null, activation: Promise<unknown> | null }} */
   const gates = { registry: null, spellImport: null, activation: null };
   /** @type {string[]} */
@@ -219,7 +234,8 @@ function createNavigationHarness(options = {}) {
       },
       listEntityImportTargets() { return []; },
     },
-    getUser: () => ({ isGM: true }),
+    worldRefreshService,
+    getUser: () => ({ isGM }),
     getSettings: () => ({
       activeSnapshotId: "snap-nav",
       snapshotStorePath: "neptunium-snapshots",
@@ -464,4 +480,150 @@ test("busy state notifies subscribers only on real changes and stops after unsub
   unsubscribe();
   busy.set(true);
   assert.deepEqual(seen, [true, false]);
+});
+
+/** World refresh service stub that is never asked to scan in these tests. */
+const IDLE_WORLD_REFRESH_SERVICE = {
+  async scanWorldUpdates() { throw new Error("not scanned in navigation tests"); },
+  async applyWorldUpdates() { throw new Error("not applied in navigation tests"); },
+};
+
+/**
+ * Install a `game.settings` stub holding a stored browser UI state; returns a restore callback.
+ * @param {object} state
+ */
+function installStoredUiState(state) {
+  const prevGame = globalThis.game;
+  const stored = new Map([[`neptunium.${SETTING_BROWSER_UI_STATE_JSON}`, serializeBrowserUiState(state)]]);
+  globalThis.game = {
+    settings: {
+      get: (ns, key) => stored.get(`${ns}.${key}`),
+      async set(ns, key, value) { stored.set(`${ns}.${key}`, value); },
+    },
+  };
+  return () => {
+    globalThis.game = prevGame;
+  };
+}
+
+test("stored UI state keeps the World Refresh tab id and rejects unknown tab ids", () => {
+  const defaults = createDefaultBrowserUiState();
+  assert.equal(normalizeBrowserUiState({ activeTab: "worldRefresh" }).activeTab, "worldRefresh");
+  assert.equal(normalizeBrowserUiState({ activeTab: "refresh" }).activeTab, defaults.activeTab);
+  assert.equal(normalizeBrowserUiState({ activeTab: 4 }).activeTab, defaults.activeTab);
+  assert.equal(getBrowserUiStateTarget({ ...defaults, activeTab: "monsters" }), "monsters");
+  assert.equal(
+    getBrowserUiStateTarget({ ...defaults, activeTab: "compendium", compendium: { ...defaults.compendium, entityType: "condition" } }),
+    "condition",
+    "on the Compendium tab the target is the active category",
+  );
+});
+
+test("the GM-only World Refresh tab opens for a GM with the service and falls back to Spells for everyone else", async () => {
+  const restoreDom = installDomStubs();
+  try {
+    const gm = createNavigationHarness({ worldRefreshService: IDLE_WORLD_REFRESH_SERVICE });
+    const gmApp = new gm.BrowserCls({ initialTab: "worldRefresh" });
+    assert.equal(gmApp.tab, "worldRefresh");
+    const gmRoot = await gmApp._renderHTML();
+    assert.equal(viewOf(gmRoot, "np-world-refresh-view").hidden, false);
+
+    // Without the refresh service even a GM has no World Refresh tab
+    const noService = createNavigationHarness();
+    const noServiceApp = new noService.BrowserCls({ initialTab: "worldRefresh" });
+    assert.equal(noServiceApp.tab, "spells");
+
+    // A stored World Refresh tab (the client setting is shared by everyone on this browser) reopens on Spells for a player
+    const restoreSettings = installStoredUiState({ ...createDefaultBrowserUiState(), activeTab: "worldRefresh" });
+    try {
+      const gmReload = new gm.BrowserCls();
+      assert.equal(gmReload.tab, "worldRefresh", "a GM reopens on the stored World Refresh tab");
+
+      const player = createNavigationHarness({ isGM: false, worldRefreshService: IDLE_WORLD_REFRESH_SERVICE });
+      const playerApp = new player.BrowserCls();
+      assert.equal(playerApp.tab, "spells");
+      const playerRoot = await playerApp._renderHTML();
+      const refreshTab = findAll(playerRoot, n => hasClass(n, "np-tab-btn") && n.dataset.tab === "worldRefresh")[0];
+      assert.equal(refreshTab.hidden, true);
+      assert.equal(viewOf(playerRoot, "np-world-refresh-view").hidden, true);
+      assert.equal(viewOf(playerRoot, "np-spells-view").hidden, false);
+
+      await playerApp.navigate({ tab: "worldRefresh", key: SPELLS[0].key });
+      assert.equal(playerApp.tab, "spells");
+      assert.equal(playerApp._pendingNavigation, null);
+    } finally {
+      restoreSettings();
+    }
+  } finally {
+    restoreDom();
+  }
+});
+
+test("the header holds tabs, the snapshot pill, and Reload; the pill opens the Snapshots tab", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls } = createNavigationHarness();
+    const app = new BrowserCls({ initialTab: "spells", initialKey: SPELLS[0].key });
+    const root = await app._renderHTML();
+    const header = findAll(root, n => hasClass(n, "np-header"))[0];
+    assert.equal(findAll(header, n => hasClass(n, "np-review-toggle-btn")).length, 0, "review controls left the header");
+
+    const pill = findAll(header, n => hasClass(n, "np-snapshot-pill"))[0];
+    assert.equal(pill.tagName, "BUTTON");
+    assert.equal(pill.textContent, 'NEPTUNIUM.Snapshot.ActiveLabel:{"id":"snap-nav"}');
+    assert.equal(pill.dataset.tooltip, "NEPTUNIUM.Snapshot.PillTooltip");
+    pill.onclick();
+    await flush();
+    assert.equal(app.tab, "snapshots");
+    assert.equal(viewOf(root, "np-snapshots-view").hidden, false);
+
+    const reload = findAll(header, n => hasClass(n, "np-reload-btn"))[0];
+    assert.equal(reload.textContent, "NEPTUNIUM.Actions.Reload");
+    assert.equal(reload.dataset.tooltip, "NEPTUNIUM.Actions.ReloadHint");
+
+    // The browser reports the category it shows so directory buttons can keep it
+    await app.navigate({ tab: "monsters" });
+    assert.equal(app.target, "monsters");
+  } finally {
+    restore();
+  }
+});
+
+test("spell review controls live in the Spells filter row for GMs only", async () => {
+  const restore = installDomStubs();
+  try {
+    const gm = createNavigationHarness();
+    const gmApp = new gm.BrowserCls({ initialTab: "spells", initialKey: SPELLS[0].key });
+    const gmRoot = await gmApp._renderHTML();
+    const filterRow = findAll(viewOf(gmRoot, "np-spells-view"), n => hasClass(n, "np-filter-row"))[0];
+    const toggle = findAll(filterRow, n => hasClass(n, "np-review-toggle-btn"))[0];
+    const copy = findAll(filterRow, n => hasClass(n, "np-review-copy-btn"))[0];
+    assert.equal(toggle.hidden, false);
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(copy.hidden, true, "Copy Report waits for Review Mode");
+    toggle.onclick();
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(copy.hidden, false);
+    assert.equal(gmApp._uiState.reviewMode, true);
+    for (const view of ["np-monsters-view", "np-compendium-view", "np-snapshots-view"]) {
+      assert.equal(findAll(viewOf(gmRoot, view), n => hasClass(n, "np-review-toggle-btn")).length, 0, `${view} has no review toggle`);
+    }
+
+    // A player never sees the controls, and a stored Review Mode does not turn on for them
+    const restoreSettings = installStoredUiState({ ...createDefaultBrowserUiState(), reviewMode: true });
+    try {
+      const player = createNavigationHarness({ isGM: false });
+      const playerApp = new player.BrowserCls({ initialTab: "spells" });
+      const playerRoot = await playerApp._renderHTML();
+      const playerToggle = findAll(viewOf(playerRoot, "np-spells-view"), n => hasClass(n, "np-review-toggle-btn"))[0];
+      assert.equal(playerToggle.hidden, true);
+      assert.equal(findAll(viewOf(playerRoot, "np-spells-view"), n => hasClass(n, "np-review-copy-btn"))[0].hidden, true);
+      playerToggle.onclick();
+      assert.equal(playerApp._uiState.reviewMode, false);
+    } finally {
+      restoreSettings();
+    }
+  } finally {
+    restore();
+  }
 });

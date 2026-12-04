@@ -271,17 +271,18 @@ test("header tabs form a labelled tab list whose tabs control their panels", asy
     const tablist = findAll(root, n => n.getAttribute("role") === "tablist")[0];
     assert.equal(tablist.getAttribute("aria-label"), "NEPTUNIUM.Browser.TabsLabel");
     const tabs = findAll(tablist, n => n.getAttribute("role") === "tab");
-    assert.deepEqual(tabs.map(tab => tab.dataset.tab), ["spells", "monsters", "compendium", "snapshots"]);
+    assert.deepEqual(tabs.map(tab => tab.dataset.tab), ["spells", "monsters", "compendium", "snapshots", "worldRefresh"]);
+    assert.deepEqual(tabs.map(tab => tab.hidden), [false, false, false, false, true], "players never see the World Refresh tab");
     const panels = findAll(root, n => n.getAttribute("role") === "tabpanel");
-    assert.equal(panels.length, 4);
+    assert.equal(panels.length, 5);
     for (const [index, tab] of tabs.entries()) {
       const panel = panels[index];
       assert.equal(tab.getAttribute("aria-controls"), panel.id);
       assert.equal(panel.getAttribute("aria-labelledby"), tab.id);
     }
-    assert.deepEqual(tabs.map(tab => tab.getAttribute("aria-selected")), ["false", "true", "false", "false"]);
-    assert.deepEqual(tabs.map(tab => tab.getAttribute("tabindex")), ["-1", "0", "-1", "-1"]);
-    assert.deepEqual(panels.map(panel => panel.hidden), [true, false, true, true]);
+    assert.deepEqual(tabs.map(tab => tab.getAttribute("aria-selected")), ["false", "true", "false", "false", "false"]);
+    assert.deepEqual(tabs.map(tab => tab.getAttribute("tabindex")), ["-1", "0", "-1", "-1", "-1"]);
+    assert.deepEqual(panels.map(panel => panel.hidden), [true, false, true, true, true]);
 
     const lists = findAll(root, n => hasClass(n, "np-list")).map(list => list.getAttribute("aria-label"));
     assert.deepEqual(lists, ["NEPTUNIUM.Browser.SpellListLabel", "NEPTUNIUM.Browser.MonsterListLabel", "NEPTUNIUM.Browser.EntityListLabel"]);
@@ -308,8 +309,9 @@ test("arrow keys, Home, and End switch header tabs and move focus with them", as
     assert.equal(right.propagationStopped, true);
     assert.equal(app.tab, "monsters");
     assert.equal(globalThis.document.activeElement, byTab.monsters);
-    assert.deepEqual(tabs.map(tab => tab.getAttribute("tabindex")), ["-1", "0", "-1", "-1"]);
+    assert.deepEqual(tabs.map(tab => tab.getAttribute("tabindex")), ["-1", "0", "-1", "-1", "-1"]);
 
+    // The hidden World Refresh tab is skipped: End and wrapping stop at Snapshots for a player
     press("End");
     await flush();
     assert.equal(app.tab, "snapshots");
