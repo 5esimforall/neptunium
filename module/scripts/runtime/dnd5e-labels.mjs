@@ -1,5 +1,6 @@
 // @ts-check
 
+import { SPELL_SCHOOL_MAP } from "../domain/conversion-utils.mjs";
 import { normalizeItemRarity } from "../domain/item-converter.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
@@ -26,6 +27,14 @@ const NEPTUNIUM_RARITY_KEYS = Object.freeze({
   varies: "Varies",
   unknown: "Unknown",
   "unknown (magic)": "UnknownMagic",
+});
+
+/**
+ * 5etools spell school codes that `dnd5e` does not enumerate, mapped to Neptunium `NEPTUNIUM.School.*` keys.
+ * @type {Readonly<Record<string, string>>}
+ */
+const NEPTUNIUM_SCHOOL_KEYS = Object.freeze({
+  P: "Psionic",
 });
 
 /** Matches an untranslated Foundry i18n key such as `DND5E.Action` or `TYPES.Item.weapon`. */
@@ -175,6 +184,16 @@ export function createDnd5eLabelResolver(deps = {}) {
       if (systemLabel) return systemLabel;
       const neptuniumKey = NEPTUNIUM_RARITY_KEYS[raw.toLowerCase()];
       return neptuniumKey ? core(`NEPTUNIUM.Rarity.${neptuniumKey}`, raw) : raw;
+    },
+    spellSchool: school => {
+      const raw = typeof school === "string" ? school.trim() : "";
+      if (!raw) return "";
+      const code = raw.toUpperCase();
+      const dnd5eKey = SPELL_SCHOOL_MAP[code] ?? raw.toLowerCase();
+      const systemLabel = finish(readEntryText(readTableEntry(table("spellSchools"), dnd5eKey), ["label"]));
+      if (systemLabel) return systemLabel;
+      const neptuniumKey = NEPTUNIUM_SCHOOL_KEYS[code];
+      return neptuniumKey ? core(`NEPTUNIUM.School.${neptuniumKey}`, raw) : raw;
     },
     weightUnit: units => lookup("weightUnits", units, ["abbreviation", "label"]),
     currency: denomination => lookup("currencies", denomination, ["abbreviation", "label"]),

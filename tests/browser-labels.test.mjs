@@ -32,6 +32,7 @@ function makeDnd5eConfig() {
     currencies: { gp: { label: "金币", abbreviation: "金" } },
     consumableTypes: { potion: { label: "药水" }, ammo: { label: "弹药", subtypes: { arrow: "箭" } } },
     weaponTypes: { martialM: "军用近战" },
+    spellSchools: { evo: { label: "塑能" }, abj: { label: "防护" } },
   };
 }
 
@@ -75,6 +76,9 @@ test("dnd5e label resolver reads string, label, name and nested entries from CON
   assert.equal(labels.itemTypeValue("weapon", "martialM"), "军用近战");
   assert.equal(labels.itemTypeValue("consumable", "potion"), "药水");
   assert.equal(labels.itemSubtype("consumable", "ammo", "arrow"), "箭");
+  assert.equal(labels.spellSchool("V"), "塑能", "5etools school codes map onto dnd5e keys");
+  assert.equal(labels.spellSchool("abj"), "防护", "dnd5e school keys resolve directly");
+  assert.equal(labels.spellSchool("P"), "灵能", "Psionic has no dnd5e school and uses the Neptunium label");
 });
 
 test("dnd5e label resolver falls back to raw keys for missing tables, entries and translations", () => {
@@ -96,6 +100,9 @@ test("dnd5e label resolver falls back to raw keys for missing tables, entries an
   assert.equal(labels.itemTypeValue("weapon", ""), "");
   assert.equal(labels.itemSubtype("consumable", "ammo", "bolt"), "bolt");
   assert.equal(labels.itemSubtype("consumable", "potion", "elixir"), "elixir");
+  assert.equal(labels.spellSchool("N"), "N", "school missing from the table keeps the raw code");
+  assert.equal(labels.spellSchool("P"), "P", "Neptunium school key without translation");
+  assert.equal(labels.spellSchool(""), "");
 
   const bare = createDnd5eLabelResolver({ getConfig: () => undefined, localize: key => key });
   assert.equal(bare.activationType("action"), "action");

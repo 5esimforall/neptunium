@@ -5,7 +5,6 @@ import {
   formatExternalSourceShortLabel,
   getAppliedMedkitSource,
 } from "../domain/cpr-medkit.mjs";
-import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
 import {
   SPELL_SORT_MODES,
   extractSpellFacets,
@@ -20,7 +19,6 @@ import {
   createCommonFacets,
   createEntityTabShell,
   parseIntegerFacet,
-  translateCode,
 } from "./entity-tab-shell.mjs";
 import { createBusyControls } from "./runtime-utils.mjs";
 import {
@@ -189,11 +187,7 @@ export function createSpellsTabController(ctx) {
 
   const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
-  const schoolLabel = (/** @type {string} */ rawCode) => {
-    const mapped = SPELL_SCHOOL_MAP[rawCode.trim().toUpperCase()];
-    const localized = mapped ? translateCode(t, "School", mapped) : "";
-    return localized && localized !== mapped ? localized : (rawCode || "-");
-  };
+  const schoolLabel = (/** @type {string} */ rawCode) => labels.spellSchool(rawCode) || "-";
 
   const importBusyControls = createBusyControls(ctx.busy);
 

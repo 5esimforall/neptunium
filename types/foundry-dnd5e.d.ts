@@ -582,6 +582,8 @@ export interface Dnd5eLabelResolver {
   abilityAbbreviation(key: string | null | undefined): string;
   /** Accepts both 5etools (`very rare`, `unknown (magic)`) and `dnd5e` (`veryRare`) rarity values. */
   rarity(rarity: string | null | undefined): string;
+  /** Accepts both 5etools (`V`, `P`) and `dnd5e` (`evo`) school codes; Psionic falls back to a Neptunium label. */
+  spellSchool(school: string | null | undefined): string;
   weightUnit(units: string | null | undefined): string;
   currency(denomination: string | null | undefined): string;
   /** Foundry document class label (`Item`, `RollTable`, `JournalEntry`). */
