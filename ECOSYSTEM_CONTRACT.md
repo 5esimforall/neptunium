@@ -8,8 +8,8 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 
 | 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
 | --- | --- | --- |
-| **Neptunium** | 5etools 离线双语快照、按需原生转换、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供含轻量规则分类的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
-| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化与人工审核同组关系 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已审核的同组 UUID，不修改 Truesight 状态。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
+| **Neptunium** | 5etools 离线双语快照、按需原生转换、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供携带确定性对应证据的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
+| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已确认的同组 UUID，不修改 Truesight 状态。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 通过 Bifrost `delivery: "fallback"` 让位给冷库与热合集，并通过 `libWrapper` 声明互跳各自拖放载荷，绝不直接调用 Cold Fish API、索引或读取冷库分片正文。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
@@ -73,11 +73,31 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `neptunium.tables` | `RollTable` | `table` | `fallback` |
 | `neptunium.rules` | `JournalEntry` | `action`、`condition` | `fallback` |
 
-Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.truesight.delivery`。该标记向 Truesight 与 Slow Insert 明确表达优先级与隔离边界：当已安装热合集或 Cold Fish 冷库（`delivery: "cold"`）存在同源成品资产时，规则源按需转换的 Neptunium 虚拟条目仅作为目录聚类与对比的兜底候选共存，不抢占热合集与成品冷库的首选排序，且会被 Truesight `names` 名称别名语料读取排除在外（`cold` 与已安装合集保留）。同时，通用实体虚拟索引行（`reconstructGenericEntityIndexShape`）会在内存索引中补充轻量的 `system.type`、`classIdentifier`（仅 `subclass` 与 `classFeature`，`subclassFeature` 为防跨子职合并刻意省略）、`requirements`、`prerequisites.level` 与归一化 `system.rarity`（`veryRare`，忽略 `"none"`／`"unknown"`；缺少 `weaponCategory` 的武器保持省略 `system.type`），使 Truesight 目录聚类无需拉取分片即可完成分组。
+Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.truesight.delivery`。该标记向 Truesight 与 Slow Insert 明确表达优先级与隔离边界：当已安装热合集或 Cold Fish 冷库（`delivery: "cold"`）存在同源成品资产时，规则源按需转换的 Neptunium 虚拟条目仅作为目录聚类与对比的兜底候选共存，不抢占热合集与成品冷库的首选排序，且会被 Truesight `names` 名称别名语料读取排除在外（`cold` 与已安装合集保留）。
 
 在已激活状态下切换快照或存储路径时，Neptunium 通过 `invalidateCache()` 与 `syncEcosystem()` 以新快照索引原地原子替换 `registerPackProvider`／`registerPublications`（不再在中途触发无谓的 `unregisterPackProvider` 抖动，仅在拉取失败或未进入世界权限范围／设为 `globalSearchEntities = "none"` 时通过 `clearState()` 或 `unregisterPackProvider("neptunium")`／`unregisterPublications("neptunium")` 清理注册）。所有虚拟合集的 `visible` 仍随 `allowPlayerBrowse` 与当前用户权限动态计算。
 
-### 2. 瞬态虚拟 UUID 与持久化剥离规则
+### 2. 虚拟索引行如何证明对应
+
+Bifrost 注册的是可见合集；身份由 Truesight 根据 `pack.index` 判定，Neptunium 不指定组或首选成员。[索引行构造器](module/scripts/domain/ecosystem.mjs) 提供以下共同证据：
+
+- **文档与原名**：合集的 `documentName` 和行的 `type` 给出 Foundry 文档类与原生条目类型。Item 的 `system.identifier` 由声明的英文原名按 dnd5e 的严格 slug 生成（如 `Dark One's Blessing → dark-ones-blessing`）。`flags.neptunium.englishName` 保留原名或为 `null`；有原名时，行的 `originalName` 与仅存在于虚拟行的 `flags.babele.originalName` 与之一致。切换中文显示不改变证据，不用译名或快照键代替英文原名。
+- **书目与规则代际**：`flags.neptunium.source` 原样保留 5etools 代号。`system.source.book` 将 `PHB / XPHB`、`DMG / XDMG`、`MM / XMM` 分别映射为 `phb14 / phb24`、`dmg14 / dmg24`、`mm14 / mm25`；其他代号交给 Truesight 出版物目录解析。只有来源目录提供书名或独立简称时，才补充 Truesight 尚未识别的书目；一个裸代号出现两次不能证明是同一本书。`system.source.rules` 取快照的 `2014` 或 `2024`，未知留空；不因出版年份、库别或对方的代际改写本方证据。`mm25` 属于 2024 规则。
+- **类型上下文**：双语行从英文结构提取；`zh-only` 行可用自身结构与显式 `ENG_name`。完整规则与说明仍留在分片，不用于虚拟索引分组。
+
+| 实体 | 用于区分同名实现的原生字段 |
+| --- | --- |
+| 法术 | `system.level` 与标准三字母 `system.school`（如 3 / `evo`）。新快照区分环阶缺失与确为戏法的 0。 |
+| 职业／子职 | 职业使用自身标识；子职另给出所属职业的 `system.classIdentifier`。 |
+| 职业特性／子职特性 | `system.type.value = "class"`、`system.classIdentifier`、`system.prerequisites.level` 与 `system.requirements`。子职特性用来源与母职业下唯一的子职全名，并以 `prerequisites.items = ["subclass:<标识>"]` 区分子职；不能只用母职业替代子职。Truesight 还要能在可见索引中印证所属对象。 |
+| 专长／可选特性 | `system.type.value/subtype` 区分普通专长、起源专长、战斗风格等；`prerequisites.level/items` 保留可表达的前置条件。可选特性只用明确的职业等级条件提供所属职业，不将自由文本、特性类别或备选列表当作归属。 |
+| 物品 | 行的原生 `type`（如 `weapon`、`container`）加上有据的 `system.type.value/subtype/baseItem`、`system.rarity`、`system.magicalBonus`。例如轻弩为 `simpleR / lightcrossbow`；不会把武器类别缺失默认为简易武器。 |
+| 种族／背景 | 种族另提供可识别的生物类型与种族细类（`system.type.value/subtype`）；背景使用自身原生类型与标识。 |
+| 怪物、随机表、动作／状态日志 | 同样提供书目、代际与原名。非 Item 按真实来源 UUID 判定同源；虚拟行不冒用已安装文档的 `_stats.compendiumSource`，同名本身不成组。 |
+
+Truesight 在同一身份桶内核对英文键、规则代际和已解析书目交集：例如 SRD 5.1 可印证 `phb14`，SRD 5.2 可印证 `phb24`，两代不互通。没有警告且跨合集的兼容组合唯一时才能免审成组；同一合集的两个等价实现造成并列解时，保留两行等待审核。未解析书目、冲突或缺失的证据不由 Neptunium 补猜。已有不可变快照仍按原索引可用字段读取；新增的结构证据随用户显式构建新快照生效，不回写旧快照。
+
+### 3. 瞬态虚拟 UUID 与持久化剥离规则
 
 运行期检索索引在内存中为每条未导入条目分配确定性虚拟 UUID：`Compendium.neptunium.<packName>.<DocumentName>.<16位ID>`。该 UUID **严禁落盘到任何持久化世界文档**：
 

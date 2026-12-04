@@ -856,7 +856,7 @@ export type VirtualSpellIndexDocument = {
   };
   system: {
     source: Dnd5eSpellSource;
-    level: number;
+    level?: number;
     school: string;
     identifier?: string;
     properties?: string[];

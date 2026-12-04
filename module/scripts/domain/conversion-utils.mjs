@@ -687,11 +687,17 @@ export function formatDisplayName({ englishName = null, chineseName = null, name
   return zh || en;
 }
 
+/** @param {string} slug @param {ReadonlySet<string> | null} [extraReserved] */
+export function validAsciiIdentifier(slug, extraReserved = null) {
+  return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(slug)
+    && !RESERVED_IDENTIFIERS.has(slug) && !extraReserved?.has(slug);
+}
+
 /**
  * Build a Truesight-compatible ASCII kebab-case `system.identifier` from an English entity name.
  * Returns `""` when no valid lowercase ASCII identifier can be derived.
  * @param {unknown} englishName
- * @param {Set<string> | null} [extraReserved]
+ * @param {ReadonlySet<string> | null} [extraReserved]
  * @returns {string}
  */
 export function buildAsciiIdentifier(englishName, extraReserved = null) {
@@ -704,13 +710,7 @@ export function buildAsciiIdentifier(englishName, extraReserved = null) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-  if (!cleaned || RESERVED_IDENTIFIERS.has(cleaned) || extraReserved?.has(cleaned)) {
-    return "";
-  }
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(cleaned)) {
-    return "";
-  }
-  return cleaned;
+  return validAsciiIdentifier(cleaned, extraReserved) ? cleaned : "";
 }
 
 /**

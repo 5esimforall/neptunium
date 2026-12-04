@@ -234,6 +234,7 @@ export function pairSpellDataset({
       englishName,
       chineseName,
       level: typeof primary.level === "number" ? primary.level : 0,
+      ...(typeof primary.level !== "number" ? { levelUnknown: true } : {}),
       school: typeof primary.school === "string" ? primary.school : "",
       ritual: isRitual(primary),
       concentration: hasConcentration(primary),

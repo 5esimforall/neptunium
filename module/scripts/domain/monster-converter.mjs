@@ -47,7 +47,8 @@ export { computeProficiencyBonus };
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 
-const EXTRA_MONSTER_RESERVED = new Set(["monster", "npc", "actor", "creature"]);
+/** @type {ReadonlySet<string>} */
+export const RESERVED_MONSTER_IDENTIFIERS = new Set(["monster", "npc", "actor", "creature"]);
 
 const EXTENDED_ALIGNMENT_LABELS = Object.freeze({
   ...ALIGNMENT_CODE_LABELS,
@@ -161,7 +162,7 @@ export function formatMonsterDisplayName(params) {
  * @returns {string}
  */
 export function buildMonsterIdentifier(englishName) {
-  return buildAsciiIdentifier(englishName, EXTRA_MONSTER_RESERVED);
+  return buildAsciiIdentifier(englishName, RESERVED_MONSTER_IDENTIFIERS);
 }
 
 /**

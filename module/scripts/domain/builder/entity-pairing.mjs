@@ -20,6 +20,7 @@ import {
   runThreeTrackPairing,
 } from "./pairing-core.mjs";
 import { extractInlineRecipe, extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
+import { collectGenericIndexEvidence } from "../virtual-index-evidence.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -86,6 +87,17 @@ function setUniqueMapping(map, key, target) {
 }
 
 /**
+ * Pairing already uses the last scoped spelling. Retain that key contract, but
+ * remember collisions so that it is never presented as a unique identity.
+ * @param {Map<string, string>} map @param {Set<string>} conflicts
+ * @param {string} key @param {string} target
+ */
+function setScopedMapping(map, conflicts, key, target) {
+  if (map.has(key) && map.get(key) !== target) conflicts.add(key);
+  map.set(key, target);
+}
+
+/**
  * Build cross-language canonical parent-name lookup tables (`class`, `subclass`, `race`, `deck`)
  * so Chinese localized `className`, `subclassShortName`, `raceName`, and card `set` fields
  * resolve deterministically to the same English canonical names used in English 5etools files.
@@ -111,6 +123,8 @@ export function buildEntityQualifierLookup({
   const classBySourceName = new Map();
   /** @type {Map<string, string>} */
   const classByNameOnly = new Map();
+  /** @type {Set<string>} */
+  const conflictingClasses = new Set();
 
   for (const rec of expandedClasses) {
     const raw = rec?.raw;
@@ -118,9 +132,9 @@ export function buildEntityQualifierLookup({
     const name = normalizeKeyPart(raw?.name);
     const eng = normalizeKeyPart(raw?.ENG_name || raw?.name);
     if (!eng) continue;
-    if (src && name) classBySourceName.set(`${src}|${name}`, eng);
+    if (src && name) setScopedMapping(classBySourceName, conflictingClasses, `${src}|${name}`, eng);
     if (name) setUniqueMapping(classByNameOnly, name, eng);
-    if (src) classBySourceName.set(`${src}|${eng}`, eng);
+    if (src) setScopedMapping(classBySourceName, conflictingClasses, `${src}|${eng}`, eng);
   }
 
   /** @type {Map<string, string>} */
@@ -167,6 +181,8 @@ export function buildEntityQualifierLookup({
 
   /** @type {Map<string, string>} */
   const subclassByFullKeyWithClassSrc = new Map();
+  /** @type {Set<string>} */
+  const conflictingSubclasses = new Set();
   /** @type {Map<string, string>} */
   const subclassByFullKey = new Map();
   /** @type {Map<string, string>} */
@@ -182,7 +198,7 @@ export function buildEntityQualifierLookup({
       if (!alias) continue;
       if (resolvedClass) {
         if (classSrcNorm) {
-          subclassByFullKeyWithClassSrc.set(`${src}|${classSrcNorm}|${resolvedClass}|${alias}`, eng);
+          setScopedMapping(subclassByFullKeyWithClassSrc, conflictingSubclasses, `${src}|${classSrcNorm}|${resolvedClass}|${alias}`, eng);
         }
         setUniqueMapping(subclassByFullKey, `${src}|${resolvedClass}|${alias}`, eng);
       }
@@ -218,6 +234,28 @@ export function buildEntityQualifierLookup({
     return shortNorm;
   }
 
+  /**
+   * Index evidence is stricter than a pairing key: a short name is only a subclass name
+   * if the book and parent class resolve it to one full name. Never use a source-only alias.
+   * @param {GenericEntityType} prop
+   * @param {Record<string, unknown>} raw
+   * @returns {GenericEntityIndexEntry["featureOwner"]}
+   */
+  function indexOwner(prop, raw) {
+    if (prop !== "subclass" && prop !== "classFeature" && prop !== "subclassFeature") return undefined;
+    const alias = normalizeKeyPart(raw.className);
+    const classSource = normalizeKeyPart(raw.classSource);
+    const classKey = `${classSource}|${alias}`;
+    const parent = (classSource ? classBySourceName.get(classKey) : classByNameOnly.get(alias)) ?? alias;
+    const cls = conflictingClasses.has(classKey) || parent === "__AMBIGUOUS__" ? null : parent || null;
+    if (prop !== "subclassFeature") return { className: cls };
+    const source = normalizeKeyPart(raw.subclassSource ?? raw.source);
+    const short = normalizeKeyPart(raw.subclassShortName);
+    const scopedKey = `${source}|${classSource}|${cls}|${short}`;
+    const full = classSource ? subclassByFullKeyWithClassSrc.get(scopedKey) : subclassByFullKey.get(`${source}|${cls}|${short}`);
+    return { className: cls, subclassName: full && !conflictingSubclasses.has(scopedKey) && full !== "__AMBIGUOUS__" ? full : null };
+  }
+
   /** @param {unknown} raceSource @param {unknown} rawRaceName */
   function resolveRaceName(raceSource, rawRaceName) {
     const raceNorm = normalizeKeyPart(rawRaceName);
@@ -240,6 +278,7 @@ export function buildEntityQualifierLookup({
   }
 
   return {
+    indexOwner,
     resolveClassName,
     resolveSubclassName,
     resolveRaceName,
@@ -678,6 +717,7 @@ export function pairGenericEntityDataset({
     const featureType = Array.isArray(primary.featureType)
       ? primary.featureType.map(val => String(val).trim()).filter(Boolean)
       : undefined;
+    const featureOwner = effectiveLookup.indexOwner(prop, primary);
     const recipe = pickBestMatchingRecipe(propRecipes, {
       prop,
       source,
@@ -709,9 +749,11 @@ export function pairGenericEntityDataset({
       ...(className ? { className } : {}),
       ...(subclassShortName ? { subclassShortName } : {}),
       ...(featureType && featureType.length > 0 ? { featureType } : {}),
+      ...(featureOwner ? { featureOwner } : {}),
       ...(sideData ? { hasSideData: true } : {}),
       ...(hasRecipe ? { hasRecipe: true } : {}),
     };
+    Object.assign(indexEntry, collectGenericIndexEvidence(indexEntry, primary));
 
     /** @type {GenericEntityShardRecord} */
     const shardRecord = {

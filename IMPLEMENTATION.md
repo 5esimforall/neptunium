@@ -9,7 +9,7 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 | 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
 | --- | --- | --- | --- |
 | **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、Babele 静态补缺生成器、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[babele-gap-pack.mjs](tools/babele-gap-pack.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
-| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、双向条目对应、按维度组装与出处投影、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、虚拟索引身份证据、双向条目对应、按维度组装与出处投影、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
 | **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册与一次性遗留迁移、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、统一条目集合发现（`entry-catalog.mjs`）、ApplicationV2 浏览窗口（含客观标签与 `delivery-summary.mjs` 交付摘要，`dnd5e` 枚举标签由 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs) 读取 `CONFIG.DND5E`）、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与 CPR Medkit 桥接 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs)、[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
 跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。拖放拦截在 `ready` 时安装：世界启用 libWrapper 时以 `neptunium` 名义注册 `MIXED` 包装，与 Moulinette 等其他 libWrapper 包装及 Cold Fish 的同类包装共存；未启用时直接替换 `fromDropData` 并逐层透传，机制细节见 Bifrost README。
@@ -43,6 +43,7 @@ flowchart TD
         P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
         P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
         P_CORR["双向规范对应引擎 entry-correspondence"]
+        P_ID["ecosystem：从索引重建原名、书目与原生类型上下文"]
         P_QA["离线质量防线: corpus linter · spell auditor"]
     end
 
@@ -81,7 +82,9 @@ flowchart TD
     P_MED -.->|"只读探测结果与本次目标偏好"| P_COMPOSE
     P_CLI -->|"index/*.json"| P_CAT
     P_CAT -->|"批量视觉索引"| P_SEARCH
-    P_SEARCH --> P_ECO_FIND
+    P_CLI -->|"轻量索引，无需分片"| P_ID
+    P_ID --> P_SEARCH
+    P_SEARCH -->|"候选证据，Truesight 判定成员"| P_ECO_FIND
     P_ECO_FIND -.->|"仅读 Truesight 同组；不读冷库"| P_CAT
     P_COMPOSE -->|"document + provenance → DeliverySummary"| P_IMP
     P_IMP --> P_WORLD
@@ -112,7 +115,7 @@ flowchart TD
     S1_EXP["展开 _copy 继承链与 magicvariant 魔法变体"] --> S1_PAIR
     S1_REC --> S1_PAIR
     S1_PAIR["严格三轨配对 (pairing-core · spell/monster/entity)"] --> S1_AUDIT["生成 audit/skipped.csv (冲突与缺漏)"]
-    S1_PAIR --> S1_PACK["组装 19 类 index/*.json (含 hasRecipe 标记)、自适应分片与 index/sources.json"]
+    S1_PAIR --> S1_PACK["组装 19 类 index/*.json (含 hasRecipe 与虚拟行身份证据)、自适应分片与 index/sources.json"]
     S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json (含 recipeIndexCount)"]
     S1_HASH -->|"浏览器: FilePicker.upload"| S1_FSTORE["foundry-file-store (manifest 最后写入)"]
     S1_HASH -->|"CLI: 原子落盘"| S1_NSTORE["tools/lib/snapshot-store"]
@@ -127,7 +130,7 @@ flowchart TD
 - **零猜测配对**：[pairing-core.mjs](module/scripts/domain/builder/pairing-core.mjs) 通过公共三轨配对引擎 `runThreeTrackPairing` 统一驱动法术/怪物/通用配对器，仅按规范 `(source, name)`、母职业上下文及规则代际（`2014` / `2024` / `unknown`）建立 `bilingual` / `en-only` / `zh-only` 三态；同名歧义与异常页码记录写入 `audit/skipped.csv`。
 - **源文件警告**：加载器跳过格式错误的扩展片段、自制、侧载或配方文件时产出 `{ code, params }` 警告（[source-warning.mjs](module/scripts/domain/builder/source-warning.mjs)），构建器卡片按 `NEPTUNIUM.SourceWarning.<code>` 本地化显示，与转换说明共用 `formatCodedNotice`。
 - **来源目录与自制学派**：[source-catalog.mjs](module/scripts/domain/source-catalog.mjs) 的 `buildSnapshotSourceCatalog` 汇总快照用到的出版来源写入 `index/sources.json`。自制扩充在 `_meta.spellSchools` 声明自有法术学派（第三方扩充位于 `brew/meta/<id>` 片段，本地自制位于文件 `_meta`），加载器把它们附到同一文件声明的每个来源上，目录条目以 `spellSchools`（代码 → 全称、简称）保存。浏览器的学派标签依次采用 `dnd5e` 学派、Neptunium 译名、法术自身来源声明的名称与任一索引来源为该代码声明的名称，最后回落代码。
-- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索和过滤所需轻量元数据（含配对/内联配方的 `hasRecipe: true` 标记，由 `manifest.recipeIndexCount` 汇总），完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（全实体共享单一 LRU，默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；`importer` 的快照与合集描述符缓存通过 `invalidateCache` 在切换快照或合集变动时同步失效。
+- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索、过滤和身份判定所需的轻量元数据（含配对/内联配方的 `hasRecipe: true` 标记，由 `manifest.recipeIndexCount` 汇总），完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（全实体共享单一 LRU，默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；`importer` 的快照与合集描述符缓存通过 `invalidateCache` 在切换快照或合集变动时同步失效。
 
 ---
 
@@ -230,9 +233,11 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph SG_FIND["A. 全局检索与按需生态发现 (ecosystem-bridge + entry-catalog + shared/)"]
-        S4_IDX["index/*.json + index/sources.json"] --> S4_TR["Bifrost 桥接向 Truesight 注册出版物与 8 类虚拟合集 (delivery: fallback)"]
-        S4_IDX --> S4_QI["Quick Insert 索引回注与轻量虚拟条目视图 (复用 entry-catalog 视觉配对)"]
-        S4_TR --> S4_SL["Truesight / Slow Insert 聚类展示 (热合集与成品冷库按 delivery 分层优先)"]
+        S4_IDX["index/*.json + index/sources.json"] --> S4_ID["原生索引行：标识、书目、规则代际、原名及类型上下文"]
+        S4_ID --> S4_TR["Bifrost 桥接向 Truesight 注册出版物与 8 类虚拟合集 (delivery: fallback)"]
+        S4_ID --> S4_QI["Quick Insert 索引回注与轻量虚拟条目视图 (复用 entry-catalog 视觉配对)"]
+        S4_TR --> S4_PROOF["Truesight：确定性对应或保留待审；同包并列不择一"]
+        S4_PROOF --> S4_SL["Truesight / Slow Insert 聚类展示 (热合集与成品冷库按 delivery 分层优先)"]
         S4_QI --> S4_DROP["用户预览或拖放 → drop-interceptor 拦截 (libWrapper MIXED 包装或直接替换)"]
         S4_DROP --> S4_MAT["按需拉取分片转换并复用当前快照既有世界文档 (Actor/Table/Journal)"]
     end
@@ -255,6 +260,14 @@ flowchart TD
     S4_SL -.->|"Truesight 已审核同组 UUID"| S4_SCAN
     S4_MAT --> S4_WDOC
 ```
+
+**全局检索的身份证据流**（不改变导入成员发现、GM 审核或优先交付顺序）：
+
+| 阶段 | 源码与职责 |
+| --- | --- |
+| 构建轻量索引 | [spell-pairing.mjs](module/scripts/domain/builder/spell-pairing.mjs) 区分缺失环阶与戏法；[entity-pairing.mjs](module/scripts/domain/builder/entity-pairing.mjs) 通过母项与来源解析子职全名，并调用 [virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs) 从结构轨提取物品分类、基础物品及加值、种族类型、专长类别与前置条件。字段定义见 [snapshot.d.ts](types/snapshot.d.ts)；不改双语配对键。 |
+| 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`。旧快照不加载正文补证、不自动迁移。 |
+| 注册与验证 | [ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs) 以同一行构造 Quick Insert 检索项和 Bifrost `pack.index`，先注册有效补充书目，再注册 `delivery: "fallback"` 合集。[消费者回归测试](tests/truesight-identity.test.mjs) 让同级 Truesight 直接描述并投影这些索引，验证免审成员与拒绝原因；[契约第三节](ECOSYSTEM_CONTRACT.md#三虚拟合集与-bifrost-桥接契约) 列出逐类型字段。 |
 
 ---
 

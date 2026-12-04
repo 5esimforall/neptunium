@@ -90,6 +90,8 @@ export interface SpellIndexEntry {
   englishName: string | null;
   chineseName: string | null;
   level: number;
+  /** The browser's level-zero fallback is not evidence of a cantrip. */
+  levelUnknown?: true;
   school: string;
   ritual: boolean;
   concentration: boolean;
@@ -191,6 +193,20 @@ export interface PairedMonsterDataset {
   counts: SnapshotCounts;
 }
 
+/** Compact native identity facts extracted before dropping the structural 5etools record. */
+export interface PhysicalItemIndexIdentity {
+  type: "weapon" | "equipment" | "consumable" | "container" | "tool" | "loot";
+  classification?: { value: string; subtype?: string; baseItem?: string };
+  magicalBonus?: number;
+}
+
+export interface FeatureIndexPrerequisite {
+  level?: number;
+  items?: string[];
+  classIdentifier?: string;
+  requirements?: string;
+}
+
 export interface GenericEntityIndexEntry {
   key: string;
   prop: GenericEntityType;
@@ -209,6 +225,13 @@ export interface GenericEntityIndexEntry {
   className?: string;
   subclassShortName?: string;
   featureType?: string[];
+  /** Absent on older snapshots. An unresolved parent in a new index is not a short-name alias. */
+  featureOwner?: { className: string | null; subclassName?: string | null };
+  itemIdentity?: PhysicalItemIndexIdentity;
+  featCategory?: string;
+  /** Null for a known but unrepresentable gate; absence is not a synthetic prerequisite. */
+  featurePrerequisite?: FeatureIndexPrerequisite | null;
+  speciesType?: { value: string; subtype: string };
   hasSideData?: boolean;
   hasRecipe?: boolean;
 }

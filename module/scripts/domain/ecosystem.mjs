@@ -5,13 +5,10 @@ import {
   DEFAULT_MONSTER_IMG,
   DEFAULT_SPELL_IMG,
   SPELL_SCHOOL_MAP,
-  buildAsciiIdentifier,
-  convertSourceMeta,
   deterministicFoundryId,
   formatDisplayName,
-  resolveToolInfo,
 } from "./conversion-utils.mjs";
-import { mapOptionalFeatureSubtype } from "./class-converter.mjs";
+import { mapFeatSubtype, mapOptionalFeatureSubtype } from "./class-converter.mjs";
 import {
   resolveSpellDefaultIcon,
   resolveVirtualEntityPreviewMeta,
@@ -20,10 +17,10 @@ import { lookupCuratedCoreIcon } from "./curated-core-icons.mjs";
 import { sanitizeIconPath } from "./dnd5e/dnd5e-rules.mjs";
 import { getEntityDocumentName } from "./entity-index.mjs";
 import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
-import { inferAmmoSubtype, normalizeItemRarity } from "./item-converter.mjs";
-import { buildMonsterIdentifier } from "./monster-converter.mjs";
+import { normalizeItemRarity } from "./item-converter.mjs";
+import { RESERVED_MONSTER_IDENTIFIERS } from "./monster-converter.mjs";
 import { resolveSourceDisplay } from "./source-catalog.mjs";
-import { buildSpellIdentifier } from "./spell-converter.mjs";
+import { physicalItemIndexIdentity, virtualIndexIdentifier, virtualIndexSource } from "./virtual-index-evidence.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -35,6 +32,7 @@ import { buildSpellIdentifier } from "./spell-converter.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualSpellIndexDocument} VirtualSpellIndexDocument */
 /** @typedef {import('../../../types/shared/bifrost.d.ts').TruesightPublicationInputLike} TruesightPublicationInputLike */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').PhysicalItemIndexIdentity} PhysicalItemIndexIdentity */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -90,6 +88,7 @@ export const SIZE_5ETOOLS_TO_DND5E = Object.freeze({
 const BOOK_LABEL_RESERVED_KEYS = new Set(
   Object.entries(BOOK_LABEL_MAP).flatMap(([k, v]) => [normalizeKeyPart(k), normalizeKeyPart(v)]),
 );
+const NATIVE_SCHOOLS = new Set(Object.values(SPELL_SCHOOL_MAP));
 const VERSION_LIKE_RE = /^(?:v\s*)?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/i;
 
 /**
@@ -192,6 +191,31 @@ export function parseVirtualCompendiumUuid(rawUuid) {
 }
 
 /**
+ * Keep all direct original-name evidence identical, independently of display language.
+ * @param {EntityType} prop
+ * @param {SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry} entry
+ */
+function virtualIndexNames(prop, entry) {
+  const originalName = entry.englishName?.trim() || null;
+  return {
+    ...(originalName ? { originalName } : {}),
+    flags: {
+      ...(originalName ? { babele: { originalName } } : {}),
+      neptunium: {
+        prop,
+        key: entry.key,
+        source: entry.source,
+        rulesEdition: entry.rulesEdition,
+        library: entry.library,
+        pairingStatus: entry.pairingStatus,
+        englishName: originalName,
+        chineseName: entry.chineseName,
+      },
+    },
+  };
+}
+
+/**
  * Reconstruct a lightweight index-level `dnd5e` Spell shape from `SpellIndexEntry`
  * without loading any shard JSON.
  * @param {SpellIndexEntry} entry
@@ -214,19 +238,10 @@ export function reconstructSpellIndexShape(entry, options = {}) {
     chineseName: entry.chineseName,
     nameMode,
   }) || entry.key;
-  const originalName = typeof entry.englishName === "string" && entry.englishName.trim()
-    ? entry.englishName.trim()
-    : null;
-  const identifier = buildSpellIdentifier(entry.englishName);
-  const source = convertSourceMeta(
-    {
-      source: entry.source,
-      rulesEdition: entry.rulesEdition,
-      library: entry.library,
-    },
-    null,
-  );
-  const school = SPELL_SCHOOL_MAP[String(entry.school ?? "").trim().toUpperCase()] ?? "";
+  const identifier = virtualIndexIdentifier(entry.englishName);
+  const source = virtualIndexSource(entry);
+  const code = String(entry.school ?? "").trim();
+  const school = SPELL_SCHOOL_MAP[code.toUpperCase()] ?? (NATIVE_SCHOOLS.has(code.toLowerCase()) ? code.toLowerCase() : "");
 
   /** @type {string[] | undefined} */
   let properties;
@@ -246,7 +261,7 @@ export function reconstructSpellIndexShape(entry, options = {}) {
   /** @type {VirtualSpellIndexDocument["system"]} */
   const system = {
     source,
-    level: entry.level,
+    ...(entry.levelUnknown ? {} : { level: entry.level }),
     school,
   };
   if (identifier) system.identifier = identifier;
@@ -261,29 +276,13 @@ export function reconstructSpellIndexShape(entry, options = {}) {
     };
   }
 
-  /** @type {VirtualSpellIndexDocument["flags"]} */
-  const flags = {
-    ...(originalName ? { babele: { originalName } } : {}),
-    neptunium: {
-      key: entry.key,
-      prop: "spell",
-      source: entry.source,
-      rulesEdition: entry.rulesEdition,
-      library: entry.library,
-      pairingStatus: entry.pairingStatus,
-      englishName: entry.englishName,
-      chineseName: entry.chineseName,
-    },
-  };
-
   return {
     _id: id,
     uuid,
     name,
     type: "spell",
     img,
-    ...(originalName ? { originalName } : {}),
-    flags,
+    ...virtualIndexNames("spell", entry),
     system,
   };
 }
@@ -307,18 +306,8 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
     chineseName: entry.chineseName,
     nameMode,
   }) || entry.key;
-  const originalName = typeof entry.englishName === "string" && entry.englishName.trim()
-    ? entry.englishName.trim()
-    : null;
-  const identifier = buildMonsterIdentifier(entry.englishName);
-  const source = convertSourceMeta(
-    {
-      source: entry.source,
-      rulesEdition: entry.rulesEdition,
-      library: entry.library,
-    },
-    null,
-  );
+  const identifier = virtualIndexIdentifier(entry.englishName, RESERVED_MONSTER_IDENTIFIERS);
+  const source = virtualIndexSource(entry);
   const size = SIZE_5ETOOLS_TO_DND5E[String(entry.size ?? "").trim().toUpperCase()] ?? "";
   const creatureType = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "";
   const cr = typeof entry.crNumeric === "number" && Number.isFinite(entry.crNumeric) ? entry.crNumeric : null;
@@ -337,164 +326,76 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
   };
   if (identifier) system.identifier = identifier;
 
-  /** @type {VirtualMonsterIndexDocument["flags"]} */
-  const flags = {
-    ...(originalName ? { babele: { originalName } } : {}),
-    neptunium: {
-      key: entry.key,
-      prop: "monster",
-      source: entry.source,
-      rulesEdition: entry.rulesEdition,
-      library: entry.library,
-      pairingStatus: entry.pairingStatus,
-      englishName: entry.englishName,
-      chineseName: entry.chineseName,
-    },
-  };
-
   return {
     _id: id,
     uuid,
     name,
     type: "npc",
     img,
-    ...(originalName ? { originalName } : {}),
-    flags,
+    ...virtualIndexNames("monster", entry),
     system,
   };
 }
 
 /**
- * Infer a lightweight preview icon and Foundry subtype for a generic entity index row without fetching shard JSON.
+ * Prefer the scoped, unambiguous names saved by the builder. Older indexes have
+ * only direct className / subclassShortName; never parse a composite key as a name.
  * @param {GenericEntityIndexEntry} entry
- * @returns {{ subType: string, img: string }}
  */
-function inferGenericVirtualMeta(entry) {
-  return resolveVirtualEntityPreviewMeta(entry);
+function featureOwnerSystem(entry) {
+  const className = entry.featureOwner ? entry.featureOwner.className : entry.className;
+  const classIdentifier = virtualIndexIdentifier(className);
+  if (entry.prop === "subclass") return classIdentifier ? { classIdentifier } : {};
+
+  const level = entry.level;
+  const type = { value: "class", subtype: "" };
+  if (!Number.isInteger(level) || !classIdentifier) return { type };
+  if (entry.prop === "classFeature") {
+    return { type, classIdentifier, requirements: `${className} ${level}`, prerequisites: { level, items: [] } };
+  }
+  const subclass = entry.featureOwner ? entry.featureOwner.subclassName : entry.subclassShortName;
+  const subclassId = virtualIndexIdentifier(subclass);
+  if (!subclassId) return { type };
+  // Both visible parents must corroborate the *subclass*. A class alone, or a namesake
+  // subclass of an unrelated class, must never satisfy this prerequisite.
+  return { type, classIdentifier, requirements: `${subclass} ${level}`,
+    prerequisites: { level, items: [`subclass:${subclassId}`] } };
 }
 
-const EQUIPMENT_SYSTEM_TYPE_MAP = Object.freeze({
-  LA: "light",
-  MA: "medium",
-  HA: "heavy",
-  S: "shield",
-  RG: "ring",
-  RD: "rod",
-  SCF: "trinket",
-  W: "trinket",
-});
-
-const CONSUMABLE_SYSTEM_TYPE_MAP = Object.freeze({
-  P: "potion",
-  SC: "scroll",
-  WD: "wand",
-  FD: "food",
-  EXP: "trinket",
-});
-
 /**
- * Build lightweight `dnd5e` Item index metadata for a generic snapshot entry so Truesight can cluster it cleanly.
  * @param {GenericEntityIndexEntry} entry
- * @param {string} subType
- * @param {ReturnType<typeof convertSourceMeta>} source
- * @param {string} identifier
+ * @param {PhysicalItemIndexIdentity | undefined} physical
  * @returns {Record<string, unknown>}
  */
-function buildVirtualGenericItemSystem(entry, subType, source, identifier) {
-  /** @type {Record<string, unknown>} */
-  const system = {
-    source,
-    ...(identifier ? { identifier } : {}),
-  };
-
-  const rarity = normalizeItemRarity(entry.rarity);
-  if (rarity) {
-    system.rarity = rarity;
+function genericIndexContext(entry, physical) {
+  if (physical) {
+    const rarity = normalizeItemRarity(entry.rarity);
+    return {
+      ...(physical.classification ? { type: physical.classification } : {}),
+      ...(physical.magicalBonus != null ? { magicalBonus: physical.magicalBonus } : {}),
+      ...(rarity ? { rarity } : {}),
+    };
   }
-
-  const level = typeof entry.level === "number" && Number.isInteger(entry.level) ? entry.level : null;
-  if (entry.prop === "subclass") {
-    const clsId = buildAsciiIdentifier(entry.className);
-    if (clsId) system.classIdentifier = clsId;
-    return system;
-  }
-
-  if (entry.prop === "classFeature") {
-    system.type = { value: "class", subtype: "" };
-    const clsName = typeof entry.className === "string" ? entry.className.trim() : "";
-    if (clsName) {
-      const clsId = buildAsciiIdentifier(clsName);
-      if (clsId) system.classIdentifier = clsId;
-      system.requirements = level !== null ? `${clsName} ${level}` : clsName;
+  if (["subclass", "classFeature", "subclassFeature"].includes(entry.prop)) return featureOwnerSystem(entry);
+  if (entry.prop === "race" && entry.speciesType) return { type: entry.speciesType };
+  if (entry.prop === "feat" || entry.prop === "optionalfeature") {
+    const feat = entry.prop === "feat";
+    const gate = entry.featurePrerequisite;
+    const subtype = feat ? mapFeatSubtype(entry.featCategory) : mapOptionalFeatureSubtype(entry.featureType?.[0] ?? "");
+    if (feat && (gate === null || (entry.featCategory && !subtype))) return {};
+    const type = { value: feat ? "feat" : "class", subtype };
+    if (!feat && (gate === null || entry.featureType?.some(code => mapOptionalFeatureSubtype(code) !== subtype))) {
+      return { type: { value: "class", subtype: "" } }; // No unique owner / constraint set.
     }
-    if (level !== null) {
-      system.prerequisites = { level, items: [] };
-    }
-    return system;
+    const level = gate?.level ?? entry.level;
+    return {
+      type,
+      ...(gate?.classIdentifier ? { classIdentifier: gate.classIdentifier } : {}),
+      ...(gate?.requirements ? { requirements: gate.requirements } : {}),
+      ...(level != null || gate?.items ? { prerequisites: { ...(level != null ? { level } : {}), items: gate?.items ?? [] } } : {}),
+    };
   }
-
-  if (entry.prop === "subclassFeature") {
-    // Omit classIdentifier here: without subclassShortName, Truesight could collapse subclasses into parent class.
-    system.type = { value: "class", subtype: "" };
-    const subName = typeof entry.subclassShortName === "string" ? entry.subclassShortName.trim() : "";
-    if (subName) {
-      system.requirements = level !== null ? `${subName} ${level}` : subName;
-    }
-    if (level !== null) {
-      system.prerequisites = { level, items: [] };
-    }
-    return system;
-  }
-
-  if (entry.prop === "feat") {
-    system.type = { value: "feat", subtype: "" };
-    return system;
-  }
-
-  if (entry.prop === "optionalfeature") {
-    const firstFt = Array.isArray(entry.featureType) && typeof entry.featureType[0] === "string"
-      ? entry.featureType[0]
-      : "";
-    system.type = { value: "class", subtype: firstFt ? mapOptionalFeatureSubtype(firstFt) : "" };
-    return system;
-  }
-
-  if (entry.prop !== "item") {
-    return system;
-  }
-
-  const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
-  if (subType === "equipment") {
-    const eqType = EQUIPMENT_SYSTEM_TYPE_MAP[/** @type {keyof typeof EQUIPMENT_SYSTEM_TYPE_MAP} */ (code)];
-    if (eqType) {
-      system.type = { value: eqType, baseItem: "" };
-    } else if (!code && rarity) {
-      system.type = { value: "trinket", baseItem: "" };
-    }
-  } else if (subType === "consumable") {
-    if (code === "A" || code === "AF") {
-      system.type = {
-        value: "ammo",
-        subtype: inferAmmoSubtype(entry.englishName ?? null, entry.chineseName ?? null, code),
-      };
-    } else {
-      const consType = CONSUMABLE_SYSTEM_TYPE_MAP[/** @type {keyof typeof CONSUMABLE_SYSTEM_TYPE_MAP} */ (code)];
-      if (consType) {
-        system.type = { value: consType, subtype: "" };
-      }
-    }
-  } else if (subType === "tool") {
-    const toolInfo = resolveToolInfo(entry.englishName ?? "");
-    const defaultCat = code === "AT" ? "art" : (code === "INS" ? "music" : (code === "GS" ? "game" : ""));
-    const val = toolInfo?.category || defaultCat;
-    if (val) {
-      system.type = { value: val, baseItem: toolInfo?.id ?? "" };
-    }
-  } else if (subType === "loot") {
-    system.type = { value: "gear", subtype: "" };
-  }
-
-  return system;
+  return {};
 }
 
 /**
@@ -506,7 +407,10 @@ function buildVirtualGenericItemSystem(entry, subType, source, identifier) {
  */
 export function reconstructGenericEntityIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
-  const { subType, img: heuristicImg } = inferGenericVirtualMeta(entry);
+  const physical = entry.prop === "item" ? entry.itemIdentity ?? physicalItemIndexIdentity(
+    { type: entry.itemType, rarity: entry.rarity }, entry,
+  ) : undefined;
+  const { subType, img: heuristicImg } = resolveVirtualEntityPreviewMeta(entry, physical?.type);
   const img = (typeof options.defaultImg === "string" && options.defaultImg.trim())
     ? sanitizeIconPath(options.defaultImg.trim(), heuristicImg)
     : heuristicImg;
@@ -517,24 +421,7 @@ export function reconstructGenericEntityIndexShape(entry, options = {}) {
     chineseName: entry.chineseName,
     nameMode,
   }) || entry.key;
-  const originalName = typeof entry.englishName === "string" && entry.englishName.trim()
-    ? entry.englishName.trim()
-    : null;
-  const identifier = buildAsciiIdentifier(entry.englishName);
-  const source = convertSourceMeta(
-    {
-      source: entry.source,
-      rulesEdition: entry.rulesEdition,
-      library: entry.library,
-    },
-    null,
-  );
-  const docName = getEntityDocumentName(entry.prop);
-
-  /** @type {Record<string, unknown> | undefined} */
-  const system = docName === "Item"
-    ? buildVirtualGenericItemSystem(entry, subType, source, identifier)
-    : undefined;
+  const identifier = virtualIndexIdentifier(entry.englishName);
 
   return {
     _id: id,
@@ -542,21 +429,12 @@ export function reconstructGenericEntityIndexShape(entry, options = {}) {
     name,
     type: subType,
     img,
-    ...(originalName ? { originalName } : {}),
-    flags: {
-      ...(originalName ? { babele: { originalName } } : {}),
-      neptunium: {
-        key: entry.key,
-        prop: entry.prop,
-        source: entry.source,
-        rulesEdition: entry.rulesEdition,
-        library: entry.library,
-        pairingStatus: entry.pairingStatus,
-        englishName: entry.englishName,
-        chineseName: entry.chineseName,
-      },
+    ...virtualIndexNames(entry.prop, entry),
+    system: {
+      source: virtualIndexSource(entry),
+      ...(getEntityDocumentName(entry.prop) === "Item" && identifier ? { identifier } : {}),
+      ...genericIndexContext(entry, physical),
     },
-    ...(system ? { system } : {}),
   };
 }
 
@@ -715,6 +593,9 @@ export function buildNeptuniumTruesightPublications(usedSources, sourceCatalog, 
     }
 
     const display = resolveSourceDisplay(source, sourceCatalog, { lang });
+    // A token repeated on index rows is not a bibliographic declaration. Do not
+    // manufacture a common book for two otherwise unrelated implementations.
+    if (!display.known) continue;
     let label = display.abbreviation?.trim() || source;
     if (VERSION_LIKE_RE.test(label) || isKnownTerm(label) || emittedFoldedTerms.has(foldPublicationTerm(label))) {
       label = source;

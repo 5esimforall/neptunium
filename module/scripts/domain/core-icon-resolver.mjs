@@ -1536,9 +1536,10 @@ export function resolveTableDefaultIcon({ formula = null } = {}) {
 /**
  * Resolve virtual index preview `{ subType, img }` for `ecosystem.mjs` without fetching shard JSON.
  * @param {GenericEntityIndexEntry} entry
+ * @param {import('../../../types/snapshot.d.ts').PhysicalItemIndexIdentity["type"] | undefined} physicalType
  * @returns {{ subType: string, img: string }}
  */
-export function resolveVirtualEntityPreviewMeta(entry) {
+export function resolveVirtualEntityPreviewMeta(entry, physicalType) {
   switch (entry.prop) {
     case "class":
       return {
@@ -1613,11 +1614,7 @@ export function resolveVirtualEntityPreviewMeta(entry) {
     }
     case "item": {
       const code = (entry.itemType ?? "").split("|")[0]?.trim().toUpperCase() ?? "";
-      let subType = "equipment";
-      if (code === "M" || code === "R") subType = "weapon";
-      else if (["P", "SC", "WD", "A", "AF", "FD", "EXP"].includes(code)) subType = "consumable";
-      else if (["AT", "INS", "GS", "T"].includes(code)) subType = "tool";
-      else if (code === "G" || code === "$" || code === "TG" || code === "TAH") subType = "loot";
+      const subType = physicalType ?? "equipment";
 
       const img = resolveItemDefaultIcon({
         docType: subType,

@@ -241,7 +241,7 @@ export function inferAmmoSubtype(englishName, chineseName, typeCode) {
  * @param {string | null} englishName
  * @param {string | null} chineseName
  * @returns {{
- *   docType: Dnd5eGenericItemDocumentData["type"],
+ *   docType: import('../../../types/snapshot.d.ts').PhysicalItemIndexIdentity["type"],
  *   typeCode: string,
  *   systemType: { value: string, subtype?: string, baseItem?: string },
  *   isRangedWeapon: boolean,
@@ -249,7 +249,7 @@ export function inferAmmoSubtype(englishName, chineseName, typeCode) {
  *   toolAbility: string,
  * }}
  */
-function classifyItemDocumentType(item, englishName, chineseName) {
+export function classifyItemDocumentType(item, englishName, chineseName) {
   const rawTypeStr = typeof item.type === "string" ? item.type.trim() : "";
   const typeCode = rawTypeStr.split("|")[0]?.trim().toUpperCase() ?? "";
   const isWeapon = typeCode === "M"
@@ -397,6 +397,7 @@ export function convertItemRecord(record, options) {
   const desc = selectBilingualHtml(enHtml, zhHtml, descriptionLanguage);
 
   const classified = classifyItemDocumentType(structural, englishName, chineseName);
+  /** @type {Dnd5eGenericItemDocumentData["type"]} */
   let docType = classified.docType;
 
   const resolvedAuto = resolveEffectiveAutomation({

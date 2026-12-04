@@ -147,6 +147,17 @@ export function mapOptionalFeatureSubtype(rawCode) {
   return OPTIONAL_FEATURE_SUBTYPE_MAP[/** @type {keyof typeof OPTIONAL_FEATURE_SUBTYPE_MAP} */ (prefix)] ?? buildAsciiIdentifier(rawCode);
 }
 
+/** @param {unknown} category */
+export function mapFeatSubtype(category) {
+  switch (category) {
+    case "O": return "origin";
+    case "G": return "general";
+    case "FS": return "fightingStyle";
+    case "EB": return "epicBoon";
+    default: return "";
+  }
+}
+
 /**
  * Map a single 5etools `startingProficiencies.weapons` string (including `{@item dagger|phb|daggers}`) to a `dnd5e` Trait key.
  * @param {string} rawWeapon
@@ -1448,9 +1459,7 @@ export function convertFeatureRecord(record, options) {
     : (prop === "optionalfeature" ? "class" : "feat");
   const featSubtype = prop === "optionalfeature" && Array.isArray(structural.featureType) && structural.featureType[0]
     ? mapOptionalFeatureSubtype(String(structural.featureType[0]))
-    : (prop === "feat" && typeof structural.category === "string"
-      ? (structural.category === "O" ? "origin" : (structural.category === "G" ? "general" : (structural.category === "FS" ? "fightingStyle" : (structural.category === "EB" ? "epicBoon" : ""))))
-      : "");
+    : (prop === "feat" ? mapFeatSubtype(structural.category) : "");
 
   /** @type {Record<string, unknown>} */
   const system = {

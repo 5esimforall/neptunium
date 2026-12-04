@@ -415,9 +415,9 @@ test("domain ecosystem helpers construct deterministic virtual IDs, index shapes
   });
   assert.equal(subclassFeatureVirt.type, "feat");
   assert.deepEqual(subclassFeatureVirt.system.type, { value: "class", subtype: "" });
-  assert.equal(subclassFeatureVirt.system.classIdentifier, undefined);
+  assert.equal(subclassFeatureVirt.system.classIdentifier, "fighter");
   assert.equal(subclassFeatureVirt.system.requirements, "Champion 3");
-  assert.deepEqual(subclassFeatureVirt.system.prerequisites, { level: 3, items: [] });
+  assert.deepEqual(subclassFeatureVirt.system.prerequisites, { level: 3, items: ["subclass:champion"] });
 
   const featVirt = reconstructGenericEntityIndexShape({
     key: "feat|xphb|alert",
@@ -556,7 +556,7 @@ test("domain ecosystem helpers construct deterministic virtual IDs, index shapes
     itemType: "T",
   });
   assert.equal(thievesVirt.type, "tool");
-  assert.equal(Object.hasOwn(thievesVirt.system, "type"), false);
+  assert.deepEqual(thievesVirt.system.type, { value: "", baseItem: "thief" });
 
   const lootVirt = reconstructGenericEntityIndexShape({
     key: "item|phb|backpack",
