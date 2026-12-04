@@ -557,6 +557,43 @@
   gap: 0.5rem;
 }
 
+.neptunium-app .np-snapshot-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+  min-width: 0;
+}
+
+.neptunium-app .np-snapshot-time {
+  font-size: 0.82rem;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+/* A failed health check: the warning pill names the problem and the note beside it explains the likely cause. */
+.neptunium-app .np-snapshot-health {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--np-warning-line);
+  border-radius: 4px;
+  background: var(--np-warning-tint);
+}
+
+.neptunium-app .np-snapshot-health .np-pill {
+  flex: 0 0 auto;
+}
+
+.neptunium-app .np-snapshot-health-detail {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--np-warning-text);
+}
+
 .neptunium-app .np-snapshot-meta,
 .neptunium-app .np-snapshot-hash,
 .neptunium-app .np-cli-hint,

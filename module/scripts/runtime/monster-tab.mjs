@@ -14,9 +14,9 @@ import {
   buildEntityImportControls,
   createCommonFacets,
   createEntityTabShell,
-  createImportButtonSlot,
   translateCode,
 } from "./entity-tab-shell.mjs";
+import { createBusyControls } from "./runtime-utils.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -174,7 +174,7 @@ export function createMonsterTabController(ctx) {
 
   const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: cr ?? "—" });
 
-  const importButtonSlot = createImportButtonSlot(ctx.busy);
+  const importBusyControls = createBusyControls(ctx.busy);
 
   /** @type {Array<FacetDescriptor<MonsterIndexFacets>>} */
   const facets = [
@@ -307,7 +307,7 @@ export function createMonsterTabController(ctx) {
           void loadPreview(npFlags.key);
         },
         busy: ctx.busy,
-        importButtonSlot,
+        importBusyControls,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async targetId => {

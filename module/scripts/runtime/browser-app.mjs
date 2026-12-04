@@ -1,6 +1,7 @@
 // @ts-check
 
 import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
+import { formatSourceWarning } from "../domain/builder/source-warning.mjs";
 import { formatConversionNotice } from "../domain/conversion-notice.mjs";
 import { normalizePreferExternalMode } from "../domain/cpr-medkit.mjs";
 import { rulesEditionForDnd5eRulesVersion } from "../domain/dnd5e/dnd5e-rules.mjs";
@@ -635,6 +636,8 @@ export function createNeptuniumBrowserClass(deps) {
         fillSelect,
         t,
         tf,
+        getLang,
+        formatSourceWarning: warning => formatSourceWarning(warning, localize),
         feedback,
         getUser,
         getSettings,

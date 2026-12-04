@@ -27,6 +27,7 @@ import type {
   SnapshotManifest,
   SnapshotStoreRegistry,
   SourceCatalogEntry,
+  SourceWarning,
   SpellIndexEntry,
   SpellShardRecord,
 } from "./snapshot.d.ts";
@@ -538,6 +539,24 @@ export interface BrowserBusyState {
   set(active: boolean): void;
   /** Call `listener` after every change and return the function that unsubscribes it. */
   subscribe(listener: (active: boolean) => void): () => void;
+}
+
+/** A control whose enabled state follows the shared busy flag. */
+export interface BusyBoundControl {
+  disabled: boolean;
+}
+
+/**
+ * Controls of one view bound to the shared busy flag: each is disabled while any browser action runs or while
+ * its own `isEnabled` check fails.
+ */
+export interface BrowserBusyControls {
+  /** Bind `control` and set its disabled state at once; `isEnabled` defaults to always enabled. */
+  bind<T extends BusyBoundControl>(control: T, isEnabled?: () => boolean): T;
+  /** Drop every bound control, before a re-render binds its replacements. */
+  reset(): void;
+  /** Re-evaluate every bound control after a view-local condition changed. */
+  sync(): void;
 }
 
 /**
@@ -1205,7 +1224,7 @@ export interface BrowserSnapshotBuildOptions {
 export interface BrowserSnapshotBuildResult {
   manifest: SnapshotManifest;
   registry: SnapshotStoreRegistry;
-  warnings: string[];
+  warnings: SourceWarning[];
   totalFiles: number;
   totalBytes: number;
   auditCount: number;

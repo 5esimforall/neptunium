@@ -7,6 +7,7 @@ import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-st
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyControls} BrowserBusyControls */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CheckboxFacetDescriptor} CheckboxFacetDescriptor */
@@ -29,7 +30,6 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
-/** @typedef {{ mount: (button: HTMLButtonElement, targetsAvailable: boolean) => void }} ImportButtonSlot */
 /** @typedef {(prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null} FindExistingWorldDocument */
 
 export const ENTITY_PAGE_SIZE = 50;
@@ -118,33 +118,10 @@ function buildControlLabel(el, caption) {
 }
 
 /**
- * Keep the import button currently shown in one tab's detail pane in step with the shared busy flag,
- * so an action started anywhere in the browser disables every tab's import button. Each entity tab
- * owns one slot for its lifetime; re-rendered detail panes replace the mounted button instead of
- * adding subscriptions.
- * @param {BrowserBusyState} busy
- * @returns {ImportButtonSlot}
- */
-export function createImportButtonSlot(busy) {
-  /** @type {HTMLButtonElement | null} */
-  let button = null;
-  let hasTargets = false;
-  const sync = () => {
-    if (button) button.disabled = !hasTargets || busy.active;
-  };
-  busy.subscribe(sync);
-  return {
-    mount(nextButton, targetsAvailable) {
-      button = nextButton;
-      hasTargets = targetsAvailable;
-      sync();
-    },
-  };
-}
-
-/**
  * Build the shared NameMode / DescriptionLanguage / Target / Import control bar for entity detail panes.
  * Tabs return it from `renderDocument`; the shell appends it last so it stays pinned to the pane bottom.
+ * `importBusyControls` belongs to the tab's detail pane: each new bar replaces the previous bar's binding, and an
+ * action started anywhere in the browser disables the import button currently shown.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
@@ -161,7 +138,7 @@ export function createImportButtonSlot(busy) {
  *   setTargetId?: ((targetId: string) => void) | null,
  *   onPreviewOptionChange: () => void,
  *   busy: BrowserBusyState,
- *   importButtonSlot: ImportButtonSlot,
+ *   importBusyControls: BrowserBusyControls,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   runImport: (targetId: string, importOptions?: ItemImportOptions) => Promise<string>,
@@ -185,7 +162,7 @@ export function buildEntityImportControls(options) {
     setTargetId = null,
     onPreviewOptionChange,
     busy,
-    importButtonSlot,
+    importBusyControls,
     feedback,
     onMutationComplete,
     runImport,
@@ -261,7 +238,8 @@ export function buildEntityImportControls(options) {
 
   const importBtn = /** @type {HTMLButtonElement} */ (el("button", importButtonLabel, "np-btn np-btn-primary"));
   importBtn.type = "button";
-  importButtonSlot.mount(importBtn, targets.length > 0);
+  importBusyControls.reset();
+  importBusyControls.bind(importBtn, () => targets.length > 0);
   importBtn.onclick = async () => {
     if (busy.active || targets.length === 0) return;
     busy.set(true);

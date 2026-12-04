@@ -975,8 +975,8 @@ test("loadChineseDatasetFromFS loads ours/recipes(.json) fail-soft and buildSnap
     entityTypes: ["spell", "monster", "feat"],
   });
   assert.equal(chineseData.recipes?.length, 3);
-  assert.ok(chineseData.warnings.some(w => w.includes("ours/recipes/broken.json")));
-  assert.ok(chineseData.warnings.some(w => w.includes("ours/recipes.json")));
+  assert.ok(chineseData.warnings.some(w => w.code === "recipe-file-malformed" && w.params.path === "ours/recipes/broken.json"));
+  assert.ok(chineseData.warnings.some(w => w.code === "recipe-invalid" && w.params.path === "ours/recipes.json"));
 
   const artifacts = await buildSnapshotArtifacts({
     snapshotId: "snap-rec-build",

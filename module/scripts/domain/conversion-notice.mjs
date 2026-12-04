@@ -83,25 +83,40 @@ function interpolate(template, params) {
 }
 
 /**
- * Render a conversion notice for display: the localized `NEPTUNIUM.ConversionNotice.<code>` template when the
- * localizer knows it, otherwise the English template; codes without any template render as the raw code.
+ * Render a coded notice for display: the localized `<i18nPrefix><code>` template when the localizer knows it,
+ * otherwise the English template from `templates`; codes without any template render as the raw code.
+ * Conversion notices and snapshot source warnings share this rendering.
+ * @param {{ code: string, params?: ConversionNoticeParams }} notice
+ * @param {{ templates: Readonly<Record<string, string>>, i18nPrefix: string }} catalog
+ * @param {(key: string) => string} [localize] Returns the key itself when no translation exists.
+ * @returns {string}
+ */
+export function formatCodedNotice(notice, catalog, localize) {
+  const code = typeof notice?.code === "string" ? notice.code : "";
+  const params = notice?.params && typeof notice.params === "object" ? notice.params : {};
+  const key = `${catalog.i18nPrefix}${code}`;
+  const localized = typeof localize === "function" ? localize(key) : key;
+  const template = typeof localized === "string" && localized && localized !== key
+    ? localized
+    : (Object.prototype.hasOwnProperty.call(catalog.templates, code) ? catalog.templates[code] : null);
+  if (template !== null) return interpolate(template, params);
+  const paramText = Object.keys(params).length > 0 ? ` ${JSON.stringify(params)}` : "";
+  return `${code || "unknown"}${paramText}`;
+}
+
+/**
+ * Render a conversion notice for display through `NEPTUNIUM.ConversionNotice.<code>`, falling back to the
+ * English template and then to the raw code.
  * @param {{ code: string, params?: ConversionNoticeParams }} notice
  * @param {(key: string) => string} [localize] Returns the key itself when no translation exists.
  * @returns {string}
  */
 export function formatConversionNotice(notice, localize) {
-  const code = typeof notice?.code === "string" ? notice.code : "";
-  const params = notice?.params && typeof notice.params === "object" ? notice.params : {};
-  const key = `${CONVERSION_NOTICE_I18N_PREFIX}${code}`;
-  const localized = typeof localize === "function" ? localize(key) : key;
-  const template = typeof localized === "string" && localized && localized !== key
-    ? localized
-    : (Object.prototype.hasOwnProperty.call(CONVERSION_NOTICE_TEMPLATES, code)
-      ? CONVERSION_NOTICE_TEMPLATES[/** @type {ConversionNoticeCode} */ (code)]
-      : null);
-  if (template !== null) return interpolate(template, params);
-  const paramText = Object.keys(params).length > 0 ? ` ${JSON.stringify(params)}` : "";
-  return `${code || "unknown"}${paramText}`;
+  return formatCodedNotice(
+    notice,
+    { templates: CONVERSION_NOTICE_TEMPLATES, i18nPrefix: CONVERSION_NOTICE_I18N_PREFIX },
+    localize,
+  );
 }
 
 /**

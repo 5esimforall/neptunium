@@ -19,10 +19,10 @@ import {
   buildEntityImportControls,
   createCommonFacets,
   createEntityTabShell,
-  createImportButtonSlot,
   parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
+import { createBusyControls } from "./runtime-utils.mjs";
 import {
   SPELL_REVIEW_SORT_MODES,
   copyOrDownloadReviewReport,
@@ -195,7 +195,7 @@ export function createSpellsTabController(ctx) {
     return localized && localized !== mapped ? localized : (rawCode || "-");
   };
 
-  const importButtonSlot = createImportButtonSlot(ctx.busy);
+  const importBusyControls = createBusyControls(ctx.busy);
 
   const reviewToggleBtn = /** @type {HTMLButtonElement} */ (
     el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn")
@@ -385,7 +385,7 @@ export function createSpellsTabController(ctx) {
           void loadPreview(npFlags.key);
         },
         busy: ctx.busy,
-        importButtonSlot,
+        importBusyControls,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {

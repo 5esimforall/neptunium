@@ -4,8 +4,9 @@ import { formatAuditCsv } from "../domain/builder/audit-csv.mjs";
 import { DEFAULT_ENGLISH_REPO, DEFAULT_ENGLISH_REV } from "../domain/builder/source-loader.mjs";
 import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
+import { assessSnapshotHealth } from "../domain/snapshot-health.mjs";
 import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
-import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
+import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
@@ -18,9 +19,33 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotCounts} SnapshotCounts */
+/** @typedef {import('../../../types/snapshot.d.ts').SnapshotHealthFinding} SnapshotHealthFinding */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotRegistryEntry} SnapshotRegistryEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').SourceWarning} SourceWarning */
 
 const AUDIT_PAGE_SIZE = 50;
+
+/**
+ * Localize a snapshot timestamp (ISO 8601) for the interface language as a medium date and short time.
+ * Foundry's `cn` language code maps to the `zh-CN` locale; an unknown locale falls back to English, and an
+ * unparsable timestamp is returned unchanged.
+ * @param {string} iso
+ * @param {string} lang
+ * @param {{ timeZone?: string }} [options] Time zone override; the viewer's local zone by default.
+ * @returns {string}
+ */
+export function formatSnapshotTimestamp(iso, lang, options = {}) {
+  const date = new Date(iso);
+  if (typeof iso !== "string" || !iso.trim() || Number.isNaN(date.getTime())) return String(iso ?? "");
+  /** @type {Intl.DateTimeFormatOptions} */
+  const style = { dateStyle: "medium", timeStyle: "short", ...(options.timeZone ? { timeZone: options.timeZone } : {}) };
+  const locale = lang.toLowerCase() === "cn" ? "zh-CN" : lang;
+  try {
+    return new Intl.DateTimeFormat(locale, style).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en", style).format(date);
+  }
+}
 
 /**
  * Trigger a browser text file download safely when DOM APIs support object URLs.
@@ -53,6 +78,8 @@ function defaultDownloadText(filename, text, mimeType) {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   getLang: () => string,
+ *   formatSourceWarning: (warning: SourceWarning) => string,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   getSettings: () => { snapshotStorePath: string, activeSnapshotId: string | null },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
@@ -70,6 +97,8 @@ export function createSnapshotsTabController(ctx) {
     fillSelect,
     t,
     tf,
+    getLang,
+    formatSourceWarning,
     getUser,
     getSettings,
     activateSnapshot,
@@ -101,7 +130,7 @@ export function createSnapshotsTabController(ctx) {
   let pickedEnglishZip = null;
   /** @type {SnapshotBuildProgress | null} */
   let buildProgress = null;
-  /** @type {string[]} */
+  /** @type {SourceWarning[]} */
   let buildWarnings = [];
 
   // Audit inspector state
@@ -227,6 +256,19 @@ export function createSnapshotsTabController(ctx) {
   warningsBox.hidden = true;
 
   builderBody.append(builderGrid, builderActions, progressBox, warningsBox);
+
+  // Builder inputs follow the shared busy flag; Build also waits for a valid ID and both sources.
+  const builderBusy = createBusyControls(busy);
+  for (const control of [idInput, scopeSelect, zhPickBtn, enModeSelect, enZipBtn, repoInput, revInput, activateCheckbox]) {
+    builderBusy.bind(control);
+  }
+  builderBusy.bind(buildBtn, () => (
+    isValidSnapshotId(idInput.value.trim())
+    && Boolean(pickedChineseSummary?.valid)
+    && (englishMode !== "local-zip" || Boolean(pickedEnglishZip))
+  ));
+  /** Snapshot card actions follow the shared busy flag; each list render binds its new buttons. */
+  const cardBusy = createBusyControls(busy);
   builderDetails.append(builderSummary, builderBody);
   builderCard.append(builderDetails);
 
@@ -361,20 +403,7 @@ export function createSnapshotsTabController(ctx) {
       enZipStatus.textContent = t("Snapshot.Builder.EnglishZipUnselected");
     }
 
-    const actionRunning = busy.active || building;
-    idInput.disabled = actionRunning;
-    scopeSelect.disabled = actionRunning;
-    zhPickBtn.disabled = actionRunning;
-    enModeSelect.disabled = actionRunning;
-    enZipBtn.disabled = actionRunning;
-    repoInput.disabled = actionRunning;
-    revInput.disabled = actionRunning;
-    activateCheckbox.disabled = actionRunning;
-
-    const validId = isValidSnapshotId(idInput.value.trim());
-    const chineseReady = Boolean(pickedChineseSummary?.valid);
-    const englishReady = englishMode !== "local-zip" || Boolean(pickedEnglishZip);
-    buildBtn.disabled = actionRunning || !validId || !chineseReady || !englishReady;
+    builderBusy.sync();
     buildBtn.textContent = building
       ? t("Snapshot.Builder.BuildingButton")
       : t("Snapshot.Builder.BuildButton");
@@ -401,7 +430,7 @@ export function createSnapshotsTabController(ctx) {
       warningsBox.append(el("strong", tf("Snapshot.Builder.WarningsTitle", { count: buildWarnings.length })));
       const ul = el("ul");
       for (const warn of buildWarnings.slice(0, 15)) {
-        ul.append(el("li", warn));
+        ul.append(el("li", formatSourceWarning(warn)));
       }
       warningsBox.append(ul);
     } else {
@@ -463,9 +492,32 @@ export function createSnapshotsTabController(ctx) {
     return details;
   }
 
+  /**
+   * Join localized entity type names for a health explanation.
+   * @param {readonly string[]} types
+   */
+  function entityList(types) {
+    return types.map(entityLabel).join(t("Snapshot.Health.ListSeparator"));
+  }
+
+  /**
+   * Build the warning pill and explanation for one failed snapshot health check.
+   * @param {SnapshotHealthFinding} finding
+   * @returns {HTMLElement}
+   */
+  function createHealthNotice(finding) {
+    const notice = el("div", null, `np-snapshot-health np-snapshot-health-${finding.code}`);
+    notice.append(
+      el("span", t(`Snapshot.Health.${finding.code}.Pill`), "np-pill np-pill-warn"),
+      el("p", tf(`Snapshot.Health.${finding.code}.Detail`, { entities: entityList(finding.entityTypes) }), "np-snapshot-health-detail"),
+    );
+    return notice;
+  }
+
   function renderSnapshotsList() {
     const prevViewScroll = readScrollTop(view);
     snapshotsList.replaceChildren();
+    cardBusy.reset();
     const isGM = Boolean(getUser()?.isGM);
 
     if (!registryState?.ok) {
@@ -505,15 +557,17 @@ export function createSnapshotsTabController(ctx) {
       return;
     }
 
-    const actionRunning = busy.active || building;
-
     for (const item of visible) {
       const isActive = item.id === resolvedSnapshotId;
       const isArchived = isEntryArchived(item);
       const cardClass = `np-snapshot-card${isActive ? " is-active" : ""}${isArchived ? " is-archived" : ""}`;
       const card = el("article", null, cardClass);
       const top = el("div", null, "np-snapshot-card-head");
-      const title = el("strong", item.id, "np-snapshot-id");
+      const titleBlock = el("div", null, "np-snapshot-title");
+      const createdAt = el("time", formatSnapshotTimestamp(item.createdAt, getLang()), "np-snapshot-time");
+      createdAt.setAttribute("datetime", item.createdAt);
+      createdAt.title = item.createdAt;
+      titleBlock.append(el("strong", item.id, "np-snapshot-id"), createdAt);
       const actions = el("div", null, "np-snapshot-actions");
 
       if (isActive) {
@@ -523,11 +577,10 @@ export function createSnapshotsTabController(ctx) {
         if (isGM && snapshotManager) {
           const restoreBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.RestoreButton"), "np-btn np-btn-secondary np-restore-btn"));
           restoreBtn.type = "button";
-          restoreBtn.disabled = actionRunning;
+          cardBusy.bind(restoreBtn);
           restoreBtn.onclick = async () => {
             if (busy.active || building || !snapshotManager) return;
             busy.set(true);
-            restoreBtn.disabled = true;
             feedback.clear();
             try {
               await snapshotManager.unarchiveSnapshot(item.id);
@@ -545,11 +598,10 @@ export function createSnapshotsTabController(ctx) {
       } else if (isGM) {
         const switchBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ActivateButton"), "np-btn np-btn-primary np-activate-btn"));
         switchBtn.type = "button";
-        switchBtn.disabled = actionRunning;
+        cardBusy.bind(switchBtn);
         switchBtn.onclick = async () => {
           if (busy.active || building) return;
           busy.set(true);
-          switchBtn.disabled = true;
           feedback.clear();
           try {
             await activateSnapshot(item.id);
@@ -567,11 +619,10 @@ export function createSnapshotsTabController(ctx) {
         if (snapshotManager) {
           const archiveBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ArchiveButton"), "np-btn np-btn-secondary np-archive-btn"));
           archiveBtn.type = "button";
-          archiveBtn.disabled = actionRunning;
+          cardBusy.bind(archiveBtn);
           archiveBtn.onclick = async () => {
             if (busy.active || building || !snapshotManager) return;
             busy.set(true);
-            archiveBtn.disabled = true;
             feedback.clear();
             try {
               await snapshotManager.archiveSnapshot(item.id);
@@ -591,13 +642,16 @@ export function createSnapshotsTabController(ctx) {
       if (snapshotManager) {
         const auditBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.InspectAuditButton"), "np-btn np-btn-secondary np-inspect-audit-btn"));
         auditBtn.type = "button";
-        auditBtn.disabled = actionRunning || auditLoading;
+        cardBusy.bind(auditBtn, () => !auditLoading);
         auditBtn.onclick = () => openAuditInspector(item.id);
         actions.append(auditBtn);
       }
 
-      top.append(title, actions);
+      top.append(titleBlock, actions);
       card.append(top);
+      for (const finding of assessSnapshotHealth(item)) {
+        card.append(createHealthNotice(finding));
+      }
 
       const spellCounts = item.countsByType?.spell ?? item.counts;
       card.append(
@@ -667,7 +721,6 @@ export function createSnapshotsTabController(ctx) {
         el(
           "p",
           tf("Snapshot.HashMetaLine", {
-            createdAt: item.createdAt,
             hash: item.contentHash.slice(0, 12),
             total: item.counts.total,
           }),
@@ -852,6 +905,7 @@ export function createSnapshotsTabController(ctx) {
     auditFilter.prop = "";
     auditFilter.text = "";
     auditSearch.value = "";
+    cardBusy.sync();
     renderAuditInspector({ resetScroll: true });
 
     try {
@@ -865,6 +919,7 @@ export function createSnapshotsTabController(ctx) {
     } finally {
       if (auditTargetId === snapshotId || auditTargetId === null) {
         auditLoading = false;
+        cardBusy.sync();
         renderAuditInspector({ resetScroll: true });
       }
     }

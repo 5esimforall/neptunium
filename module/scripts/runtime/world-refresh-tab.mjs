@@ -1,6 +1,6 @@
 // @ts-check
 
-import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
+import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
@@ -128,6 +128,20 @@ export function createWorldRefreshTabController(ctx) {
 
   view.append(heading, hint, scanToolbar, summaryPills, actionBar, applyReportBox, tableContainer);
 
+  // Every control follows the shared busy flag, so a scan, apply, import, or snapshot action anywhere in the
+  // browser disables them; each also waits for its own precondition.
+  const controls = createBusyControls(busy);
+  controls.bind(actorItemsCheckbox);
+  controls.bind(unclaimedCheckbox);
+  controls.bind(scanBtn, () => Boolean(activeSnapshotId));
+  controls.bind(statusFilterSel);
+  controls.bind(modeSelect);
+  controls.bind(selectAllBtn, () => getApplicableUuids().size > 0);
+  controls.bind(clearSelBtn, () => selectedUuids.size > 0);
+  controls.bind(applyBtn, () => selectedUuids.size > 0);
+  /** Row checkboxes of the rendered table; a table rebuild binds its new rows. */
+  const rowControls = createBusyControls(busy);
+
   /**
    * Localize a diff status token cleanly.
    * @param {WorldRefreshDiffStatus} status
@@ -199,24 +213,28 @@ export function createWorldRefreshTabController(ctx) {
     }
   }
 
-  function syncSelectionControls() {
-    const actionRunning = busy.active || scanning || applying;
-    const applicableUuids = new Set(
+  /**
+   * UUIDs of scanned entries the selected mode can refresh.
+   * @returns {Set<string>}
+   */
+  function getApplicableUuids() {
+    return new Set(
       (scanResult?.entries ?? []).filter(e => isEntryApplicableForMode(e, selectedMode)).map(e => e.uuid),
     );
+  }
+
+  function syncSelectionControls() {
+    const applicableUuids = getApplicableUuids();
     for (const uuid of [...selectedUuids]) {
       if (!applicableUuids.has(uuid)) selectedUuids.delete(uuid);
     }
 
     for (const [uuid, cb] of rowCheckboxes.entries()) {
-      const applicable = applicableUuids.has(uuid);
-      cb.disabled = actionRunning || !applicable;
-      cb.checked = applicable && selectedUuids.has(uuid);
+      cb.checked = applicableUuids.has(uuid) && selectedUuids.has(uuid);
     }
 
-    selectAllBtn.disabled = actionRunning || applicableUuids.size === 0;
-    clearSelBtn.disabled = actionRunning || selectedUuids.size === 0;
-    applyBtn.disabled = actionRunning || selectedUuids.size === 0;
+    controls.sync();
+    rowControls.sync();
     applyBtn.textContent = applying
       ? t("WorldRefresh.Applying")
       : tf("WorldRefresh.ApplyButtonCount", { count: selectedUuids.size });
@@ -225,11 +243,8 @@ export function createWorldRefreshTabController(ctx) {
   function render() {
     if (!getUser()?.isGM || !worldRefreshService) return;
 
-    const actionRunning = busy.active || scanning || applying;
     const hasSnapshot = Boolean(activeSnapshotId);
-    actorItemsCheckbox.disabled = actionRunning;
-    unclaimedCheckbox.disabled = actionRunning;
-    scanBtn.disabled = actionRunning || !hasSnapshot;
+    controls.sync();
     scanBtn.textContent = scanning ? t("WorldRefresh.Scanning") : t("WorldRefresh.ScanButton");
 
     if (!scanResult) {
@@ -238,6 +253,7 @@ export function createWorldRefreshTabController(ctx) {
       tableRendered = false;
       renderedScanResult = null;
       rowCheckboxes.clear();
+      rowControls.reset();
       savedTableScrollTop = 0;
       renderApplyReport();
       tableContainer.replaceChildren();
@@ -292,8 +308,6 @@ export function createWorldRefreshTabController(ctx) {
     }
 
     modeSelect.value = selectedMode;
-    statusFilterSel.disabled = actionRunning;
-    modeSelect.disabled = actionRunning;
 
     renderApplyReport();
 
@@ -307,6 +321,7 @@ export function createWorldRefreshTabController(ctx) {
 
     const filtered = getFilteredEntries();
     rowCheckboxes.clear();
+    rowControls.reset();
     tableContainer.replaceChildren();
     tableRendered = true;
     renderedScanResult = scanResult;
@@ -348,6 +363,7 @@ export function createWorldRefreshTabController(ctx) {
         syncSelectionControls();
       };
       rowCheckboxes.set(entry.uuid, cb);
+      rowControls.bind(cb, () => isEntryApplicableForMode(entry, selectedMode));
       checkCell.append(cb);
 
       const docCell = el("td");
@@ -546,6 +562,7 @@ export function createWorldRefreshTabController(ctx) {
       tableRendered = false;
       renderedScanResult = null;
       rowCheckboxes.clear();
+      rowControls.reset();
       savedTableScrollTop = 0;
     }
   }

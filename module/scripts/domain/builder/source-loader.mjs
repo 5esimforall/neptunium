@@ -3,6 +3,7 @@
 import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, mapWithConcurrency, normalizeKeyPart } from "../identity.mjs";
 import { validateRecipeList } from "../recipes/validator.mjs";
 import { sha256Hex } from "./hash-utils.mjs";
+import { sourceWarning } from "./source-warning.mjs";
 import { parseZipBytes } from "./zip-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -24,6 +25,7 @@ import { parseZipBytes } from "./zip-core.mjs";
 /** @typedef {import('../../../../types/snapshot.d.ts').LoadedEnglishDataset} LoadedEnglishDataset */
 /** @typedef {import('../../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
 /** @typedef {import('../../../../types/snapshot.d.ts').SnapshotSourceInfo} SnapshotSourceInfo */
+/** @typedef {import('../../../../types/snapshot.d.ts').SourceWarning} SourceWarning */
 /** @typedef {import('../../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 /** @typedef {import('../../../../types/snapshot.d.ts').ZipArchiveReader} ZipArchiveReader */
 
@@ -827,7 +829,7 @@ export async function loadChineseDatasetFromFS({
 
   /** @type {Array<{ label: string, sha256: string }>} */
   const signatureParts = [];
-  /** @type {string[]} */
+  /** @type {SourceWarning[]} */
   const warnings = [];
 
   reportProgress(onProgress, "read-chinese-site", 0, 1, "Reading site.zip");
@@ -924,9 +926,7 @@ export async function loadChineseDatasetFromFS({
       try {
         doc = JSON.parse(`{${chunkText}}`);
       } catch (error) {
-        warnings.push(
-          `Skipped malformed brew fragment "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
-        );
+        warnings.push(sourceWarning("brew-fragment-malformed", relPath, error));
         continue;
       }
 
@@ -994,9 +994,7 @@ export async function loadChineseDatasetFromFS({
     try {
       doc = JSON.parse(rawText);
     } catch (error) {
-      warnings.push(
-        `Skipped malformed ours/brew file "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+      warnings.push(sourceWarning("ours-brew-malformed", relPath, error));
       continue;
     }
 
@@ -1077,9 +1075,7 @@ export async function loadChineseDatasetFromFS({
     try {
       doc = JSON.parse(rawText);
     } catch (error) {
-      warnings.push(
-        `Skipped malformed Chinese sideData file "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+      warnings.push(sourceWarning("side-data-malformed", relPath, error));
       continue;
     }
 
@@ -1118,15 +1114,13 @@ export async function loadChineseDatasetFromFS({
     try {
       parsedDoc = JSON.parse(rawText);
     } catch (error) {
-      warnings.push(
-        `Skipped malformed recipe file "${relPath}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+      warnings.push(sourceWarning("recipe-file-malformed", relPath, error));
       continue;
     }
     const validation = validateRecipeList(parsedDoc, { requireBilingual: false });
     recipes.push(...validation.validRecipes);
     for (const err of validation.errors) {
-      warnings.push(`Skipped invalid recipe in "${relPath}": ${err}`);
+      warnings.push(sourceWarning("recipe-invalid", relPath, err));
     }
   }
 

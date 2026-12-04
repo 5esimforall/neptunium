@@ -41,6 +41,29 @@ export interface SnapshotCounts {
   withSideData: number;
 }
 
+/** Source files a snapshot build skipped (see `domain/builder/source-warning.mjs`). */
+export type SourceWarningCode =
+  | "brew-fragment-malformed"
+  | "ours-brew-malformed"
+  | "side-data-malformed"
+  | "recipe-file-malformed"
+  | "recipe-invalid";
+
+/** Coded snapshot build warning; `params.path` names the skipped file and `params.error` the parser message. */
+export interface SourceWarning {
+  readonly code: SourceWarningCode;
+  readonly params: Readonly<{ path: string, error: string }>;
+}
+
+/** Snapshot health checks run on manifest statistics (see `domain/snapshot-health.mjs`). */
+export type SnapshotHealthCode = "missing-english-source" | "pairing-failed";
+
+/** One failed health check and the entity types it applies to, in snapshot entity order. */
+export interface SnapshotHealthFinding {
+  code: SnapshotHealthCode;
+  entityTypes: string[];
+}
+
 export interface SnapshotManifest {
   schemaVersion: 1;
   id: string;
@@ -253,7 +276,7 @@ export interface LoadedChineseDataset {
   recipes?: RuleRecipe[];
   books: Raw5etoolsBookMeta[];
   sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta; library: LibraryKind }>;
-  warnings: string[];
+  warnings: SourceWarning[];
   meta: SnapshotSourceInfo;
 }
 
@@ -268,7 +291,7 @@ export interface LoadedEnglishDataset {
   entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
   recipes?: RuleRecipe[];
   books: Raw5etoolsBookMeta[];
-  warnings: string[];
+  warnings: SourceWarning[];
   meta: SnapshotSourceInfo;
 }
 

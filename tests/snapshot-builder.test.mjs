@@ -175,9 +175,11 @@ test("loadChineseDatasetFromFS, buildSnapshotArtifacts, writeSnapshotWithAdapter
     fs: createMemoryVirtualFS("mem-cn", fsMap),
     entityTypes: ALL_ENTITY_TYPES,
   });
-  assert.equal(chineseData.warnings.length, 2);
-  assert.match(chineseData.warnings[0], /Broken\.json/);
-  assert.match(chineseData.warnings[1], /坏侧载\.json/);
+  assert.deepEqual(chineseData.warnings.map(warning => [warning.code, warning.params.path]), [
+    ["brew-fragment-malformed", "brew/feat/Broken.json"],
+    ["side-data-malformed", "ours/sidedata/坏侧载.json"],
+  ]);
+  assert.ok(chineseData.warnings.every(warning => typeof warning.params.error === "string" && warning.params.error));
   assert.equal(chineseData.spells.length, 2);
   assert.equal(chineseData.spellSideData?.length, 1);
   assert.equal(chineseData.monsterSideData?.length, 1);

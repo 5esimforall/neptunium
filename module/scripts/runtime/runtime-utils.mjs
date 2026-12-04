@@ -82,3 +82,31 @@ export function createBusyState() {
     },
   };
 }
+
+/**
+ * Bind the controls of one view to the shared busy flag. A bound control is disabled while any browser action
+ * runs, wherever it started, or while its own `isEnabled` check fails. A view that rebuilds its controls calls
+ * `reset()` before binding the new ones, so the binding never keeps detached controls; the busy subscription
+ * lives as long as the view.
+ * @param {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} busy
+ * @returns {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyControls}
+ */
+export function createBusyControls(busy) {
+  /** @type {Array<{ control: { disabled: boolean }, isEnabled: () => boolean }>} */
+  let bound = [];
+  const sync = () => {
+    for (const { control, isEnabled } of bound) control.disabled = busy.active || !isEnabled();
+  };
+  busy.subscribe(sync);
+  return {
+    bind(control, isEnabled = () => true) {
+      bound.push({ control, isEnabled });
+      control.disabled = busy.active || !isEnabled();
+      return control;
+    },
+    reset() {
+      bound = [];
+    },
+    sync,
+  };
+}

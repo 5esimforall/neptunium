@@ -26,10 +26,10 @@ import {
   buildEntityImportControls,
   createCommonFacets,
   createEntityTabShell,
-  createImportButtonSlot,
   parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
+import { createBusyControls } from "./runtime-utils.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -320,7 +320,7 @@ export function createGenericEntityTabController(ctx) {
     categoryFacet("subprop", t("Filter.SubtypeAll"), values => buildCodeSelectItems(t, "Subprop", values.subprops)),
   ];
 
-  const importButtonSlot = createImportButtonSlot(ctx.busy);
+  const importBusyControls = createBusyControls(ctx.busy);
 
   /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult, GenericEntityFacets>>} */
   const shell = createEntityTabShell({
@@ -459,7 +459,7 @@ export function createGenericEntityTabController(ctx) {
           void loadPreview(npFlags.key);
         },
         busy: ctx.busy,
-        importButtonSlot,
+        importBusyControls,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {
