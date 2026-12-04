@@ -956,7 +956,25 @@ export interface MonsterSpellReference {
   prepared: number;
   usesMax: string;
   recoveryPeriod: string;
-  frequencyLabel: string;
+  frequency: MonsterSpellFrequency;
+}
+
+/** Recovery window of a limited-use innate spell (`daily`, `rest`, `weekly`, `yearly` in 5etools). */
+export type MonsterSpellUsePeriod = "day" | "rest" | "week" | "year";
+
+/** How often a monster casts a referenced spell; the browser localizes it for display. */
+export type MonsterSpellFrequency =
+  | { kind: "atWill" }
+  | { kind: "ritual" }
+  | { kind: "uses"; count: number; per: MonsterSpellUsePeriod }
+  | { kind: "cantrip" }
+  | { kind: "level"; level: number };
+
+/** Snapshot spell index names matched to a monster spell reference for browser display. */
+export interface MonsterSpellReferenceName {
+  key: string;
+  englishName: string | null;
+  chineseName: string | null;
 }
 
 export interface MonsterConversionOptions {
@@ -978,6 +996,8 @@ export interface MonsterConversionResult {
 export interface MonsterPreviewResult extends MonsterConversionResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
+  /** Browser preview only: snapshot spell names aligned with `spellReferences` (`null` when unmatched). */
+  spellReferenceNames?: ReadonlyArray<MonsterSpellReferenceName | null>;
 }
 
 export type MonsterSortMode = "default" | "cr-asc" | "cr-desc" | "name-asc" | "name-desc" | "source-asc" | "edition-desc";
@@ -1073,6 +1093,11 @@ export interface SpellImporter {
     options?: { snapshotId?: string | null },
   ): Promise<{ record: MonsterShardRecord; snapshotId: string }>;
   prepareMonsterDocument(record: MonsterShardRecord, overrides?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
+  /** Match monster spell references to snapshot spell index names for browser display; unmatched references yield `null`. */
+  describeMonsterSpellReferences(
+    spellReferences: readonly MonsterSpellReference[],
+    options?: { snapshotId?: string | null; rulesEdition?: RulesEdition },
+  ): Promise<Array<MonsterSpellReferenceName | null>>;
   listMonsterImportTargets(): ImportTargetDescriptor[];
   importMonsterData(
     documentData: Dnd5eNpcDocumentData,

@@ -206,6 +206,7 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
           ability: "int",
           headerEntries: ["The archmage is an 18th-level spellcaster."],
           will: ["{@spell disguise self}", "{@spell invisibility}"],
+          daily: { "1e": ["{@spell fly}"] },
           spells: {
             "0": { spells: ["{@spell fire bolt}"] },
             "1": { slots: 4, spells: ["{@spell mage armor}"] },
@@ -242,6 +243,11 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
   assert.match(converted.document.system.traits.dr.custom, /stoneskin/);
   assert.ok(converted.spellReferences.some(r => r.englishName === "fire bolt" && r.method === "atwill"));
   assert.ok(converted.spellReferences.some(r => r.englishName === "time stop" && r.method === "spell"));
+  const frequencyOf = name => converted.spellReferences.find(r => r.englishName === name)?.frequency;
+  assert.deepEqual(frequencyOf("disguise self"), { kind: "atWill" });
+  assert.deepEqual(frequencyOf("fly"), { kind: "uses", count: 1, per: "day" });
+  assert.deepEqual(frequencyOf("fire bolt"), { kind: "cantrip" });
+  assert.deepEqual(frequencyOf("time stop"), { kind: "level", level: 9 });
 
   const zhOnly = convertMonsterRecord({
     identity: {

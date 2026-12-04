@@ -24,6 +24,7 @@ import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellSource} Dnd5eSpellSource */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellUsePeriod} MonsterSpellUsePeriod */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
@@ -328,7 +329,7 @@ export function extractSpellcastingData(monster) {
             prepared: 2,
             usesMax: "",
             recoveryPeriod: "",
-            frequencyLabel: "At Will",
+            frequency: { kind: "atWill" },
           });
         }
       }
@@ -344,7 +345,7 @@ export function extractSpellcastingData(monster) {
             prepared: 1,
             usesMax: "",
             recoveryPeriod: "",
-            frequencyLabel: "Ritual",
+            frequency: { kind: "ritual" },
           });
         }
       }
@@ -353,9 +354,9 @@ export function extractSpellcastingData(monster) {
     /**
      * @param {Record<string, unknown[]> | undefined} mapObj
      * @param {string} recoveryPeriod
-     * @param {string} unitSuffix
+     * @param {MonsterSpellUsePeriod} per
      */
-    const ingestFrequencyBucket = (mapObj, recoveryPeriod, unitSuffix) => {
+    const ingestFrequencyBucket = (mapObj, recoveryPeriod, per) => {
       if (!mapObj) return;
       for (const [freqKey, entries] of Object.entries(mapObj)) {
         if (!Array.isArray(entries)) continue;
@@ -370,17 +371,17 @@ export function extractSpellcastingData(monster) {
               prepared: 1,
               usesMax,
               recoveryPeriod,
-              frequencyLabel: `${usesMax}${unitSuffix}`,
+              frequency: { kind: "uses", count: Number(usesMax), per },
             });
           }
         }
       }
     };
 
-    ingestFrequencyBucket(asFrequencyMap(sc.daily), "day", "/day");
-    ingestFrequencyBucket(asFrequencyMap(sc.rest), "sr", "/rest");
-    ingestFrequencyBucket(asFrequencyMap(sc.weekly), "", "/week");
-    ingestFrequencyBucket(asFrequencyMap(sc.yearly), "", "/year");
+    ingestFrequencyBucket(asFrequencyMap(sc.daily), "day", "day");
+    ingestFrequencyBucket(asFrequencyMap(sc.rest), "sr", "rest");
+    ingestFrequencyBucket(asFrequencyMap(sc.weekly), "", "week");
+    ingestFrequencyBucket(asFrequencyMap(sc.yearly), "", "year");
 
     if (sc.spells && typeof sc.spells === "object") {
       for (const lvlKey of SLOT_ORDER) {
@@ -413,7 +414,7 @@ export function extractSpellcastingData(monster) {
                 prepared: isCantrip ? 2 : 1,
                 usesMax: "",
                 recoveryPeriod: "",
-                frequencyLabel: isCantrip ? "Cantrip" : `Level ${lvlKey}`,
+                frequency: isCantrip ? { kind: "cantrip" } : { kind: "level", level: Number(lvlKey) },
               });
             }
           }

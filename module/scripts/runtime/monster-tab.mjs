@@ -1,5 +1,6 @@
 // @ts-check
 
+import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { computeProficiencyBonus } from "../domain/monster-converter.mjs";
 import {
   MONSTER_SORT_MODES,
@@ -60,6 +61,25 @@ function formatMod(score) {
 function abilityLabel(labels, ability) {
   const label = labels.abilityAbbreviation(ability);
   return label === ability ? ability.toUpperCase() : label;
+}
+
+/** `NEPTUNIUM.Monster.SpellFrequency.*` suffixes for each limited-use recovery window. */
+const SPELL_USE_PERIOD_KEYS = Object.freeze({ day: "PerDay", rest: "PerRest", week: "PerWeek", year: "PerYear" });
+
+/**
+ * Localize how often a monster casts a referenced spell.
+ * @param {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellFrequency} frequency
+ * @param {{ t: (suffix: string) => string, tf: (suffix: string, data: Record<string, unknown>) => string }} i18n
+ * @returns {string}
+ */
+export function formatMonsterSpellFrequency(frequency, { t, tf }) {
+  switch (frequency.kind) {
+    case "atWill": return t("Monster.SpellFrequency.AtWill");
+    case "ritual": return t("Monster.SpellFrequency.Ritual");
+    case "uses": return tf(`Monster.SpellFrequency.${SPELL_USE_PERIOD_KEYS[frequency.per]}`, { count: frequency.count });
+    case "cantrip": return t("Spell.Cantrip");
+    case "level": return tf("Spell.LevelN", { level: frequency.level });
+  }
 }
 
 /**
@@ -246,11 +266,19 @@ export function createMonsterTabController(ctx) {
     }),
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadMonsterRecordForKey(key, entry);
-      return importer.prepareMonsterDocument(record, {
-        snapshotId: ctx.getSnapshotId() ?? undefined,
+      const snapshotId = ctx.getSnapshotId() ?? undefined;
+      const prepared = await importer.prepareMonsterDocument(record, {
+        snapshotId,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
       });
+      const spellReferenceNames = prepared.spellReferences.length > 0
+        ? await importer.describeMonsterSpellReferences(prepared.spellReferences, {
+          snapshotId,
+          rulesEdition: prepared.document.flags.neptunium.rulesEdition,
+        })
+        : [];
+      return { ...prepared, spellReferenceNames };
     },
     renderDocument: (detailPane, previewResult, { allEntries, loadPreview }) => {
       const doc = previewResult.document;
@@ -449,9 +477,12 @@ export function createMonsterTabController(ctx) {
         const spSection = el("div", null, "np-monster-spells");
         spSection.append(el("h3", `${t("Field.Spellcasting")} (${previewResult.spellReferences.length})`, "np-section-heading"));
         const spList = el("ul", null, "np-spell-ref-list");
-        for (const ref of previewResult.spellReferences) {
-          spList.append(el("li", `${ref.englishName}${ref.frequencyLabel ? ` (${ref.frequencyLabel})` : ""}`));
-        }
+        previewResult.spellReferences.forEach((ref, index) => {
+          const matched = previewResult.spellReferenceNames?.[index];
+          const title = matched ? getEntryRowTitle(matched) : { name: ref.englishName, englishName: null };
+          const name = title.englishName ? `${title.name} · ${title.englishName}` : title.name;
+          spList.append(el("li", `${name} (${formatMonsterSpellFrequency(ref.frequency, { t, tf })})`));
+        });
         spSection.append(spList);
         detailPane.append(spSection);
       }

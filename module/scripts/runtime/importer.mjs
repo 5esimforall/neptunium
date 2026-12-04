@@ -84,6 +84,7 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReferenceName} MonsterSpellReferenceName */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PreferExternalAutomationMode} PreferExternalAutomationMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellConversionOptions} SpellConversionOptions */
@@ -1783,6 +1784,27 @@ export function createSpellImporter(deps) {
   }
 
   /**
+   * Match monster spell references to snapshot spell index names for browser display.
+   * Uses the same matcher as {@link resolveMonsterSpellItems}; unmatched references and missing snapshots yield `null`.
+   * @param {readonly MonsterSpellReference[]} spellReferences
+   * @param {{ snapshotId?: string | null, rulesEdition?: RulesEdition }} [options]
+   * @returns {Promise<Array<MonsterSpellReferenceName | null>>}
+   */
+  async function describeMonsterSpellReferences(spellReferences, options = {}) {
+    if (spellReferences.length === 0) return [];
+    const ctx = await resolveActiveContext();
+    const snapshotId = options.snapshotId ?? ctx.snapshotId;
+    if (!snapshotId || !ctx.storePath) return spellReferences.map(() => null);
+    const sourceAliasMap = await getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
+    const spellPool = await getSnapshotCorrespondencePool(ctx.storePath, snapshotId, ["spell"], sourceAliasMap);
+    const edition = options.rulesEdition ?? "unknown";
+    return spellReferences.map(ref => {
+      const entry = matchSpellRefInSnapshotPool(ref, spellPool, edition, sourceAliasMap);
+      return entry ? { key: entry.key, englishName: entry.englishName ?? null, chineseName: entry.chineseName ?? null } : null;
+    });
+  }
+
+  /**
    * Convert a monster shard record and enrich portrait, token, and embedded action icons ONLY
    * (never overwriting converted stats, damage, or activities).
    * @param {MonsterShardRecord} record
@@ -3163,6 +3185,7 @@ export function createSpellImporter(deps) {
     importSpellData,
     loadMonsterRecordForKey,
     prepareMonsterDocument,
+    describeMonsterSpellReferences,
     listMonsterImportTargets,
     resolveMonsterSpellItems,
     importMonsterData,

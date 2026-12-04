@@ -266,7 +266,22 @@ function makeHarness() {
       listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
       async importSpellData() { return null; },
       async loadMonsterRecordForKey(key) { return { record: { key }, snapshotId: "snap-labels" }; },
-      async prepareMonsterDocument() { return { ...preview(monsterDoc), spellReferences: [] }; },
+      async prepareMonsterDocument() {
+        const ref = { source: null, prepared: 1, usesMax: "", recoveryPeriod: "" };
+        return {
+          ...preview(monsterDoc),
+          spellReferences: [
+            { ...ref, englishName: "fireball", method: "innate", usesMax: "1", recoveryPeriod: "day", frequency: { kind: "uses", count: 1, per: "day" } },
+            { ...ref, englishName: "mage hand", method: "atwill", prepared: 2, frequency: { kind: "atWill" } },
+            { ...ref, englishName: "time stop", method: "spell", frequency: { kind: "level", level: 9 } },
+          ],
+        };
+      },
+      async describeMonsterSpellReferences(refs) {
+        return refs.map(ref => (ref.englishName === "fireball"
+          ? { key: "spell|xphb|fireball", englishName: "Fireball", chineseName: "火球术" }
+          : null));
+      },
       listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
       async importMonsterData() { return null; },
       async loadEntityRecordForKey(_prop, key) { return { record: { key }, snapshotId: "snap-labels" }; },
@@ -335,6 +350,10 @@ test("browser detail panes and filters show dnd5e labels and Neptunium fragments
     assert.equal(crPill?.textContent, "挑战等级 17");
     const attackSummary = findAll(monsterView, n => hasClass(n, "np-monster-item-head"))[0];
     assert.match(attackSummary.textContent, /充能 5–6 · 命中 \+14 · 敏豁免 DC 21/);
+    const spellRefs = findAll(monsterView, n => hasClass(n, "np-spell-ref-list"))[0]
+      .children.filter(c => typeof c !== "string").map(n => n.textContent);
+    assert.deepEqual(spellRefs, ["火球术 · Fireball (每日 1 次)", "mage hand (随意)", "time stop (9 环)"],
+      "matched spells show snapshot names, unmatched ones keep the reference, and frequencies are localized");
 
     await app.navigate({ tab: "item", key: "item|xdmg|potion of healing" });
     const compendiumView = findAll(root, n => hasClass(n, "np-compendium-view"))[0];
