@@ -81,6 +81,7 @@ declare module "fvtt-types/configuration" {
     "neptunium.preferExternalAutomationOnImport": PreferExternalAutomationMode;
     "neptunium.medkitProviderScope": MedkitProviderScope;
     "neptunium.medkitPriority": number;
+    "neptunium.spellReviewRecordsJson": string;
     "babele.directory": string;
   }
 

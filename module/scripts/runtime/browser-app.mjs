@@ -11,6 +11,7 @@ import { createBabeleTabController } from "./babele-tab.mjs";
 import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
+import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 
 /** @typedef {import('../../../types/babele.d.ts').BabelePackManager} BabelePackManager */
@@ -60,6 +61,25 @@ function el(tag, text = null, cls = null) {
   if (text !== null && text !== undefined) node.textContent = text;
   if (cls) node.className = cls;
   return node;
+}
+
+/** @typedef {import('./spell-review.mjs').SpellReviewRecord} SpellReviewRecord */
+/** @typedef {import('./spell-review.mjs').SpellReviewRecordMap} SpellReviewRecordMap */
+/** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
+
+/**
+ * Read persisted spell review records safely even when minimal test stubs omit `game.settings`.
+ * @returns {SpellReviewRecordMap}
+ */
+function readStoredSpellReviewRecords() {
+  try {
+    const raw = typeof game !== "undefined"
+      ? game.settings?.get("neptunium", "spellReviewRecordsJson")
+      : undefined;
+    return parseSpellReviewRecords(raw);
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -242,6 +262,11 @@ export function createNeptuniumBrowserClass(deps) {
       let nameMode = initSettings.defaultNameMode;
       /** @type {SpellDescriptionLanguage} */
       let descLang = initSettings.defaultDescriptionLanguage;
+      let reviewMode = false;
+      /** @type {SpellReviewRecordMap} */
+      let spellReviewRecords = readStoredSpellReviewRecords();
+      /** @type {string | null} */
+      let selectedImportTargetId = null;
 
       const header = el("header", null, "np-header");
       const tabsNav = el("nav", null, "np-tabs");
@@ -259,10 +284,19 @@ export function createNeptuniumBrowserClass(deps) {
       tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn, babeleTabBtn);
 
       const headerRight = el("div", null, "np-header-right");
+      const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
+      reviewToggleBtn.type = "button";
+      reviewToggleBtn.setAttribute("aria-pressed", "false");
+      reviewToggleBtn.hidden = !Boolean(getUser()?.isGM);
+
+      const copyReviewBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.CopyReport"), "np-btn np-btn-secondary np-review-copy-btn"));
+      copyReviewBtn.type = "button";
+      copyReviewBtn.hidden = true;
+
       const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
       const refreshBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Refresh"), "np-btn np-btn-secondary"));
       refreshBtn.type = "button";
-      headerRight.append(activeBadge, refreshBtn);
+      headerRight.append(reviewToggleBtn, copyReviewBtn, activeBadge, refreshBtn);
       header.append(tabsNav, headerRight);
 
       const statusLine = el("p", null, "np-status-banner");
@@ -371,6 +405,10 @@ export function createNeptuniumBrowserClass(deps) {
         setDescLang: (/** @type {SpellDescriptionLanguage} */ lang) => {
           descLang = lang;
         },
+        getTargetId: () => selectedImportTargetId,
+        setTargetId: (/** @type {string} */ targetId) => {
+          selectedImportTargetId = targetId || null;
+        },
         getBusy: () => busy,
         setBusy: (/** @type {boolean} */ value) => {
           busy = value;
@@ -384,9 +422,51 @@ export function createNeptuniumBrowserClass(deps) {
         },
       };
 
+      /**
+       * Persist a spell review verdict/note change in hidden world settings without re-fetching shards.
+       * @param {string} key
+       * @param {{ verdict?: SpellReviewVerdict | null, note?: string }} patch
+       * @param {{ rowsOnly?: boolean }} [options]
+       */
+      const persistSpellReviewRecord = (key, patch, options = {}) => {
+        if (!key) return;
+        const prev = spellReviewRecords[key] ?? {};
+        const nextVerdict = patch.verdict === null
+          ? undefined
+          : (patch.verdict !== undefined ? patch.verdict : prev.verdict);
+        const nextNote = patch.note !== undefined ? patch.note.trim() : (prev.note ?? "");
+        /** @type {SpellReviewRecordMap} */
+        const nextRecords = { ...spellReviewRecords };
+        if (!nextVerdict && !nextNote) {
+          delete nextRecords[key];
+        } else {
+          /** @type {SpellReviewRecord} */
+          const nextEntry = { updatedAt: new Date().toISOString() };
+          if (nextVerdict) nextEntry.verdict = nextVerdict;
+          if (nextNote) nextEntry.note = nextNote;
+          nextRecords[key] = nextEntry;
+        }
+        spellReviewRecords = nextRecords;
+        try {
+          if (typeof game !== "undefined" && typeof game.settings?.set === "function") {
+            const serialized = serializeSpellReviewRecords(spellReviewRecords);
+            void Promise.resolve(game.settings.set("neptunium", "spellReviewRecordsJson", serialized)).catch(err => {
+              console.warn("neptunium | Failed to persist spell review records", err);
+            });
+          }
+        } catch (err) {
+          console.warn("neptunium | Failed to persist spell review records", err);
+        }
+        spellsTab.refreshReviewState(options);
+      };
+
       const spellsTab = createSpellsTabController({
         ...sharedEntityCtx,
         getUser,
+        getLang,
+        getReviewMode: () => reviewMode,
+        getReviewRecords: () => spellReviewRecords,
+        updateReviewRecord: persistSpellReviewRecord,
         openSnapshotsTab: () => this._setTabFn("snapshots"),
         getGlobalError: () => globalError,
       });
@@ -459,7 +539,16 @@ export function createNeptuniumBrowserClass(deps) {
       );
 
       const renderAll = () => {
-        const showBabeleTab = Boolean(getUser()?.isGM) && Boolean(babelePackManager);
+        const isGm = Boolean(getUser()?.isGM);
+        if (!isGm && reviewMode) {
+          reviewMode = false;
+          spellsTab.setReviewMode(false, { skipRender: true });
+        }
+        reviewToggleBtn.hidden = !isGm;
+        reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
+        copyReviewBtn.hidden = !(isGm && reviewMode);
+
+        const showBabeleTab = isGm && Boolean(babelePackManager);
         if (!showBabeleTab && activeTab === "babele") {
           activeTab = "spells";
           this._activeTab = "spells";
@@ -642,6 +731,23 @@ export function createNeptuniumBrowserClass(deps) {
       compendiumTabBtn.onclick = () => this._setTabFn("compendium");
       snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
       babeleTabBtn.onclick = () => this._setTabFn("babele");
+      reviewToggleBtn.onclick = () => {
+        if (!getUser()?.isGM) return;
+        reviewMode = !reviewMode;
+        if (reviewMode && activeTab !== "spells") {
+          activeTab = "spells";
+          this._activeTab = "spells";
+          spellsTab.setReviewMode(true);
+          renderAll();
+          void spellsTab.onActivate();
+          return;
+        }
+        spellsTab.setReviewMode(reviewMode);
+        renderAll();
+      };
+      copyReviewBtn.onclick = () => {
+        void spellsTab.copyReviewReport();
+      };
       refreshBtn.onclick = () => {
         snapshotClient.clearCache();
         statusBanner = null;

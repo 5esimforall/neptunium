@@ -13,6 +13,17 @@ import {
   buildEntityImportControls,
   createEntityTabShell,
 } from "./entity-tab-shell.mjs";
+import {
+  copyOrDownloadReviewReport,
+  formatSpellReviewMarkdown,
+  getCuratedReviewPreset,
+  sortSpellEntriesForReview,
+  summarizeSpellReviewCounts,
+} from "./spell-review.mjs";
+
+/** @typedef {import('./spell-review.mjs').SpellReviewRecordMap} SpellReviewRecordMap */
+/** @typedef {import('./spell-review.mjs').SpellReviewSortMode} SpellReviewSortMode */
+/** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -45,6 +56,10 @@ import {
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
+ *   getLang?: () => string,
+ *   getReviewMode?: () => boolean,
+ *   getReviewRecords?: () => SpellReviewRecordMap,
+ *   updateReviewRecord?: (key: string, patch: { verdict?: SpellReviewVerdict | null, note?: string }, options?: { rowsOnly?: boolean }) => void,
  *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
  *   getGlobalError: () => string | null,
@@ -52,6 +67,8 @@ import {
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
+ *   getTargetId?: (() => string | null) | null,
+ *   setTargetId?: ((targetId: string) => void) | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
  *   setStatusBanner: (msg: string | null) => void,
@@ -76,8 +93,17 @@ export function createSpellsTabController(ctx) {
     findExistingWorldDocument = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
+    getLang = () => "en",
+    getReviewMode = () => false,
+    getReviewRecords = () => /** @type {SpellReviewRecordMap} */ ({}),
+    updateReviewRecord = null,
     notify,
   } = ctx;
+
+  /** @type {SpellIndexEntry[]} */
+  let currentEntries = [];
+  /** @type {SpellReviewSortMode} */
+  let reviewSortMode = "default";
 
   /** @type {SpellIndexFilter} */
   const filterState = {
@@ -108,6 +134,21 @@ export function createSpellsTabController(ctx) {
   const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   pairingSelect.setAttribute("aria-label", t("Filter.PairingAll"));
 
+  const reviewSortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-review-sort"));
+  reviewSortSelect.setAttribute("aria-label", t("Review.SortLabel"));
+  for (const mode of /** @type {const} */ (["curated", "pending-first", "fail-first", "default"])) {
+    const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Review.Sort.${mode}`)));
+    opt.value = mode;
+    reviewSortSelect.append(opt);
+  }
+  reviewSortSelect.value = "default";
+  reviewSortSelect.hidden = true;
+
+  const isZhUi = () => {
+    const lang = getLang().toLowerCase();
+    return lang === "cn" || lang.startsWith("zh");
+  };
+
   const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
   const schoolLabel = (/** @type {string} */ rawCode) => {
@@ -135,8 +176,10 @@ export function createSpellsTabController(ctx) {
       sourceSelect,
       librarySelect,
       pairingSelect,
+      reviewSortSelect,
     ],
     populateFacets: allEntries => {
+      currentEntries = allEntries;
       const facets = extractSpellFacets(allEntries);
       fillSelect(
         levelSelect,
@@ -175,9 +218,15 @@ export function createSpellsTabController(ctx) {
         filterState.pairingStatus ?? "",
       );
     },
-    filterEntries: allEntries => filterSpellIndex(allEntries, filterState, {
-      sourceCatalog: getSourceCatalog(),
-    }),
+    filterEntries: allEntries => {
+      const filtered = filterSpellIndex(allEntries, filterState, {
+        sourceCatalog: getSourceCatalog(),
+      });
+      if (getReviewMode() && reviewSortMode !== "default") {
+        return sortSpellEntriesForReview(filtered, getReviewRecords(), reviewSortMode);
+      }
+      return filtered;
+    },
     resetFilters: () => {
       filterState.text = "";
       filterState.level = null;
@@ -217,7 +266,34 @@ export function createSpellsTabController(ctx) {
       const rowHead = el("span", null, "np-row-head");
       const title = el("strong", entry.chineseName || entry.englishName || entry.key, "np-row-title");
       const sourceBadge = createSourceBadge(entry.source, { library: entry.library, variant: "row" });
-      rowHead.append(title, sourceBadge);
+      if (getReviewMode()) {
+        const reviewRec = getReviewRecords()[entry.key];
+        const preset = getCuratedReviewPreset(entry.key);
+        if (reviewRec?.verdict || preset) {
+          const verdict = reviewRec?.verdict;
+          const badgeCls = verdict
+            ? `np-review-badge np-review-${verdict}`
+            : "np-review-badge np-review-curated";
+          const badgeText = verdict === "pass"
+            ? "✓"
+            : verdict === "fail"
+              ? "✗"
+              : verdict === "skip"
+                ? "−"
+                : (preset?.shortTag ?? "");
+          const badge = el("span", badgeText, badgeCls);
+          const tipParts = [
+            preset ? (isZhUi() ? preset.hintZh : preset.hintEn) : "",
+            reviewRec?.note ? reviewRec.note : "",
+          ].filter(Boolean);
+          if (tipParts.length > 0) badge.title = tipParts.join(" · ");
+          rowHead.append(title, badge, sourceBadge);
+        } else {
+          rowHead.append(title, sourceBadge);
+        }
+      } else {
+        rowHead.append(title, sourceBadge);
+      }
       const meta = el("span", [
         levelLabel(entry.level),
         schoolLabel(entry.school),
@@ -330,6 +406,8 @@ export function createSpellsTabController(ctx) {
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,
         setDescLang: ctx.setDescLang,
+        getTargetId: ctx.getTargetId,
+        setTargetId: ctx.setTargetId,
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
         },
@@ -353,6 +431,62 @@ export function createSpellsTabController(ctx) {
       });
 
       detailPane.append(detailHeader, pills, controls);
+
+      if (getReviewMode()) {
+        const reviewBar = el("div", null, "np-review-bar");
+        const preset = getCuratedReviewPreset(npFlags.key);
+        const records = getReviewRecords();
+        const reviewRec = records[npFlags.key];
+        if (preset) {
+          const groupText = t(`Review.Group.${preset.group}`);
+          const hintText = isZhUi() ? preset.hintZh : preset.hintEn;
+          reviewBar.append(el("p", `[${groupText}] ${hintText}`, "np-review-hint"));
+        }
+
+        const controlsRow = el("div", null, "np-review-controls");
+        const noteInput = /** @type {HTMLInputElement} */ (el("input", null, "np-review-note"));
+        noteInput.type = "text";
+        noteInput.placeholder = t("Review.NotePlaceholder");
+        noteInput.setAttribute("aria-label", t("Review.NotePlaceholder"));
+        noteInput.value = reviewRec?.note ?? "";
+
+        for (const verdict of /** @type {const} */ (["pass", "fail", "skip"])) {
+          const btn = /** @type {HTMLButtonElement} */ (
+            el("button", t(`Review.Verdict.${verdict}`), `np-btn np-review-btn np-review-btn-${verdict}`)
+          );
+          btn.type = "button";
+          btn.setAttribute("aria-pressed", String(reviewRec?.verdict === verdict));
+          btn.onclick = () => {
+            const latest = getReviewRecords()[npFlags.key];
+            const nextVerdict = latest?.verdict === verdict ? null : verdict;
+            updateReviewRecord?.(npFlags.key, {
+              verdict: nextVerdict,
+              note: noteInput.value,
+            });
+          };
+          controlsRow.append(btn);
+        }
+
+        const commitNote = () => {
+          const latest = getReviewRecords()[npFlags.key];
+          const trimmed = noteInput.value.trim();
+          if (trimmed === (latest?.note ?? "")) return;
+          updateReviewRecord?.(npFlags.key, { note: trimmed }, { rowsOnly: true });
+        };
+        noteInput.onchange = commitNote;
+        noteInput.onblur = commitNote;
+        noteInput.onkeydown = event => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitNote();
+          }
+        };
+
+        const counts = summarizeSpellReviewCounts(records);
+        controlsRow.append(noteInput, el("span", tf("Review.Progress", counts), "np-review-progress"));
+        reviewBar.append(controlsRow);
+        detailPane.append(reviewBar);
+      }
 
       const warnBox = buildConversionWarningBox(el, t, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
@@ -429,6 +563,66 @@ export function createSpellsTabController(ctx) {
     filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
     shell.onFilterChange();
   };
+  reviewSortSelect.onchange = () => {
+    reviewSortMode = /** @type {SpellReviewSortMode} */ (reviewSortSelect.value || "curated");
+    shell.invalidateRows();
+    shell.onFilterChange();
+  };
 
-  return shell;
+  return {
+    ...shell,
+    /**
+     * Enable or disable Spell Review Mode cleanly and refresh review sort controls + list order.
+     * @param {boolean} enabled
+     * @param {{ skipRender?: boolean }} [options]
+     */
+    setReviewMode(enabled, options = {}) {
+      reviewSortSelect.hidden = !enabled;
+      reviewSortMode = enabled ? "curated" : "default";
+      reviewSortSelect.value = reviewSortMode;
+      shell.invalidateRows();
+      if (!options.skipRender) {
+        shell.onFilterChange();
+      }
+    },
+    /**
+     * Refresh review row badges and (unless `rowsOnly`) detail review controls after state updates.
+     * @param {{ rowsOnly?: boolean }} [options]
+     */
+    refreshReviewState(options = {}) {
+      if (options.rowsOnly) {
+        shell.refreshList();
+        return;
+      }
+      shell.invalidateRows();
+      shell.render();
+    },
+    /**
+     * Copy the Markdown review report to clipboard (or download fallback) and announce result.
+     */
+    async copyReviewReport() {
+      const markdown = formatSpellReviewMarkdown({
+        entries: currentEntries,
+        records: getReviewRecords(),
+        snapshotId: ctx.getSnapshotId(),
+        lang: getLang(),
+      });
+      const filename = `neptunium-spell-review-${ctx.getSnapshotId() || "snapshot"}.md`;
+      const method = await copyOrDownloadReviewReport(markdown, filename);
+      const msg = method === "download"
+        ? tf("Review.Notice.Downloaded", { filename })
+        : method === "clipboard"
+          ? t("Review.Notice.Copied")
+          : t("Review.Notice.CopyFailed");
+      if (method === "none") {
+        ctx.setGlobalError(msg);
+        notify("warn", msg);
+      } else {
+        ctx.setGlobalError(null);
+        ctx.setStatusBanner(msg);
+        notify("info", msg);
+      }
+      ctx.onMutationComplete();
+    },
+  };
 }

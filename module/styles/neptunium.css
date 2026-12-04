@@ -722,3 +722,100 @@
   padding-left: 1.2rem;
   color: #e06c75;
 }
+
+.neptunium-app .np-review-toggle-btn[aria-pressed="true"] {
+  background: var(--color-warm-2, #b53d21);
+  color: #fff;
+  border-color: transparent;
+}
+
+.neptunium-app .np-review-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  font-weight: 600;
+  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+}
+
+.neptunium-app .np-review-pass {
+  background: rgba(34, 139, 84, 0.2);
+  border-color: rgba(34, 139, 84, 0.6);
+  color: #55b884;
+}
+
+.neptunium-app .np-review-fail {
+  background: rgba(204, 68, 68, 0.22);
+  border-color: rgba(204, 68, 68, 0.65);
+  color: #e06c75;
+}
+
+.neptunium-app .np-review-skip {
+  background: rgba(128, 128, 128, 0.18);
+  opacity: 0.85;
+}
+
+.neptunium-app .np-review-curated {
+  background: rgba(196, 136, 28, 0.18);
+  border-color: rgba(196, 136, 28, 0.55);
+}
+
+.neptunium-app .np-review-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 4px;
+  border: 1px dashed var(--color-border-light-tertiary, rgba(128, 128, 128, 0.45));
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.neptunium-app .np-review-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.92;
+}
+
+.neptunium-app .np-review-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.neptunium-app .np-review-btn {
+  padding: 0.18rem 0.5rem;
+  font-size: 0.78rem;
+}
+
+.neptunium-app .np-review-btn-pass[aria-pressed="true"] {
+  background: rgba(34, 139, 84, 0.85);
+  color: #fff;
+  border-color: transparent;
+}
+
+.neptunium-app .np-review-btn-fail[aria-pressed="true"] {
+  background: rgba(190, 52, 52, 0.9);
+  color: #fff;
+  border-color: transparent;
+}
+
+.neptunium-app .np-review-btn-skip[aria-pressed="true"] {
+  background: rgba(110, 110, 110, 0.85);
+  color: #fff;
+  border-color: transparent;
+}
+
+.neptunium-app .np-review-note {
+  flex: 1 1 180px;
+  min-width: 140px;
+  font-size: 0.82rem;
+}
+
+.neptunium-app .np-review-progress {
+  font-size: 0.78rem;
+  opacity: 0.82;
+}

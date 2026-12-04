@@ -75,6 +75,7 @@ export const SETTING_CUSTOM_RECIPES_JSON = "customRecipesJson";
 export const SETTING_PREFER_EXTERNAL_AUTOMATION = "preferExternalAutomationOnImport";
 export const SETTING_MEDKIT_PROVIDER_SCOPE = "medkitProviderScope";
 export const SETTING_MEDKIT_PRIORITY = "medkitPriority";
+export const SETTING_SPELL_REVIEW_RECORDS_JSON = "spellReviewRecordsJson";
 
 export { DEFAULT_BABELE_OUTPUT_PATH, DEFAULT_SNAPSHOT_STORE_PATH };
 
@@ -1048,6 +1049,15 @@ Hooks.once("init", () => {
     type: Number,
     default: DEFAULT_MEDKIT_PRIORITY,
     onChange: () => cprMedkitBridge?.invalidateCache(),
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_SPELL_REVIEW_RECORDS_JSON, {
+    name: "NEPTUNIUM.Review.SettingName",
+    hint: "NEPTUNIUM.Review.SettingHint",
+    scope: "world",
+    config: false,
+    type: String,
+    default: "",
   });
 
   try {

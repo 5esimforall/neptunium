@@ -57,6 +57,8 @@ export function attachEntityDragPayload(node, options) {
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
+ *   getTargetId?: (() => string | null) | null,
+ *   setTargetId?: ((targetId: string) => void) | null,
  *   onPreviewOptionChange: () => void,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
@@ -82,6 +84,8 @@ export function buildEntityImportControls(options) {
     setNameMode,
     getDescLang,
     setDescLang,
+    getTargetId = null,
+    setTargetId = null,
     onPreviewOptionChange,
     getBusy,
     setBusy,
@@ -131,6 +135,13 @@ export function buildEntityImportControls(options) {
     opt.value = tgt.id;
     targetSel.append(opt);
   }
+  const preferredTargetId = getTargetId?.();
+  if (preferredTargetId && targets.some(tgt => tgt.id === preferredTargetId)) {
+    targetSel.value = preferredTargetId;
+  }
+  targetSel.onchange = () => {
+    setTargetId?.(targetSel.value);
+  };
   targetLabel.append(targetSel);
 
   /** @type {HTMLElement | null} */
@@ -575,6 +586,13 @@ export function createEntityTabShell(config) {
     restoreScroll() {
       writeScrollTop(listContainer, savedListScrollTop);
       writeScrollTop(detailPane, savedDetailScrollTop);
+    },
+    invalidateRows() {
+      renderedSliceKeys = null;
+    },
+    refreshList() {
+      renderedSliceKeys = null;
+      renderList({ preserveScroll: true });
     },
     loadPreview,
     render,
