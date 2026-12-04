@@ -6,7 +6,7 @@
 
 - [DESIGN.md](DESIGN.md)：产品愿景、设计边界与成功标准。
 - [IMPLEMENTATION.md](IMPLEMENTATION.md)：三层实现结构、端到端管线架构图与核心模块映射。
-- [ROADMAP.md](ROADMAP.md)：规则自动化精确度治理路线、阶段规划与验收门槛。
+- [ROADMAP.md](ROADMAP.md)：规则自动化精确度治理路线、浏览器体验打磨、阶段规划与验收门槛。
 - [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)：跨模组只读协作契约、`flags.neptunium` 身份与写保护约定。
 - [README.md](README.md)：目录布局、开发验证命令与快照存放约定。
 - `module/`：Foundry V13 可安装源码（原生 ESM，零构建）；`tools/`：快照构建与打包工具；`types/`：静态检查声明；`tests/`：测试套件。
