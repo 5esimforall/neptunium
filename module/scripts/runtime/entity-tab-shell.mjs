@@ -2,11 +2,25 @@
 
 import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
+import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').CheckboxFacetDescriptor} CheckboxFacetDescriptor */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').CommonIndexFacets} CommonIndexFacets */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').EntityFilterState} EntityFilterState */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetOption} FacetOption */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetValue} FacetValue */
+/**
+ * @template TFacets
+ * @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetDescriptor<TFacets>} FacetDescriptor
+ */
+/**
+ * @template TFacets
+ * @typedef {import('../../../types/foundry-dnd5e.d.ts').SelectFacetDescriptor<TFacets>} SelectFacetDescriptor
+ */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
@@ -286,12 +300,101 @@ export function buildConversionWarningBox(el, t, formatNotice, previewResult, de
   return warnBox;
 }
 
+
 /**
- * Create a reusable master-detail browser tab shell with filter bar, paginated rail,
- * race-safe async preview loading, and cross-filter `focusKey` navigation.
+ * Parse a non-negative integer facet value such as a spell or feature level.
+ * @param {string} raw
+ * @returns {number | null}
+ */
+export function parseIntegerFacet(raw) {
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/**
+ * Read the filter value a select facet keeps for a `<select>` value or a persisted value. Empty values mean
+ * "all"; values the facet's `parse` rejects become `null` as well.
+ * @param {SelectFacetDescriptor<any>} facet
+ * @param {unknown} raw
+ * @returns {string | number | null}
+ */
+function parseSelectFacet(facet, raw) {
+  const text = typeof raw === "string"
+    ? raw.trim()
+    : (typeof raw === "number" && Number.isFinite(raw) ? String(raw) : "");
+  if (!text) return null;
+  return facet.parse ? facet.parse(text) : text;
+}
+
+/**
+ * @param {FacetValue | undefined} value
+ * @returns {string}
+ */
+function formatSelectFacetValue(value) {
+  return value === null || value === undefined || typeof value === "boolean" ? "" : String(value);
+}
+
+/**
+ * Build the rules edition, source, library, and pairing facets that every entity tab shares, in filter-bar order.
+ * @param {{
+ *   t: (suffix: string) => string,
+ *   editionLabel: (edition: string) => string,
+ *   libraryLabel: (library: string) => string,
+ *   pairingLabel: (status: string) => string,
+ *   buildSourceSelectItems: (sources: readonly string[]) => FacetOption[],
+ * }} labels
+ * @returns {Array<SelectFacetDescriptor<CommonIndexFacets>>}
+ */
+export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel, buildSourceSelectItems }) {
+  return [
+    {
+      kind: "select",
+      key: "rulesEdition",
+      allLabel: t("Filter.EditionAll"),
+      options: facets => facets.editions.map(edition => ({ value: edition, label: editionLabel(edition) })),
+      parse: raw => (RULES_EDITIONS.has(raw) ? raw : null),
+    },
+    {
+      kind: "select",
+      key: "source",
+      allLabel: t("Filter.SourceAll"),
+      options: facets => buildSourceSelectItems(facets.sources),
+    },
+    {
+      kind: "select",
+      key: "library",
+      allLabel: t("Filter.LibraryAll"),
+      options: facets => facets.libraries.map(library => ({ value: library, label: libraryLabel(library) })),
+      parse: raw => (LIBRARY_KINDS.has(raw) ? raw : null),
+    },
+    {
+      kind: "select",
+      key: "pairingStatus",
+      allLabel: t("Filter.PairingAll"),
+      options: facets => facets.pairingStatuses.map(status => ({ value: status, label: pairingLabel(status) })),
+      parse: raw => (PAIRING_STATUSES.has(raw) ? raw : null),
+    },
+  ];
+}
+
+/**
+ * Texts for the list and detail states the shell renders before a document is loaded.
+ * @typedef {{
+ *   loading: string,
+ *   select: string,
+ *   emptySnapshot: string,
+ *   noMatches: string,
+ * }} EntityTabStateMessages
+ */
+
+/**
+ * Create a reusable master-detail browser tab shell: a filter bar generated from declarative facet
+ * descriptors, a paginated rail, race-safe async preview loading, the detail state ladder
+ * (no snapshot / index loading / empty snapshot / preview loading / preview error / nothing selected),
+ * and cross-filter `focusKey` navigation. Tabs describe their facets and render a loaded document.
  *
  * @template {{ key: string }} TEntry
  * @template {{ document: { flags: { neptunium: { key: string } } } }} TPreview
+ * @template {CommonIndexFacets} TFacets
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
@@ -299,22 +402,25 @@ export function buildConversionWarningBox(el, t, formatNotice, previewResult, de
  *   viewClass: string,
  *   detailAriaLabel: string,
  *   countSummaryKey: string,
- *   filterControls: HTMLElement[],
- *   populateFacets: (allEntries: TEntry[]) => void,
- *   filterEntries: (allEntries: TEntry[]) => TEntry[],
- *   resetFilters: () => void,
- *   shouldSkipListRows?: () => boolean,
- *   renderEmptyList: (listContainer: HTMLElement, state: { allEntries: TEntry[], filteredEntries: TEntry[] }) => void,
+ *   searchPlaceholder: string,
+ *   facets: ReadonlyArray<FacetDescriptor<TFacets>>,
+ *   extractFacets: (allEntries: TEntry[]) => TFacets,
+ *   sortControl: HTMLElement,
+ *   filterEntries: (allEntries: TEntry[], filters: EntityFilterState) => TEntry[],
+ *   messages: () => EntityTabStateMessages,
+ *   getSnapshotId: () => string | null,
+ *   getLoadError: () => string | null,
+ *   isIndexLoading?: () => boolean,
+ *   isGM: () => boolean,
+ *   openSnapshotsTab: () => void,
  *   renderRow: (entry: TEntry, state: { selectedKey: string | null, selectEntry: (key: string) => void }) => HTMLElement,
  *   fetchPreview: (key: string, entry: TEntry | null) => Promise<TPreview>,
- *   renderDetail: (detailPane: HTMLElement, state: {
+ *   renderDocument: (detailPane: HTMLElement, previewResult: TPreview, state: {
  *     allEntries: TEntry[],
- *     previewResult: TPreview | null,
- *     previewError: string | null,
- *     previewLoading: boolean,
  *     loadPreview: (key: string) => Promise<void>,
  *   }) => void,
  *   initialState?: {
+ *     filters?: object | null,
  *     selectedKey?: string | null,
  *     page?: number,
  *     listScrollTop?: number,
@@ -336,18 +442,32 @@ export function createEntityTabShell(config) {
     viewClass,
     detailAriaLabel,
     countSummaryKey,
-    filterControls,
-    populateFacets,
-    filterEntries,
-    resetFilters,
-    shouldSkipListRows,
-    renderEmptyList,
+    searchPlaceholder,
+    facets,
+    extractFacets,
+    sortControl,
+    filterEntries: filterEntriesImpl,
+    messages,
+    getSnapshotId,
+    getLoadError,
+    isIndexLoading = () => false,
+    isGM,
+    openSnapshotsTab,
     renderRow,
     fetchPreview,
-    renderDetail: renderDetailImpl,
+    renderDocument,
     initialState = null,
     onStateChange = null,
   } = config;
+
+  const initialFilters = /** @type {Record<string, unknown>} */ (initialState?.filters ?? {});
+  /** @type {EntityFilterState} */
+  const filters = { text: typeof initialFilters.text === "string" ? initialFilters.text : "" };
+  for (const facet of facets) {
+    filters[facet.key] = facet.kind === "checkbox"
+      ? initialFilters[facet.key] === true
+      : parseSelectFacet(facet, initialFilters[facet.key]);
+  }
 
   /** @type {TEntry[]} */
   let allEntries = [];
@@ -370,8 +490,6 @@ export function createEntityTabShell(config) {
   const renderedRowByKey = new Map();
   /** @type {TEntry[] | null} */
   let renderedEntriesRef = null;
-  /** @type {boolean | null} */
-  let renderedSkipRows = null;
   /** @type {string[] | null} */
   let renderedSliceKeys = null;
   /** @type {string | null} */
@@ -389,10 +507,51 @@ export function createEntityTabShell(config) {
   let hasPendingInitialScroll = savedListScrollTop > 0 || savedDetailScrollTop > 0;
   let hasPendingInitialDetailScroll = savedDetailScrollTop > 0;
 
+  const filterEntries = () => filterEntriesImpl(allEntries, filters);
+
   const view = el("section", null, `np-view ${viewClass}`);
   const filterBar = el("div", null, "np-filter-bar");
+  const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
+  searchInput.type = "search";
+  searchInput.placeholder = searchPlaceholder;
+  searchInput.setAttribute("aria-label", searchPlaceholder);
+  searchInput.value = filters.text;
+
+  /** @type {Array<{ facet: SelectFacetDescriptor<TFacets>, select: HTMLSelectElement }>} */
+  const selectControls = [];
+  /** @type {Array<{ facet: CheckboxFacetDescriptor, input: HTMLInputElement }>} */
+  const checkboxControls = [];
+  /** @type {Array<{ facet: FacetDescriptor<TFacets>, element: HTMLElement }>} */
+  const facetElements = [];
+  for (const facet of facets) {
+    if (facet.kind === "checkbox") {
+      const label = el("label", null, "np-checkbox-label");
+      const input = /** @type {HTMLInputElement} */ (el("input"));
+      input.type = "checkbox";
+      input.dataset.facet = facet.key;
+      input.checked = filters[facet.key] === true;
+      input.onchange = () => {
+        filters[facet.key] = input.checked;
+        applyFilterChange();
+      };
+      label.append(input, el("span", facet.label));
+      checkboxControls.push({ facet, input });
+      facetElements.push({ facet, element: label });
+    } else {
+      const select = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+      select.dataset.facet = facet.key;
+      select.setAttribute("aria-label", facet.allLabel);
+      select.onchange = () => {
+        filters[facet.key] = parseSelectFacet(facet, select.value);
+        applyFilterChange();
+      };
+      selectControls.push({ facet, select });
+      facetElements.push({ facet, element: select });
+    }
+  }
+
   const countSummary = el("span", "", "np-count-summary");
-  filterBar.append(...filterControls, countSummary);
+  filterBar.append(searchInput, ...facetElements.map(control => control.element), sortControl, countSummary);
 
   const splitBody = el("div", null, "np-split");
   const rail = el("aside", null, "np-rail");
@@ -411,6 +570,52 @@ export function createEntityTabShell(config) {
 
   splitBody.append(rail, detailPane);
   view.append(filterBar, splitBody);
+
+  /**
+   * Rebuild every select facet's options from the loaded entries. With entries loaded, a stored value the
+   * snapshot no longer offers falls back to "all" so a stale persisted filter cannot hide every row.
+   */
+  const populateFacets = () => {
+    const facetValues = extractFacets(allEntries);
+    for (const { facet, select } of selectControls) {
+      const options = facet.options(facetValues);
+      select.replaceChildren();
+      const allOption = /** @type {HTMLOptionElement} */ (el("option", facet.allLabel));
+      allOption.value = "";
+      select.append(allOption);
+      for (const option of options) {
+        const optionEl = /** @type {HTMLOptionElement} */ (el("option", option.label));
+        optionEl.value = option.value;
+        if (option.title) optionEl.title = option.title;
+        select.append(optionEl);
+      }
+      const current = formatSelectFacetValue(filters[facet.key]);
+      select.value = options.some(option => option.value === current) ? current : "";
+      if (allEntries.length > 0) {
+        filters[facet.key] = parseSelectFacet(facet, select.value);
+      }
+    }
+  };
+
+  const syncFacetVisibility = () => {
+    for (const { facet, element } of facetElements) {
+      element.hidden = facet.isVisible ? !facet.isVisible() : false;
+    }
+  };
+
+  /** Clear the search text and every facet without re-rendering. */
+  const resetFilters = () => {
+    filters.text = "";
+    searchInput.value = "";
+    for (const { facet, select } of selectControls) {
+      filters[facet.key] = null;
+      select.value = "";
+    }
+    for (const { facet, input } of checkboxControls) {
+      filters[facet.key] = false;
+      input.checked = false;
+    }
+  };
 
   /**
    * Synchronize `aria-pressed` selection state on rendered list rows without recreating DOM nodes.
@@ -478,6 +683,52 @@ export function createEntityTabShell(config) {
   };
 
   /**
+   * Missing-snapshot state: a GM gets a button to the Snapshots tab, a player gets an explanation.
+   * @returns {HTMLElement}
+   */
+  const buildMissingSnapshotState = () => {
+    const gm = isGM();
+    const empty = el("div", null, "np-empty-state");
+    empty.append(
+      el("h3", t("Snapshot.MissingTitle")),
+      el("p", t(gm ? "Snapshot.MissingBodyGM" : "Snapshot.MissingBodyPlayer")),
+    );
+    if (gm) {
+      const openSnapshotsBtn = /** @type {HTMLButtonElement} */ (
+        el("button", t("Snapshot.OpenTabButton"), "np-btn np-btn-primary np-open-snapshots-btn")
+      );
+      openSnapshotsBtn.type = "button";
+      openSnapshotsBtn.onclick = () => openSnapshotsTab();
+      empty.append(openSnapshotsBtn);
+    }
+    return empty;
+  };
+
+  /**
+   * Render the detail state ladder, ending with the tab's document view once a preview is loaded.
+   */
+  const renderDetailContent = () => {
+    if (!getSnapshotId()) {
+      detailPane.append(buildMissingSnapshotState());
+      return;
+    }
+    const text = messages();
+    if (isIndexLoading()) {
+      detailPane.append(el("p", text.loading, "np-muted"));
+    } else if (allEntries.length === 0 && !getLoadError()) {
+      detailPane.append(el("p", text.emptySnapshot, "np-muted"));
+    } else if (previewLoading) {
+      detailPane.append(el("p", text.loading, "np-muted"));
+    } else if (previewError) {
+      detailPane.append(el("p", previewError, "np-error-inline"));
+    } else if (!previewResult) {
+      detailPane.append(el("p", text.select, "np-muted"));
+    } else {
+      renderDocument(detailPane, previewResult, { allEntries, loadPreview });
+    }
+  };
+
+  /**
    * @param {{ preserveScroll?: boolean, scrollTop?: number }} [options]
    */
   const renderDetail = (options = {}) => {
@@ -485,17 +736,23 @@ export function createEntityTabShell(config) {
       ? options.scrollTop
       : (options.preserveScroll ? readScrollTop(detailPane) : 0);
     detailPane.replaceChildren();
-    renderDetailImpl(detailPane, {
-      allEntries,
-      previewResult,
-      previewError,
-      previewLoading,
-      loadPreview,
-    });
+    renderDetailContent();
     renderedDetailKey = !previewLoading && !previewError && previewResult
       ? previewResult.document.flags.neptunium.key
       : null;
     writeScrollTop(detailPane, targetScroll);
+  };
+
+  /**
+   * Explain an empty list: no snapshot, index loading, empty snapshot, or no filter matches.
+   * @returns {string}
+   */
+  const describeEmptyList = () => {
+    if (!getSnapshotId()) return t("Snapshot.None");
+    const text = messages();
+    if (isIndexLoading()) return text.loading;
+    if (allEntries.length === 0 && !getLoadError()) return text.emptySnapshot;
+    return text.noMatches;
   };
 
   /**
@@ -525,7 +782,7 @@ export function createEntityTabShell(config) {
    * @param {{ preserveScroll?: boolean, resetScroll?: boolean }} [options]
    */
   const renderList = (options = {}) => {
-    filteredEntries = filterEntries(allEntries);
+    filteredEntries = filterEntries();
     const totalPages = Math.max(1, Math.ceil(filteredEntries.length / ENTITY_PAGE_SIZE));
     page = Math.max(0, Math.min(page, totalPages - 1));
 
@@ -537,15 +794,10 @@ export function createEntityTabShell(config) {
     prevBtn.disabled = page <= 0;
     nextBtn.disabled = page + 1 >= totalPages;
 
-    const skipRows = Boolean(shouldSkipListRows?.());
-    const slice = skipRows
-      ? []
-      : filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
+    const slice = filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
     const prevKeys = renderedSliceKeys;
-    const canReuse = !skipRows
-      && slice.length > 0
+    const canReuse = slice.length > 0
       && renderedEntriesRef === allEntries
-      && renderedSkipRows === skipRows
       && prevKeys !== null
       && prevKeys.length === slice.length
       && slice.every((entry, i) => entry.key === prevKeys[i]);
@@ -568,24 +820,10 @@ export function createEntityTabShell(config) {
     renderedRowByKey.clear();
     listContainer.replaceChildren();
 
-    if (skipRows) {
-      renderedEntriesRef = allEntries;
-      renderedSkipRows = true;
-      renderedSliceKeys = [];
-      if (options.resetScroll) {
-        writeScrollTop(listContainer, 0);
-        savedListScrollTop = 0;
-      } else if (options.preserveScroll) {
-        writeScrollTop(listContainer, prevScrollTop);
-      }
-      return;
-    }
-
     if (slice.length === 0) {
       renderedEntriesRef = null;
-      renderedSkipRows = null;
       renderedSliceKeys = null;
-      renderEmptyList(listContainer, { allEntries, filteredEntries });
+      listContainer.append(el("p", describeEmptyList(), "np-muted np-list-empty"));
       writeScrollTop(listContainer, 0);
       if (!hasPendingInitialScroll) {
         savedListScrollTop = 0;
@@ -599,7 +837,6 @@ export function createEntityTabShell(config) {
       listContainer.append(rowEl);
     }
     renderedEntriesRef = allEntries;
-    renderedSkipRows = false;
     renderedSliceKeys = slice.map(e => e.key);
 
     if (options.resetScroll) {
@@ -610,6 +847,20 @@ export function createEntityTabShell(config) {
     } else if (options.preserveScroll) {
       writeScrollTop(listContainer, prevScrollTop);
     }
+  };
+
+  /** Re-filter from page one after a search, facet, or sort change. */
+  function applyFilterChange() {
+    hasPendingInitialScroll = false;
+    page = 0;
+    renderList({ resetScroll: true });
+    renderDetail({ preserveScroll: true });
+    emitStateChange();
+  }
+
+  searchInput.oninput = () => {
+    filters.text = searchInput.value;
+    applyFilterChange();
   };
 
   prevBtn.onclick = () => {
@@ -628,9 +879,12 @@ export function createEntityTabShell(config) {
   };
 
   const render = () => {
+    syncFacetVisibility();
     renderList({ preserveScroll: true });
     renderDetail({ preserveScroll: true });
   };
+
+  syncFacetVisibility();
 
   return {
     element: view,
@@ -650,14 +904,14 @@ export function createEntityTabShell(config) {
       previewError = null;
       renderedRowByKey.clear();
       renderedEntriesRef = null;
-      renderedSkipRows = null;
       renderedSliceKeys = null;
       renderedDetailKey = null;
       if (!options.preserveSelection && !hasPendingInitialScroll && !hasPendingInitialDetailScroll) {
         savedListScrollTop = 0;
         savedDetailScrollTop = 0;
       }
-      populateFacets(allEntries);
+      populateFacets();
+      syncFacetVisibility();
       renderList({ resetScroll: !hasPendingInitialScroll });
       renderDetail({ scrollTop: hasPendingInitialDetailScroll ? savedDetailScrollTop : 0 });
     },
@@ -709,12 +963,12 @@ export function createEntityTabShell(config) {
       if (!key || !allEntries.some(e => e.key === key)) return false;
       hasPendingInitialScroll = false;
       hasPendingInitialDetailScroll = false;
-      let currentFiltered = filterEntries(allEntries);
+      let currentFiltered = filterEntries();
       let filtersReset = false;
       if (!currentFiltered.some(e => e.key === key)) {
         resetFilters();
         filtersReset = true;
-        currentFiltered = filterEntries(allEntries);
+        currentFiltered = filterEntries();
       }
       const idx = currentFiltered.findIndex(e => e.key === key);
       if (idx < 0) return false;
@@ -729,12 +983,21 @@ export function createEntityTabShell(config) {
       emitStateChange();
       return true;
     },
-    onFilterChange() {
-      hasPendingInitialScroll = false;
-      page = 0;
-      renderList({ resetScroll: true });
-      renderDetail({ preserveScroll: true });
-      emitStateChange();
+    onFilterChange: applyFilterChange,
+    resetFilters,
+    /**
+     * Index entries currently loaded into the tab.
+     * @returns {TEntry[]}
+     */
+    getEntries() {
+      return allEntries;
+    },
+    /**
+     * Copy of the current search text and facet values, in the persisted `filters` shape.
+     * @returns {EntityFilterState}
+     */
+    getFilters() {
+      return { ...filters };
     },
     captureScroll() {
       savedListScrollTop = readScrollTop(listContainer);

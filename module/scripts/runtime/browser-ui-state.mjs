@@ -27,9 +27,10 @@ export const SETTING_BROWSER_UI_STATE_JSON = "browserUiStateJson";
 const ACTIVE_TABS = new Set(["spells", "monsters", "compendium", "snapshots"]);
 const NAME_MODES = new Set(["zh", "bilingual", "en"]);
 const DESC_LANGS = new Set(["zh", "en", "bilingual"]);
-const RULES_EDITIONS = new Set(["2014", "2024", "unknown"]);
-const LIBRARIES = new Set(["official", "third-party", "ours"]);
-const PAIRING_STATUSES = new Set(["bilingual", "en-only", "zh-only"]);
+/** Rules editions, libraries, and pairing states accepted for persisted filters and the shared filter facets. */
+export const RULES_EDITIONS = /** @type {ReadonlySet<string>} */ (new Set(["2014", "2024", "unknown"]));
+export const LIBRARY_KINDS = /** @type {ReadonlySet<string>} */ (new Set(["official", "third-party", "ours"]));
+export const PAIRING_STATUSES = /** @type {ReadonlySet<string>} */ (new Set(["bilingual", "en-only", "zh-only"]));
 
 /**
  * @typedef {{
@@ -146,7 +147,7 @@ function normalizeEdition(val) {
  * @returns {LibraryKind | null}
  */
 function normalizeLibrary(val) {
-  return typeof val === "string" && LIBRARIES.has(val)
+  return typeof val === "string" && LIBRARY_KINDS.has(val)
     ? /** @type {LibraryKind} */ (val)
     : null;
 }

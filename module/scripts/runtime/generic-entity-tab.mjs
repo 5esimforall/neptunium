@@ -13,17 +13,21 @@ import {
 import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
   GENERIC_ENTITY_SORT_MODES,
+  buildParentDisplayNames,
   extractGenericEntityFacets,
   filterGenericEntityIndex,
   isGenericEntitySortMode,
+  lookupParentDisplayName,
   sortGenericEntityIndex,
 } from "../domain/entity-index.mjs";
 import {
   attachEntityDragPayload,
   buildConversionWarningBox,
   buildEntityImportControls,
+  createCommonFacets,
   createEntityTabShell,
   createImportButtonSlot,
+  parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
 
@@ -38,6 +42,14 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetOption} FacetOption */
+/**
+ * @template TFacets
+ * @typedef {import('../../../types/foundry-dnd5e.d.ts').SelectFacetDescriptor<TFacets>} SelectFacetDescriptor
+ */
+/** @typedef {ReturnType<typeof extractGenericEntityFacets>} GenericEntityFacets */
+/** @typedef {"rarity" | "itemType" | "className" | "subclassShortName" | "level" | "featureType" | "subprop"} GenericCategoryFacetKey */
+/** @typedef {ReturnType<typeof buildParentDisplayNames>} ParentDisplayNames */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntitySortMode} GenericEntitySortMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
@@ -50,7 +62,7 @@ import {
 
 /**
  * Declarative per-category facet configuration for the single config-driven generic entity browser.
- * @type {Readonly<Record<string, { facets: ReadonlyArray<"rarity" | "itemType" | "className" | "subclassShortName" | "level" | "featureType" | "subprop"> }>>}
+ * @type {Readonly<Record<string, { facets: ReadonlyArray<GenericCategoryFacetKey> }>>}
  */
 export const GENERIC_ENTITY_TAB_CONFIGS = Object.freeze({
   item: { facets: ["rarity", "itemType"] },
@@ -83,14 +95,32 @@ function buildCodeSelectItems(t, group, codes) {
 }
 
 /**
+ * Build `<select>` items for parent class names or subclass short names, showing the Chinese display name
+ * when the class / subclass index provides one and keeping the raw English value as the tooltip.
+ * @param {ReadonlyMap<string, string>} names
+ * @param {readonly string[]} values
+ * @returns {FacetOption[]}
+ */
+function buildParentNameSelectItems(names, values) {
+  return values.map(value => {
+    const label = lookupParentDisplayName(names, value);
+    return label && label !== value ? { value, label, title: value } : { value, label: value };
+  });
+}
+
+/** Parent display names before the class / subclass indexes load, or when a category does not need them. */
+const NO_PARENT_DISPLAY_NAMES = buildParentDisplayNames([], []);
+
+/**
  * Render a concise 1-20 progression summary block for `class` and `subclass` previews.
  * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
  * @param {(suffix: string) => string} t
  * @param {(suffix: string, data: Record<string, unknown>) => string} tf
+ * @param {Dnd5eLabelResolver} labels
  * @param {Dnd5eGenericItemDocumentData} doc
  * @returns {HTMLElement | null}
  */
-function buildProgressionPreview(el, t, tf, doc) {
+function buildProgressionPreview(el, t, tf, labels, doc) {
   if (doc.type !== "class" && doc.type !== "subclass") return null;
   const advs = Array.isArray(doc.system?.advancement) ? doc.system.advancement : [];
   if (advs.length === 0) return null;
@@ -107,22 +137,24 @@ function buildProgressionPreview(el, t, tf, doc) {
     const adv = /** @type {Record<string, any>} */ (rawAdv);
     const lv = tf("Entity.LevelN", { level: typeof adv.level === "number" && adv.level > 0 ? adv.level : 1 });
     const cfg = adv.configuration ?? {};
-    let detail = adv.title || adv.type;
+    const typeLabel = labels.advancementType(typeof adv.type === "string" ? adv.type : "");
+    const title = adv.title || typeLabel;
+    let detail = title;
     if (adv.type === "ScaleValue") {
       const scaleCount = cfg.scale && typeof cfg.scale === "object" ? Object.keys(cfg.scale).length : 0;
-      detail = `ScaleValue · @scale.${String(doc.system.identifier ?? "")}.${String(cfg.identifier ?? "")} (${scaleCount})`;
+      detail = `${typeLabel} · @scale.${String(doc.system.identifier ?? "")}.${String(cfg.identifier ?? "")} (${scaleCount})`;
     } else if (adv.type === "ItemGrant") {
       const count = Array.isArray(cfg.items) ? cfg.items.length : 0;
-      detail = `${adv.title || "ItemGrant"} (${count})`;
+      detail = `${title} (${count})`;
     } else if (adv.type === "ItemChoice") {
       const levels = cfg.choices && typeof cfg.choices === "object" ? Object.keys(cfg.choices).join(", ") : "";
-      detail = `${adv.title || "ItemChoice"}${levels ? ` [${tf("Entity.LevelN", { level: levels })}]` : ""}`;
+      detail = `${title}${levels ? ` [${tf("Entity.LevelN", { level: levels })}]` : ""}`;
     } else if (adv.type === "Trait") {
-      const grantsCount = Array.isArray(cfg.grants) ? cfg.grants.length : 0;
-      const choicesCount = Array.isArray(cfg.choices) ? cfg.choices.length : 0;
-      detail = `${adv.title || "Trait"} (${grantsCount} + ${choicesCount} choices)`;
+      const grants = Array.isArray(cfg.grants) ? cfg.grants.length : 0;
+      const choices = Array.isArray(cfg.choices) ? cfg.choices.length : 0;
+      detail = `${title} (${tf("Entity.TraitCounts", { grants, choices })})`;
     } else if (adv.type === "AbilityScoreImprovement") {
-      detail = `${adv.title || "Ability Score Improvement"} (+${cfg.points ?? 2})`;
+      detail = `${title} (+${cfg.points ?? 2})`;
     }
     list.append(el("li", `${lv} — ${detail}`));
   }
@@ -135,7 +167,6 @@ function buildProgressionPreview(el, t, tf, doc) {
  * (`item`, `class`, `subclass`, `classFeature`, `subclassFeature`, `feat`, `optionalfeature`, `race`, `background`, `action`, `condition`, `table`).
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
- *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   labels: Dnd5eLabelResolver,
@@ -154,7 +185,10 @@ function buildProgressionPreview(el, t, tf, doc) {
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getLang?: () => string,
+ *   getUser: () => { isGM?: boolean } | null | undefined,
+ *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
+ *   getSnapshotLoadError: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
@@ -171,18 +205,15 @@ function buildProgressionPreview(el, t, tf, doc) {
 export function createGenericEntityTabController(ctx) {
   const {
     el,
-    fillSelect,
     t,
     tf,
     labels,
     formatNotice,
     editionLabel,
-    libraryLabel,
     pairingLabel,
     getSourceCatalog,
     resolveSource,
     createSourceBadge,
-    buildSourceSelectItems,
     snapshotClient,
     importer,
     getStorePath,
@@ -200,27 +231,14 @@ export function createGenericEntityTabController(ctx) {
     : "item";
   let indexLoadSeq = 0;
   let indexLoading = false;
+  /** Failure of the latest category index load; the next load clears it. @type {string | null} */
+  let indexLoadError = null;
+  /** @type {ParentDisplayNames} */
+  let parentNames = NO_PARENT_DISPLAY_NAMES;
   /** @type {string | null} */
   let loadedSnapshotKey = null;
   /** @type {GenericEntitySortMode} */
   let sortMode = isGenericEntitySortMode(initialState?.sortMode) ? initialState.sortMode : "default";
-
-  const initFilters = initialState?.filters ?? {};
-  /** @type {import('../domain/entity-index.mjs').GenericEntityIndexFilter} */
-  const filterState = {
-    text: typeof initFilters.text === "string" ? initFilters.text : "",
-    rarity: initFilters.rarity ?? null,
-    itemType: initFilters.itemType ?? null,
-    className: initFilters.className ?? null,
-    subclassShortName: initFilters.subclassShortName ?? null,
-    level: typeof initFilters.level === "number" && Number.isInteger(initFilters.level) ? initFilters.level : null,
-    featureType: initFilters.featureType ?? null,
-    subprop: initFilters.subprop ?? null,
-    source: initFilters.source ?? null,
-    rulesEdition: initFilters.rulesEdition ?? null,
-    library: initFilters.library ?? null,
-    pairingStatus: initFilters.pairingStatus ?? null,
-  };
 
   // Top entity-category switcher bar
   const switcherBar = el("nav", null, "np-entity-switcher");
@@ -238,24 +256,6 @@ export function createGenericEntityTabController(ctx) {
     switcherBar.append(btn);
   }
 
-  // Shared + dynamic facet controls
-  const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
-  searchInput.type = "search";
-  searchInput.placeholder = t("Filter.SearchPlaceholder");
-  searchInput.setAttribute("aria-label", t("Filter.SearchPlaceholder"));
-  searchInput.value = filterState.text ?? "";
-
-  const raritySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const itemTypeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const classSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const subclassSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const levelSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const featureTypeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const subpropSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const editionSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const sourceSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const librarySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   const sortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-sort-select"));
   sortSelect.setAttribute("aria-label", t("Filter.SortLabel"));
   for (const mode of GENERIC_ENTITY_SORT_MODES) {
@@ -265,51 +265,61 @@ export function createGenericEntityTabController(ctx) {
   }
   sortSelect.value = sortMode;
 
-  const facetSelectMap = {
-    rarity: raritySelect,
-    itemType: itemTypeSelect,
-    className: classSelect,
-    subclassShortName: subclassSelect,
-    level: levelSelect,
-    featureType: featureTypeSelect,
-    subprop: subpropSelect,
-  };
+  /**
+   * Whether `key` is one of the active category's facets.
+   * @param {GenericCategoryFacetKey} key
+   */
+  const isCategoryFacet = key => GENERIC_ENTITY_TAB_CONFIGS[activeEntityType]?.facets.includes(key) ?? false;
 
-  const syncFacetVisibility = () => {
-    const activeFacets = new Set(GENERIC_ENTITY_TAB_CONFIGS[activeEntityType]?.facets ?? []);
-    for (const [name, sel] of Object.entries(facetSelectMap)) {
-      sel.hidden = !activeFacets.has(/** @type {any} */ (name));
-    }
+  const syncCategoryButtons = () => {
     for (const [prop, btn] of categoryButtons.entries()) {
       btn.setAttribute("aria-pressed", String(prop === activeEntityType));
     }
   };
 
-  const resetFilters = () => {
-    filterState.text = "";
-    filterState.rarity = null;
-    filterState.itemType = null;
-    filterState.className = null;
-    filterState.subclassShortName = null;
-    filterState.level = null;
-    filterState.featureType = null;
-    filterState.subprop = null;
-    filterState.source = null;
-    filterState.rulesEdition = null;
-    filterState.library = null;
-    filterState.pairingStatus = null;
-    searchInput.value = "";
-    for (const sel of [
-      raritySelect, itemTypeSelect, classSelect, subclassSelect, levelSelect,
-      featureTypeSelect, subpropSelect, editionSelect, sourceSelect, librarySelect, pairingSelect,
-    ]) {
-      sel.value = "";
-    }
-  };
+  /**
+   * Describe a category facet that shows only while the active category lists it.
+   * @param {GenericCategoryFacetKey} key
+   * @param {string} allLabel
+   * @param {(values: GenericEntityFacets) => FacetOption[]} options
+   * @param {(raw: string) => string | number | null} [parse]
+   * @returns {SelectFacetDescriptor<GenericEntityFacets>}
+   */
+  const categoryFacet = (key, allLabel, options, parse) => ({
+    kind: "select",
+    key,
+    allLabel,
+    options,
+    ...(parse ? { parse } : {}),
+    isVisible: () => isCategoryFacet(key),
+  });
+
+  const categoryFacets = [
+    categoryFacet("rarity", t("Filter.RarityAll"), values => values.rarities.map(v => ({ value: v, label: labels.rarity(v) }))),
+    categoryFacet("itemType", t("Filter.ItemTypeAll"), values => buildCodeSelectItems(t, "ItemTypeCode", values.itemTypes)),
+    categoryFacet(
+      "className",
+      t("Filter.ClassAll"),
+      values => buildParentNameSelectItems(parentNames.className, values.classNames),
+    ),
+    categoryFacet(
+      "subclassShortName",
+      t("Filter.SubclassAll"),
+      values => buildParentNameSelectItems(parentNames.subclassShortName, values.subclassShortNames),
+    ),
+    categoryFacet(
+      "level",
+      t("Filter.ClassLevelAll"),
+      values => values.levels.map(lv => ({ value: String(lv), label: tf("Entity.LevelN", { level: lv }) })),
+      parseIntegerFacet,
+    ),
+    categoryFacet("featureType", t("Filter.FeatureTypeAll"), values => buildCodeSelectItems(t, "OptionalFeatureType", values.featureTypes)),
+    categoryFacet("subprop", t("Filter.SubtypeAll"), values => buildCodeSelectItems(t, "Subprop", values.subprops)),
+  ];
 
   const importButtonSlot = createImportButtonSlot(ctx.busy);
 
-  /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult>>} */
+  /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult, GenericEntityFacets>>} */
   const shell = createEntityTabShell({
     el,
     t,
@@ -317,76 +327,36 @@ export function createGenericEntityTabController(ctx) {
     viewClass: "np-entities-view",
     detailAriaLabel: t("Browser.EntityDetailLabel"),
     countSummaryKey: "Filter.EntityCountSummary",
-    filterControls: [
-      searchInput,
-      raritySelect,
-      itemTypeSelect,
-      classSelect,
-      subclassSelect,
-      levelSelect,
-      featureTypeSelect,
-      subpropSelect,
-      editionSelect,
-      sourceSelect,
-      librarySelect,
-      pairingSelect,
-      sortSelect,
-    ],
+    searchPlaceholder: t("Filter.SearchPlaceholder"),
+    facets: [...categoryFacets, ...createCommonFacets(ctx)],
+    extractFacets: extractGenericEntityFacets,
+    sortControl: sortSelect,
+    messages: () => ({
+      loading: t("Browser.LoadingEntity"),
+      select: t("Browser.SelectEntity"),
+      emptySnapshot: tf("Browser.NoEntitiesInSnapshot", { entity: t(`Entity.${activeEntityType}`) }),
+      noMatches: t("Browser.NoEntityMatches"),
+    }),
+    getSnapshotId: ctx.getSnapshotId,
+    getLoadError: () => indexLoadError ?? ctx.getSnapshotLoadError(),
+    isIndexLoading: () => indexLoading,
+    isGM: () => Boolean(ctx.getUser()?.isGM),
+    openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
     onStateChange: () => {
       emitTabState();
     },
-    populateFacets: allEntries => {
-      syncFacetVisibility();
-      const facets = extractGenericEntityFacets(allEntries);
-      fillSelect(raritySelect, t("Filter.RarityAll"), facets.rarities.map(v => ({ value: v, label: labels.rarity(v) })), filterState.rarity ?? "");
-      fillSelect(itemTypeSelect, t("Filter.ItemTypeAll"), buildCodeSelectItems(t, "ItemTypeCode", facets.itemTypes), filterState.itemType ?? "");
-      fillSelect(classSelect, t("Filter.ClassAll"), facets.classNames.map(v => ({ value: v, label: v })), filterState.className ?? "");
-      fillSelect(subclassSelect, t("Filter.SubclassAll"), facets.subclassShortNames.map(v => ({ value: v, label: v })), filterState.subclassShortName ?? "");
-      fillSelect(
-        levelSelect,
-        t("Filter.ClassLevelAll"),
-        facets.levels.map(lv => ({ value: String(lv), label: tf("Entity.LevelN", { level: lv }) })),
-        filterState.level === null ? "" : String(filterState.level),
-      );
-      fillSelect(featureTypeSelect, t("Filter.FeatureTypeAll"), buildCodeSelectItems(t, "OptionalFeatureType", facets.featureTypes), filterState.featureType ?? "");
-      fillSelect(subpropSelect, t("Filter.SubtypeAll"), buildCodeSelectItems(t, "Subprop", facets.subprops), filterState.subprop ?? "");
-      fillSelect(editionSelect, t("Filter.EditionAll"), facets.editions.map(ed => ({ value: ed, label: editionLabel(ed) })), filterState.rulesEdition ?? "");
-      fillSelect(sourceSelect, t("Filter.SourceAll"), buildSourceSelectItems(facets.sources), filterState.source ?? "");
-      fillSelect(librarySelect, t("Filter.LibraryAll"), facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })), filterState.library ?? "");
-      fillSelect(pairingSelect, t("Filter.PairingAll"), facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })), filterState.pairingStatus ?? "");
-      if (allEntries.length > 0) {
-        filterState.rarity = raritySelect.value || null;
-        filterState.itemType = itemTypeSelect.value || null;
-        filterState.className = classSelect.value || null;
-        filterState.subclassShortName = subclassSelect.value || null;
-        filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
-        filterState.featureType = featureTypeSelect.value || null;
-        filterState.subprop = subpropSelect.value || null;
-        filterState.rulesEdition = /** @type {any} */ (editionSelect.value || null);
-        filterState.source = sourceSelect.value || null;
-        filterState.library = /** @type {any} */ (librarySelect.value || null);
-        filterState.pairingStatus = /** @type {any} */ (pairingSelect.value || null);
-      }
-    },
-    filterEntries: allEntries => {
+    filterEntries: (allEntries, filters) => {
       const sourceCatalog = getSourceCatalog();
-      const filtered = filterGenericEntityIndex(allEntries, filterState, { sourceCatalog });
+      const filtered = filterGenericEntityIndex(
+        allEntries,
+        /** @type {import('../domain/entity-index.mjs').GenericEntityIndexFilter} */ (filters),
+        { sourceCatalog },
+      );
       return sortGenericEntityIndex(filtered, sortMode, {
         lang: getLang(),
         sourceCatalog,
       });
-    },
-    resetFilters,
-    renderEmptyList: (listContainer, { allEntries }) => {
-      const msg = !ctx.getSnapshotId()
-        ? t("Snapshot.None")
-        : indexLoading
-          ? t("Browser.LoadingEntity")
-          : allEntries.length === 0
-            ? tf("Browser.NoEntitiesInSnapshot", { entity: t(`Entity.${activeEntityType}`) })
-            : t("Browser.NoEntityMatches");
-      listContainer.append(el("p", msg, "np-muted np-list-empty"));
     },
     renderRow: (entry, { selectedKey, selectEntry }) => {
       const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
@@ -407,8 +377,8 @@ export function createGenericEntityTabController(ctx) {
       rowHead.append(title, sourceBadge);
 
       const metaBits = [
-        entry.className ?? "",
-        entry.subclassShortName ?? "",
+        lookupParentDisplayName(parentNames.className, entry.className) ?? entry.className ?? "",
+        lookupParentDisplayName(parentNames.subclassShortName, entry.subclassShortName) ?? entry.subclassShortName ?? "",
         typeof entry.level === "number" ? tf("Entity.LevelN", { level: entry.level }) : "",
         entry.rarity && entry.rarity !== "none" ? labels.rarity(entry.rarity) : "",
         entry.subprop && entry.subprop !== entry.prop ? translateCode(t, "Subprop", entry.subprop.toLowerCase()) : "",
@@ -435,28 +405,7 @@ export function createGenericEntityTabController(ctx) {
         : null;
       return { ...prepared, externalAutomation };
     },
-    renderDetail: (detailPane, { allEntries, previewResult, previewError, previewLoading, loadPreview }) => {
-      if (!ctx.getSnapshotId()) {
-        detailPane.append(el("p", t("Snapshot.None"), "np-muted"));
-        return;
-      }
-      if (indexLoading || previewLoading) {
-        detailPane.append(el("p", t("Browser.LoadingEntity"), "np-muted"));
-        return;
-      }
-      if (previewError) {
-        detailPane.append(el("p", previewError, "np-error-inline"));
-        return;
-      }
-      if (allEntries.length === 0) {
-        detailPane.append(el("p", tf("Browser.NoEntitiesInSnapshot", { entity: t(`Entity.${activeEntityType}`) }), "np-muted"));
-        return;
-      }
-      if (!previewResult) {
-        detailPane.append(el("p", t("Browser.SelectEntity"), "np-muted"));
-        return;
-      }
-
+    renderDocument: (detailPane, previewResult, { loadPreview }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
       const docName = previewResult.documentName;
@@ -636,7 +585,7 @@ export function createGenericEntityTabController(ctx) {
       );
       detailPane.append(propsGrid);
 
-      const progBlock = buildProgressionPreview(el, t, tf, itemDoc);
+      const progBlock = buildProgressionPreview(el, t, tf, labels, itemDoc);
       if (progBlock) detailPane.append(progBlock);
 
       const descSection = el("div", null, "np-description");
@@ -656,29 +605,45 @@ export function createGenericEntityTabController(ctx) {
     const snapId = ctx.getSnapshotId();
     const storePath = getStorePath();
     const nextLoadKey = snapId ? `${storePath}|${snapId}|${activeEntityType}` : null;
+    syncCategoryButtons();
     if (!opts.force && nextLoadKey && nextLoadKey === loadedSnapshotKey) {
-      syncFacetVisibility();
       if (opts.activate) await shell.onActivate();
       return;
     }
 
     const seq = ++indexLoadSeq;
     indexLoading = true;
+    indexLoadError = null;
     loadedSnapshotKey = null;
-    syncFacetVisibility();
     shell.setEntries([], { preserveSelection: true });
 
-    if (!snapId || typeof snapshotClient.fetchEntityIndex !== "function") {
+    const fetchEntityIndex = snapshotClient.fetchEntityIndex;
+    if (!snapId || typeof fetchEntityIndex !== "function") {
       indexLoading = false;
       shell.render();
       return;
     }
 
+    const categoryFacetKeys = GENERIC_ENTITY_TAB_CONFIGS[activeEntityType]?.facets ?? [];
+    /**
+     * Parent class / subclass indexes only label facet options and row meta, so a failed load leaves raw names.
+     * @param {GenericEntityType} prop
+     * @param {boolean} needed
+     */
+    const fetchParentIndex = (prop, needed) => (needed
+      ? fetchEntityIndex.call(snapshotClient, storePath, snapId, prop).catch(() => [])
+      : Promise.resolve([]));
+
     try {
-      const entries = await snapshotClient.fetchEntityIndex(storePath, snapId, activeEntityType);
+      const [entries, classEntries, subclassEntries] = await Promise.all([
+        fetchEntityIndex.call(snapshotClient, storePath, snapId, activeEntityType),
+        fetchParentIndex("class", categoryFacetKeys.includes("className")),
+        fetchParentIndex("subclass", categoryFacetKeys.includes("subclassShortName")),
+      ]);
       if (seq !== indexLoadSeq) return;
       indexLoading = false;
       loadedSnapshotKey = nextLoadKey;
+      parentNames = buildParentDisplayNames(classEntries, subclassEntries);
       shell.setEntries(entries);
       if (opts.activate) {
         await shell.onActivate();
@@ -686,7 +651,8 @@ export function createGenericEntityTabController(ctx) {
     } catch (error) {
       if (seq !== indexLoadSeq) return;
       indexLoading = false;
-      ctx.feedback.failure(error instanceof Error ? error.message : String(error));
+      indexLoadError = error instanceof Error ? error.message : String(error);
+      ctx.feedback.failure(indexLoadError);
       shell.setEntries([]);
     }
   }
@@ -700,26 +666,13 @@ export function createGenericEntityTabController(ctx) {
     if (!GENERIC_ENTITY_TAB_CONFIGS[nextType]) return;
     if (nextType !== activeEntityType) {
       activeEntityType = nextType;
-      resetFilters();
+      shell.resetFilters();
       shell.resetViewState();
       emitTabState();
     }
     await loadCurrentIndex(opts);
   }
 
-  // Bind filter listeners
-  searchInput.oninput = () => { filterState.text = searchInput.value; shell.onFilterChange(); };
-  raritySelect.onchange = () => { filterState.rarity = raritySelect.value || null; shell.onFilterChange(); };
-  itemTypeSelect.onchange = () => { filterState.itemType = itemTypeSelect.value || null; shell.onFilterChange(); };
-  classSelect.onchange = () => { filterState.className = classSelect.value || null; shell.onFilterChange(); };
-  subclassSelect.onchange = () => { filterState.subclassShortName = subclassSelect.value || null; shell.onFilterChange(); };
-  levelSelect.onchange = () => { filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value); shell.onFilterChange(); };
-  featureTypeSelect.onchange = () => { filterState.featureType = featureTypeSelect.value || null; shell.onFilterChange(); };
-  subpropSelect.onchange = () => { filterState.subprop = subpropSelect.value || null; shell.onFilterChange(); };
-  editionSelect.onchange = () => { filterState.rulesEdition = /** @type {any} */ (editionSelect.value || null); shell.onFilterChange(); };
-  sourceSelect.onchange = () => { filterState.source = sourceSelect.value || null; shell.onFilterChange(); };
-  librarySelect.onchange = () => { filterState.library = /** @type {any} */ (librarySelect.value || null); shell.onFilterChange(); };
-  pairingSelect.onchange = () => { filterState.pairingStatus = /** @type {any} */ (pairingSelect.value || null); shell.onFilterChange(); };
   sortSelect.onchange = () => {
     sortMode = isGenericEntitySortMode(sortSelect.value) ? sortSelect.value : "default";
     shell.invalidateRows();
@@ -732,7 +685,7 @@ export function createGenericEntityTabController(ctx) {
    */
   const getState = () => ({
     entityType: activeEntityType,
-    filters: { ...filterState },
+    filters: /** @type {import('../domain/entity-index.mjs').GenericEntityIndexFilter} */ (shell.getFilters()),
     sortMode,
     ...shell.getViewState(),
   });
@@ -741,7 +694,7 @@ export function createGenericEntityTabController(ctx) {
     onStateChange?.(getState());
   };
 
-  syncFacetVisibility();
+  syncCategoryButtons();
 
   return {
     element: viewWrapper,
@@ -770,7 +723,7 @@ export function createGenericEntityTabController(ctx) {
       return shell.focusKey(key);
     },
     render() {
-      syncFacetVisibility();
+      syncCategoryButtons();
       shell.render();
     },
     captureScroll() {

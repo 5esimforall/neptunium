@@ -193,5 +193,22 @@ export function createDnd5eLabelResolver(deps = {}) {
       const subtypes = parent && typeof parent === "object" ? /** @type {{ subtypes?: unknown }} */ (parent).subtypes : undefined;
       return finish(readEntryText(readTableEntry(subtypes, raw), ["label"])) ?? raw;
     },
+    advancementType: type => {
+      const raw = type ?? "";
+      if (!raw) return "";
+      const config = readTableEntry(table("advancementTypes"), raw);
+      /** @type {unknown} */
+      let metadata;
+      try {
+        const documentClass = readTableEntry(config, "documentClass");
+        // `metadata` is a static getter on the advancement class that `dnd5e` localizes during setup.
+        metadata = typeof documentClass === "function"
+          ? /** @type {{ metadata?: unknown }} */ (/** @type {unknown} */ (documentClass)).metadata
+          : undefined;
+      } catch {
+        metadata = undefined;
+      }
+      return finish(readEntryText(metadata, ["title"])) ?? core(`DND5E.ADVANCEMENT.${raw}.Title`, raw);
+    },
   };
 }

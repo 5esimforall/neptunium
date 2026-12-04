@@ -246,6 +246,57 @@ export function extractGenericEntityFacets(entries) {
 }
 
 /**
+ * Map English names to Chinese display names through one index: an entry contributes when it has both names,
+ * and a name whose entries disagree on the Chinese name stays unmapped.
+ * @param {readonly GenericEntityIndexEntry[]} entries
+ * @returns {Map<string, string>} Keys are trimmed lowercase English names.
+ */
+function buildChineseNameMap(entries) {
+  /** @type {Map<string, string | null>} */
+  const byEnglish = new Map();
+  for (const entry of entries) {
+    const english = entry.englishName?.trim().toLowerCase();
+    const chinese = entry.chineseName?.trim();
+    if (!english || !chinese) continue;
+    const previous = byEnglish.get(english);
+    byEnglish.set(english, previous === undefined || previous === chinese ? chinese : null);
+  }
+  /** @type {Map<string, string>} */
+  const names = new Map();
+  for (const [english, chinese] of byEnglish) {
+    if (chinese) names.set(english, chinese);
+  }
+  return names;
+}
+
+/**
+ * Chinese display names for the parent `className` / `subclassShortName` values that subclass and
+ * class-feature index entries carry in English. Class names match `class` index English names exactly.
+ * `subclass` index entries carry their full English name, so a subclass short name maps only where it
+ * equals that name (e.g. "Champion"); other values have no entry and callers show them raw.
+ * @param {readonly GenericEntityIndexEntry[]} classEntries
+ * @param {readonly GenericEntityIndexEntry[]} subclassEntries
+ * @returns {{ className: ReadonlyMap<string, string>, subclassShortName: ReadonlyMap<string, string> }}
+ */
+export function buildParentDisplayNames(classEntries, subclassEntries) {
+  return {
+    className: buildChineseNameMap(classEntries),
+    subclassShortName: buildChineseNameMap(subclassEntries),
+  };
+}
+
+/**
+ * Look up the Chinese display name of a parent class or subclass value from `buildParentDisplayNames`.
+ * @param {ReadonlyMap<string, string>} names
+ * @param {string | null | undefined} value
+ * @returns {string | null}
+ */
+export function lookupParentDisplayName(names, value) {
+  const key = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return key ? names.get(key) ?? null : null;
+}
+
+/**
  * Sort generic entity index entries deterministically without mutating the input array.
  * @param {readonly GenericEntityIndexEntry[]} entries
  * @param {GenericEntitySortMode | string | null | undefined} [sortMode]

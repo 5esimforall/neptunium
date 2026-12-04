@@ -17,8 +17,10 @@ import {
   attachEntityDragPayload,
   buildConversionWarningBox,
   buildEntityImportControls,
+  createCommonFacets,
   createEntityTabShell,
   createImportButtonSlot,
+  parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
 import {
@@ -42,9 +44,14 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
+/**
+ * @template TFacets
+ * @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetDescriptor<TFacets>} FacetDescriptor
+ */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFacets} SpellIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellSortMode} SpellSortMode */
@@ -56,7 +63,6 @@ import {
  * Create the interactive controller and DOM subtree for the Neptunium Spells tab.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
- *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   labels: Dnd5eLabelResolver,
@@ -96,18 +102,15 @@ import {
 export function createSpellsTabController(ctx) {
   const {
     el,
-    fillSelect,
     t,
     tf,
     labels,
     formatNotice,
     editionLabel,
-    libraryLabel,
     pairingLabel,
     getSourceCatalog,
     resolveSource,
     createSourceBadge,
-    buildSourceSelectItems,
     importer,
     findExistingWorldDocument = null,
     probeExternalAutomations = null,
@@ -120,8 +123,6 @@ export function createSpellsTabController(ctx) {
     onStateChange = null,
   } = ctx;
 
-  /** @type {SpellIndexEntry[]} */
-  let currentEntries = [];
   /** @type {SpellSortMode} */
   let generalSortMode = isSpellSortMode(initialState?.sortMode) ? initialState.sortMode : "default";
   /** @type {SpellReviewOnlySortMode | SpellSortMode} */
@@ -131,37 +132,6 @@ export function createSpellsTabController(ctx) {
   )
     ? initialState.reviewSortMode
     : "curated";
-
-  const initFilters = initialState?.filters ?? {};
-  /** @type {SpellIndexFilter} */
-  const filterState = {
-    text: typeof initFilters.text === "string" ? initFilters.text : "",
-    level: typeof initFilters.level === "number" && Number.isInteger(initFilters.level) ? initFilters.level : null,
-    school: initFilters.school ?? null,
-    source: initFilters.source ?? null,
-    rulesEdition: initFilters.rulesEdition ?? null,
-    library: initFilters.library ?? null,
-    pairingStatus: initFilters.pairingStatus ?? null,
-  };
-
-  const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
-  searchInput.type = "search";
-  searchInput.placeholder = t("Filter.SearchPlaceholder");
-  searchInput.setAttribute("aria-label", t("Filter.SearchPlaceholder"));
-  searchInput.value = filterState.text ?? "";
-
-  const levelSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  levelSelect.setAttribute("aria-label", t("Filter.LevelAll"));
-  const schoolSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  schoolSelect.setAttribute("aria-label", t("Filter.SchoolAll"));
-  const editionSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  editionSelect.setAttribute("aria-label", t("Filter.EditionAll"));
-  const sourceSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  sourceSelect.setAttribute("aria-label", t("Filter.SourceAll"));
-  const librarySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  librarySelect.setAttribute("aria-label", t("Filter.LibraryAll"));
-  const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  pairingSelect.setAttribute("aria-label", t("Filter.PairingAll"));
 
   const sortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-sort-select"));
   sortSelect.setAttribute("aria-label", t("Filter.SortLabel"));
@@ -219,7 +189,25 @@ export function createSpellsTabController(ctx) {
 
   const importButtonSlot = createImportButtonSlot(ctx.busy);
 
-  /** @type {ReturnType<typeof createEntityTabShell<SpellIndexEntry, SpellPreviewResult>>} */
+  /** @type {Array<FacetDescriptor<SpellIndexFacets>>} */
+  const facets = [
+    {
+      kind: "select",
+      key: "level",
+      allLabel: t("Filter.LevelAll"),
+      options: values => values.levels.map(lvl => ({ value: String(lvl), label: levelLabel(lvl) })),
+      parse: parseIntegerFacet,
+    },
+    {
+      kind: "select",
+      key: "school",
+      allLabel: t("Filter.SchoolAll"),
+      options: values => values.schools.map(sc => ({ value: sc, label: schoolLabel(sc) })),
+    },
+    ...createCommonFacets(ctx),
+  ];
+
+  /** @type {ReturnType<typeof createEntityTabShell<SpellIndexEntry, SpellPreviewResult, SpellIndexFacets>>} */
   const shell = createEntityTabShell({
     el,
     t,
@@ -227,70 +215,26 @@ export function createSpellsTabController(ctx) {
     viewClass: "np-spells-view",
     detailAriaLabel: t("Browser.DetailLabel"),
     countSummaryKey: "Filter.CountSummary",
-    filterControls: [
-      searchInput,
-      levelSelect,
-      schoolSelect,
-      editionSelect,
-      sourceSelect,
-      librarySelect,
-      pairingSelect,
-      sortSelect,
-    ],
+    searchPlaceholder: t("Filter.SearchPlaceholder"),
+    facets,
+    extractFacets: extractSpellFacets,
+    sortControl: sortSelect,
+    messages: () => ({
+      loading: t("Browser.LoadingSpell"),
+      select: t("Browser.SelectSpell"),
+      emptySnapshot: t("Browser.NoSpellsInSnapshot"),
+      noMatches: t("Browser.NoMatches"),
+    }),
+    getSnapshotId: ctx.getSnapshotId,
+    getLoadError: ctx.getSnapshotLoadError,
+    isGM: () => Boolean(ctx.getUser()?.isGM),
+    openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
     onStateChange: () => {
       emitTabState();
     },
-    populateFacets: allEntries => {
-      currentEntries = allEntries;
-      const facets = extractSpellFacets(allEntries);
-      fillSelect(
-        levelSelect,
-        t("Filter.LevelAll"),
-        facets.levels.map(lvl => ({ value: String(lvl), label: levelLabel(lvl) })),
-        filterState.level === null ? "" : String(filterState.level),
-      );
-      fillSelect(
-        schoolSelect,
-        t("Filter.SchoolAll"),
-        facets.schools.map(sc => ({ value: sc, label: schoolLabel(sc) })),
-        filterState.school ?? "",
-      );
-      fillSelect(
-        editionSelect,
-        t("Filter.EditionAll"),
-        facets.editions.map(ed => ({ value: ed, label: editionLabel(ed) })),
-        filterState.rulesEdition ?? "",
-      );
-      fillSelect(
-        sourceSelect,
-        t("Filter.SourceAll"),
-        buildSourceSelectItems(facets.sources),
-        filterState.source ?? "",
-      );
-      fillSelect(
-        librarySelect,
-        t("Filter.LibraryAll"),
-        facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })),
-        filterState.library ?? "",
-      );
-      fillSelect(
-        pairingSelect,
-        t("Filter.PairingAll"),
-        facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })),
-        filterState.pairingStatus ?? "",
-      );
-      if (allEntries.length > 0) {
-        filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
-        filterState.school = schoolSelect.value || null;
-        filterState.rulesEdition = /** @type {SpellIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
-        filterState.source = sourceSelect.value || null;
-        filterState.library = /** @type {SpellIndexFilter["library"]} */ (librarySelect.value || null);
-        filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
-      }
-    },
-    filterEntries: allEntries => {
-      const filtered = filterSpellIndex(allEntries, filterState, {
+    filterEntries: (allEntries, filters) => {
+      const filtered = filterSpellIndex(allEntries, /** @type {SpellIndexFilter} */ (filters), {
         sourceCatalog: getSourceCatalog(),
       });
       const reviewActive = getReviewMode();
@@ -305,30 +249,6 @@ export function createSpellsTabController(ctx) {
         return sortSpellEntriesForReview(baseSorted, getReviewRecords(), activeSort);
       }
       return baseSorted;
-    },
-    resetFilters: () => {
-      filterState.text = "";
-      filterState.level = null;
-      filterState.school = null;
-      filterState.source = null;
-      filterState.rulesEdition = null;
-      filterState.library = null;
-      filterState.pairingStatus = null;
-      searchInput.value = "";
-      levelSelect.value = "";
-      schoolSelect.value = "";
-      editionSelect.value = "";
-      sourceSelect.value = "";
-      librarySelect.value = "";
-      pairingSelect.value = "";
-    },
-    renderEmptyList: (listContainer, { allEntries }) => {
-      const emptyMsg = !ctx.getSnapshotId()
-        ? t("Snapshot.None")
-        : allEntries.length === 0 && !ctx.getSnapshotLoadError()
-          ? t("Browser.NoSpellsInSnapshot")
-          : t("Browser.NoMatches");
-      listContainer.append(el("p", emptyMsg, "np-muted np-list-empty"));
     },
     renderRow: (entry, { selectedKey, selectEntry }) => {
       const rowBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
@@ -394,44 +314,7 @@ export function createSpellsTabController(ctx) {
         : null;
       return { ...prepared, externalAutomation };
     },
-    renderDetail: (detailPane, { allEntries, previewResult, previewError, previewLoading, loadPreview }) => {
-      if (!ctx.getSnapshotId()) {
-        const empty = el("div", null, "np-empty-state");
-        const isGM = Boolean(ctx.getUser()?.isGM);
-        empty.append(
-          el("h3", t("Snapshot.MissingTitle")),
-          el("p", t(isGM ? "Snapshot.MissingBodyGM" : "Snapshot.MissingBodyPlayer")),
-        );
-        if (isGM) {
-          const openSnapshotsBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.OpenTabButton"), "np-btn np-btn-primary"));
-          openSnapshotsBtn.type = "button";
-          openSnapshotsBtn.onclick = () => ctx.openSnapshotsTab();
-          empty.append(openSnapshotsBtn);
-        }
-        detailPane.append(empty);
-        return;
-      }
-
-      if (allEntries.length === 0 && !ctx.getSnapshotLoadError()) {
-        detailPane.append(el("p", t("Browser.NoSpellsInSnapshot"), "np-muted"));
-        return;
-      }
-
-      if (previewLoading) {
-        detailPane.append(el("p", t("Browser.LoadingSpell"), "np-muted"));
-        return;
-      }
-
-      if (previewError) {
-        detailPane.append(el("p", previewError, "np-error-inline"));
-        return;
-      }
-
-      if (!previewResult) {
-        detailPane.append(el("p", t("Browser.SelectSpell"), "np-muted"));
-        return;
-      }
-
+    renderDocument: (detailPane, previewResult, { allEntries, loadPreview }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
 
@@ -611,34 +494,6 @@ export function createSpellsTabController(ctx) {
     },
   });
 
-  searchInput.oninput = () => {
-    filterState.text = searchInput.value;
-    shell.onFilterChange();
-  };
-  levelSelect.onchange = () => {
-    filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
-    shell.onFilterChange();
-  };
-  schoolSelect.onchange = () => {
-    filterState.school = schoolSelect.value || null;
-    shell.onFilterChange();
-  };
-  editionSelect.onchange = () => {
-    filterState.rulesEdition = /** @type {SpellIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
-    shell.onFilterChange();
-  };
-  sourceSelect.onchange = () => {
-    filterState.source = sourceSelect.value || null;
-    shell.onFilterChange();
-  };
-  librarySelect.onchange = () => {
-    filterState.library = /** @type {SpellIndexFilter["library"]} */ (librarySelect.value || null);
-    shell.onFilterChange();
-  };
-  pairingSelect.onchange = () => {
-    filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
-    shell.onFilterChange();
-  };
   sortSelect.onchange = () => {
     const val = sortSelect.value;
     if (getReviewMode()) {
@@ -655,7 +510,7 @@ export function createSpellsTabController(ctx) {
    * @returns {BrowserSpellsTabState}
    */
   const getState = () => ({
-    filters: { ...filterState },
+    filters: /** @type {SpellIndexFilter} */ (shell.getFilters()),
     sortMode: generalSortMode,
     reviewSortMode,
     ...shell.getViewState(),
@@ -700,7 +555,7 @@ export function createSpellsTabController(ctx) {
     async copyReviewReport() {
       ctx.feedback.clear();
       const markdown = formatSpellReviewMarkdown({
-        entries: currentEntries,
+        entries: shell.getEntries(),
         records: getReviewRecords(),
         snapshotId: ctx.getSnapshotId(),
         lang: getLang(),

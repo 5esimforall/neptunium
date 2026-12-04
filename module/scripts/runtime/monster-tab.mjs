@@ -12,6 +12,7 @@ import {
   attachEntityDragPayload,
   buildConversionWarningBox,
   buildEntityImportControls,
+  createCommonFacets,
   createEntityTabShell,
   createImportButtonSlot,
   translateCode,
@@ -22,6 +23,11 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
+/**
+ * @template TFacets
+ * @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetDescriptor<TFacets>} FacetDescriptor
+ */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFacets} MonsterIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSortMode} MonsterSortMode */
@@ -90,7 +96,6 @@ function summarizeItemActivity(system, { tf, labels }) {
  * Create the interactive controller and DOM subtree for the Neptunium Monsters tab.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
- *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   labels: Dnd5eLabelResolver,
@@ -105,8 +110,10 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   getLang?: () => string,
+ *   getUser: () => { isGM?: boolean } | null | undefined,
+ *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
- *   getStorePath: () => string,
+ *   getSnapshotLoadError: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
@@ -123,17 +130,14 @@ function summarizeItemActivity(system, { tf, labels }) {
 export function createMonsterTabController(ctx) {
   const {
     el,
-    fillSelect,
     t,
     tf,
     labels,
     formatNotice,
     editionLabel,
-    libraryLabel,
     pairingLabel,
     getSourceCatalog,
     createSourceBadge,
-    buildSourceSelectItems,
     importer,
     findExistingWorldDocument = null,
     getLang = () => "en",
@@ -144,42 +148,6 @@ export function createMonsterTabController(ctx) {
   /** @type {MonsterSortMode} */
   let sortMode = isMonsterSortMode(initialState?.sortMode) ? initialState.sortMode : "default";
 
-  const initFilters = initialState?.filters ?? {};
-  /** @type {MonsterIndexFilter} */
-  const filterState = {
-    text: typeof initFilters.text === "string" ? initFilters.text : "",
-    cr: initFilters.cr ?? null,
-    type: initFilters.type ?? null,
-    size: initFilters.size ?? null,
-    source: initFilters.source ?? null,
-    rulesEdition: initFilters.rulesEdition ?? null,
-    library: initFilters.library ?? null,
-    pairingStatus: initFilters.pairingStatus ?? null,
-    spellcasterOnly: initFilters.spellcasterOnly === true,
-    legendaryOnly: initFilters.legendaryOnly === true,
-  };
-
-  const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
-  searchInput.type = "search";
-  searchInput.placeholder = t("Filter.MonsterSearchPlaceholder");
-  searchInput.setAttribute("aria-label", t("Filter.MonsterSearchPlaceholder"));
-  searchInput.value = filterState.text ?? "";
-
-  const crSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  crSelect.setAttribute("aria-label", t("Filter.CrAll"));
-  const typeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  typeSelect.setAttribute("aria-label", t("Filter.TypeAll"));
-  const sizeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  sizeSelect.setAttribute("aria-label", t("Filter.SizeAll"));
-  const editionSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  editionSelect.setAttribute("aria-label", t("Filter.EditionAll"));
-  const sourceSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  sourceSelect.setAttribute("aria-label", t("Filter.SourceAll"));
-  const librarySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  librarySelect.setAttribute("aria-label", t("Filter.LibraryAll"));
-  const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  pairingSelect.setAttribute("aria-label", t("Filter.PairingAll"));
-
   const sortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-sort-select"));
   sortSelect.setAttribute("aria-label", t("Filter.SortLabel"));
   for (const mode of MONSTER_SORT_MODES) {
@@ -188,18 +156,6 @@ export function createMonsterTabController(ctx) {
     sortSelect.append(opt);
   }
   sortSelect.value = sortMode;
-
-  const spellcasterLabel = el("label", null, "np-checkbox-label");
-  const spellcasterChk = /** @type {HTMLInputElement} */ (el("input"));
-  spellcasterChk.type = "checkbox";
-  spellcasterChk.checked = Boolean(filterState.spellcasterOnly);
-  spellcasterLabel.append(spellcasterChk, ` ${t("Filter.SpellcasterOnly")}`);
-
-  const legendaryLabel = el("label", null, "np-checkbox-label");
-  const legendaryChk = /** @type {HTMLInputElement} */ (el("input"));
-  legendaryChk.type = "checkbox";
-  legendaryChk.checked = Boolean(filterState.legendaryOnly);
-  legendaryLabel.append(legendaryChk, ` ${t("Filter.LegendaryOnly")}`);
 
   const typeLabel = (/** @type {string} */ rawType) => {
     const clean = rawType.trim().toLowerCase();
@@ -217,7 +173,32 @@ export function createMonsterTabController(ctx) {
 
   const importButtonSlot = createImportButtonSlot(ctx.busy);
 
-  /** @type {ReturnType<typeof createEntityTabShell<MonsterIndexEntry, MonsterPreviewResult>>} */
+  /** @type {Array<FacetDescriptor<MonsterIndexFacets>>} */
+  const facets = [
+    {
+      kind: "select",
+      key: "cr",
+      allLabel: t("Filter.CrAll"),
+      options: values => values.crs.map(cr => ({ value: cr, label: crLabel(cr) })),
+    },
+    {
+      kind: "select",
+      key: "type",
+      allLabel: t("Filter.TypeAll"),
+      options: values => values.types.map(tp => ({ value: tp, label: typeLabel(tp) })),
+    },
+    {
+      kind: "select",
+      key: "size",
+      allLabel: t("Filter.SizeAll"),
+      options: values => values.sizes.map(sz => ({ value: sz, label: sizeLabel(sz) })),
+    },
+    { kind: "checkbox", key: "spellcasterOnly", label: t("Filter.SpellcasterOnly") },
+    { kind: "checkbox", key: "legendaryOnly", label: t("Filter.LegendaryOnly") },
+    ...createCommonFacets(ctx),
+  ];
+
+  /** @type {ReturnType<typeof createEntityTabShell<MonsterIndexEntry, MonsterPreviewResult, MonsterIndexFacets>>} */
   const shell = createEntityTabShell({
     el,
     t,
@@ -225,112 +206,31 @@ export function createMonsterTabController(ctx) {
     viewClass: "np-monsters-view",
     detailAriaLabel: t("Browser.MonsterDetailLabel"),
     countSummaryKey: "Filter.MonsterCountSummary",
-    filterControls: [
-      searchInput,
-      crSelect,
-      typeSelect,
-      sizeSelect,
-      editionSelect,
-      sourceSelect,
-      librarySelect,
-      pairingSelect,
-      sortSelect,
-      spellcasterLabel,
-      legendaryLabel,
-    ],
+    searchPlaceholder: t("Filter.MonsterSearchPlaceholder"),
+    facets,
+    extractFacets: extractMonsterFacets,
+    sortControl: sortSelect,
+    messages: () => ({
+      loading: t("Browser.LoadingMonster"),
+      select: t("Browser.SelectMonster"),
+      emptySnapshot: t("Browser.NoMonstersInSnapshot"),
+      noMatches: t("Browser.NoMonsterMatches"),
+    }),
+    getSnapshotId: ctx.getSnapshotId,
+    getLoadError: ctx.getSnapshotLoadError,
+    isGM: () => Boolean(ctx.getUser()?.isGM),
+    openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
     onStateChange: () => {
       emitTabState();
     },
-    populateFacets: allEntries => {
-      const facets = extractMonsterFacets(allEntries);
-      fillSelect(
-        crSelect,
-        t("Filter.CrAll"),
-        facets.crs.map(cr => ({ value: cr, label: crLabel(cr) })),
-        filterState.cr ?? "",
-      );
-      fillSelect(
-        typeSelect,
-        t("Filter.TypeAll"),
-        facets.types.map(tp => ({ value: tp, label: typeLabel(tp) })),
-        filterState.type ?? "",
-      );
-      fillSelect(
-        sizeSelect,
-        t("Filter.SizeAll"),
-        facets.sizes.map(sz => ({ value: sz, label: sizeLabel(sz) })),
-        filterState.size ?? "",
-      );
-      fillSelect(
-        editionSelect,
-        t("Filter.EditionAll"),
-        facets.editions.map(ed => ({ value: ed, label: editionLabel(ed) })),
-        filterState.rulesEdition ?? "",
-      );
-      fillSelect(
-        sourceSelect,
-        t("Filter.SourceAll"),
-        buildSourceSelectItems(facets.sources),
-        filterState.source ?? "",
-      );
-      fillSelect(
-        librarySelect,
-        t("Filter.LibraryAll"),
-        facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })),
-        filterState.library ?? "",
-      );
-      fillSelect(
-        pairingSelect,
-        t("Filter.PairingAll"),
-        facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })),
-        filterState.pairingStatus ?? "",
-      );
-      if (allEntries.length > 0) {
-        filterState.cr = crSelect.value || null;
-        filterState.type = typeSelect.value || null;
-        filterState.size = sizeSelect.value || null;
-        filterState.rulesEdition = /** @type {MonsterIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
-        filterState.source = sourceSelect.value || null;
-        filterState.library = /** @type {MonsterIndexFilter["library"]} */ (librarySelect.value || null);
-        filterState.pairingStatus = /** @type {MonsterIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
-      }
-    },
-    filterEntries: allEntries => {
+    filterEntries: (allEntries, filters) => {
       const sourceCatalog = getSourceCatalog();
-      const filtered = filterMonsterIndex(allEntries, filterState, { sourceCatalog });
+      const filtered = filterMonsterIndex(allEntries, /** @type {MonsterIndexFilter} */ (filters), { sourceCatalog });
       return sortMonsterIndex(filtered, sortMode, {
         lang: getLang(),
         sourceCatalog,
       });
-    },
-    resetFilters: () => {
-      filterState.text = "";
-      filterState.cr = null;
-      filterState.type = null;
-      filterState.size = null;
-      filterState.source = null;
-      filterState.rulesEdition = null;
-      filterState.library = null;
-      filterState.pairingStatus = null;
-      filterState.spellcasterOnly = false;
-      filterState.legendaryOnly = false;
-      searchInput.value = "";
-      crSelect.value = "";
-      typeSelect.value = "";
-      sizeSelect.value = "";
-      editionSelect.value = "";
-      sourceSelect.value = "";
-      librarySelect.value = "";
-      pairingSelect.value = "";
-      spellcasterChk.checked = false;
-      legendaryChk.checked = false;
-    },
-    shouldSkipListRows: () => !ctx.getSnapshotId(),
-    renderEmptyList: (listContainer, { allEntries }) => {
-      listContainer.append(
-        el("p", t(allEntries.length === 0 ? "Browser.NoMonstersInSnapshot" : "Browser.NoMonsterMatches"), "np-muted"),
-      );
     },
     renderRow: (entry, { selectedKey, selectEntry }) => {
       const row = /** @type {HTMLButtonElement} */ (el("button", null, "np-row"));
@@ -376,38 +276,7 @@ export function createMonsterTabController(ctx) {
         descriptionLanguage: ctx.getDescLang(),
       });
     },
-    renderDetail: (detailPane, { allEntries, previewResult, previewError, previewLoading, loadPreview }) => {
-      if (!ctx.getSnapshotId()) {
-        const empty = el("div", null, "np-empty-state");
-        empty.append(
-          el("h3", t("Snapshot.MissingTitle")),
-          el("p", t("Snapshot.MissingBody")),
-          el("code", `node tools/snapshot.mjs build --store "${ctx.getStorePath()}" --id <snapshot-id> --entities spell,monster`),
-        );
-        detailPane.append(empty);
-        return;
-      }
-
-      if (allEntries.length === 0) {
-        detailPane.append(el("p", t("Browser.NoMonstersInSnapshot"), "np-muted"));
-        return;
-      }
-
-      if (previewLoading) {
-        detailPane.append(el("p", t("Browser.LoadingMonster"), "np-muted"));
-        return;
-      }
-
-      if (previewError) {
-        detailPane.append(el("p", previewError, "np-error-inline"));
-        return;
-      }
-
-      if (!previewResult) {
-        detailPane.append(el("p", t("Browser.SelectMonster"), "np-muted"));
-        return;
-      }
-
+    renderDocument: (detailPane, previewResult, { allEntries, loadPreview }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
       const entryMeta = allEntries.find(e => e.key === npFlags.key);
@@ -619,49 +488,9 @@ export function createMonsterTabController(ctx) {
     },
   });
 
-  searchInput.oninput = () => {
-    filterState.text = searchInput.value;
-    shell.onFilterChange();
-  };
-  crSelect.onchange = () => {
-    filterState.cr = crSelect.value || null;
-    shell.onFilterChange();
-  };
-  typeSelect.onchange = () => {
-    filterState.type = typeSelect.value || null;
-    shell.onFilterChange();
-  };
-  sizeSelect.onchange = () => {
-    filterState.size = sizeSelect.value || null;
-    shell.onFilterChange();
-  };
-  editionSelect.onchange = () => {
-    filterState.rulesEdition = /** @type {MonsterIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
-    shell.onFilterChange();
-  };
-  sourceSelect.onchange = () => {
-    filterState.source = sourceSelect.value || null;
-    shell.onFilterChange();
-  };
-  librarySelect.onchange = () => {
-    filterState.library = /** @type {MonsterIndexFilter["library"]} */ (librarySelect.value || null);
-    shell.onFilterChange();
-  };
-  pairingSelect.onchange = () => {
-    filterState.pairingStatus = /** @type {MonsterIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
-    shell.onFilterChange();
-  };
   sortSelect.onchange = () => {
     sortMode = isMonsterSortMode(sortSelect.value) ? sortSelect.value : "default";
     shell.invalidateRows();
-    shell.onFilterChange();
-  };
-  spellcasterChk.onchange = () => {
-    filterState.spellcasterOnly = spellcasterChk.checked;
-    shell.onFilterChange();
-  };
-  legendaryChk.onchange = () => {
-    filterState.legendaryOnly = legendaryChk.checked;
     shell.onFilterChange();
   };
 
@@ -670,7 +499,7 @@ export function createMonsterTabController(ctx) {
    * @returns {BrowserMonstersTabState}
    */
   const getState = () => ({
-    filters: { ...filterState },
+    filters: /** @type {MonsterIndexFilter} */ (shell.getFilters()),
     sortMode,
     ...shell.getViewState(),
   });

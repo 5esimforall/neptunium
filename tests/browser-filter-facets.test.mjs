@@ -1,0 +1,514 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { buildParentDisplayNames, lookupParentDisplayName } from "../module/scripts/domain/entity-index.mjs";
+import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
+import { createDnd5eLabelResolver } from "../module/scripts/runtime/dnd5e-labels.mjs";
+import {
+  createCommonFacets,
+  createEntityTabShell,
+  parseIntegerFacet,
+} from "../module/scripts/runtime/entity-tab-shell.mjs";
+import { StubDomElement, findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+
+const el = (tag, text = null, cls = null) => {
+  const node = new StubDomElement(tag);
+  if (text !== null && text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const t = suffix => `NEPTUNIUM.${suffix}`;
+const tf = (suffix, data) => `NEPTUNIUM.${suffix}:${JSON.stringify(data)}`;
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+const ENTRIES = [
+  { key: "a", source: "PHB", rulesEdition: "2014", library: "official", pairingStatus: "bilingual", level: 1, tag: "x" },
+  { key: "b", source: "XPHB", rulesEdition: "2024", library: "ours", pairingStatus: "zh-only", level: 3, tag: "y" },
+];
+
+const uniqueSorted = (list, pick) => [...new Set(list.map(pick))].sort();
+
+/**
+ * Build a bare entity-tab shell over plain entries with a two-facet tab description plus the shared facets.
+ * @param {{ initialFilters?: Record<string, unknown> }} [options]
+ */
+function makeShell(options = {}) {
+  const env = { snapshotId: "snap", loadError: null, indexLoading: false, gm: true, openSnapshots: 0, states: 0 };
+  const shell = createEntityTabShell({
+    el,
+    t,
+    tf,
+    viewClass: "np-test-view",
+    detailAriaLabel: "Detail",
+    countSummaryKey: "Filter.CountSummary",
+    searchPlaceholder: "Search",
+    facets: [
+      {
+        kind: "select",
+        key: "level",
+        allLabel: "All levels",
+        options: values => values.levels.map(level => ({ value: String(level), label: `Level ${level}` })),
+        parse: parseIntegerFacet,
+      },
+      { kind: "checkbox", key: "tagged", label: "Tagged only" },
+      ...createCommonFacets({
+        t,
+        editionLabel: edition => `Edition ${edition}`,
+        libraryLabel: library => `Library ${library}`,
+        pairingLabel: status => `Pairing ${status}`,
+        buildSourceSelectItems: sources => sources.map(source => ({ value: source, label: source })),
+      }),
+    ],
+    extractFacets: list => ({
+      sources: uniqueSorted(list, e => e.source),
+      editions: uniqueSorted(list, e => e.rulesEdition),
+      libraries: uniqueSorted(list, e => e.library),
+      pairingStatuses: uniqueSorted(list, e => e.pairingStatus),
+      levels: uniqueSorted(list, e => e.level),
+    }),
+    sortControl: el("select", null, "np-select np-sort-select"),
+    filterEntries: (list, filters) => list.filter(entry => (
+      (filters.level === null || entry.level === filters.level)
+      && (!filters.rulesEdition || entry.rulesEdition === filters.rulesEdition)
+      && (!filters.source || entry.source === filters.source)
+      && (!filters.tagged || entry.tag === "x")
+      && (!filters.text || entry.key.includes(filters.text))
+    )),
+    messages: () => ({ loading: "loading", select: "select", emptySnapshot: "empty", noMatches: "no-matches" }),
+    getSnapshotId: () => env.snapshotId,
+    getLoadError: () => env.loadError,
+    isIndexLoading: () => env.indexLoading,
+    isGM: () => env.gm,
+    openSnapshotsTab: () => { env.openSnapshots += 1; },
+    renderRow: entry => {
+      const row = el("button", entry.key, "np-row");
+      row.dataset.key = entry.key;
+      return row;
+    },
+    fetchPreview: async key => {
+      if (key === "bad") throw new Error("boom");
+      return { document: { flags: { neptunium: { key } } } };
+    },
+    renderDocument: (pane, previewResult) => {
+      pane.append(el("p", `doc:${previewResult.document.flags.neptunium.key}`, "np-test-doc"));
+    },
+    initialState: options.initialFilters ? { filters: options.initialFilters } : null,
+    onStateChange: () => { env.states += 1; },
+  });
+  return { shell, env };
+}
+
+const facetControl = (root, key) => findAll(root, n => n.dataset.facet === key)[0];
+const rowKeys = root => findAll(root, n => hasClass(n, "np-row")).map(n => n.dataset.key);
+const detailOf = root => findAll(root, n => hasClass(n, "np-detail"))[0];
+const listText = root => findAll(root, n => hasClass(n, "np-list"))[0].textContent;
+
+test("entity-tab shell generates labelled facet controls from descriptors and routes their changes", () => {
+  const { shell, env } = makeShell();
+  shell.setEntries(ENTRIES);
+  const root = shell.element;
+
+  const selects = findAll(root, n => n.tagName === "SELECT" && Boolean(n.dataset.facet));
+  assert.deepEqual(selects.map(s => s.dataset.facet), ["level", "rulesEdition", "source", "library", "pairingStatus"]);
+  assert.deepEqual(
+    selects.map(s => s.getAttribute("aria-label")),
+    ["All levels", "NEPTUNIUM.Filter.EditionAll", "NEPTUNIUM.Filter.SourceAll", "NEPTUNIUM.Filter.LibraryAll", "NEPTUNIUM.Filter.PairingAll"],
+  );
+  const levelSelect = facetControl(root, "level");
+  assert.deepEqual(levelSelect.children.map(o => [o.value, o.textContent]), [["", "All levels"], ["1", "Level 1"], ["3", "Level 3"]]);
+  assert.deepEqual(
+    facetControl(root, "rulesEdition").children.map(o => o.textContent),
+    ["NEPTUNIUM.Filter.EditionAll", "Edition 2014", "Edition 2024"],
+  );
+  const searchInput = findAll(root, n => hasClass(n, "np-search"))[0];
+  assert.equal(searchInput.getAttribute("aria-label"), "Search");
+  assert.equal(findAll(root, n => hasClass(n, "np-sort-select")).length, 1, "the tab's sort control joins the filter bar");
+
+  levelSelect.value = "3";
+  levelSelect.onchange();
+  assert.equal(shell.getFilters().level, 3, "select values parse into the facet's filter value");
+  assert.deepEqual(rowKeys(root), ["b"]);
+  assert.equal(env.states, 1, "a facet change reports the new tab state");
+
+  const tagged = facetControl(root, "tagged");
+  assert.equal(tagged.type, "checkbox");
+  tagged.checked = true;
+  tagged.onchange();
+  assert.equal(shell.getFilters().tagged, true);
+  assert.deepEqual(rowKeys(root), []);
+  assert.equal(listText(root), "no-matches");
+
+  levelSelect.value = "";
+  levelSelect.onchange();
+  assert.equal(shell.getFilters().level, null, "the all option clears the facet");
+  assert.deepEqual(rowKeys(root), ["a"]);
+});
+
+test("shared facets reject values outside their enumerations", () => {
+  const facets = createCommonFacets({
+    t,
+    editionLabel: e => e,
+    libraryLabel: l => l,
+    pairingLabel: p => p,
+    buildSourceSelectItems: sources => sources.map(value => ({ value, label: value })),
+  });
+  const byKey = Object.fromEntries(facets.map(facet => [facet.key, facet]));
+  assert.deepEqual(Object.keys(byKey), ["rulesEdition", "source", "library", "pairingStatus"]);
+  assert.equal(byKey.rulesEdition.parse("2024"), "2024");
+  assert.equal(byKey.rulesEdition.parse("3.5e"), null);
+  assert.equal(byKey.library.parse("third-party"), "third-party");
+  assert.equal(byKey.library.parse("homebrew"), null);
+  assert.equal(byKey.pairingStatus.parse("en-only"), "en-only");
+  assert.equal(byKey.pairingStatus.parse("both"), null);
+  assert.equal(byKey.source.parse, undefined, "source codes are open-ended");
+  assert.equal(parseIntegerFacet("12"), 12);
+  assert.equal(parseIntegerFacet("1.5"), null);
+  assert.equal(parseIntegerFacet("-1"), null);
+});
+
+test("persisted facet values restore, invalid ones are rejected, and stale ones reset once entries load", () => {
+  const { shell } = makeShell({
+    initialFilters: {
+      text: "a",
+      level: "abc",
+      rulesEdition: "3.5e",
+      library: "ours",
+      pairingStatus: "zh-only",
+      source: "MM",
+      tagged: "yes",
+      unrelated: 1,
+    },
+  });
+  assert.deepEqual(shell.getFilters(), {
+    text: "a",
+    level: null,
+    tagged: false,
+    rulesEdition: null,
+    source: "MM",
+    library: "ours",
+    pairingStatus: "zh-only",
+  });
+
+  shell.setEntries([]);
+  assert.equal(shell.getFilters().source, "MM", "an empty or failed load keeps the persisted filter");
+
+  shell.setEntries(ENTRIES);
+  assert.equal(shell.getFilters().source, null, "a source the snapshot no longer offers falls back to all");
+  assert.equal(facetControl(shell.element, "source").value, "");
+  assert.equal(shell.getFilters().library, "ours");
+  assert.equal(facetControl(shell.element, "library").value, "ours");
+
+  const restoredLevel = makeShell({ initialFilters: { level: 3, tagged: true } }).shell;
+  restoredLevel.setEntries(ENTRIES);
+  assert.equal(restoredLevel.getFilters().level, 3, "numeric persisted values restore through the facet parser");
+  assert.equal(facetControl(restoredLevel.element, "level").value, "3");
+  assert.equal(facetControl(restoredLevel.element, "tagged").checked, true);
+});
+
+test("focusing a filtered-out entry clears the search, every select, and every checkbox", async () => {
+  const { shell } = makeShell({ initialFilters: { text: "b", level: 3, tagged: true, rulesEdition: "2024" } });
+  shell.setEntries(ENTRIES);
+  assert.deepEqual(rowKeys(shell.element), []);
+
+  assert.equal(await shell.focusKey("a"), true);
+  assert.deepEqual(shell.getFilters(), {
+    text: "",
+    level: null,
+    tagged: false,
+    rulesEdition: null,
+    source: null,
+    library: null,
+    pairingStatus: null,
+  });
+  assert.equal(findAll(shell.element, n => hasClass(n, "np-search"))[0].value, "");
+  assert.equal(facetControl(shell.element, "level").value, "");
+  assert.equal(facetControl(shell.element, "tagged").checked, false);
+  assert.deepEqual(rowKeys(shell.element), ["a", "b"]);
+  assert.equal(findAll(shell.element, n => hasClass(n, "np-test-doc"))[0]?.textContent, "doc:a");
+});
+
+test("the shell renders the list and detail state ladder before handing a loaded document to the tab", async () => {
+  const { shell, env } = makeShell();
+  const root = shell.element;
+
+  env.snapshotId = null;
+  shell.setEntries([]);
+  const missing = findAll(detailOf(root), n => hasClass(n, "np-empty-state"))[0];
+  assert.ok(missing, "no snapshot shows the missing-snapshot state");
+  assert.equal(findAll(missing, n => n.tagName === "H3")[0].textContent, "NEPTUNIUM.Snapshot.MissingTitle");
+  assert.equal(findAll(missing, n => n.tagName === "P")[0].textContent, "NEPTUNIUM.Snapshot.MissingBodyGM");
+  const openButton = findAll(missing, n => hasClass(n, "np-open-snapshots-btn"))[0];
+  openButton.onclick();
+  assert.equal(env.openSnapshots, 1, "the GM button opens the Snapshots tab");
+  assert.equal(listText(root), "NEPTUNIUM.Snapshot.None");
+
+  env.gm = false;
+  shell.render();
+  assert.equal(findAll(detailOf(root), n => n.textContent === "NEPTUNIUM.Snapshot.MissingBodyPlayer").length, 1);
+  assert.equal(findAll(detailOf(root), n => hasClass(n, "np-open-snapshots-btn")).length, 0, "players get no button");
+
+  env.snapshotId = "snap";
+  env.indexLoading = true;
+  shell.render();
+  assert.equal(detailOf(root).textContent, "loading");
+  assert.equal(listText(root), "loading");
+
+  env.indexLoading = false;
+  shell.render();
+  assert.equal(detailOf(root).textContent, "empty");
+  assert.equal(listText(root), "empty");
+
+  env.loadError = "manifest unreadable";
+  shell.render();
+  assert.equal(detailOf(root).textContent, "select", "a failed load is not reported as an empty snapshot");
+  assert.equal(listText(root), "no-matches");
+  env.loadError = null;
+
+  shell.setEntries(ENTRIES);
+  await shell.loadPreview("bad");
+  const errorLine = findAll(detailOf(root), n => hasClass(n, "np-error-inline"))[0];
+  assert.equal(errorLine?.textContent, "boom");
+
+  const pending = shell.loadPreview("a");
+  assert.equal(detailOf(root).textContent, "loading", "a running preview load shows the loading text");
+  await pending;
+  assert.equal(detailOf(root).textContent, "doc:a");
+});
+
+test("parent display names map exact English names only and drop conflicting translations", () => {
+  const names = buildParentDisplayNames(
+    [
+      { englishName: "Fighter", chineseName: "战士" },
+      { englishName: "fighter", chineseName: "战士" },
+      { englishName: "Wizard", chineseName: "法师" },
+      { englishName: "Wizard", chineseName: "法师（2024）" },
+      { englishName: "Rogue", chineseName: null },
+    ],
+    [
+      { englishName: "Champion", chineseName: "勇士" },
+      { englishName: "Path of the Berserker", chineseName: "狂战士道途" },
+    ],
+  );
+  assert.equal(lookupParentDisplayName(names.className, " FIGHTER "), "战士");
+  assert.equal(lookupParentDisplayName(names.className, "Wizard"), null, "conflicting Chinese names stay unmapped");
+  assert.equal(lookupParentDisplayName(names.className, "Rogue"), null);
+  assert.equal(lookupParentDisplayName(names.className, null), null);
+  assert.equal(lookupParentDisplayName(names.subclassShortName, "Champion"), "勇士");
+  assert.equal(lookupParentDisplayName(names.subclassShortName, "Berserker"), null, "short names match full names only exactly");
+});
+
+test("dnd5e label resolver reads advancement titles from CONFIG.DND5E and falls back to the i18n key or raw type", () => {
+  const labels = createDnd5eLabelResolver({
+    getConfig: () => ({
+      advancementTypes: {
+        HitPoints: { documentClass: class { static get metadata() { return { title: "生命值" }; } } },
+        Broken: { documentClass: class { static get metadata() { throw new Error("not ready"); } } },
+      },
+    }),
+    localize: key => ({ "DND5E.ADVANCEMENT.ItemGrant.Title": "授予物品", "DND5E.ADVANCEMENT.Broken.Title": "损坏" })[key] ?? key,
+  });
+  assert.equal(labels.advancementType("HitPoints"), "生命值");
+  assert.equal(labels.advancementType("ItemGrant"), "授予物品");
+  assert.equal(labels.advancementType("Broken"), "损坏", "a throwing metadata getter falls back to the i18n key");
+  assert.equal(labels.advancementType("CustomAdvancement"), "CustomAdvancement");
+  assert.equal(labels.advancementType(""), "");
+});
+
+/**
+ * Browser harness whose snapshot can be missing and whose entity indexes and preview documents are fixtures.
+ */
+function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}, failingIndexes = new Set() } = {}) {
+  const docFor = (prop, key) => {
+    const entry = (indexes[prop] ?? []).find(e => e.key === key);
+    const flags = { neptunium: { key, prop, source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: entry?.englishName ?? key, chineseName: entry?.chineseName ?? key } };
+    if (prop === "class") {
+      return {
+        prop,
+        documentName: "Item",
+        document: {
+          name: entry?.chineseName ?? key,
+          type: "class",
+          img: "icons/class.webp",
+          system: {
+            identifier: "fighter",
+            description: { value: "<p>class</p>", chat: "" },
+            source: { book: "XPHB", page: "1", rules: "2024" },
+            advancement: [
+              { _id: "adv1", type: "HitPoints", level: 1, title: "", configuration: {} },
+              { _id: "adv2", type: "ScaleValue", level: 2, title: "", configuration: { identifier: "die", scale: { 2: {} } } },
+              { _id: "adv3", type: "Trait", level: 1, title: "", configuration: { grants: ["a"], choices: [] } },
+            ],
+          },
+          effects: [],
+          flags,
+        },
+        warnings: [],
+        degraded: false,
+      };
+    }
+    return {
+      prop,
+      documentName: "JournalEntry",
+      document: { name: entry?.chineseName ?? key, pages: [], flags },
+      warnings: [],
+      degraded: false,
+    };
+  };
+  const BrowserCls = createNeptuniumBrowserClass({
+    snapshotClient: {
+      clearCache() {},
+      async fetchRegistry() {
+        return { ok: true, storePath: "store", registry: { schemaVersion: 1, activeSnapshotId: snapshotId, snapshots: [] } };
+      },
+      async fetchManifest() {
+        return { schemaVersion: 1, id: snapshotId, createdAt: "2026-12-01T00:00:00Z", entityTypes: [], contentHash: "f".repeat(64), counts: {} };
+      },
+      async fetchSourceCatalog() { return []; },
+      async fetchSpellIndex() { return []; },
+      async fetchMonsterIndex() { return []; },
+      async fetchEntityIndex(_store, _snap, prop) {
+        if (failingIndexes.has(prop)) throw new Error(`index ${prop} unreadable`);
+        return indexes[prop] ?? [];
+      },
+    },
+    importer: {
+      async resolveActiveContext() { return { snapshotId, storePath: "store" }; },
+      listImportTargets() { return []; },
+      listMonsterImportTargets() { return []; },
+      async loadEntityRecordForKey(prop, key) { return { record: { prop, key }, snapshotId }; },
+      async prepareEntityDocument(prop, record) { return docFor(prop, record.key); },
+      listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
+    },
+    getSettings: () => ({
+      activeSnapshotId: snapshotId,
+      snapshotStorePath: "store",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+    }),
+    activateSnapshot: async () => {},
+    getUser: () => ({ isGM }),
+    getDnd5eConfig: () => ({
+      advancementTypes: {
+        HitPoints: { documentClass: class { static get metadata() { return { title: "生命值" }; } } },
+        ScaleValue: { documentClass: class { static get metadata() { return { title: "等级数值" }; } } },
+        Trait: { documentClass: class { static get metadata() { return { title: "特性" }; } } },
+      },
+    }),
+    localize: key => key,
+    format: (key, data = {}) => `${key}:${JSON.stringify(data)}`,
+    notify: () => {},
+  });
+  return BrowserCls;
+}
+
+const viewOf = (root, cls) => findAll(root, n => hasClass(n, cls))[0];
+
+test("every entity tab shows the same missing-snapshot state: GM button to Snapshots, player explanation", async () => {
+  const restore = installDomStubs();
+  try {
+    const app = new (createBrowserHarness({ snapshotId: null }))({ initialTab: "monsters" });
+    const root = await app._renderHTML();
+    const monsterView = viewOf(root, "np-monsters-view");
+    assert.equal(findAll(monsterView, n => n.tagName === "CODE").length, 0, "no CLI command hint");
+    assert.equal(findAll(monsterView, n => n.textContent === "NEPTUNIUM.Snapshot.MissingBodyGM").length, 1);
+    findAll(monsterView, n => hasClass(n, "np-open-snapshots-btn"))[0].onclick();
+    await flush();
+    assert.equal(app.tab, "snapshots");
+
+    await app.navigate({ tab: "compendium" });
+    const compendiumView = viewOf(root, "np-compendium-view");
+    assert.equal(findAll(compendiumView, n => hasClass(n, "np-open-snapshots-btn")).length, 1);
+    assert.equal(findAll(viewOf(root, "np-spells-view"), n => hasClass(n, "np-open-snapshots-btn")).length, 1);
+
+    const playerApp = new (createBrowserHarness({ snapshotId: null, isGM: false }))({ initialTab: "monsters" });
+    const playerRoot = await playerApp._renderHTML();
+    const playerMonsters = viewOf(playerRoot, "np-monsters-view");
+    assert.equal(findAll(playerMonsters, n => n.textContent === "NEPTUNIUM.Snapshot.MissingBodyPlayer").length, 1);
+    assert.equal(findAll(playerRoot, n => hasClass(n, "np-open-snapshots-btn")).length, 0);
+  } finally {
+    restore();
+  }
+});
+
+const SUBCLASS_FEATURES = [
+  { key: "sf|champion", prop: "subclassFeature", source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: "Improved Critical", chineseName: "精通重击", className: "Fighter", subclassShortName: "Champion", level: 3 },
+  { key: "sf|berserker", prop: "subclassFeature", source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: "Frenzy", chineseName: "狂暴", className: "Barbarian", subclassShortName: "Berserker", level: 3 },
+];
+const CLASSES = [
+  { key: "class|xphb|fighter", prop: "class", source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: "Fighter", chineseName: "战士" },
+];
+const SUBCLASSES = [
+  { key: "subclass|champion", prop: "subclass", source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: "Champion", chineseName: "勇士", className: "Fighter" },
+];
+
+test("compendium facets follow the active category and label class and subclass options from their indexes", async () => {
+  const restore = installDomStubs();
+  try {
+    const BrowserCls = createBrowserHarness({
+      indexes: { subclassFeature: SUBCLASS_FEATURES, class: CLASSES, subclass: SUBCLASSES, item: [] },
+    });
+    const app = new BrowserCls({ initialTab: "subclassFeature" });
+    const root = await app._renderHTML();
+    const view = viewOf(root, "np-compendium-view");
+
+    const classSelect = facetControl(view, "className");
+    assert.equal(classSelect.hidden, false);
+    assert.deepEqual(
+      classSelect.children.slice(1).map(o => [o.value, o.textContent, o.title]),
+      [["Barbarian", "Barbarian", ""], ["Fighter", "战士", "Fighter"]],
+      "known classes show the class index name with the raw name as tooltip; unknown ones stay raw",
+    );
+    assert.deepEqual(
+      facetControl(view, "subclassShortName").children.slice(1).map(o => [o.value, o.textContent]),
+      [["Berserker", "Berserker"], ["Champion", "勇士"]],
+    );
+    assert.equal(facetControl(view, "rarity").hidden, true, "item-only facets hide outside the item category");
+    assert.equal(facetControl(view, "level").hidden, false);
+    assert.equal(facetControl(view, "rulesEdition").hidden, false, "shared facets stay visible");
+    const meta = findAll(view, n => hasClass(n, "np-row-meta")).map(n => n.textContent);
+    assert.ok(meta.some(text => text.startsWith("战士 · 勇士")), `row meta uses the display names: ${meta.join(" | ")}`);
+
+    findAll(view, n => hasClass(n, "np-cat-btn") && n.dataset.entityType === "item")[0].onclick();
+    await flush();
+    assert.equal(facetControl(view, "className").hidden, true);
+    assert.equal(facetControl(view, "rarity").hidden, false);
+
+    await app.navigate({ tab: "class", key: "class|xphb|fighter" });
+    const progression = findAll(view, n => hasClass(n, "np-progression-list"))[0];
+    assert.ok(progression, "class preview renders its progression");
+    assert.match(progression.textContent, /生命值/);
+    assert.match(progression.textContent, /等级数值 · @scale\.fighter\.die \(1\)/);
+    assert.match(progression.textContent, /特性 \(NEPTUNIUM\.Entity\.TraitCounts:\{"grants":1,"choices":0\}\)/);
+  } finally {
+    restore();
+  }
+});
+
+test("compendium keeps raw parent names when parent indexes fail and does not call a failed category empty", async () => {
+  const restore = installDomStubs();
+  try {
+    const BrowserCls = createBrowserHarness({
+      indexes: { subclassFeature: SUBCLASS_FEATURES },
+      failingIndexes: new Set(["class", "subclass", "feat"]),
+    });
+    const app = new BrowserCls({ initialTab: "subclassFeature" });
+    const root = await app._renderHTML();
+    const view = viewOf(root, "np-compendium-view");
+    const banner = findAll(root, n => hasClass(n, "np-error-banner"))[0];
+
+    assert.deepEqual(facetControl(view, "className").children.slice(1).map(o => o.textContent), ["Barbarian", "Fighter"]);
+    assert.equal(banner.hidden, true, "a parent index failure only costs the labels");
+    assert.equal(findAll(view, n => hasClass(n, "np-row")).length, 2);
+
+    findAll(view, n => hasClass(n, "np-cat-btn") && n.dataset.entityType === "feat")[0].onclick();
+    await flush();
+    assert.equal(banner.hidden, false);
+    const detailText = findAll(view, n => hasClass(n, "np-detail"))[0].textContent;
+    assert.doesNotMatch(detailText, /NoEntitiesInSnapshot/, "a failed index load is not reported as an empty category");
+    assert.equal(detailText, "NEPTUNIUM.Browser.SelectEntity");
+  } finally {
+    restore();
+  }
+});

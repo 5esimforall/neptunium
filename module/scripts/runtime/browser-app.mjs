@@ -466,7 +466,6 @@ export function createNeptuniumBrowserClass(deps) {
 
       const sharedEntityCtx = {
         el,
-        fillSelect,
         t,
         tf,
         labels,
@@ -487,7 +486,12 @@ export function createNeptuniumBrowserClass(deps) {
         getPreferExternalAutomation: () =>
           normalizePreferExternalMode(getSettings().preferExternalAutomationOnImport) !== "off",
         feedback,
+        getUser,
+        openSnapshotsTab: () => {
+          void this.navigate({ tab: "snapshots" });
+        },
         getSnapshotId: () => resolvedSnapshotId,
+        getSnapshotLoadError: () => snapshotLoadFailure?.message ?? null,
         getNameMode: () => nameMode,
         setNameMode: (/** @type {SpellDisplayNameMode} */ mode) => {
           hasCustomNameMode = true;
@@ -551,15 +555,10 @@ export function createNeptuniumBrowserClass(deps) {
 
       const spellsTab = createSpellsTabController({
         ...sharedEntityCtx,
-        getUser,
         getLang,
         getReviewMode: () => reviewMode,
         getReviewRecords: () => spellReviewRecords,
         updateReviewRecord: persistSpellReviewRecord,
-        openSnapshotsTab: () => {
-          void this.navigate({ tab: "snapshots" });
-        },
-        getSnapshotLoadError: () => snapshotLoadFailure?.message ?? null,
         initialState: this._uiState.spells,
         onStateChange: () => captureUiState(),
       });
@@ -567,7 +566,6 @@ export function createNeptuniumBrowserClass(deps) {
       const monsterTab = createMonsterTabController({
         ...sharedEntityCtx,
         getLang,
-        getStorePath: () => getSettings().snapshotStorePath,
         initialState: this._uiState.monsters,
         onStateChange: () => captureUiState(),
       });

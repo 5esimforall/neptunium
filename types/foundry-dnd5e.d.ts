@@ -573,7 +573,61 @@ export interface Dnd5eLabelResolver {
   itemTypeValue(itemType: string | null | undefined, value: string | null | undefined): string;
   /** `system.type.subtype` label nested under the given `system.type.value`. */
   itemSubtype(itemType: string | null | undefined, value: string | null | undefined, subtype: string | null | undefined): string;
+  /** `advancementTypes` title (`HitPoints`, `ItemGrant`, `ScaleValue`, …). */
+  advancementType(type: string | null | undefined): string;
 }
+
+/** One option of an entity-tab filter `<select>`; `title` keeps the raw code when the label translates it. */
+export interface FacetOption {
+  value: string;
+  label: string;
+  title?: string;
+}
+
+/** Facet values every entity index exposes; the shared source / edition / library / pairing facets read them. */
+export interface CommonIndexFacets {
+  sources: readonly string[];
+  editions: readonly RulesEdition[];
+  libraries: readonly LibraryKind[];
+  pairingStatuses: readonly PairingStatus[];
+}
+
+/** Filter value one facet keeps in the entity-tab filter state; `null` / `false` mean the facet is off. */
+export type FacetValue = string | number | boolean | null;
+
+/** Entity-tab filter state: the search text plus one value per facet key. Persisted as `filters`. */
+export interface EntityFilterState {
+  text: string;
+  [facetKey: string]: FacetValue;
+}
+
+interface FacetDescriptorBase {
+  /** Filter-state key; also the persisted `filters.<key>` field and the domain filter field. */
+  key: string;
+  /** Whether the facet applies right now (e.g. to the active entity category). Defaults to always. */
+  isVisible?: () => boolean;
+}
+
+/** A facet shown as a `<select>` with an "all" option followed by options built from the loaded index. */
+export interface SelectFacetDescriptor<TFacets> extends FacetDescriptorBase {
+  kind: "select";
+  /** Localized "All …" option text; also the control's accessible name. */
+  allLabel: string;
+  /** Build the options from the facet values extracted from the loaded index. */
+  options(facets: TFacets): FacetOption[];
+  /** Turn a trimmed, non-empty select or persisted value into the filter value; `null` rejects it. Defaults to the string itself. */
+  parse?(raw: string): string | number | null;
+}
+
+/** A facet shown as a checkbox; checked stores `true`. */
+export interface CheckboxFacetDescriptor extends FacetDescriptorBase {
+  kind: "checkbox";
+  /** Localized checkbox label. */
+  label: string;
+}
+
+/** Declarative entity-tab filter facet consumed by `createEntityTabShell`. */
+export type FacetDescriptor<TFacets> = SelectFacetDescriptor<TFacets> | CheckboxFacetDescriptor;
 
 export interface ExternalAutomationProbeSummary {
   available: boolean;
