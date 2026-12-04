@@ -6,6 +6,31 @@ import { fileURLToPath } from "node:url";
 
 export const root = fileURLToPath(new URL("../", import.meta.url));
 
+/** CLDR plural variants other than the shared `.other` fallback (`NEPTUNIUM.Count.Effects.one`). */
+const PLURAL_VARIANT_KEY = /\.(?:zero|one|two|few|many)$/;
+
+/**
+ * Select the i18n keys every language must share. Plural variants other than `.other` exist only in languages
+ * whose plural rules select them (Chinese uses `.other` alone), so each variant must instead have an `.other`
+ * sibling in its own file.
+ * @param {Iterable<string>} keys
+ * @param {string} langPath
+ * @returns {Set<string>}
+ */
+export function sharedI18nKeys(keys, langPath) {
+  const all = new Set(keys);
+  /** @type {Set<string>} */
+  const shared = new Set();
+  for (const key of all) {
+    if (!PLURAL_VARIANT_KEY.test(key)) {
+      shared.add(key);
+    } else if (!all.has(key.replace(PLURAL_VARIANT_KEY, ".other"))) {
+      throw new Error(`Plural variant "${key}" in ${langPath} has no ".other" fallback`);
+    }
+  }
+  return shared;
+}
+
 /**
  * Read and validate module manifests in this project.
  * @returns {Promise<Array<{ directory: string, manifest: Record<string, any> }>>}

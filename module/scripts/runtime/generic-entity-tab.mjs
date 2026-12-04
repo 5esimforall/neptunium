@@ -39,6 +39,7 @@ import { createBusyControls } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -169,6 +170,7 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   tp: PluralFormatter,
  *   labels: Dnd5eLabelResolver,
  *   formatNotice: (notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string,
  *   editionLabel: (edition: string) => string,
@@ -208,6 +210,7 @@ export function createGenericEntityTabController(ctx) {
     el,
     t,
     tf,
+    tp,
     labels,
     formatNotice,
     editionLabel,
@@ -564,12 +567,12 @@ export function createGenericEntityTabController(ctx) {
       const advCount = Array.isArray(sys.advancement) ? sys.advancement.length : 0;
       addProp(
         t("Field.Automation"),
-        tf("Field.EntityAutomationSummary", {
-          source: t(`Automation.${npFlags.automationSource}`),
-          activities: actCount,
-          advancements: advCount,
-          effects: itemDoc.effects.length,
-        }),
+        [
+          t(`Automation.${npFlags.automationSource}`),
+          tp("Count.Activities", actCount),
+          tp("Count.Advancements", advCount),
+          tp("Count.Effects", itemDoc.effects.length),
+        ].join(" · "),
       );
       detailPane.append(propsGrid);
 

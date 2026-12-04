@@ -23,7 +23,7 @@ import {
   writeStoredBrowserUiState,
 } from "./browser-ui-state.mjs";
 import { createDnd5eLabelResolver } from "./dnd5e-labels.mjs";
-import { createBusyState } from "./runtime-utils.mjs";
+import { createBusyState, selectPluralCategory } from "./runtime-utils.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 import { createWorldRefreshTabController } from "./world-refresh-tab.mjs";
@@ -31,6 +31,7 @@ import { createWorldRefreshTabController } from "./world-refresh-tab.mjs";
 /** @typedef {import('./browser-ui-state.mjs').BrowserTopTab} BrowserTopTab */
 /** @typedef {import('./browser-ui-state.mjs').BrowserUiState} BrowserUiState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
@@ -222,6 +223,13 @@ export function createNeptuniumBrowserClass(deps) {
 
   const t = (/** @type {string} */ suffix) => localize(`NEPTUNIUM.${suffix}`);
   const tf = (/** @type {string} */ suffix, /** @type {Record<string, unknown>} */ data) => format(`NEPTUNIUM.${suffix}`, data);
+  /** @type {PluralFormatter} */
+  const tp = (suffix, count, data = {}) => {
+    const values = { count, ...data };
+    const key = `NEPTUNIUM.${suffix}.${selectPluralCategory(getLang(), count)}`;
+    const text = format(key, values);
+    return text && text !== key ? text : format(`NEPTUNIUM.${suffix}.other`, values);
+  };
   const labels = createDnd5eLabelResolver(getDnd5eConfig ? { getConfig: getDnd5eConfig, localize } : { localize });
   const formatNotice = (/** @type {{ code: string, params?: Readonly<Record<string, string | number>> }} */ notice) =>
     formatConversionNotice(notice, localize);
@@ -519,6 +527,7 @@ export function createNeptuniumBrowserClass(deps) {
         el,
         t,
         tf,
+        tp,
         labels,
         formatNotice,
         editionLabel,

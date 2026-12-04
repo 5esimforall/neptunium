@@ -1,5 +1,23 @@
 // @ts-check
 
+import { isChineseLocale } from "../domain/source-catalog.mjs";
+
+/**
+ * Select the CLDR plural category (`one`, `other`, …) for `count` in the Foundry UI language.
+ * Foundry's `cn` code maps to `zh`; an unrecognized language tag falls back to English rules.
+ * @param {string | null | undefined} lang
+ * @param {number} count
+ * @returns {Intl.LDMLPluralRule}
+ */
+export function selectPluralCategory(lang, count) {
+  const locale = isChineseLocale(lang) ? "zh" : (lang || "en");
+  try {
+    return new Intl.PluralRules(locale).select(count);
+  } catch {
+    return new Intl.PluralRules("en").select(count);
+  }
+}
+
 /**
  * Safely materialize values from a Foundry `Collection`, `Map`, `Array`, or iterable.
  * @template T

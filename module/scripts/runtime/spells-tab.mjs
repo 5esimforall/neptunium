@@ -42,6 +42,7 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /**
  * @template TFacets
@@ -65,6 +66,7 @@ import {
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   tp: PluralFormatter,
  *   labels: Dnd5eLabelResolver,
  *   formatNotice: (notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string,
  *   editionLabel: (edition: string) => string,
@@ -105,6 +107,7 @@ export function createSpellsTabController(ctx) {
     el,
     t,
     tf,
+    tp,
     labels,
     formatNotice,
     editionLabel,
@@ -485,11 +488,11 @@ export function createSpellsTabController(ctx) {
       const effCount = doc.effects.length;
       addProp(
         t("Field.Automation"),
-        tf("Field.AutomationSummary", {
-          source: t(`Automation.${npFlags.automationSource}`),
-          activities: actCount,
-          effects: effCount,
-        }),
+        [
+          t(`Automation.${npFlags.automationSource}`),
+          tp("Count.Activities", actCount),
+          tp("Count.Effects", effCount),
+        ].join(" · "),
       );
       detailPane.append(propsGrid);
 

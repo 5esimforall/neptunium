@@ -7,6 +7,7 @@ import { createDnd5eLabelResolver } from "../module/scripts/runtime/dnd5e-labels
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
 const CN = JSON.parse(readFileSync(new URL("../module/lang/cn.json", import.meta.url), "utf8"));
+const EN = JSON.parse(readFileSync(new URL("../module/lang/en.json", import.meta.url), "utf8"));
 
 /** Post-`preLocalize` shape of the `CONFIG.DND5E` tables Neptunium reads (string and object entries mixed). */
 function makeDnd5eConfig() {
@@ -44,6 +45,10 @@ function localizeCn(key) {
 
 function formatCn(key, data = {}) {
   return localizeCn(key).replace(/\{(\w+)\}/g, (match, name) => (name in data ? String(data[name]) : match));
+}
+
+function formatEn(key, data = {}) {
+  return (EN[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => (name in data ? String(data[name]) : match));
 }
 
 test("dnd5e label resolver reads string, label, name and nested entries from CONFIG.DND5E", () => {
@@ -135,7 +140,7 @@ function makeFlags(key, prop) {
   };
 }
 
-function makeHarness() {
+function makeHarness({ lang = "cn", spellActivities = {} } = {}) {
   const spellEntry = {
     key: "spell|xphb|fireball", bucket: "00", source: "XPHB", rulesEdition: "2024", library: "official",
     pairingStatus: "bilingual", englishName: "Fireball", chineseName: "火球术", level: 3, school: "V",
@@ -166,7 +171,7 @@ function makeHarness() {
       range: { value: "60", units: "ft", special: "" },
       properties: ["vocal", "somatic", "material"],
       materials: { value: "一小撮硫磺", consumed: false, cost: 0, supply: 0 },
-      activities: {},
+      activities: spellActivities,
     },
     effects: [],
     flags: { neptunium: makeFlags(spellEntry.key, "spell") },
@@ -298,9 +303,9 @@ function makeHarness() {
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {},
-    getLang: () => "cn",
-    localize: localizeCn,
-    format: formatCn,
+    getLang: () => lang,
+    localize: lang === "cn" ? localizeCn : key => EN[key] ?? key,
+    format: lang === "cn" ? formatCn : formatEn,
     getDnd5eConfig: makeDnd5eConfig,
     notify: () => {},
   });
@@ -376,6 +381,22 @@ test("browser detail panes and filters show dnd5e labels and Neptunium fragments
 
     const rowMeta = findAll(compendiumView, n => hasClass(n, "np-row-meta")).map(n => n.textContent);
     assert.ok(rowMeta.some(text => text.startsWith("非普通")), `row meta should show localized rarity: ${rowMeta.join(" | ")}`);
+  } finally {
+    restore();
+  }
+});
+
+test("count phrases follow the UI language's plural rules", async () => {
+  const restore = installDomStubs();
+  try {
+    const activity = { type: "damage" };
+    const enApp = new (makeHarness({ lang: "en", spellActivities: { a1: activity } }))({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
+    const enProps = readPropsGrid(findAll(await enApp._renderHTML(), n => hasClass(n, "np-spells-view"))[0]);
+    assert.equal(enProps.Automation, "English Structured Native · 1 activity · 0 effects");
+
+    const cnApp = new (makeHarness({ spellActivities: { a1: activity } }))({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
+    const cnProps = readPropsGrid(findAll(await cnApp._renderHTML(), n => hasClass(n, "np-spells-view"))[0]);
+    assert.match(cnProps["自动化层级"], / · 1 个动作 · 0 个效果$/, "Chinese uses the shared .other phrase");
   } finally {
     restore();
   }

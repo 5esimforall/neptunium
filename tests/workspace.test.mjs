@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { readModules, root } from "../tools/workspace.mjs";
+import { readModules, root, sharedI18nKeys } from "../tools/workspace.mjs";
 
 test("module manifest and i18n language files match workspace contract", async () => {
   const modules = await readModules();
@@ -23,7 +23,8 @@ test("module manifest and i18n language files match workspace contract", async (
 
   const en = JSON.parse(await readFile(join(directory, "lang/en.json"), "utf8"));
   const cn = JSON.parse(await readFile(join(directory, "lang/cn.json"), "utf8"));
-  assert.deepEqual(Object.keys(cn).sort(), Object.keys(en).sort());
+  assert.deepEqual([...sharedI18nKeys(Object.keys(cn), "cn.json")].sort(), [...sharedI18nKeys(Object.keys(en), "en.json")].sort());
+  assert.throws(() => sharedI18nKeys(["NEPTUNIUM.Count.Effects.one"], "en.json"), /no "\.other" fallback/);
   assert.equal(en["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium Recipe");
   assert.equal(cn["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium 规则配方");
   for (const [key, value] of Object.entries(cn)) {

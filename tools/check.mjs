@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { syncShared } from "./sync-shared.mjs";
-import { files, readModules, root } from "./workspace.mjs";
+import { files, readModules, root, sharedI18nKeys } from "./workspace.mjs";
 
 await syncShared({ check: true });
 const modules = await readModules();
@@ -20,7 +20,7 @@ for (const { directory, manifest } of modules) {
         throw new Error(`Empty i18n value for "${key}" in ${langEntry.path}`);
       }
     }
-    langKeySets.set(langEntry.path, keys);
+    langKeySets.set(langEntry.path, sharedI18nKeys(keys, langEntry.path));
   }
 
   const [firstPath, firstKeys] = [...langKeySets.entries()][0] ?? [];

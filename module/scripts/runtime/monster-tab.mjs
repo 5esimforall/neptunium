@@ -25,6 +25,7 @@ import { createBusyControls } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
 /**
  * @template TFacets
  * @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetDescriptor<TFacets>} FacetDescriptor
@@ -85,10 +86,10 @@ export function formatMonsterSpellFrequency(frequency, { t, tf }) {
 /**
  * Summarize embedded item's primary activity badge for preview cards.
  * @param {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedSystemData} system
- * @param {{ tf: (suffix: string, data: Record<string, unknown>) => string, labels: Dnd5eLabelResolver }} i18n
+ * @param {{ tf: (suffix: string, data: Record<string, unknown>) => string, tp: PluralFormatter, labels: Dnd5eLabelResolver }} i18n
  * @returns {string}
  */
-function summarizeItemActivity(system, { tf, labels }) {
+function summarizeItemActivity(system, { tf, tp, labels }) {
   const actMap = Object.values(system.activities ?? {});
   const parts = [];
 
@@ -97,7 +98,7 @@ function summarizeItemActivity(system, { tf, labels }) {
   if (rech) {
     parts.push(tf("Monster.Recharge", { range: rech.formula === "6" || !rech.formula ? "6" : `${rech.formula}–6` }));
   } else if (uses?.max) {
-    parts.push(tf("Monster.Uses", { count: uses.max }));
+    parts.push(tp("Monster.Uses", Number(uses.max)));
   }
 
   for (const act of actMap) {
@@ -119,6 +120,7 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   tp: PluralFormatter,
  *   labels: Dnd5eLabelResolver,
  *   formatNotice: (notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string,
  *   editionLabel: (edition: string) => string,
@@ -154,6 +156,7 @@ export function createMonsterTabController(ctx) {
     el,
     t,
     tf,
+    tp,
     labels,
     formatNotice,
     editionLabel,
@@ -459,7 +462,7 @@ export function createMonsterTabController(ctx) {
         const card = el("article", null, "np-monster-item");
         const head = el("div", null, "np-monster-item-head");
         const badge = el("span", item.type === "weapon" ? t("ItemKind.weapon") : t("ItemKind.feat"), "np-pill");
-        const actSummary = summarizeItemActivity(item.system, { tf, labels });
+        const actSummary = summarizeItemActivity(item.system, { tf, tp, labels });
         head.append(el("strong", item.name), badge);
         if (actSummary) {
           head.append(el("span", actSummary, "np-pill np-pill-auto"));

@@ -598,6 +598,12 @@ export interface Dnd5eLabelResolver {
   advancementType(type: string | null | undefined): string;
 }
 
+/**
+ * Format a count phrase from `NEPTUNIUM.<suffix>.<category>` using the UI language's CLDR plural category,
+ * falling back to `.other`; `count` is also passed as the `{count}` placeholder.
+ */
+export type PluralFormatter = (suffix: string, count: number, data?: Record<string, unknown>) => string;
+
 /** One option of an entity-tab filter `<select>`; `title` keeps the raw code when the label translates it. */
 export interface FacetOption {
   value: string;
