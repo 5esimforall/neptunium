@@ -868,13 +868,15 @@ export function createNeptuniumEcosystemBridge(deps) {
   }
 
   /**
-   * Install idempotent `fromDropData` interceptors on Foundry `Item` and `Actor` classes
-   * to convert virtual Neptunium entries on demand during drag-and-drop.
+   * Install idempotent `fromDropData` interceptors on Foundry `Item`, `Actor`, `RollTable` and `JournalEntry`
+   * classes to convert virtual Neptunium entries on demand during drag-and-drop.
+   * With libWrapper active the interceptors are registered as Neptunium-owned `MIXED` wrappers.
    * @returns {number}
    */
   function installDropInterceptors() {
     return installDocumentDropInterceptor({
       symbolKey: DROP_SYMBOL_KEY,
+      packageId: PROVIDER_ID,
       documentTypes: ["Item", "Actor", "RollTable", "JournalEntry"],
       getTargets: getDocumentDropTargets,
       match(data) {

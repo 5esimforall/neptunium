@@ -12,7 +12,7 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 | **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、双向条目对应、SRD/视觉复用、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
 | **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、ApplicationV2 浏览窗口（`dnd5e` 枚举标签由 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs) 读取 `CONFIG.DND5E`，缺失时回落原键）、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与 CPR Medkit 桥接 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
-跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。
+跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。拖放拦截在 `ready` 时安装：世界启用 libWrapper 时以 `neptunium` 名义注册 `MIXED` 包装，与 Moulinette 等其他 libWrapper 包装及 Cold Fish 的同类包装共存；未启用时直接替换 `fromDropData` 并逐层透传，机制细节见 Bifrost README。
 
 ---
 
@@ -214,7 +214,7 @@ flowchart TD
         S4_IDX["index/*.json + index/sources.json"] --> S4_TR["Bifrost 桥接向 Truesight 注册出版物与 8 类虚拟合集 (delivery: fallback)"]
         S4_IDX --> S4_QI["Quick Insert 索引回注与轻量虚拟条目视图"]
         S4_TR --> S4_SL["Truesight / Slow Insert 聚类展示 (热合集与 Cold Fish delivery: cold 优先)"]
-        S4_QI --> S4_DROP["用户预览或拖放 → drop-interceptor 拦截"]
+        S4_QI --> S4_DROP["用户预览或拖放 → drop-interceptor 拦截 (libWrapper MIXED 包装或直接替换)"]
         S4_DROP --> S4_MAT["按需拉取分片转换并复用当前快照既有世界文档 (Actor/Table/Journal)"]
     end
 

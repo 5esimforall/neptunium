@@ -79,7 +79,7 @@ Bifrost 会将 `delivery: "fallback"` 写入各虚拟合集的 `metadata.flags.t
 
 运行期检索索引在内存中为每条未导入条目分配确定性虚拟 UUID：`Compendium.neptunium.<packName>.<DocumentName>.<16位ID>`。该 UUID **严禁落盘到任何持久化世界文档**：
 
-- **拖放与按需物化**：`installDocumentDropInterceptor` 在 `Item`、`Actor`、`RollTable`、`JournalEntry` 的 `fromDropData` 上拦截 Neptunium 拖放载荷，按需拉取分片并转换为原生文档；对 `Actor`、`RollTable`、`JournalEntry` 先按 `flags.neptunium.key` 复用当前快照已存在的世界文档，避免重复创建。
+- **拖放与按需物化**：`installDocumentDropInterceptor` 在 `Item`、`Actor`、`RollTable`、`JournalEntry` 的 `fromDropData` 上拦截 Neptunium 拖放载荷，按需拉取分片并转换为原生文档；对 `Actor`、`RollTable`、`JournalEntry` 先按 `flags.neptunium.key` 复用当前快照已存在的世界文档，避免重复创建。世界启用 libWrapper 时，拦截以 `neptunium` 名义注册为 `MIXED` 包装（目标为 `CONFIG.<type>.documentClass.fromDropData`，系统子类替换核心类时另加核心基类），只认领 Neptunium 载荷，其余载荷交给链上其他包装；Neptunium 与 Cold Fish 互相声明认领自身载荷时跳过对方属于预期，不触发 libWrapper 冲突提示。未启用 libWrapper 时直接替换 `fromDropData`，多提供方逐层透传。
 - **来源指针剥离**：在 `getDocument`、`fromDropData` 与所有 `import*Data` 写入路径之前，均强制执行 `Compendium.neptunium.*` 剥离（清除 `_stats.compendiumSource` 中的虚拟前缀）。
 - **日志链接边界**：Quick Insert 的 `getJournalLink()` 仅在世界内已存在真实持久化文档时返回 `@UUID[<真实UUID>]{<名称>}`；未导入条目仅返回纯文本名称，不向日志正文注入失效虚拟链接。
 - **依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，优先绑定同代际真实官方合集 UUID，否则先在托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。

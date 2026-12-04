@@ -871,6 +871,7 @@ test("drop interceptors handle transient spells, monster world reuse + concurren
   // Install a Cold Fish-like drop interceptor first to prove coexistence on the same Document classes
   installDocumentDropInterceptor({
     symbolKey: "coldFish.wrappedFromDropData",
+    packageId: "cold-fish",
     documentTypes: ["Item", "Actor"],
     getTargets: docType => (docType === "Item" ? [MockItem] : [MockActor]),
     match: data => (data && data.coldFish === true ? data : null),
@@ -1013,6 +1014,100 @@ test("drop interceptors handle transient spells, monster world reuse + concurren
   assert.deepEqual(cfRes, { coldFishHandled: true, id: "cf-1" });
   const foundryRes = await MockItem.fromDropData({ type: "Item", uuid: "Compendium.dnd5e.spells24.Item.native1" });
   assert.equal(foundryRes.fallbackItem, true);
+});
+
+test("drop interceptors register Neptunium-owned MIXED libWrapper wrappers when lib-wrapper is active", async () => {
+  class MockItem {
+    static async fromDropData(data) {
+      return { fallbackItem: true, data };
+    }
+  }
+  class MockActor {
+    static async fromDropData(data) {
+      return { fallbackActor: true, data };
+    }
+  }
+
+  const registrations = [];
+  const directAssignments = [];
+  const libWrapper = {
+    register(packageId, target, fn, type) {
+      registrations.push({ packageId, target, type });
+      const owner = target.split(".").slice(0, -1).reduce((scope, key) => scope?.[key], globalThis);
+      const original = owner.fromDropData;
+      const dispatch = function (...args) {
+        return fn.call(this, (...next) => original.apply(this, next), ...args);
+      };
+      Object.defineProperty(owner, "fromDropData", {
+        configurable: true,
+        get: () => dispatch,
+        set: value => directAssignments.push(value),
+      });
+    },
+  };
+  const providersKey = Symbol.for("bifrost.dropInterceptor.libWrapperProviders");
+  const globals = {
+    game: { modules: new Map([["lib-wrapper", { active: true }]]) },
+    libWrapper,
+    CONFIG: { Item: { documentClass: MockItem }, Actor: { documentClass: MockActor } },
+    [providersKey]: undefined,
+  };
+  const previous = new Map(Reflect.ownKeys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const key of Reflect.ownKeys(globals)) {
+    Object.defineProperty(globalThis, key, { value: globals[key], configurable: true, writable: true });
+  }
+
+  try {
+    const notifications = [];
+    const bridge = createNeptuniumEcosystemBridge({
+      snapshotClient: /** @type {any} */ ({}),
+      importer: /** @type {any} */ ({}),
+      getSettings: () => ({
+        activeSnapshotId: "snap-lw",
+        snapshotStorePath: "neptunium-snapshots",
+        defaultNameMode: "zh",
+        defaultDescriptionLanguage: "zh",
+        reuseOfficialSrd: false,
+        allowPlayerBrowse: true,
+        globalSearchEntities: "none",
+        globalSearchLibraries: "all",
+      }),
+      canBrowse: () => false,
+      canCreateWorldActor: () => true,
+      openBrowser: async () => {},
+      localize: key => key,
+      notify: (level, msg) => notifications.push({ level, msg }),
+      getQuickInsert: () => undefined,
+      getTruesightApi: () => undefined,
+    });
+
+    assert.equal(bridge.installDropInterceptors(), 2);
+    assert.equal(bridge.installDropInterceptors(), 0);
+    assert.deepEqual(registrations, [
+      { packageId: "neptunium", target: "CONFIG.Item.documentClass.fromDropData", type: "MIXED" },
+      { packageId: "neptunium", target: "CONFIG.Actor.documentClass.fromDropData", type: "MIXED" },
+    ]);
+    assert.deepEqual(directAssignments, []);
+
+    // A Neptunium payload reaches the Neptunium handler (here denied by permissions) without chaining further.
+    const denied = await MockItem.fromDropData(buildNeptuniumDragData({
+      prop: "spell",
+      key: "spell|phb|fireball",
+      uuid: buildVirtualCompendiumUuid("spell", "spell|phb|fireball"),
+      snapshotId: "snap-lw",
+    }));
+    assert.equal(denied, null);
+    assert.deepEqual(notifications, [{ level: "warn", msg: "NEPTUNIUM.Error.Forbidden" }]);
+
+    // Native payloads pass through to the wrapped implementation.
+    const native = await MockActor.fromDropData({ type: "Actor", uuid: "Actor.native" });
+    assert.equal(native.fallbackActor, true);
+  } finally {
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
 });
 
 test("drop interceptors resolve adaptive (<256) shard buckets via manifest when global search cache is empty", async () => {
