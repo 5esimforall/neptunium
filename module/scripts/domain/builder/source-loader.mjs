@@ -2,6 +2,7 @@
 
 import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, mapWithConcurrency, normalizeKeyPart } from "../identity.mjs";
 import { validateRecipeList } from "../recipes/validator.mjs";
+import { normalizeBrewSpellSchools } from "../source-catalog.mjs";
 import { sha256Hex } from "./hash-utils.mjs";
 import { sourceWarning } from "./source-warning.mjs";
 import { parseZipBytes } from "./zip-core.mjs";
@@ -9,6 +10,8 @@ import { parseZipBytes } from "./zip-core.mjs";
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../../types/snapshot.d.ts').SourceMetaRecord} SourceMetaRecord */
+/** @typedef {import('../../../../types/snapshot.d.ts').BrewSpellSchools} BrewSpellSchools */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedEntityRecord} LoadedEntityRecord */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedMonsterRecord} LoadedMonsterRecord */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LoadedSpellRecord} LoadedSpellRecord */
@@ -343,16 +346,22 @@ async function readBooksAndAdventuresFromZip(archive, prefix) {
 }
 
 /**
- * Collect valid brew `_meta.sources` entries into `target` with their library kind.
- * @param {Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>} target
+ * Collect valid brew `_meta.sources` entries into `target` with their library kind. A brew file's
+ * `_meta.spellSchools` belong to every source the file declares, so each collected source carries them.
+ * @param {SourceMetaRecord[]} target
  * @param {unknown} sourcesList
  * @param {LibraryKind} library
+ * @param {BrewSpellSchools | null} [spellSchools]
  */
-function collectSourceMetas(target, sourcesList, library) {
+function collectSourceMetas(target, sourcesList, library, spellSchools = null) {
   if (!Array.isArray(sourcesList)) return;
   for (const meta of sourcesList) {
     if (meta && typeof meta === "object") {
-      target.push({ sourceMeta: /** @type {Raw5etoolsSourceMeta} */ (meta), library });
+      target.push({
+        sourceMeta: /** @type {Raw5etoolsSourceMeta} */ (meta),
+        library,
+        ...(spellSchools ? { spellSchools } : {}),
+      });
     }
   }
 }
@@ -857,7 +866,7 @@ export async function loadChineseDatasetFromFS({
   const entitySideDataByType = createEmptyEntitySideDataMap();
   /** @type {Raw5etoolsBookMeta[]} */
   let books = [];
-  /** @type {Array<{ sourceMeta: Raw5etoolsSourceMeta, library: LibraryKind }>} */
+  /** @type {SourceMetaRecord[]} */
   const sourceMetas = [];
   /** @type {import('../../../../types/recipes.d.ts').RuleRecipe[]} */
   const recipes = [];
@@ -909,6 +918,36 @@ export async function loadChineseDatasetFromFS({
       }
     }
 
+    /**
+     * Spell schools a third-party brew declares in its `brew/meta/<id>` document, read once per file. Unlike the
+     * brace-less `brew/<group>/<id>` fragments, the meta file is a complete JSON object.
+     * @type {Map<string, BrewSpellSchools | null>}
+     */
+    const brewSpellSchoolsByFile = new Map();
+    /**
+     * @param {{ id?: unknown }} fileMeta
+     * @returns {Promise<BrewSpellSchools | null>}
+     */
+    const readBrewSpellSchools = async fileMeta => {
+      const fileId = String(fileMeta.id);
+      const cached = brewSpellSchoolsByFile.get(fileId);
+      if (cached !== undefined) return cached;
+      const metaPath = `brew/meta/${fileId}`;
+      /** @type {BrewSpellSchools | null} */
+      let schools = null;
+      if (await fs.hasFile(metaPath)) {
+        const metaText = (await fs.readText(metaPath)).replace(/^\uFEFF/, "");
+        signatureParts.push({ label: metaPath, sha256: await sha256Hex(metaText) });
+        try {
+          schools = normalizeBrewSpellSchools(JSON.parse(metaText)?.spellSchools);
+        } catch (error) {
+          warnings.push(sourceWarning("brew-fragment-malformed", metaPath, error));
+        }
+      }
+      brewSpellSchoolsByFile.set(fileId, schools);
+      return schools;
+    };
+
     let brewDone = 0;
     for (const { fileMeta, group } of candidateReads) {
       const relPath = `brew/${group}/${String(fileMeta.id)}`;
@@ -920,7 +959,12 @@ export async function loadChineseDatasetFromFS({
         label: relPath,
         sha256: await sha256Hex(chunkText),
       });
-      collectSourceMetas(sourceMetas, fileMeta.sources, "third-party");
+      collectSourceMetas(
+        sourceMetas,
+        fileMeta.sources,
+        "third-party",
+        group === "spell" ? await readBrewSpellSchools(fileMeta) : null,
+      );
 
       let doc;
       try {
@@ -999,7 +1043,7 @@ export async function loadChineseDatasetFromFS({
     }
 
     const sourcesList = doc?._meta?.sources;
-    collectSourceMetas(sourceMetas, sourcesList, "ours");
+    collectSourceMetas(sourceMetas, sourcesList, "ours", normalizeBrewSpellSchools(doc?._meta?.spellSchools));
 
     if (wantTypes.has("spell")) {
       for (const raw of /** @type {Raw5etoolsSpell[]} */ (doc?.spell ?? [])) {

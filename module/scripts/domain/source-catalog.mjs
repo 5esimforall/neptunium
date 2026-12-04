@@ -8,6 +8,7 @@ import { OFFICIAL_SOURCE_ENTRIES } from "./official-sources.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
 /** @typedef {import('../../../types/snapshot.d.ts').ResolvedSourceDisplay} ResolvedSourceDisplay */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
+/** @typedef {import('../../../types/snapshot.d.ts').BrewSpellSchools} BrewSpellSchools */
 
 const HAN_SCRIPT_RE = /\p{Script=Han}/u;
 const ZH_LOCALE_RE = /^(?:zh|cn)(?:$|[-_])/i;
@@ -24,6 +25,61 @@ function pickDeterministicText(current, candidate) {
   if (!a) return b || null;
   if (!b) return a;
   return compareCodePoints(a, b) <= 0 ? a : b;
+}
+
+/**
+ * Normalize a brew `_meta.spellSchools` map (`{ TP: { full, short, color } }`) to its named codes, sorted by code.
+ * Entries without a code or a full name are dropped; `null` when nothing remains.
+ * @param {unknown} raw
+ * @returns {BrewSpellSchools | null}
+ */
+export function normalizeBrewSpellSchools(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  /** @type {Record<string, { full: string, short: string | null }>} */
+  const schools = {};
+  const entries = Object.entries(/** @type {Record<string, unknown>} */ (raw))
+    .map(([code, def]) => [code.trim(), def])
+    .sort(([a], [b]) => compareCodePoints(String(a), String(b)));
+  for (const [code, def] of entries) {
+    if (!code || !def || typeof def !== "object") continue;
+    const record = /** @type {Record<string, unknown>} */ (def);
+    const full = typeof record.full === "string" ? record.full.trim() : "";
+    if (!full) continue;
+    const short = typeof record.short === "string" && record.short.trim() ? record.short.trim() : null;
+    schools[String(code)] = { full, short };
+  }
+  return Object.keys(schools).length > 0 ? Object.freeze(schools) : null;
+}
+
+/**
+ * Name a homebrew spell school as declared by the brew file of `source`, or `null` when it declares none.
+ * @param {ReadonlyMap<string, SourceCatalogEntry> | null | undefined} lookup
+ * @param {string | null | undefined} source
+ * @param {string} code
+ * @returns {string | null}
+ */
+export function lookupBrewSpellSchoolName(lookup, source, code) {
+  const key = normalizeKeyPart(source);
+  if (!lookup || !key || !code) return null;
+  return lookup.get(key)?.spellSchools?.[code]?.full ?? null;
+}
+
+/**
+ * Merge brew spell school maps, keeping the code-point-first full name per code so builds are deterministic.
+ * @param {BrewSpellSchools | null | undefined} current
+ * @param {BrewSpellSchools | null | undefined} candidate
+ * @returns {BrewSpellSchools | null}
+ */
+function mergeBrewSpellSchools(current, candidate) {
+  if (!current) return candidate ?? null;
+  if (!candidate) return current;
+  /** @type {Record<string, { full: string, short: string | null }>} */
+  const merged = { ...current };
+  for (const [code, def] of Object.entries(candidate)) {
+    const prev = merged[code];
+    if (!prev || compareCodePoints(def.full, prev.full) < 0) merged[code] = def;
+  }
+  return normalizeBrewSpellSchools(merged);
 }
 
 /**
@@ -77,6 +133,7 @@ export function createSourceCatalogLookup(snapshotEntries = []) {
     const chineseName = typeof raw.chineseName === "string" && raw.chineseName.trim() ? raw.chineseName.trim() : null;
     const englishName = typeof raw.englishName === "string" && raw.englishName.trim() ? raw.englishName.trim() : null;
     const library = normalizeLibraryKind(raw.library);
+    const spellSchools = normalizeBrewSpellSchools(raw.spellSchools);
 
     const existing = lookup.get(key);
     if (existing) {
@@ -86,6 +143,7 @@ export function createSourceCatalogLookup(snapshotEntries = []) {
         chineseName: chineseName ?? existing.chineseName,
         englishName: englishName ?? existing.englishName,
         ...(library ?? existing.library ? { library: library ?? existing.library } : {}),
+        ...(spellSchools ?? existing.spellSchools ? { spellSchools: spellSchools ?? existing.spellSchools } : {}),
       });
     } else {
       lookup.set(key, {
@@ -94,6 +152,7 @@ export function createSourceCatalogLookup(snapshotEntries = []) {
         chineseName,
         englishName,
         ...(library ? { library } : {}),
+        ...(spellSchools ? { spellSchools } : {}),
       });
     }
   }
@@ -215,7 +274,7 @@ export function sourceSearchTokens(rawSource, lookup) {
  *   usedSources: Iterable<{ source: string, library?: LibraryKind }>,
  *   englishBooks?: readonly Raw5etoolsBookMeta[],
  *   chineseBooks?: readonly Raw5etoolsBookMeta[],
- *   sourceMetas?: readonly { sourceMeta: Raw5etoolsSourceMeta, library?: LibraryKind }[],
+ *   sourceMetas?: readonly { sourceMeta: Raw5etoolsSourceMeta, library?: LibraryKind, spellSchools?: BrewSpellSchools | null }[],
  * }} params
  * @returns {SourceCatalogEntry[]}
  */
@@ -256,7 +315,7 @@ export function buildSnapshotSourceCatalog({
     });
   }
 
-  /** @type {Map<string, { abbreviation: string | null, full: string | null, library?: LibraryKind }>} */
+  /** @type {Map<string, { abbreviation: string | null, full: string | null, library?: LibraryKind, spellSchools: BrewSpellSchools | null }>} */
   const metaMap = new Map();
   for (const item of sourceMetas) {
     const meta = item?.sourceMeta;
@@ -268,6 +327,7 @@ export function buildSnapshotSourceCatalog({
       abbreviation: pickDeterministicText(prev?.abbreviation, meta?.abbreviation),
       full: pickDeterministicText(prev?.full, meta?.full),
       library: normalizeLibraryKind(pickDeterministicText(prev?.library, lib)),
+      spellSchools: mergeBrewSpellSchools(prev?.spellSchools, item?.spellSchools),
     });
   }
 
@@ -322,6 +382,7 @@ export function buildSnapshotSourceCatalog({
       chineseName,
       englishName,
       ...(library ? { library } : {}),
+      ...(meta?.spellSchools ? { spellSchools: meta.spellSchools } : {}),
     });
   }
 

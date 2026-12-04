@@ -140,7 +140,14 @@ function makeFlags(key, prop) {
   };
 }
 
-function makeHarness({ lang = "cn", spellActivities = {}, spellDescription = "<p>火焰爆发。</p>", enrichHtml = null } = {}) {
+function makeHarness({
+  lang = "cn",
+  spellActivities = {},
+  spellDescription = "<p>火焰爆发。</p>",
+  enrichHtml = null,
+  extraSpellEntries = [],
+  sourceCatalog = [],
+} = {}) {
   const spellEntry = {
     key: "spell|xphb|fireball", bucket: "00", source: "XPHB", rulesEdition: "2024", library: "official",
     pairingStatus: "bilingual", englishName: "Fireball", chineseName: "火球术", level: 3, school: "V",
@@ -256,8 +263,8 @@ function makeHarness({ lang = "cn", spellActivities = {}, spellDescription = "<p
           contentHash: "c".repeat(64), sources: {}, counts: { total: 4, bilingual: 3, enOnly: 0, zhOnly: 1, conflicts: 0, withSideData: 0 },
         };
       },
-      async fetchSourceCatalog() { return []; },
-      async fetchSpellIndex() { return [spellEntry]; },
+      async fetchSourceCatalog() { return sourceCatalog; },
+      async fetchSpellIndex() { return [spellEntry, ...extraSpellEntries]; },
       async fetchSpellRecord() { return null; },
       async fetchMonsterIndex() { return [monsterEntry]; },
       async fetchMonsterRecord() { return null; },
@@ -424,6 +431,41 @@ test("preview descriptions render Foundry enrichers once per loaded preview", as
     assert.equal(description().innerHTML, '<p>造成 <a class="inline-roll">8d6</a> 点火焰伤害。</p>',
       "re-rendering the same preview reuses the enriched HTML synchronously");
     assert.equal(calls.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("homebrew spell schools use the names their brew sources declare", async () => {
+  const restore = installDomStubs();
+  try {
+    const brewSpell = (key, source, school) => ({
+      key, bucket: "00", source, rulesEdition: "2014", library: "third-party", pairingStatus: "zh-only",
+      englishName: "", chineseName: key, level: 1, school, ritual: false, concentration: false, hasSideData: false,
+    });
+    const BrowserCls = makeHarness({
+      extraSpellEntries: [
+        brewSpell("spell|helianas|血肉重塑", "Helianas", "BM"),
+        brewSpell("spell|bloodss|血之契约", "BloodSS", "BM"),
+        brewSpell("spell|bloodss|无名", "BloodSS", "EN"),
+      ],
+      sourceCatalog: [
+        { source: "Helianas", abbreviation: "HGMH", chineseName: "怪物狩猎指南", englishName: null, library: "third-party", spellSchools: { BM: { full: "生体学派", short: "生体" } } },
+        { source: "BloodSS", abbreviation: "BSS", chineseName: "日与影之血", englishName: null, library: "third-party", spellSchools: { BM: { full: "Biomancy", short: "Bio." } } },
+      ],
+    });
+    const app = new BrowserCls({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
+    const root = await app._renderHTML();
+    const view = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+
+    const options = findAll(view, n => n.tagName === "OPTION");
+    assert.equal(options.find(o => o.value === "BM")?.textContent, "生体学派", "code-only labels follow the first indexed source");
+    assert.equal(options.find(o => o.value === "EN")?.textContent, "EN", "undeclared codes stay raw");
+    assert.equal(options.find(o => o.value === "V")?.textContent, "塑能");
+
+    const rowMeta = findAll(view, n => hasClass(n, "np-row-meta")).map(n => n.textContent);
+    assert.ok(rowMeta.some(text => text.includes("生体学派")), rowMeta.join(" | "));
+    assert.ok(rowMeta.some(text => text.includes("Biomancy")), "rows use their own source's declaration");
   } finally {
     restore();
   }

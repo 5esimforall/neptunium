@@ -470,3 +470,65 @@ test("buildSnapshotArtifacts emits hasRecipe index flags and manifest.recipeInde
   const featIndex = JSON.parse(artifacts.files.get("index/feat.json"));
   assert.equal(featIndex[0]?.hasRecipe, true);
 });
+
+test("brew spell schools reach the snapshot source catalog for the sources whose files declare them", async () => {
+  const siteZip = buildTestZipBytes([
+    { name: "data/spells/index.json", text: JSON.stringify({ PHB: "spells-phb.json" }) },
+    {
+      name: "data/spells/spells-phb.json",
+      text: JSON.stringify({ spell: [{ name: "火球术", ENG_name: "Fireball", source: "PHB", level: 3, school: "V" }] }),
+    },
+  ]);
+  const fsMap = new Map([
+    ["site.zip", siteZip],
+    [
+      "brew/manifest.json",
+      JSON.stringify({
+        files: [
+          { id: "Psionics.json", ours: false, groups: ["spell"], sources: [{ json: "PsiBook", full: "灵能入门" }] },
+          { id: "NoMeta.json", ours: false, groups: ["spell"], sources: [{ json: "Plain", full: "无学派声明" }] },
+          { id: "BadMeta.json", ours: false, groups: ["spell"], sources: [{ json: "BadBook", full: "坏元数据" }] },
+        ],
+      }),
+    ],
+    ["brew/spell/Psionics.json", '"spell":[{"name":"心灵冲击","source":"PsiBook","level":1,"school":"TP"}]'],
+    [
+      "brew/meta/Psionics.json",
+      JSON.stringify({
+        sources: [{ json: "PsiBook", full: "灵能入门" }],
+        spellSchools: { TP: { full: "心智学派", short: "心智", color: "00d200" }, XX: { short: "无全称" } },
+      }),
+    ],
+    ["brew/spell/NoMeta.json", '"spell":[{"name":"普通戏法","source":"Plain","level":0,"school":"V"}]'],
+    ["brew/spell/BadMeta.json", '"spell":[{"name":"坏学派","source":"BadBook","level":1,"school":"ZZ"}]'],
+    ["brew/meta/BadMeta.json", '{"spellSchools":{not json'],
+    [
+      "ours/brew/自家.json",
+      JSON.stringify({
+        _meta: { sources: [{ json: "OursBook", full: "自家扩充" }], spellSchools: { BM: { full: "生体学派", short: "生体" } } },
+        spell: [{ name: "血肉重塑", source: "OursBook", level: 2, school: "BM" }],
+      }),
+    ],
+  ]);
+
+  const chineseData = await loadChineseDatasetFromFS({ fs: createMemoryVirtualFS("mem-schools", fsMap), entityTypes: ["spell"] });
+  assert.deepEqual(chineseData.warnings.map(warning => [warning.code, warning.params.path]), [
+    ["brew-fragment-malformed", "brew/meta/BadMeta.json"],
+  ]);
+
+  const artifacts = await buildSnapshotArtifacts({
+    snapshotId: "snap-schools",
+    createdAt: "2026-12-04T00:00:00.000Z",
+    entityTypes: ["spell"],
+    shardingMode: "adaptive",
+    chineseData,
+    englishData: null,
+  });
+  const catalog = JSON.parse(artifacts.files.get("index/sources.json"));
+  const schoolsOf = source => catalog.find(entry => entry.source === source)?.spellSchools;
+  assert.deepEqual(schoolsOf("PsiBook"), { TP: { full: "心智学派", short: "心智" } }, "entries without a full name are dropped");
+  assert.deepEqual(schoolsOf("OursBook"), { BM: { full: "生体学派", short: "生体" } });
+  assert.equal(schoolsOf("Plain"), undefined);
+  assert.equal(schoolsOf("BadBook"), undefined);
+  assert.equal(schoolsOf("PHB"), undefined);
+});

@@ -275,7 +275,7 @@ export interface LoadedChineseDataset {
   entitySideDataByType?: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric; subprop?: string | null }>>>;
   recipes?: RuleRecipe[];
   books: Raw5etoolsBookMeta[];
-  sourceMetas: Array<{ sourceMeta: Raw5etoolsSourceMeta; library: LibraryKind }>;
+  sourceMetas: SourceMetaRecord[];
   warnings: SourceWarning[];
   meta: SnapshotSourceInfo;
 }
@@ -323,12 +323,29 @@ export interface SnapshotListResult {
   warnings: string[];
 }
 
+/** A `_meta.sources` entry collected from a source file, with the spell schools that file declares. */
+export interface SourceMetaRecord {
+  sourceMeta: Raw5etoolsSourceMeta;
+  library: LibraryKind;
+  spellSchools?: BrewSpellSchools;
+}
+
+/** A spell school a homebrew declares in its `_meta.spellSchools`, keyed by school code. */
+export interface BrewSpellSchool {
+  full: string;
+  short: string | null;
+}
+
+export type BrewSpellSchools = Readonly<Record<string, BrewSpellSchool>>;
+
 export interface SourceCatalogEntry {
   source: string;
   abbreviation: string;
   chineseName: string | null;
   englishName: string | null;
   library?: LibraryKind;
+  /** Spell schools the source's brew file declares; its spells name them by code. */
+  spellSchools?: BrewSpellSchools;
 }
 
 export interface ResolvedSourceDisplay {

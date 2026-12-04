@@ -5,8 +5,10 @@ import {
   formatExternalSourceShortLabel,
   getAppliedMedkitSource,
 } from "../domain/cpr-medkit.mjs";
+import { lookupBrewSpellSchoolName } from "../domain/source-catalog.mjs";
 import {
   SPELL_SORT_MODES,
+  collectBrewSpellSchoolNames,
   extractSpellFacets,
   filterSpellIndex,
   isSpellSortMode,
@@ -193,7 +195,22 @@ export function createSpellsTabController(ctx) {
 
   const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
 
-  const schoolLabel = (/** @type {string} */ rawCode) => labels.spellSchool(rawCode) || "-";
+  /** Homebrew school names for labels that carry only a code; refreshed with each new index. */
+  let brewSchoolNames = new Map();
+
+  /**
+   * Label a spell school: `dnd5e` and Neptunium names first, then the name the spell's own brew source declares,
+   * then the name any indexed source declares for the code, and finally the code itself.
+   * @param {string} rawCode
+   * @param {string | null} [source]
+   * @returns {string}
+   */
+  const schoolLabel = (rawCode, source = null) => {
+    const code = rawCode.trim();
+    const label = labels.spellSchool(code);
+    if (label !== code) return label;
+    return lookupBrewSpellSchoolName(getSourceCatalog(), source, code) ?? brewSchoolNames.get(code) ?? (code || "-");
+  };
 
   const importBusyControls = createBusyControls(ctx.busy);
 
@@ -311,7 +328,7 @@ export function createSpellsTabController(ctx) {
       }
       return {
         prop: "spell",
-        meta: [levelLabel(entry.level), schoolLabel(entry.school), editionLabel(entry.rulesEdition)].join(" · "),
+        meta: [levelLabel(entry.level), schoolLabel(entry.school, entry.source), editionLabel(entry.rulesEdition)].join(" · "),
         badges,
       };
     },
@@ -361,7 +378,7 @@ export function createSpellsTabController(ctx) {
         el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
         el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
         el("span", levelLabel(doc.system.level), "np-pill"),
-        el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school), "np-pill"),
+        el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school, npFlags.source), "np-pill"),
       );
       if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
         const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
@@ -587,6 +604,15 @@ export function createSpellsTabController(ctx) {
 
   return {
     ...shell,
+    /**
+     * Replace the spell index; homebrew school names are collected first so the rebuilt filters use them.
+     * @param {SpellIndexEntry[]} entries
+     * @param {{ preserveSelection?: boolean }} [options]
+     */
+    setEntries(entries, options) {
+      brewSchoolNames = collectBrewSpellSchoolNames(Array.isArray(entries) ? entries : [], getSourceCatalog());
+      shell.setEntries(entries, options);
+    },
     getState,
     /** Whether Review Mode is on; it is only ever on for a GM. */
     isReviewMode: () => reviewMode,

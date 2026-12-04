@@ -6,9 +6,11 @@ import {
   createSourceCatalogLookup,
   formatSourceFilterOptionLabel,
   isChineseLocale,
+  lookupBrewSpellSchoolName,
   resolveSourceDisplay,
   sourceSearchTokens,
 } from "../module/scripts/domain/source-catalog.mjs";
+import { collectBrewSpellSchoolNames } from "../module/scripts/domain/spell-index.mjs";
 
 test("built-in official catalog resolves core, supplement, and non-books.json 5etools sources", () => {
   const lookup = createSourceCatalogLookup([]);
@@ -208,4 +210,26 @@ test("buildSnapshotSourceCatalog builds deterministic catalog across reversed in
     englishName: "Curse of Strahd",
     library: "official",
   });
+});
+
+test("brew spell school names resolve per source, and code-only labels follow the first indexed source using the code", () => {
+  const lookup = createSourceCatalogLookup([
+    { source: "Helianas", abbreviation: "HGMH", chineseName: "怪物狩猎指南", englishName: null, spellSchools: { BM: { full: "生体学派", short: "生体" } } },
+    { source: "BloodSS", abbreviation: "BSS", chineseName: "日与影之血", englishName: null, spellSchools: { BM: { full: "Biomancy", short: "Bio." }, bad: { short: "x" } } },
+    { source: "Plain", abbreviation: "PL", chineseName: null, englishName: "Plain", spellSchools: "not a map" },
+  ]);
+  assert.equal(lookupBrewSpellSchoolName(lookup, "helianas", "BM"), "生体学派", "source keys normalize like the catalog");
+  assert.equal(lookupBrewSpellSchoolName(lookup, "BloodSS", "BM"), "Biomancy", "each source keeps its own declaration");
+  assert.equal(lookupBrewSpellSchoolName(lookup, "BloodSS", "bad"), null, "declarations without a full name are dropped");
+  assert.equal(lookup.get("plain")?.spellSchools, undefined);
+  assert.equal(lookupBrewSpellSchoolName(lookup, "PHB", "V"), null);
+
+  const entry = (key, source, school) => ({ key, source, school });
+  const names = collectBrewSpellSchoolNames([
+    entry("a", "Helianas", "BM"),
+    entry("b", "BloodSS", "BM"),
+    entry("c", "BloodSS", "EN"),
+    entry("d", "PHB", "V"),
+  ], lookup);
+  assert.deepEqual([...names], [["BM", "生体学派"]], "standard and undeclared codes are left out");
 });

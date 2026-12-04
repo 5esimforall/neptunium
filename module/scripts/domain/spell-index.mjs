@@ -9,7 +9,7 @@ import {
   getEntryDisplayName,
   rankEntriesByRelevance,
 } from "./index-sort.mjs";
-import { sourceSearchTokens } from "./source-catalog.mjs";
+import { lookupBrewSpellSchoolName, sourceSearchTokens } from "./source-catalog.mjs";
 import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -147,6 +147,26 @@ export function filterSpellIndex(entries, filter = {}, options = {}) {
   }
 
   return out;
+}
+
+/**
+ * Name the homebrew spell schools that `entries` use, for labels that carry only a code (filter options, sorting).
+ * Each code takes the name declared by the source of the first entry, in index order, whose source declares it;
+ * codes `dnd5e` knows and undeclared codes are left out.
+ * @param {readonly SpellIndexEntry[]} entries
+ * @param {ReadonlyMap<string, SourceCatalogEntry> | null | undefined} sourceCatalog
+ * @returns {Map<string, string>}
+ */
+export function collectBrewSpellSchoolNames(entries, sourceCatalog) {
+  /** @type {Map<string, string>} */
+  const names = new Map();
+  for (const entry of entries) {
+    const code = typeof entry.school === "string" ? entry.school.trim() : "";
+    if (!code || names.has(code) || SPELL_SCHOOL_MAP[code.toUpperCase()]) continue;
+    const name = lookupBrewSpellSchoolName(sourceCatalog, entry.source, code);
+    if (name) names.set(code, name);
+  }
+  return names;
 }
 
 /**
