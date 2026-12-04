@@ -128,7 +128,7 @@ function buildControlLabel(el, caption) {
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
- *   tf?: (suffix: string, data: Record<string, unknown>) => string,
+ *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   targets: ImportTargetDescriptor[],
  *   importButtonLabel: string,
  *   externalAutomation?: ExternalAutomationProbeSummary | null,
@@ -227,9 +227,7 @@ export function buildEntityImportControls(options) {
     const preferredLabel = formatExternalSourceShortLabel(externalAutomation.preferredSource) || "CPR";
     const toggleText = preferExternalDefault
       ? t("ExternalAutomation.KeepNeptunium")
-      : (typeof tf === "function"
-        ? tf("ExternalAutomation.UseExternal", { source: preferredLabel })
-        : t("ExternalAutomation.UseExternal"));
+      : tf("ExternalAutomation.UseExternal", { source: preferredLabel });
     toggleLabel.append(toggleInput, el("span", toggleText));
     externalToggleLabel = toggleLabel;
     readPreferExternalOverride = () => (
@@ -255,7 +253,7 @@ export function buildEntityImportControls(options) {
       );
       feedback.success(okMsg);
     } catch (error) {
-      feedback.failure(error instanceof Error ? error.message : String(error));
+      feedback.failure(tf("Error.ImportFailed", { message: error instanceof Error ? error.message : String(error) }));
     } finally {
       busy.set(false);
       onMutationComplete();
@@ -806,7 +804,7 @@ export function createEntityTabShell(config) {
     } catch (error) {
       if (currentSeq !== previewSeq) return;
       previewResult = null;
-      previewError = error instanceof Error ? error.message : String(error);
+      previewError = tf("Error.PreviewFailed", { message: error instanceof Error ? error.message : String(error) });
     } finally {
       if (currentSeq === previewSeq) {
         hasPendingInitialDetailScroll = false;

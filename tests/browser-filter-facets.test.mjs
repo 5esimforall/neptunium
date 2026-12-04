@@ -270,7 +270,7 @@ test("the shell renders the list and detail state ladder before handing a loaded
   shell.setEntries(ENTRIES);
   await shell.loadPreview("bad");
   const errorLine = findAll(detailOf(root), n => hasClass(n, "np-error-inline"))[0];
-  assert.equal(errorLine?.textContent, "boom");
+  assert.match(errorLine?.textContent ?? "", /Error.PreviewFailed.*boom/, "preview failures are framed by a localized prefix");
 
   const pending = shell.loadPreview("a");
   assert.equal(detailOf(root).textContent, "loading", "a running preview load shows the loading text");

@@ -1587,3 +1587,29 @@ test("importer.invalidateCache refreshes pack descriptors and snapshot source/en
   await importer.prepareSpellDocument(spellRecord);
   assert.equal(sourceCatalogCalls, 2);
 });
+
+test("importer rejections carry localized Neptunium error messages", async () => {
+  const localize = (key, data) => (data ? `${key}:${JSON.stringify(data)}` : `L(${key})`);
+  const importer = createSpellImporter({
+    snapshotClient: {
+      clearCache() {},
+      async fetchRegistry() { return { ok: true, storePath: "neptunium-snapshots", registry: { schemaVersion: 1, activeSnapshotId: null, snapshots: [] } }; },
+    },
+    getSettings: () => ({ activeSnapshotId: null, snapshotStorePath: "neptunium-snapshots" }),
+    getPacks: () => new Map(),
+    getUser: () => ({ isGM: false }),
+    canCreateWorldItem: () => false,
+    canCreateWorldActor: () => false,
+    localize,
+  });
+  const spellDoc = { name: "Fireball", type: "spell", system: {}, effects: [], flags: {} };
+
+  await assert.rejects(importer.importSpellData(spellDoc, "world"), {
+    message: 'NEPTUNIUM.Error.CreatePermission:{"documents":"L(DOCUMENT.Items)"}',
+  });
+  await assert.rejects(importer.importSpellData(spellDoc, "pack:world.spells"), { message: "L(NEPTUNIUM.Error.CompendiumGmOnly)" });
+  await assert.rejects(importer.importSpellData(spellDoc, "elsewhere"), {
+    message: 'NEPTUNIUM.Error.UnsupportedImportTarget:{"target":"elsewhere"}',
+  });
+  await assert.rejects(importer.loadRecordForKey("spell|xphb|fireball"), { message: "L(NEPTUNIUM.Error.NoActiveSnapshot)" });
+});

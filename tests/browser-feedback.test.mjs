@@ -202,7 +202,8 @@ test("browser announces success through toasts only and keeps one dismissible al
     failures.spellImport = "Compendium is locked";
     await importButton().onclick();
     assert.equal(banner.hidden, false);
-    assert.equal(bannerMessage(banner), "Compendium is locked");
+    assert.equal(bannerMessage(banner), 'NEPTUNIUM.Error.ImportFailed:{"message":"Compendium is locked"}',
+      "import failures are framed by a localized prefix");
     assert.equal(toasts.length, 1, "failures stay in the banner without a toast");
 
     // Browsing without starting an action keeps the failure visible
@@ -246,7 +247,7 @@ test("browser announces success through toasts only and keeps one dismissible al
     failures.spellImport = "second";
     await importButton().onclick();
     assert.equal(findAll(root, n => hasClass(n, "np-error-banner")).length, 1);
-    assert.equal(bannerMessage(banner), "second");
+    assert.equal(bannerMessage(banner), 'NEPTUNIUM.Error.ImportFailed:{"message":"second"}');
   } finally {
     restore();
   }

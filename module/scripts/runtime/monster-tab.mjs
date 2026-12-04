@@ -330,6 +330,7 @@ export function createMonsterTabController(ctx) {
       const controls = buildEntityImportControls({
         el,
         t,
+        tf,
         targets: importer.listMonsterImportTargets(),
         importButtonLabel: t("Actions.ImportMonster"),
         getNameMode: ctx.getNameMode,

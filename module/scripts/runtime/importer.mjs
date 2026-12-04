@@ -384,7 +384,7 @@ function resolvePackSourceBooks(pack) {
  *   canCreateWorldJournal?: () => boolean,
  *   createJournal?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
  *   createFolder?: (data: Record<string, unknown>) => Promise<unknown>,
- *   localize?: (key: string) => string,
+ *   localize?: (key: string, data?: Record<string, unknown>) => string,
  * }} deps
  */
 export function createSpellImporter(deps) {
@@ -430,7 +430,7 @@ export function createSpellImporter(deps) {
     },
     createItem = (data, context) => {
       if (typeof Item === "undefined" || typeof Item.create !== "function") {
-        throw new Error("Foundry Item.create API is unavailable.");
+        throw new Error(localize("NEPTUNIUM.Error.CreateApiUnavailable", { document: "Item" }));
       }
       return Item.create(
         /** @type {Item.CreateData} */ (/** @type {unknown} */ (data)),
@@ -448,7 +448,7 @@ export function createSpellImporter(deps) {
     },
     createActor = (data, context) => {
       if (typeof Actor === "undefined" || typeof Actor.create !== "function") {
-        throw new Error("Foundry Actor.create API is unavailable.");
+        throw new Error(localize("NEPTUNIUM.Error.CreateApiUnavailable", { document: "Actor" }));
       }
       return Actor.create(
         /** @type {Actor.CreateData} */ (/** @type {unknown} */ (data)),
@@ -466,7 +466,7 @@ export function createSpellImporter(deps) {
     },
     createTable = (data, context) => {
       if (typeof RollTable === "undefined" || typeof RollTable.create !== "function") {
-        throw new Error("Foundry RollTable.create API is unavailable.");
+        throw new Error(localize("NEPTUNIUM.Error.CreateApiUnavailable", { document: "RollTable" }));
       }
       return RollTable.create(
         /** @type {RollTable.CreateData} */ (/** @type {unknown} */ (data)),
@@ -484,7 +484,7 @@ export function createSpellImporter(deps) {
     },
     createJournal = (data, context) => {
       if (typeof JournalEntry === "undefined" || typeof JournalEntry.create !== "function") {
-        throw new Error("Foundry JournalEntry.create API is unavailable.");
+        throw new Error(localize("NEPTUNIUM.Error.CreateApiUnavailable", { document: "JournalEntry" }));
       }
       return JournalEntry.create(
         /** @type {JournalEntry.CreateData} */ (/** @type {unknown} */ (data)),
@@ -497,7 +497,13 @@ export function createSpellImporter(deps) {
       }
       return Folder.create(/** @type {Folder.CreateData} */ (/** @type {unknown} */ (data)));
     },
-    localize = key => (typeof game !== "undefined" ? game.i18n?.localize?.(key) : undefined) ?? key,
+    localize = (key, data) => {
+      const i18n = typeof game !== "undefined" ? game.i18n : undefined;
+      if (data && typeof i18n?.format === "function") {
+        return i18n.format(key, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])));
+      }
+      return i18n?.localize?.(key) ?? key;
+    },
   } = deps;
 
   const defaultSourceAliasMap = buildSourceAliasLookup();
@@ -1493,10 +1499,10 @@ export function createSpellImporter(deps) {
       ? options.snapshotId.trim()
       : ctx.snapshotId;
     if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
+      throw new Error(localize("NEPTUNIUM.Error.NoActiveSnapshot"));
     }
     if (entityType !== "spell" && entityType !== "monster" && typeof snapshotClient.fetchEntityRecord !== "function") {
-      throw new Error("SnapshotClient does not support generic entity shard loading.");
+      throw new Error(localize("NEPTUNIUM.Error.EntityShardsUnsupported"));
     }
     const bucket = await resolveEntityBucket(entityType, ctx.storePath, snapshotId, key, indexEntry?.bucket);
     const record = entityType === "spell"
@@ -1505,12 +1511,7 @@ export function createSpellImporter(deps) {
         ? await snapshotClient.fetchMonsterRecord(ctx.storePath, snapshotId, key, bucket)
         : await snapshotClient.fetchEntityRecord?.(ctx.storePath, snapshotId, entityType, key, bucket);
     if (!record) {
-      const label = entityType === "spell"
-        ? `Spell "${key}"`
-        : entityType === "monster"
-          ? `Monster "${key}"`
-          : `Entity "${entityType}" key "${key}"`;
-      throw new Error(`${label} was not found in snapshot "${snapshotId}" (bucket ${bucket}).`);
+      throw new Error(localize("NEPTUNIUM.Error.RecordNotFound", { key, snapshotId, bucket }));
     }
     return { record, snapshotId };
   }
@@ -1539,7 +1540,7 @@ export function createSpellImporter(deps) {
     const ctx = await resolveActiveContext();
     const snapshotId = overrides.snapshotId ?? ctx.snapshotId;
     if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
+      throw new Error(localize("NEPTUNIUM.Error.NoActiveSnapshot"));
     }
 
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
@@ -1711,7 +1712,7 @@ export function createSpellImporter(deps) {
 
     if (!targetId || targetId === "world") {
       if (!canCreateWorldItem()) {
-        throw new Error("Current user does not have permission to create world Items.");
+        throw new Error(localize("NEPTUNIUM.Error.CreatePermission", { documents: localize("DOCUMENT.Items") }));
       }
       const created = await runWithCreateSuppression(() =>
         createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
@@ -1730,7 +1731,7 @@ export function createSpellImporter(deps) {
       const actors = /** @type {FoundryActorLike[]} */ (collectionValues(getActors()));
       const actor = actors.find(entry => entry?.id === actorId);
       if (!actor || !actor.isOwner) {
-        throw new Error(`Owned actor "${actorId}" not found.`);
+        throw new Error(localize("NEPTUNIUM.Error.OwnedActorMissing", { id: actorId }));
       }
       const created = await runWithCreateSuppression(() =>
         actor.createEmbeddedDocuments("Item", [payload], {
@@ -1756,18 +1757,18 @@ export function createSpellImporter(deps) {
 
     if (targetId.startsWith("pack:")) {
       if (!getUser()?.isGM) {
-        throw new Error("Only GMs may import items into a compendium pack.");
+        throw new Error(localize("NEPTUNIUM.Error.CompendiumGmOnly"));
       }
       const packId = targetId.slice("pack:".length);
       const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
       const pack = packs.find(entry => entry?.collection === packId);
       if (!pack || pack.documentName !== "Item" || pack.locked) {
-        throw new Error(`Unlocked Item compendium "${packId}" is unavailable.`);
+        throw new Error(localize("NEPTUNIUM.Error.CompendiumUnavailable", { pack: packId }));
       }
       return createItem(payload, { pack: packId, keepEmbeddedIds: true });
     }
 
-    throw new Error(`Unsupported import target "${targetId}".`);
+    throw new Error(localize("NEPTUNIUM.Error.UnsupportedImportTarget", { target: targetId }));
   }
 
   /**
@@ -1816,7 +1817,7 @@ export function createSpellImporter(deps) {
     const ctx = await resolveActiveContext();
     const snapshotId = overrides.snapshotId ?? ctx.snapshotId;
     if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
+      throw new Error(localize("NEPTUNIUM.Error.NoActiveSnapshot"));
     }
 
     const converted = convertMonsterRecord(record, {
@@ -2326,7 +2327,7 @@ export function createSpellImporter(deps) {
     const ctx = await resolveActiveContext();
     const snapshotId = overrides.snapshotId ?? ctx.snapshotId;
     if (!snapshotId) {
-      throw new Error("No active Neptunium snapshot is configured.");
+      throw new Error(localize("NEPTUNIUM.Error.NoActiveSnapshot"));
     }
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const descriptionLanguage = overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage;
@@ -2694,44 +2695,44 @@ export function createSpellImporter(deps) {
     if (docName === "RollTable") {
       if (!targetId || targetId === "world") {
         if (!canCreateWorldTable()) {
-          throw new Error("Current user does not have permission to create world RollTables.");
+          throw new Error(localize("NEPTUNIUM.Error.CreatePermission", { documents: localize("DOCUMENT.RollTables") }));
         }
         return createTable(payload, { keepEmbeddedIds: true });
       }
       if (targetId.startsWith("pack:")) {
-        if (!getUser()?.isGM) throw new Error("Only GMs may import roll tables into a compendium pack.");
+        if (!getUser()?.isGM) throw new Error(localize("NEPTUNIUM.Error.CompendiumGmOnly"));
         const packId = targetId.slice("pack:".length);
         const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
         const pack = packs.find(entry => entry?.collection === packId);
         if (!pack || pack.documentName !== "RollTable" || pack.locked) {
-          throw new Error(`Unlocked RollTable compendium "${packId}" is unavailable.`);
+          throw new Error(localize("NEPTUNIUM.Error.CompendiumUnavailable", { pack: packId }));
         }
         return createTable(payload, { pack: packId, keepEmbeddedIds: true });
       }
-      throw new Error(`Unsupported RollTable import target "${targetId}".`);
+      throw new Error(localize("NEPTUNIUM.Error.UnsupportedImportTarget", { target: targetId }));
     }
 
     if (docName === "JournalEntry") {
       if (!targetId || targetId === "world") {
         if (!canCreateWorldJournal()) {
-          throw new Error("Current user does not have permission to create world JournalEntries.");
+          throw new Error(localize("NEPTUNIUM.Error.CreatePermission", { documents: localize("DOCUMENT.JournalEntries") }));
         }
         return createJournal(payload, { keepEmbeddedIds: true });
       }
       if (targetId.startsWith("pack:")) {
-        if (!getUser()?.isGM) throw new Error("Only GMs may import journals into a compendium pack.");
+        if (!getUser()?.isGM) throw new Error(localize("NEPTUNIUM.Error.CompendiumGmOnly"));
         const packId = targetId.slice("pack:".length);
         const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
         const pack = packs.find(entry => entry?.collection === packId);
         if (!pack || pack.documentName !== "JournalEntry" || pack.locked) {
-          throw new Error(`Unlocked JournalEntry compendium "${packId}" is unavailable.`);
+          throw new Error(localize("NEPTUNIUM.Error.CompendiumUnavailable", { pack: packId }));
         }
         return createJournal(payload, { pack: packId, keepEmbeddedIds: true });
       }
-      throw new Error(`Unsupported JournalEntry import target "${targetId}".`);
+      throw new Error(localize("NEPTUNIUM.Error.UnsupportedImportTarget", { target: targetId }));
     }
 
-    throw new Error(`Unsupported entity type "${entityType}" for importEntityData.`);
+    throw new Error(localize("NEPTUNIUM.Error.UnsupportedEntityType", { type: entityType }));
   }
 
   /**
@@ -2847,7 +2848,7 @@ export function createSpellImporter(deps) {
 
     if (!targetId || targetId === "world") {
       if (!canCreateWorldActor()) {
-        throw new Error("Current user does not have permission to create world Actors.");
+        throw new Error(localize("NEPTUNIUM.Error.CreatePermission", { documents: localize("DOCUMENT.Actors") }));
       }
       const createdActor = await runWithCreateSuppression(() =>
         createActor(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
@@ -2885,18 +2886,18 @@ export function createSpellImporter(deps) {
 
     if (targetId.startsWith("pack:")) {
       if (!getUser()?.isGM) {
-        throw new Error("Only GMs may import monsters into a compendium pack.");
+        throw new Error(localize("NEPTUNIUM.Error.CompendiumGmOnly"));
       }
       const packId = targetId.slice("pack:".length);
       const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
       const pack = packs.find(entry => entry?.collection === packId);
       if (!pack || pack.documentName !== "Actor" || pack.locked) {
-        throw new Error(`Unlocked Actor compendium "${packId}" is unavailable.`);
+        throw new Error(localize("NEPTUNIUM.Error.CompendiumUnavailable", { pack: packId }));
       }
       return createActor(payload, { pack: packId, keepEmbeddedIds: true });
     }
 
-    throw new Error(`Unsupported monster import target "${targetId}".`);
+    throw new Error(localize("NEPTUNIUM.Error.UnsupportedImportTarget", { target: targetId }));
   }
 
   /**
