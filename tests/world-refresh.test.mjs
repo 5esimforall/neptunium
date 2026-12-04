@@ -12,6 +12,7 @@ import {
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { createWorldRefreshService } from "../module/scripts/runtime/world-refresh-service.mjs";
+import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
 function makeSpellDoc(overrides = {}) {
   const base = {
@@ -1066,64 +1067,6 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
   assert.equal(secondRun.failed.length, 0);
 });
 
-class StubDomElement {
-  constructor(tagName) {
-    this.tagName = tagName.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.className = "";
-    this.type = "";
-    this.value = "";
-    this.placeholder = "";
-    this.title = "";
-    this.hidden = false;
-    this.disabled = false;
-    this.checked = false;
-    this.open = false;
-    this._textContent = "";
-  }
-  get textContent() {
-    if (this._textContent) return this._textContent;
-    return this.children.map(c => (typeof c === "string" ? c : c.textContent)).join("");
-  }
-  set textContent(val) {
-    this._textContent = val === null || val === undefined ? "" : String(val);
-    this.children = [];
-  }
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node !== null && node !== undefined) this.children.push(node);
-    }
-  }
-  replaceChildren(...nodes) {
-    this.children = [];
-    this._textContent = "";
-    this.append(...nodes);
-  }
-  setAttribute(name, value) {
-    this.attributes.set(name, String(value));
-  }
-  getAttribute(name) {
-    return this.attributes.get(name) ?? null;
-  }
-}
-
-function findAll(root, pred) {
-  const out = [];
-  const walk = node => {
-    if (!(node instanceof StubDomElement)) return;
-    if (pred(node)) out.push(node);
-    for (const c of node.children) walk(c);
-  };
-  walk(root);
-  return out;
-}
-
-function hasClass(node, cls) {
-  return node.className.split(/\s+/).includes(cls);
-}
-
 test("world refresh service passes materializeDependencies=false during scan/text and true during mechanics/full", async () => {
   /** @type {Array<{ phase: string, materializeDependencies: boolean }>} */
   const calls = [];
@@ -1218,14 +1161,11 @@ test("world refresh service passes materializeDependencies=false during scan/tex
 });
 
 test("GM world refresh panel mounts in snapshots tab, scans, filters modes, applies selected refresh, and hides for non-GM", async () => {
-  const prevDoc = globalThis.document;
-  const prevHooks = globalThis.Hooks;
-  globalThis.document = /** @type {Document} */ (/** @type {unknown} */ ({
-    createElement: tag => new StubDomElement(tag),
-  }));
-  globalThis.Hooks = /** @type {any} */ ({
-    on: () => 1,
-    off: () => {},
+  const restoreDom = installDomStubs({
+    hooks: {
+      on: () => 1,
+      off: () => {},
+    },
   });
 
   try {
@@ -1437,8 +1377,7 @@ test("GM world refresh panel mounts in snapshots tab, scans, filters modes, appl
     const playerCard = findAll(playerRoot, n => hasClass(n, "np-refresh-card"))[0];
     assert.equal(playerCard.hidden, true);
   } finally {
-    globalThis.document = prevDoc;
-    globalThis.Hooks = prevHooks;
+    restoreDom();
   }
 });
 

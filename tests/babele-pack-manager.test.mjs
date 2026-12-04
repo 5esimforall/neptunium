@@ -4,91 +4,7 @@ import assert from "node:assert/strict";
 import { createBabelePackManager, DEFAULT_BABELE_OUTPUT_PATH } from "../module/scripts/runtime/babele-pack-manager.mjs";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createSnapshotClient } from "../module/scripts/runtime/snapshot-client.mjs";
-
-class StubDomElement {
-  constructor(tagName) {
-    this.tagName = tagName.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.className = "";
-    this.type = "";
-    this.value = "";
-    this.placeholder = "";
-    this.src = "";
-    this.alt = "";
-    this.title = "";
-    this.href = "";
-    this.download = "";
-    this.innerHTML = "";
-    this.hidden = false;
-    this.disabled = false;
-    this.checked = false;
-    this.open = false;
-    this.files = null;
-    this.clicked = false;
-    this._textContent = "";
-  }
-
-  get textContent() {
-    if (this._textContent) return this._textContent;
-    return this.children.map(c => (typeof c === "string" ? c : c.textContent)).join("");
-  }
-
-  set textContent(val) {
-    this._textContent = val === null || val === undefined ? "" : String(val);
-    this.children = [];
-  }
-
-  get firstElementChild() {
-    return this.children.find(c => c instanceof StubDomElement) ?? null;
-  }
-
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node !== null && node !== undefined) this.children.push(node);
-    }
-  }
-
-  replaceChildren(...nodes) {
-    this.children = [];
-    this._textContent = "";
-    this.append(...nodes);
-  }
-
-  setAttribute(name, value) {
-    const str = String(value);
-    this.attributes.set(name, str);
-    if (name === "value") this.value = str;
-    if (name === "title") this.title = str;
-  }
-
-  getAttribute(name) {
-    if (name === "title") return this.title || null;
-    return this.attributes.get(name) ?? null;
-  }
-
-  click() {
-    this.clicked = true;
-  }
-
-  remove() {}
-}
-
-function findAll(root, predicate) {
-  const matches = [];
-  const walk = node => {
-    if (!(node instanceof StubDomElement)) return;
-    if (predicate(node)) matches.push(node);
-    for (const child of node.children) walk(child);
-  };
-  walk(root);
-  return matches;
-}
-
-function hasClass(node, cls) {
-  return node.className.split(/\s+/).includes(cls);
-}
+import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
 function createBabeleTestEnv() {
   /** @type {Map<string, string>} */
@@ -454,23 +370,15 @@ test("createBabelePackManager discovers seeds, paginates Cold Fish, excludes own
 });
 
 test("Babele workbench tab renders for GM, previews/generates/filters/downloads, and hides from non-GM", async () => {
-  const prevDoc = globalThis.document;
-  const prevHtml = globalThis.HTMLElement;
-  const prevHooks = globalThis.Hooks;
   const prevCreateObjectUrl = globalThis.URL?.createObjectURL;
   const prevRevokeObjectUrl = globalThis.URL?.revokeObjectURL;
 
   const createdAnchors = [];
-  globalThis.HTMLElement = StubDomElement;
-  globalThis.document = {
-    body: { appendChild() {} },
-    createElement(tag) {
-      const node = new StubDomElement(tag);
+  const restoreDom = installDomStubs({
+    onCreateElement(node, tag) {
       if (tag === "a") createdAnchors.push(node);
-      return node;
     },
-  };
-  globalThis.Hooks = { on() { return 1; }, off() {}, callAll() { return true; } };
+  });
   if (globalThis.URL) {
     globalThis.URL.createObjectURL = () => "blob:checklist";
     globalThis.URL.revokeObjectURL = () => {};
@@ -579,9 +487,7 @@ test("Babele workbench tab renders for GM, previews/generates/filters/downloads,
     const playerRoot = await playerApp._renderHTML();
     assert.equal(findAll(playerRoot, n => hasClass(n, "np-tab-babele-btn"))[0].hidden, true);
   } finally {
-    globalThis.document = prevDoc;
-    globalThis.HTMLElement = prevHtml;
-    globalThis.Hooks = prevHooks;
+    restoreDom();
     if (globalThis.URL) {
       globalThis.URL.createObjectURL = prevCreateObjectUrl;
       globalThis.URL.revokeObjectURL = prevRevokeObjectUrl;
