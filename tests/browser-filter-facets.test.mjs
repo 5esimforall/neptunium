@@ -711,7 +711,7 @@ test("stylesheet pins the import bar, keeps captions on one line, and collapses 
     .map(match => match[1])
     .join("");
   assert.match(rule(".np-import-controls"), /position: sticky;[\s\S]*bottom: 0;/);
-  assert.match(rule(".np-import-controls"), /background: var\(--background\);/);
+  assert.match(rule(".np-import-controls"), /background: var\(--np-sticky-background\);/);
   assert.match(rule(".np-control-label"), /white-space: nowrap;/);
   assert.match(rule(".np-control-label-text"), /white-space: nowrap;/);
   assert.match(rule(".np-filter-bar [hidden]"), /display: none;/);

@@ -35,6 +35,19 @@
   /* Foundry has no fifth notification level; the cool accent marks combined text + mechanics changes. */
   --np-mixed-text: color-mix(in oklab, var(--color-cool-3) 45%, var(--color-text-primary));
   --np-neutral-fill: var(--color-dark-5);
+
+  /* Opaque backdrop for pinned bars, matching the window background. */
+  --np-sticky-background: var(--background);
+}
+
+/*
+ * The light theme's `--background` is `url("../ui/parchment.jpg")`, and a `url()` reached through `var()`
+ * resolves against the stylesheet that uses it, which here points into this module and 404s. The sticky
+ * bars therefore name Foundry's parchment relative to this file.
+ */
+body.theme-light .neptunium-app:not(.theme-dark),
+.neptunium-app.theme-light {
+  --np-sticky-background: url("../../../ui/parchment.jpg") repeat;
 }
 
 .neptunium-app .window-content {
@@ -504,7 +517,7 @@
   margin-top: auto;
   padding: 0.4rem 0 0.1rem;
   border-top: 1px solid var(--np-line);
-  background: var(--background);
+  background: var(--np-sticky-background);
 }
 
 /* Captions never wrap per character; whole controls wrap onto the next line instead. */
@@ -534,8 +547,10 @@
   font-size: 0.86rem;
 }
 
+/* Foundry core colours every `dl dt` with the fixed `--color-light-2`, which vanishes on light parchment. */
 .neptunium-app .np-props-grid dt {
   font-weight: 600;
+  color: var(--color-text-primary);
   opacity: 0.85;
 }
 

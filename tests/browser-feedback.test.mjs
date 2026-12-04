@@ -475,4 +475,20 @@ test("browser stylesheet derives every colour from Foundry theme variables and s
     assert.ok(withoutComments.includes(`.neptunium-app ${selector}`), `${selector} has a rule`);
   }
   assert.doesNotMatch(withoutComments, /np-status-banner/, "the removed status banner has no leftover rule");
+  assert.match(
+    withoutComments,
+    /\.neptunium-app \.np-props-grid dt \{[^}]*color: var\(--color-text-primary\)/,
+    "detail property labels override Foundry's fixed light `dl dt` colour with the theme text colour",
+  );
+
+  // A `url()` reached through `var(--background)` resolves against this stylesheet, so the light theme's
+  // `../ui/parchment.jpg` would point into the module and leave the sticky import bar transparent.
+  const backgroundUses = [...withoutComments.matchAll(/^\s*([\w-]+)\s*:\s*var\(--background\)/gm)].map(match => match[1]);
+  assert.deepEqual(backgroundUses, ["--np-sticky-background"], "only the sticky backdrop token reads Foundry's --background");
+  const parchmentUrls = [...withoutComments.matchAll(/url\("([^"]*parchment\.jpg)"\)/g)].map(match => match[1]);
+  assert.ok(parchmentUrls.length > 0, "the light theme names the parchment explicitly");
+  for (const relative of parchmentUrls) {
+    const resolved = new URL(relative, "http://localhost:30000/prefix/modules/neptunium/styles/neptunium.css");
+    assert.equal(resolved.pathname, "/prefix/ui/parchment.jpg", `${relative} resolves to Foundry's parchment`);
+  }
 });
