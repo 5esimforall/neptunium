@@ -1144,24 +1144,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
   font-size: 0.74rem;
 }
 
-.neptunium-app .np-delivery-isolated {
-  color: var(--np-warning-text);
-}
-
 .neptunium-app .np-delivery-rejected {
   color: var(--np-warning-text);
   text-decoration: underline dotted;
   cursor: help;
-}
-
-.neptunium-app .np-delivery-cold {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.neptunium-app .np-delivery-cold-btn {
-  padding: 0.05rem 0.35rem;
-  font-size: 0.72rem;
-  line-height: 1.25;
 }

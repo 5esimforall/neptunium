@@ -1,5 +1,6 @@
 // @ts-check
 
+import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import { isChineseLocale } from "../domain/source-catalog.mjs";
 
 /**
@@ -127,4 +128,50 @@ export function createBusyControls(busy) {
     },
     sync,
   };
+}
+
+/**
+ * Locate an existing Neptunium-owned World document matching `(prop, key)`.
+ * @param {(docName: "Item" | "Actor" | "RollTable" | "JournalEntry") => unknown} getWorldCollection
+ * @param {import('../../../types/fiveetools.d.ts').EntityType} prop
+ * @param {string} key
+ * @param {string | null} [preferredSnapshotId]
+ * @param {{ includeHidden?: boolean }} [options]
+ * @returns {{ uuid: string, id: string, document: Record<string, unknown> } | null}
+ */
+export function findWorldNeptuniumDocument(
+  getWorldCollection,
+  prop,
+  key,
+  preferredSnapshotId = null,
+  options = {},
+) {
+  if (typeof getWorldCollection !== "function" || !prop || !key) return null;
+  const includeHidden = Boolean(options.includeHidden);
+  const docType = getEntityDocumentName(prop);
+  const docs = collectionValues(getWorldCollection(docType));
+  /** @type {{ uuid: string, id: string, document: Record<string, unknown> } | null} */
+  let fallback = null;
+
+  for (const rawDoc of docs) {
+    if (!rawDoc || typeof rawDoc !== "object") continue;
+    const doc = /** @type {Record<string, unknown> & { id?: string, _id?: string, uuid?: string, visible?: boolean, flags?: { neptunium?: { prop?: string, key?: string, snapshotId?: string } } }} */ (
+      rawDoc
+    );
+    if (!includeHidden && doc.visible === false) continue;
+    const npFlags = doc.flags?.neptunium;
+    if (!npFlags || npFlags.prop !== prop || npFlags.key !== key) continue;
+    const id = String(doc.id ?? doc._id ?? "").trim();
+    const uuid = typeof doc.uuid === "string" && doc.uuid.trim()
+      ? doc.uuid.trim()
+      : (id ? `${docType}.${id}` : "");
+    if (!uuid) continue;
+    const match = { uuid, id, document: doc };
+    if (preferredSnapshotId && npFlags.snapshotId === preferredSnapshotId) {
+      return match;
+    }
+    if (!fallback) fallback = match;
+  }
+
+  return fallback;
 }

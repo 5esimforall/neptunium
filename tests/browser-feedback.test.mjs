@@ -154,7 +154,6 @@ function createFeedbackHarness({ targets = [{ id: "world", kind: "world", label:
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {

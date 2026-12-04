@@ -697,11 +697,6 @@ export interface ExternalAutomationProbeSummary {
   available: boolean;
   preferredSource: string | null;
   sources: string[];
-  edition?: RulesEdition;
-  isolatedOtherEdition?: {
-    edition: "2014" | "2024";
-    sources: string[];
-  } | null;
 }
 
 export interface CprAutomationCandidate {
@@ -1213,7 +1208,6 @@ export interface NeptuniumStatus {
   activeSnapshotId: string | null;
   snapshotStorePath: string;
   localMechanicsReuseMode: LocalMechanicsReuseMode;
-  reuseLocalVisuals: boolean;
   allowPlayerBrowse: boolean;
 }
 

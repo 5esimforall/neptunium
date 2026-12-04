@@ -40,21 +40,15 @@ import {
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
   applyTableSrdReuse,
-  isGenericSystemSvgIcon,
   isNonSpecificReuseIcon,
-  shouldAdoptReuseIcon,
 } from "../domain/srd-reuse.mjs";
 import {
   automationSourceForRole,
-  normalizeReuseSettings,
+  normalizeLocalMechanicsReuseMode,
   validateHotPackMechanismCandidate,
 } from "../domain/source-tier.mjs";
 import { convertJournalRecord, convertTableRecord } from "../domain/table-journal-converter.mjs";
-import {
-  createEntryCatalog,
-  lookupThumbPath,
-  rewriteVisualDocWithThumbMap,
-} from "./entry-catalog.mjs";
+import { createEntryCatalog } from "./entry-catalog.mjs";
 import { collectionValues } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceBundle} CorrespondenceBundle */
@@ -66,7 +60,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotDependencyQuery} SnapshotDependencyQuery */
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
-/** @typedef {import('../../../types/correspondence.d.ts').VisualProvenance} VisualProvenance */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -229,9 +222,6 @@ function hasExplicitIconOverride(record, overrides) {
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     localMechanicsReuseMode?: LocalMechanicsReuseMode,
- *     reuseLocalVisuals?: boolean,
- *     reuseOfficialSrd?: boolean,
- *     reuseInstalledPackIcons?: boolean,
  *     preferExternalAutomationOnImport?: PreferExternalAutomationMode,
  *   },
  *   getCprMedkitBridge?: () => ({
@@ -247,8 +237,6 @@ function hasExplicitIconOverride(record, overrides) {
  *   getFolders?: () => unknown,
  *   getUser?: () => { id?: string, isGM?: boolean } | null | undefined,
  *   getTruesightCatalog?: () => unknown,
- *   getColdFishApi?: () => Record<string, unknown> | null | undefined,
- *   fetchThumbMap?: () => Promise<Readonly<Record<string, string>> | null | undefined>,
  *   canCreateWorldItem?: () => boolean,
  *   createItem?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
  *   canCreateWorldActor?: () => boolean,
@@ -279,13 +267,6 @@ export function createSpellImporter(deps) {
       if (!mod || mod.active === false) return null;
       return mod.api?.catalog ?? null;
     },
-    getColdFishApi = () => {
-      if (typeof game === "undefined") return null;
-      const mod = game.modules?.get?.("cold-fish");
-      if (!mod || mod.active === false) return null;
-      return /** @type {Record<string, unknown> | null} */ (mod.api ?? null);
-    },
-    fetchThumbMap,
     canCreateWorldItem = () => {
       const user = getUser();
       if (user?.isGM) return true;
@@ -381,8 +362,6 @@ export function createSpellImporter(deps) {
     getTables,
     getJournals,
     getTruesightCatalog,
-    getColdFishApi,
-    ...(fetchThumbMap ? { fetchThumbMap } : {}),
     resolveActiveSnapshotContext: resolveActiveContext,
   });
 
@@ -454,7 +433,7 @@ export function createSpellImporter(deps) {
     entityType,
     documentName,
     snapshotId,
-    storePath,
+    storePath: _storePath,
     record,
     snapDesc,
     sourceAliasMap,
@@ -466,303 +445,137 @@ export function createSpellImporter(deps) {
     document,
     applyCandidate,
   }) {
-    const reuseSettings = normalizeReuseSettings(getSettings());
+    const mode = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode);
     const bundle = precomputedBundle ?? await entryCatalog.resolveSnapshotCorrespondence(snapDesc, {
       entityType,
       documentName,
       rulesEdition: record.identity.rulesEdition,
       snapshotId,
       sourceAliasMap,
-      allowOfficialMechanics: reuseSettings.allowOfficialMechanics,
-      allowHotPackMechanics: reuseSettings.allowHotPackMechanics,
-      reuseLocalVisuals: reuseSettings.reuseLocalVisuals,
-      includeColdVault: true,
+      mode,
+      allowOfficial: record.identity.library === "official",
     });
 
     const hasExplicitPeer = bundle.explicitPeerUuids.length > 0;
-    const allowOfficialForEntry = reuseSettings.allowOfficialMechanics
-      && (record.identity.library === "official" || hasExplicitPeer);
+    const allowOfficialForEntry = mode !== "off" && (record.identity.library === "official" || hasExplicitPeer);
+    const cand = bundle.match;
+    const allowHotForEntry = Boolean(
+      cand?.role === "hot-pack" && (mode === "all" || (mode !== "off" && cand.tier === "explicit")),
+    );
+    const candAllowed = Boolean(cand && (cand.role === "hot-pack" ? allowHotForEntry : allowOfficialForEntry));
 
     let currentDoc = document;
     let reusedMechanics = false;
-    let reusedAnyExtraVisual = false;
+    let reusedVisual = false;
+    let reusedExtraVisual = false;
     let srdSourceUuid = /** @type {string | null} */ (null);
     /** @type {CorrespondenceMatchCandidate | null} */
     let winningMechanicsCand = null;
-    /** @type {Set<string>} */
-    const appliedVisualUuids = new Set();
 
-    const docImgStr = (/** @type {unknown} */ (currentDoc)) && typeof (/** @type {{ img?: unknown }} */ (currentDoc)).img === "string"
-      ? String((/** @type {{ img?: unknown }} */ (currentDoc)).img)
-      : "";
-    /** @type {VisualProvenance} */
-    let visualSource = { kind: explicitIcon ? "explicit" : "builtin", img: docImgStr };
-    let visualObtained = explicitIcon;
-
-    const loadCandidateDoc = async (/** @type {CorrespondenceMatchCandidate} */ cand, /** @type {boolean} */ fullDocReq) => {
-      if (preloadedDocs?.has(cand.uuid)) {
-        const preloaded = preloadedDocs.get(cand.uuid) ?? null;
+    const loadCandidateDoc = async (/** @type {CorrespondenceMatchCandidate} */ candidate, /** @type {boolean} */ fullDocReq) => {
+      if (preloadedDocs?.has(candidate.uuid)) {
+        const preloaded = preloadedDocs.get(candidate.uuid) ?? null;
         if (preloaded) return preloaded;
       }
-      return entryCatalog.loadCandidateDocument(cand, { fullDocumentRequired: fullDocReq });
+      return entryCatalog.loadCandidateDocument(candidate, { fullDocumentRequired: fullDocReq });
     };
 
-    const loadHotDocWithOptionalThumb = async (/** @type {CorrespondenceMatchCandidate} */ cand, /** @type {boolean} */ fullDocReq) => {
-      const rawDoc = await loadCandidateDoc(cand, fullDocReq);
-      if (!rawDoc) return { doc: null, thumbRewritten: false };
-      if (!reuseSettings.reuseLocalVisuals || explicitIcon) {
-        return { doc: rawDoc, thumbRewritten: false };
-      }
-      const thumbMap = await entryCatalog.getThumbLookupMap();
-      const rewritten = rewriteVisualDocWithThumbMap(rawDoc, thumbMap);
-      const changed = rewritten !== rawDoc
-        && (rewritten.img !== rawDoc.img || rewritten.prototypeToken?.texture?.src !== rawDoc.prototypeToken?.texture?.src);
-      return { doc: rewritten, thumbRewritten: changed };
-    };
-
-    // 1. Mechanism resolution (Item: P0 recipe -> P2 official book/SRD -> P3 5.3 hot-pack -> P4/P5;
-    //    Actor: stats/activities preserved, same-edition official match borrows portrait/token/embedded item icons + UUID;
-    //    RollTable: visual + optional UUID reuse)
-    if (documentName === "Item" && !overrideSrd) {
-      if (allowOfficialForEntry && bundle.officialMatch?.canReuseMechanics) {
-        const offCand = bundle.officialMatch;
-        const offDoc = await loadCandidateDoc(offCand, true);
-        if (offDoc) {
-          appliedVisualUuids.add(offCand.uuid);
-          const applied = applyCandidate(currentDoc, offDoc, {
-            matchTier: offCand.tier,
-            reuseIcon: reuseSettings.reuseLocalVisuals && !explicitIcon,
-            allowMechanics: true,
-            automationSource: automationSourceForRole(offCand.role),
-            sourcePackId: offCand.packId,
-            sourcePackLabel: offCand.packLabel,
-          });
-          currentDoc = applied.document;
-          reusedMechanics = applied.reusedMechanics;
-          if (reusedMechanics) {
-            winningMechanicsCand = offCand;
-            srdSourceUuid = applied.srdSourceUuid;
+    if (candAllowed && cand) {
+      if (documentName === "Item" && cand.canReuseMechanics) {
+        if (overrideSrd) {
+          if (!explicitIcon) {
+            const iconDoc = await loadCandidateDoc(cand, false);
+            if (iconDoc) {
+              const applied = applyCandidate(currentDoc, iconDoc, {
+                matchTier: cand.tier,
+                reuseIcon: true,
+                allowMechanics: false,
+              });
+              currentDoc = applied.document;
+            }
           }
-          const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-          if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-            visualObtained = true;
-            visualSource = {
-              kind: offCand.role,
-              packId: offCand.packId,
-              packLabel: offCand.packLabel,
-              tier: offCand.tier,
-              img: nextImg,
-            };
-          }
-        }
-      }
-
-      const hotCand = bundle.hotPackMatch;
-      const allowThisHotCand = Boolean(
-        hotCand?.canReuseMechanics
-        && (reuseSettings.allowHotPackMechanics || (allowOfficialForEntry && hotCand.tier === "explicit")),
-      );
-      if (!reusedMechanics && allowThisHotCand && hotCand) {
-        const rawHotDoc = await loadCandidateDoc(hotCand, true);
-        if (rawHotDoc) {
-          const check = validateHotPackMechanismCandidate({
-            candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (rawHotDoc)),
-            convertedDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (currentDoc)),
-            entityType,
-            matchTier: hotCand.tier,
-            candidateEdition: hotCand.rulesEdition,
-            snapshotEdition: record.identity.rulesEdition,
-            snapshotLibrary: record.identity.library,
-            hasExplicitPeer,
-          });
-          if (!check.eligible) {
-            bundle.hotPackRejectedReason = check.reason;
-          } else {
-            appliedVisualUuids.add(hotCand.uuid);
-            let docForApply = rawHotDoc;
-            let thumbRewritten = false;
-            if (reuseSettings.reuseLocalVisuals && !explicitIcon && typeof rawHotDoc.img === "string" && !isGenericSystemSvgIcon(rawHotDoc.img)) {
-              const thumbMap = await entryCatalog.getThumbLookupMap();
-              const rewrittenImg = lookupThumbPath(rawHotDoc.img, thumbMap);
-              if (rewrittenImg && rewrittenImg !== rawHotDoc.img) {
-                docForApply = { ...rawHotDoc, img: rewrittenImg };
-                thumbRewritten = true;
+        } else if (cand.role === "hot-pack") {
+          const hotDoc = await loadCandidateDoc(cand, true);
+          if (hotDoc) {
+            const check = validateHotPackMechanismCandidate({
+              candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (hotDoc)),
+              convertedDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (currentDoc)),
+              entityType,
+              matchTier: cand.tier,
+              candidateEdition: cand.rulesEdition,
+              snapshotEdition: record.identity.rulesEdition,
+              snapshotLibrary: record.identity.library,
+              hasExplicitPeer,
+            });
+            if (!check.eligible) {
+              bundle.rejectedReason = check.reason;
+            } else {
+              const applied = applyCandidate(currentDoc, hotDoc, {
+                matchTier: cand.tier,
+                reuseIcon: !explicitIcon,
+                allowMechanics: true,
+                automationSource: "installed-pack",
+                sourcePackId: cand.packId,
+                sourcePackLabel: cand.packLabel,
+              });
+              currentDoc = applied.document;
+              reusedMechanics = applied.reusedMechanics;
+              reusedVisual = applied.reusedVisual;
+              if (reusedMechanics) {
+                winningMechanicsCand = cand;
+                srdSourceUuid = applied.srdSourceUuid;
               }
             }
-            const applied = applyCandidate(currentDoc, docForApply, {
-              matchTier: hotCand.tier,
-              reuseIcon: reuseSettings.reuseLocalVisuals && !explicitIcon,
+          }
+        } else {
+          const offDoc = await loadCandidateDoc(cand, true);
+          if (offDoc) {
+            const applied = applyCandidate(currentDoc, offDoc, {
+              matchTier: cand.tier,
+              reuseIcon: !explicitIcon,
               allowMechanics: true,
-              automationSource: "installed-pack",
-              sourcePackId: hotCand.packId,
-              sourcePackLabel: hotCand.packLabel,
+              automationSource: automationSourceForRole(cand.role),
+              sourcePackId: cand.packId,
+              sourcePackLabel: cand.packLabel,
             });
             currentDoc = applied.document;
             reusedMechanics = applied.reusedMechanics;
+            reusedVisual = applied.reusedVisual;
             if (reusedMechanics) {
-              winningMechanicsCand = hotCand;
+              winningMechanicsCand = cand;
               srdSourceUuid = applied.srdSourceUuid;
             }
-            const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-            if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-              visualObtained = true;
-              visualSource = {
-                kind: thumbRewritten ? "thumb-map" : "hot-pack",
-                packId: hotCand.packId,
-                packLabel: hotCand.packLabel,
-                tier: hotCand.tier,
-                img: nextImg,
-              };
-            }
           }
         }
-      }
-    } else if (documentName === "RollTable" && allowOfficialForEntry && bundle.officialMatch?.canReuseMechanics) {
-      const offCand = bundle.officialMatch;
-      const offDoc = await loadCandidateDoc(offCand, false);
-      if (offDoc) {
-        appliedVisualUuids.add(offCand.uuid);
-        const applied = applyCandidate(currentDoc, offDoc, {
-          matchTier: offCand.tier,
-          reuseIcon: reuseSettings.reuseLocalVisuals && !explicitIcon,
-          allowMechanics: false,
-        });
-        currentDoc = applied.document;
-        if (applied.srdSourceUuid) srdSourceUuid = applied.srdSourceUuid;
-        const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-        if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-          visualObtained = true;
-          reusedAnyExtraVisual = true;
-          visualSource = {
-            kind: offCand.role,
-            packId: offCand.packId,
-            packLabel: offCand.packLabel,
-            tier: offCand.tier,
-            img: nextImg,
-          };
-        }
-      }
-    } else if (documentName === "Actor" && reuseSettings.reuseLocalVisuals && bundle.officialMatch) {
-      const offCand = bundle.officialMatch;
-      const offDoc = await loadCandidateDoc(offCand, true);
-      if (offDoc) {
-        appliedVisualUuids.add(offCand.uuid);
-        const matchTier = allowOfficialForEntry ? offCand.tier : "visual-sibling";
-        const applied = applyCandidate(currentDoc, offDoc, {
-          matchTier,
-          reuseIcon: !explicitIcon,
-          allowMechanics: false,
-        });
-        currentDoc = applied.document;
-        if (allowOfficialForEntry && applied.srdSourceUuid) {
-          srdSourceUuid = applied.srdSourceUuid;
-        }
-        if (applied.reusedExtraVisual) reusedAnyExtraVisual = true;
-        const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-        if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-          visualObtained = true;
-          reusedAnyExtraVisual = true;
-          visualSource = {
-            kind: offCand.role,
-            packId: offCand.packId,
-            packLabel: offCand.packLabel,
-            tier: offCand.tier,
-            img: nextImg,
-          };
-        }
-      }
-    }
-
-    // 2. Visual fallback derivation (preserving Monochrome SVG Upgrade & Monster token/item enrichment)
-    if (reuseSettings.reuseLocalVisuals && (!visualObtained || (documentName === "Actor" && !explicitIcon && !visualObtained))) {
-      const visualFullReq = documentName === "Actor";
-      /** @type {Array<CorrespondenceMatchCandidate>} */
-      const visualQueue = [];
-      if (bundle.officialVisualMatch && !appliedVisualUuids.has(bundle.officialVisualMatch.uuid)) {
-        visualQueue.push(bundle.officialVisualMatch);
-      }
-      if (documentName === "Actor" && bundle.hotPackMatch && !appliedVisualUuids.has(bundle.hotPackMatch.uuid)) {
-        visualQueue.push(bundle.hotPackMatch);
-      }
-      if (bundle.hotPackVisualMatch) {
-        visualQueue.push(bundle.hotPackVisualMatch);
-      }
-
-      /** @type {Set<string>} */
-      const triedVisualUuids = new Set(appliedVisualUuids);
-      for (const visCand of visualQueue) {
-        if (visualObtained) break;
-        if (triedVisualUuids.has(visCand.uuid)) continue;
-        triedVisualUuids.add(visCand.uuid);
-
-        let visDoc = null;
-        let thumbRewritten = false;
-        if (visCand.role === "hot-pack") {
-          const hotLoaded = await loadHotDocWithOptionalThumb(visCand, visualFullReq);
-          visDoc = hotLoaded.doc;
-          thumbRewritten = hotLoaded.thumbRewritten;
-        } else {
-          visDoc = await loadCandidateDoc(visCand, visualFullReq);
-        }
-        if (!visDoc) continue;
-
-        const applied = applyCandidate(currentDoc, visDoc, {
-          matchTier: "visual-sibling",
-          reuseIcon: !explicitIcon,
-          allowMechanics: false,
-        });
-        currentDoc = applied.document;
-        if (applied.reusedExtraVisual) reusedAnyExtraVisual = true;
-        const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-        if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-          visualObtained = true;
-          reusedAnyExtraVisual = true;
-          visualSource = {
-            kind: visCand.role === "hot-pack" ? (thumbRewritten ? "thumb-map" : "hot-pack") : visCand.role,
-            packId: visCand.packId,
-            packLabel: visCand.packLabel,
-            tier: visCand.tier,
-            img: nextImg,
-          };
-        }
-      }
-
-      if (!visualObtained && bundle.coldVaultMatch?.img && !explicitIcon) {
-        const thumbMap = await entryCatalog.getThumbLookupMap();
-        const rewrittenColdImg = lookupThumbPath(bundle.coldVaultMatch.img, thumbMap);
-        if (rewrittenColdImg && shouldAdoptReuseIcon(rewrittenColdImg, (/** @type {{ img?: unknown }} */ (currentDoc)).img)) {
-          const applied = applyCandidate(
-            currentDoc,
-            {
-              _id: "cold-vault-visual",
-              uuid: bundle.coldVaultMatch.uuid,
-              name: bundle.coldVaultMatch.originalName || bundle.coldVaultMatch.name,
-              img: rewrittenColdImg,
-            },
-            {
-              matchTier: "visual-sibling",
-              reuseIcon: true,
-              allowMechanics: false,
-            },
-          );
+      } else if (documentName === "Actor") {
+        const actorDoc = await loadCandidateDoc(cand, true);
+        if (actorDoc) {
+          const applied = applyCandidate(currentDoc, actorDoc, {
+            matchTier: cand.tier,
+            reuseIcon: !explicitIcon,
+            allowMechanics: false,
+          });
           currentDoc = applied.document;
-          const nextImg = String((/** @type {{ img?: unknown }} */ (currentDoc)).img ?? "");
-          if (applied.reusedVisual && !isGenericSystemSvgIcon(nextImg)) {
-            visualObtained = true;
-            reusedAnyExtraVisual = true;
-            visualSource = {
-              kind: "cold-vault",
-              packId: bundle.coldVaultMatch.collection,
-              packLabel: bundle.coldVaultMatch.packLabel,
-              tier: bundle.coldVaultMatch.tier,
-              img: nextImg,
-            };
-          }
+          reusedVisual = applied.reusedVisual;
+          reusedExtraVisual = Boolean(applied.reusedExtraVisual);
+          if (applied.srdSourceUuid) srdSourceUuid = applied.srdSourceUuid;
+        }
+      } else if (documentName === "RollTable") {
+        const tableDoc = await loadCandidateDoc(cand, false);
+        if (tableDoc) {
+          const applied = applyCandidate(currentDoc, tableDoc, {
+            matchTier: cand.tier,
+            reuseIcon: !explicitIcon,
+            allowMechanics: false,
+          });
+          currentDoc = applied.document;
+          reusedVisual = applied.reusedVisual;
+          if (applied.srdSourceUuid) srdSourceUuid = applied.srdSourceUuid;
         }
       }
     }
 
-    // 3. Optional external heavy automation probe (P1) on Item documents
+    // Optional L1 external handover probe on Item documents
     const bridge = getCprMedkitBridge?.() ?? null;
     if (documentName === "Item" && !skipExternalProbe && typeof bridge?.probeExternalAutomations === "function") {
       bundle.externalAutomation = await bridge.probeExternalAutomations(currentDoc).catch(() => null);
@@ -777,19 +590,17 @@ export function createSpellImporter(deps) {
       mechanicsSource: finalNp.automationSource,
       mechanicsPackId: finalNp.sourcePackId ?? (winningMechanicsCand?.packId ?? null),
       mechanicsPackLabel: finalNp.sourcePackLabel ?? (winningMechanicsCand?.packLabel ?? null),
-      mechanicsUuid: srdSourceUuid ?? null,
+      mechanicsUuid: reusedMechanics ? srdSourceUuid : null,
       recipeId: finalNp.recipeId ?? null,
       recipeOrigin: finalNp.recipeOrigin ?? null,
-      visualSource,
       externalAutomation: bundle.externalAutomation ?? null,
-      coldVaultMatch: bundle.coldVaultMatch ?? null,
       existingWorldUuid: bundle.existingWorldUuid ?? null,
-      hotPackRejectedReason: bundle.hotPackRejectedReason ?? null,
+      rejectedReason: bundle.rejectedReason ?? null,
     };
 
     const srdReused = documentName === "Item"
-      ? (reusedMechanics || Boolean(srdSourceUuid && reusedAnyExtraVisual))
-      : Boolean(srdSourceUuid && (visualObtained || reusedAnyExtraVisual));
+      ? reusedMechanics
+      : Boolean(reusedVisual || reusedExtraVisual);
 
     return {
       document: currentDoc,
@@ -1492,7 +1303,7 @@ export function createSpellImporter(deps) {
    * }>}
    */
   async function resolveEntityDependencies(entityType, record, ctx) {
-    const reuseSettings = normalizeReuseSettings(getSettings());
+    const allowOfficialMechanics = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode) !== "off";
     const rulesEdition = record.identity.rulesEdition;
     const structural = record.english ?? record.chinese ?? {};
 
@@ -1554,7 +1365,7 @@ export function createSpellImporter(deps) {
         ? (parentIsOfficial || isOfficialSourceRef(fRef.source))
         : parentIsOfficial;
 
-      if (reuseSettings.allowOfficialMechanics && allowFeatureSrd && fRef.rulesEdition !== "unknown") {
+      if (allowOfficialMechanics && allowFeatureSrd && fRef.rulesEdition !== "unknown") {
         const tryOfficialFeature = async (/** @type {string} */ featName) => {
           /** @type {SnapshotDependencyQuery} */
           const q = {
@@ -1650,7 +1461,7 @@ export function createSpellImporter(deps) {
       /** @type {string | null} */
       let resolvedUuid = null;
       const allowSpellSrd = !sRef.source || isOfficialSourceRef(sRef.source);
-      if (reuseSettings.allowOfficialMechanics && allowSpellSrd && sRef.rulesEdition !== "unknown") {
+      if (allowOfficialMechanics && allowSpellSrd && sRef.rulesEdition !== "unknown") {
         const srdHit = await entryCatalog.resolveDependencyTarget(
           { prop: "spell", englishName: sRef.name, source: sRef.source, rulesEdition: sRef.rulesEdition },
           {
@@ -1835,16 +1646,14 @@ export function createSpellImporter(deps) {
           mechanicsUuid: null,
           recipeId: null,
           recipeOrigin: null,
-          visualSource: { kind: "builtin", img: "" },
           externalAutomation: null,
-          coldVaultMatch: null,
           existingWorldUuid: existingWorld?.uuid ?? null,
-          hotPackRejectedReason: null,
+          rejectedReason: null,
         },
       };
     }
 
-    const reuseSettings = normalizeReuseSettings(settings);
+    const mode = normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode);
     const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
     const explicitIcon = hasExplicitIconOverride(record, overrides);
 
@@ -1908,46 +1717,42 @@ export function createSpellImporter(deps) {
       rulesEdition: record.identity.rulesEdition,
       snapshotId,
       sourceAliasMap,
-      allowOfficialMechanics: reuseSettings.allowOfficialMechanics,
-      allowHotPackMechanics: reuseSettings.allowHotPackMechanics,
-      reuseLocalVisuals: reuseSettings.reuseLocalVisuals,
-      includeColdVault: true,
+      mode,
+      allowOfficial: record.identity.library === "official",
     });
 
     const hasExplicitPeer = precomputedBundle.explicitPeerUuids.length > 0;
-    const allowOfficialForEntry = reuseSettings.allowOfficialMechanics
-      && (record.identity.library === "official" || hasExplicitPeer);
+    const allowOfficialForEntry = mode !== "off" && (record.identity.library === "official" || hasExplicitPeer);
+    const cand = precomputedBundle.match;
+    const allowHotForEntry = Boolean(
+      cand?.role === "hot-pack" && (mode === "all" || (mode !== "off" && cand.tier === "explicit")),
+    );
+    const candAllowed = Boolean(cand && (cand.role === "hot-pack" ? allowHotForEntry : allowOfficialForEntry));
 
     /** @type {Map<string, SrdSpellLike | null>} */
     const preloadedDocs = new Map();
     /** @type {SrdSpellLike | null} */
     let advSourceDoc = null;
-    if (allowOfficialForEntry && precomputedBundle.officialMatch?.canReuseMechanics) {
-      const offDoc = await entryCatalog.loadCandidateDocument(precomputedBundle.officialMatch, { fullDocumentRequired: true });
-      preloadedDocs.set(precomputedBundle.officialMatch.uuid, offDoc);
-      if (hasNonEmptyAdvancement(offDoc?.system?.advancement)) {
-        advSourceDoc = offDoc;
-      }
-    } else if (
-      (reuseSettings.allowHotPackMechanics || (allowOfficialForEntry && precomputedBundle.hotPackMatch?.tier === "explicit"))
-      && precomputedBundle.hotPackMatch?.canReuseMechanics
-    ) {
-      const hotCand = /** @type {CorrespondenceMatchCandidate} */ (precomputedBundle.hotPackMatch);
-      const hotDoc = await entryCatalog.loadCandidateDocument(hotCand, { fullDocumentRequired: true });
-      preloadedDocs.set(hotCand.uuid, hotDoc);
-      if (hotDoc) {
-        const check = validateHotPackMechanismCandidate({
-          candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (hotDoc)),
-          convertedDoc: null,
-          entityType,
-          matchTier: hotCand.tier,
-          candidateEdition: hotCand.rulesEdition,
-          snapshotEdition: record.identity.rulesEdition,
-          snapshotLibrary: record.identity.library,
-          hasExplicitPeer,
-        });
-        if (check.eligible && hasNonEmptyAdvancement(hotDoc.system?.advancement)) {
-          advSourceDoc = hotDoc;
+    if (candAllowed && cand && cand.canReuseMechanics) {
+      const candDoc = await entryCatalog.loadCandidateDocument(cand, { fullDocumentRequired: true });
+      preloadedDocs.set(cand.uuid, candDoc);
+      if (candDoc) {
+        let eligible = true;
+        if (cand.role === "hot-pack") {
+          const check = validateHotPackMechanismCandidate({
+            candidateDoc: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (candDoc)),
+            convertedDoc: null,
+            entityType,
+            matchTier: cand.tier,
+            candidateEdition: cand.rulesEdition,
+            snapshotEdition: record.identity.rulesEdition,
+            snapshotLibrary: record.identity.library,
+            hasExplicitPeer,
+          });
+          eligible = check.eligible;
+        }
+        if (eligible && hasNonEmptyAdvancement(candDoc.system?.advancement)) {
+          advSourceDoc = candDoc;
         }
       }
     }
@@ -2334,16 +2139,15 @@ export function createSpellImporter(deps) {
     snapshotId,
     storePath,
   }) {
-    const reuse = normalizeReuseSettings(getSettings());
-    if (!reuse.reuseLocalVisuals) return new Map();
+    const mode = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode);
+    if (mode === "off") return new Map();
     return entryCatalog.resolveBatchVisuals({
       spells,
       monsters,
       generics,
       snapshotId,
       storePath,
-      reuseLocalVisuals: true,
-      allowOfficialVisuals: true,
+      mode,
     });
   }
 

@@ -6,20 +6,13 @@ import { convertMonsterRecord } from "../module/scripts/domain/monster-converter
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
 import {
-  ALL_OFFICIAL_PACK_IDS,
-  OFFICIAL_MONSTER_PACKS_BY_EDITION,
-  OFFICIAL_PACKS_BY_ENTITY,
-  OFFICIAL_SPELL_PACKS_BY_EDITION,
   applyGenericSrdReuse,
   applyMonsterSrdPortraitReuse,
   applySrdReuse,
   applyTableSrdReuse,
-  getOfficialPackEdition,
   isGenericSystemSvgIcon,
   isNonSpecificReuseIcon,
   resolvePackEntryOriginalName,
-  selectCandidateEntityPackIds,
-  selectVisualFallbackEntityPackIds,
   shouldAdoptReuseIcon,
 } from "../module/scripts/domain/srd-reuse.mjs";
 
@@ -30,14 +23,9 @@ test("resolvePackEntryOriginalName reads Babele originalName without depending o
   );
   assert.equal(resolvePackEntryOriginalName({ name: "火球术", originalName: "Fireball" }), "Fireball");
   assert.equal(resolvePackEntryOriginalName({ name: "Fireball" }), "Fireball");
+  assert.equal(resolvePackEntryOriginalName({ name: "火球术 Fireball" }), "Fireball");
+  assert.equal(resolvePackEntryOriginalName({ name: "纯中文无原名" }), "");
   assert.equal(resolvePackEntryOriginalName(null), "");
-});
-
-test("selectCandidateEntityPackIds strictly isolates 2014 vs 2024 official spell packs", () => {
-  const packs = ["dnd5e.spells", "dnd5e.spells24", "dnd-players-handbook.spells", "custom.pack"];
-  assert.deepEqual(selectCandidateEntityPackIds("spell", "2014", packs), ["dnd5e.spells"]);
-  assert.deepEqual(selectCandidateEntityPackIds("spell", "2024", packs), ["dnd-players-handbook.spells", "dnd5e.spells24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("spell", "unknown", packs), []);
 });
 
 test("applySrdReuse adopts SRD icon/activities while preserving Chinese display, source, and identity", () => {
@@ -160,12 +148,7 @@ test("applySrdReuse adopts SRD icon/activities while preserving Chinese display,
   assert.ok(!Object.hasOwn(iconOnly.document.system.activities, "srdAct0000000001"));
 });
 
-test("selectCandidateEntityPackIds and applyMonsterSrdPortraitReuse enforce edition isolation and preserve converted stats", () => {
-  const packs = ["dnd5e.monsters", "dnd5e.actors24", "dnd-monster-manual.actors", "custom.actors"];
-  assert.deepEqual(selectCandidateEntityPackIds("monster", "2014", packs), ["dnd5e.monsters"]);
-  assert.deepEqual(selectCandidateEntityPackIds("monster", "2024", packs), ["dnd-monster-manual.actors", "dnd5e.actors24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("monster", "unknown", packs), []);
-
+test("applyMonsterSrdPortraitReuse preserves converted stats and ignores visual-sibling tier", () => {
   const npcDoc = convertMonsterRecord({
     identity: {
       key: "monster|mm|en:goblin",
@@ -207,50 +190,17 @@ test("selectCandidateEntityPackIds and applyMonsterSrdPortraitReuse enforce edit
   assert.equal(reused.document.system.attributes.hp.max, 7);
   assert.equal(reused.document.items.length, 1);
   assert.notEqual(reused.document.flags.neptunium.conversionHash, npcDoc.flags.neptunium.conversionHash);
+
+  const ignoredSibling = applyMonsterSrdPortraitReuse(npcDoc, {
+    uuid: "Compendium.dnd5e.actors24.Actor.goblin24",
+    name: "Goblin",
+    img: "tokens/monsters/goblin24.webp",
+  }, { matchTier: "visual-sibling" });
+  assert.equal(ignoredSibling.reusedPortrait, false);
+  assert.equal(ignoredSibling.srdSourceUuid, null);
 });
 
-test("selectCandidateEntityPackIds, applyGenericSrdReuse, and applyTableSrdReuse isolate 2014 vs 2024 across M5/M6 entities", () => {
-  const allPacks = [
-    "dnd5e.items",
-    "dnd5e.tradegoods",
-    "dnd5e.equipment24",
-    "dnd-players-handbook.equipment",
-    "dnd-dungeon-masters-guide.equipment",
-    "dnd5e.feats",
-    "dnd5e.feats24",
-    "dnd-players-handbook.feats",
-    "dnd5e.races",
-    "dnd5e.backgrounds",
-    "dnd5e.origins24",
-    "dnd-players-handbook.origins",
-    "dnd5e.classes",
-    "dnd5e.subclasses",
-    "dnd5e.classfeatures",
-    "dnd5e.classes24",
-    "dnd5e.classfeatures24",
-    "dnd-players-handbook.classes",
-    "dnd5e.tables",
-    "dnd5e.tables24",
-    "dnd-dungeon-masters-guide.tables",
-  ];
-
-  assert.deepEqual(selectCandidateEntityPackIds("item", "2014", allPacks), ["dnd5e.items", "dnd5e.tradegoods"]);
-  assert.deepEqual(selectCandidateEntityPackIds("item", "2024", allPacks), [
-    "dnd-players-handbook.equipment",
-    "dnd-dungeon-masters-guide.equipment",
-    "dnd5e.equipment24",
-  ]);
-  assert.deepEqual(selectCandidateEntityPackIds("race", "2014", allPacks), ["dnd5e.races"]);
-  assert.deepEqual(selectCandidateEntityPackIds("race", "2024", allPacks), ["dnd-players-handbook.origins", "dnd5e.origins24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("background", "2014", allPacks), ["dnd5e.backgrounds"]);
-  assert.deepEqual(selectCandidateEntityPackIds("background", "2024", allPacks), ["dnd-players-handbook.origins", "dnd5e.origins24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("class", "2014", allPacks), ["dnd5e.classes"]);
-  assert.deepEqual(selectCandidateEntityPackIds("class", "2024", allPacks), ["dnd-players-handbook.classes", "dnd5e.classes24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("subclass", "2014", allPacks), ["dnd5e.subclasses"]);
-  assert.deepEqual(selectCandidateEntityPackIds("subclass", "2024", allPacks), ["dnd-players-handbook.classes", "dnd5e.classes24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("table", "2014", allPacks), ["dnd5e.tables"]);
-  assert.deepEqual(selectCandidateEntityPackIds("table", "2024", allPacks), ["dnd-dungeon-masters-guide.tables", "dnd5e.tables24"]);
-  assert.deepEqual(selectCandidateEntityPackIds("item", "unknown", allPacks), []);
+test("applyGenericSrdReuse and applyTableSrdReuse preserve localization across M5/M6 entities", () => {
 
   const itemDoc = convertItemRecord(
     {
@@ -324,94 +274,7 @@ test("selectCandidateEntityPackIds, applyGenericSrdReuse, and applyTableSrdReuse
   assert.equal(reusedTable.document.flags.neptunium.srdSourceUuid, "Compendium.dnd5e.tables24.RollTable.phbtblTrinkets00");
 });
 
-test("expanded OFFICIAL_PACKS_BY_ENTITY covers TCE 2014, Bastions 2024, and all 2024 official supplements with zero cross-edition overlap", () => {
-  assert.equal(OFFICIAL_SPELL_PACKS_BY_EDITION, OFFICIAL_PACKS_BY_ENTITY.spell);
-  assert.equal(OFFICIAL_MONSTER_PACKS_BY_EDITION, OFFICIAL_PACKS_BY_ENTITY.monster);
-
-  // Bilingual & pure-CJK delegation to entry-correspondence.resolveFoundryOriginalEnglishName
-  assert.equal(resolvePackEntryOriginalName({ name: "火球术 Fireball" }), "Fireball");
-  assert.equal(resolvePackEntryOriginalName({ name: "纯中文无原名" }), "");
-
-  const packs2014 = new Set();
-  const packs2024 = new Set();
-  for (const [entityType, table] of Object.entries(OFFICIAL_PACKS_BY_ENTITY)) {
-    for (const pid of table["2014"]) {
-      packs2014.add(pid);
-      assert.equal(getOfficialPackEdition(pid), "2014", `${entityType} 2014 pack ${pid} must report 2014`);
-      assert.ok(ALL_OFFICIAL_PACK_IDS.has(pid));
-    }
-    for (const pid of table["2024"]) {
-      packs2024.add(pid);
-      assert.equal(getOfficialPackEdition(pid), "2024", `${entityType} 2024 pack ${pid} must report 2024`);
-      assert.ok(ALL_OFFICIAL_PACK_IDS.has(pid));
-    }
-  }
-  for (const pid of packs2014) {
-    assert.equal(packs2024.has(pid), false, `Pack ${pid} must never appear in both 2014 and 2024`);
-  }
-
-  const installedSupplementPacks = [
-    "dnd-tashas-cauldron.tcoe-character-options",
-    "dnd-tashas-cauldron.tcoe-magic-items",
-    "dnd-tashas-cauldron.tcoe-actors",
-    "dnd-tashas-cauldron.tcoe-tables",
-    "dnd-tashas-cauldron.tcoe-content",
-    "dnd-dungeon-masters-guide.bastions",
-    "dnd-dungeon-masters-guide.features",
-    "dnd-dungeon-masters-guide.actors",
-    "dnd-players-handbook.actors",
-    "dnd-monster-manual.features",
-    "dnd-monster-manual.tables",
-    "dnd-heroes-faerun.options",
-    "dnd-heroes-faerun.items",
-    "dnd-heroes-faerun.actors",
-    "dnd-heroes-faerun.tables",
-    "dnd-adventures-faerun.items",
-    "dnd-forge-artificer.options",
-    "dnd-forge-artificer.bastions",
-    "dnd-ravenloft-horrors-within.options",
-    "dnd-ravenloft-horrors-within.fallback-actors",
-    "dnd-ravenloft-horrors-within.bastions",
-    "dnd-arcana-unleashed.spells",
-    "dnd-arcana-unleashed.subclasses",
-    "dnd-arcana-unleashed.backgrounds",
-    "dnd-arcana-unleashed.feats",
-    "dnd-arcana-unleashed.bastions",
-    "dnd-deadfall.items",
-    "dnd-deadfall.actors",
-    "dnd-deadfall.tables",
-  ];
-
-  assert.deepEqual(selectCandidateEntityPackIds("bastion", "2014", installedSupplementPacks), []);
-  assert.deepEqual(selectCandidateEntityPackIds("bastion", "2024", installedSupplementPacks), [
-    "dnd-dungeon-masters-guide.bastions",
-    "dnd-forge-artificer.bastions",
-    "dnd-ravenloft-horrors-within.bastions",
-    "dnd-arcana-unleashed.bastions",
-  ]);
-  assert.deepEqual(selectCandidateEntityPackIds("spell", "2014", installedSupplementPacks), [
-    "dnd-tashas-cauldron.tcoe-character-options",
-  ]);
-  assert.deepEqual(selectCandidateEntityPackIds("spell", "2024", installedSupplementPacks), [
-    "dnd-heroes-faerun.options",
-    "dnd-forge-artificer.options",
-    "dnd-ravenloft-horrors-within.options",
-    "dnd-arcana-unleashed.spells",
-  ]);
-  assert.deepEqual(selectCandidateEntityPackIds("item", "2014", installedSupplementPacks), [
-    "dnd-tashas-cauldron.tcoe-magic-items",
-  ]);
-  assert.ok(selectCandidateEntityPackIds("item", "2024", installedSupplementPacks).includes("dnd-heroes-faerun.items"));
-  assert.ok(selectCandidateEntityPackIds("item", "2024", installedSupplementPacks).includes("dnd-deadfall.items"));
-  assert.ok(selectCandidateEntityPackIds("monster", "2024", installedSupplementPacks).includes("dnd-ravenloft-horrors-within.fallback-actors"));
-  assert.ok(selectCandidateEntityPackIds("monster", "2014", installedSupplementPacks).includes("dnd-tashas-cauldron.tcoe-actors"));
-
-  const fallbackOrder14 = selectVisualFallbackEntityPackIds("spell", "2014", installedSupplementPacks);
-  assert.equal(fallbackOrder14[0], "dnd-tashas-cauldron.tcoe-character-options");
-  assert.ok(fallbackOrder14.includes("dnd-arcana-unleashed.spells"));
-});
-
-test("matchTier visual-sibling borrows ONLY non-placeholder icons and generic item SVGs never clobber specific converted icons", () => {
+test("matchTier visual-sibling is ignored cleanly while generic item SVGs never clobber specific converted icons", () => {
   assert.equal(isNonSpecificReuseIcon("icons/svg/mystery-man.svg"), true);
   assert.equal(isNonSpecificReuseIcon("icons/svg/blank.svg"), true);
   assert.equal(isNonSpecificReuseIcon("icons/svg/dice-target.svg"), true);
@@ -471,12 +334,12 @@ test("matchTier visual-sibling borrows ONLY non-placeholder icons and generic it
     effects: [{ _id: "srd24Eff00000001", name: "2024 Effect" }],
   };
 
-  // Visual sibling borrows icon ONLY — never 2024 CON save activity, never effects, never automationSource/srdSourceUuid
+  // Visual sibling tier is a complete no-op under single-pass L3 alignment (no icon or mechanics reuse)
   const visSpell = applySrdReuse(spell14, spell24Srd, { matchTier: "visual-sibling" });
-  assert.equal(visSpell.reusedIcon, true);
+  assert.equal(visSpell.reusedIcon, false);
   assert.equal(visSpell.reusedActivities, false);
   assert.equal(visSpell.srdSourceUuid, null);
-  assert.equal(visSpell.document.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
+  assert.equal(visSpell.document.img, spell14.img);
   assert.equal(Object.hasOwn(visSpell.document.system.activities, "srd24SaveAct0001"), false);
   assert.equal(visSpell.document.effects.length, spell14.effects.length);
   assert.equal(visSpell.document.flags.neptunium.automationSource, "english-structured");
@@ -522,17 +385,17 @@ test("matchTier visual-sibling borrows ONLY non-placeholder icons and generic it
   assert.equal(clobberAttempt.document.img, flameSword.img);
   assert.equal(clobberAttempt.reusedActivities, true);
 
-  // Visual sibling from base Longsword borrows real sword icon without overwriting +1 Flame Tongue mechanics
+  // Visual sibling from base Longsword is ignored (zero icon or mechanics reuse)
   const baseSwordBorrow = applyGenericSrdReuse(flameSword, {
     uuid: "Compendium.dnd5e.items.Item.srdLongsword0001",
     name: "Longsword",
     img: "icons/weapons/swords/sword-broad-steel.webp",
     system: { activities: { mundaneAtk000001: { _id: "mundaneAtk000001", type: "attack", name: "Mundane" } } },
   }, { matchTier: "visual-sibling" });
-  assert.equal(baseSwordBorrow.reusedIcon, true);
+  assert.equal(baseSwordBorrow.reusedIcon, false);
   assert.equal(baseSwordBorrow.reusedActivities, false);
   assert.equal(baseSwordBorrow.srdSourceUuid, null);
-  assert.equal(baseSwordBorrow.document.img, "icons/weapons/swords/sword-broad-steel.webp");
+  assert.equal(baseSwordBorrow.document.img, flameSword.img);
   assert.equal(Object.hasOwn(baseSwordBorrow.document.system.activities, "mundaneAtk000001"), false);
   assert.equal(baseSwordBorrow.document.flags.neptunium.automationSource, "english-structured");
 });

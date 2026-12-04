@@ -166,8 +166,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.defaultNameMode",
       "neptunium.defaultDescriptionLanguage",
       "neptunium.localMechanicsReuseMode",
-      "neptunium.reuseLocalVisuals",
-      "neptunium.reuseSettingsMigratedV2",
       "neptunium.allowPlayerBrowse",
       "neptunium.globalSearchEntities",
       "neptunium.globalSearchLibraries",
@@ -200,7 +198,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       activeSnapshotId: null,
       snapshotStorePath: "neptunium-snapshots",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     });
 
@@ -239,7 +236,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       activeSnapshotId: "snap-2026-11-29",
       snapshotStorePath: "neptunium-snapshots",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     });
 
@@ -311,7 +307,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       activeSnapshotId: null,
       snapshotStorePath: "neptunium-snapshots",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     });
   } finally {

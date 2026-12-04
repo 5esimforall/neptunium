@@ -186,16 +186,12 @@ function getApplicationV2Base() {
  *   worldRefreshService?: WorldRefreshService | null,
  *   cprMedkitBridge?: { probeExternalAutomations?: (docData: unknown) => Promise<import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary | null> } | null,
  *     findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
- *     openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *     getSettings: () => {
  *       activeSnapshotId: string | null,
  *       snapshotStorePath: string,
  *       defaultNameMode: SpellDisplayNameMode,
  *       defaultDescriptionLanguage: SpellDescriptionLanguage,
  *       localMechanicsReuseMode?: import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode,
- *       reuseLocalVisuals?: boolean,
- *       reuseOfficialSrd?: boolean,
- *       reuseInstalledPackIcons?: boolean,
  *       allowPlayerBrowse: boolean,
  *       preferExternalAutomationOnImport?: import('../../../types/foundry-dnd5e.d.ts').PreferExternalAutomationMode,
  *     },
@@ -218,7 +214,6 @@ export function createNeptuniumBrowserClass(deps) {
     worldRefreshService = null,
     cprMedkitBridge = null,
     findExistingWorldDocument = null,
-    openColdFishPreview = null,
     getSettings,
     activateSnapshot,
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
@@ -559,7 +554,6 @@ export function createNeptuniumBrowserClass(deps) {
         buildSourceSelectItems,
         importer,
         findExistingWorldDocument,
-        openColdFishPreview,
         enrichHtml,
         probeExternalAutomations: (/** @type {unknown} */ docData) =>
           cprMedkitBridge?.probeExternalAutomations

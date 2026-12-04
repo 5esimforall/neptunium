@@ -15,11 +15,11 @@ import {
 } from "../domain/ecosystem.mjs";
 import { BROWSABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
 import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/source-catalog.mjs";
-import { normalizeReuseSettings } from "../domain/source-tier.mjs";
+import { normalizeLocalMechanicsReuseMode } from "../domain/source-tier.mjs";
 import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
 import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
 import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
-import { collectionValues } from "./runtime-utils.mjs";
+import { findWorldNeptuniumDocument } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -150,9 +150,6 @@ function buildKnownPublicationChecker(truesightApi) {
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
  *     localMechanicsReuseMode?: LocalMechanicsReuseMode,
- *     reuseLocalVisuals?: boolean,
- *     reuseOfficialSrd?: boolean,
- *     reuseInstalledPackIcons?: boolean,
  *     allowPlayerBrowse: boolean,
  *     globalSearchEntities: NeptuniumGlobalSearchEntities,
  *     globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -282,30 +279,9 @@ export function createNeptuniumEcosystemBridge(deps) {
         importer.findExistingWorldDocument(prop, key, preferredSnapshotId, { includeHidden: false })
       );
     }
-    const docType = getEntityDocumentName(prop);
-    const docs = collectionValues(getWorldCollection(docType));
-    /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */
-    let fallback = null;
-
-    for (const rawDoc of docs) {
-      if (!rawDoc || typeof rawDoc !== "object") continue;
-      const doc = /** @type {WorldNeptuniumDocLike} */ (rawDoc);
-      if (doc.visible === false) continue;
-      const npFlags = doc.flags?.neptunium;
-      if (!npFlags || npFlags.prop !== prop || npFlags.key !== key) continue;
-      const id = String(doc.id ?? doc._id ?? "");
-      const uuid = typeof doc.uuid === "string" && doc.uuid ? doc.uuid : (id ? `${docType}.${id}` : "");
-      if (!uuid) continue;
-      const match = { uuid, id, document: doc };
-      if (preferredSnapshotId && npFlags.snapshotId === preferredSnapshotId) {
-        return match;
-      }
-      if (!fallback) {
-        fallback = match;
-      }
-    }
-
-    return fallback;
+    return /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */ (
+      findWorldNeptuniumDocument(getWorldCollection, prop, key, preferredSnapshotId, { includeHidden: false })
+    );
   }
 
   /**
@@ -690,8 +666,8 @@ export function createNeptuniumEcosystemBridge(deps) {
         const snapshotId = ctx.snapshotId;
         const storePath = ctx.storePath;
         const lang = getLang();
-        const reuse = normalizeReuseSettings(settings);
-        const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${reuse.localMechanicsReuseMode}|${reuse.reuseLocalVisuals ? "1" : "0"}`;
+        const mode = normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode);
+        const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${mode}`;
 
         if (preparedDatasetKey !== nextKey) {
           const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";

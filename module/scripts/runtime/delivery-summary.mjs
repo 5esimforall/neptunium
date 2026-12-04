@@ -48,7 +48,6 @@ export function formatDeliveryBaseLabel({ delivery, automationSource, t, tf }) {
  *   externalAutomation?: ExternalAutomationProbeSummary | null,
  *   preferExternalDefault?: boolean,
  *   isMonster?: boolean,
- *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  * }} params
  * @returns {HTMLElement}
  */
@@ -63,7 +62,6 @@ export function buildDeliverySummary({
   externalAutomation = null,
   preferExternalDefault = false,
   isMonster = false,
-  openColdFishPreview = null,
 }) {
   const box = el("aside", null, "np-delivery-summary");
   box.setAttribute("aria-label", t("Delivery.Label"));
@@ -106,52 +104,10 @@ export function buildDeliverySummary({
     el("span", pairingLabel(pairingStatus), `np-delivery-item np-pairing-${pairingStatus}`),
   );
 
-  if (delivery?.visualSource && delivery.visualSource.kind !== "builtin") {
-    const visKindLabel = t(`Delivery.Visual.${delivery.visualSource.kind}`);
-    const visSourceLabel = delivery.visualSource.packLabel
-      ? tf("Delivery.VisualWithPack", { label: visKindLabel, pack: delivery.visualSource.packLabel })
-      : visKindLabel;
-    metaRow.append(
-      el("span", tf("Delivery.VisualPrefix", { source: visSourceLabel }), "np-delivery-item np-delivery-visual"),
-    );
-  }
-
-  if (delivery?.hotPackRejectedReason) {
+  if (delivery?.rejectedReason) {
     const rejChip = el("span", t("Delivery.HotPackRejected"), "np-delivery-item np-delivery-rejected");
-    rejChip.title = t(`Delivery.HotPackRejectedReason.${delivery.hotPackRejectedReason}`);
+    rejChip.title = t(`Delivery.HotPackRejectedReason.${delivery.rejectedReason}`);
     metaRow.append(rejChip);
-  }
-
-  const isolated = effectiveExternal?.isolatedOtherEdition;
-  if (!isMonster && !effectiveExternal?.available && isolated && isolated.sources.length > 0) {
-    const isoSources = isolated.sources.map(formatExternalSourceShortLabel).join(" / ");
-    metaRow.append(
-      el(
-        "span",
-        tf("Delivery.IsolatedExternal", { edition: isolated.edition, sources: isoSources }),
-        "np-delivery-item np-delivery-isolated",
-      ),
-    );
-  }
-
-  const coldMatch = delivery?.coldVaultMatch;
-  if (coldMatch) {
-    const coldWrap = el("span", null, "np-delivery-item np-delivery-cold");
-    coldWrap.append(
-      el("span", tf("Delivery.ColdVaultRef", { pack: coldMatch.packLabel || "Cold Fish" })),
-    );
-    if (typeof openColdFishPreview === "function" && coldMatch.uuid) {
-      const previewBtn = /** @type {HTMLButtonElement} */ (
-        el("button", t("Delivery.ColdVaultPreview"), "np-btn np-btn-inline np-delivery-cold-btn")
-      );
-      previewBtn.type = "button";
-      previewBtn.title = coldMatch.uuid;
-      previewBtn.onclick = () => {
-        void openColdFishPreview(coldMatch.uuid);
-      };
-      coldWrap.append(previewBtn);
-    }
-    metaRow.append(coldWrap);
   }
 
   box.append(mainRow, metaRow);

@@ -4,7 +4,6 @@ import { computeConversionHash } from "./conversion-utils.mjs";
 import { localizeDocumentAutomationLabels, resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import {
   canReuseMechanicsForTier,
-  canReuseVisualsForTier,
   matchEmbeddedFeatureByName,
   resolveFoundryOriginalEnglishName,
 } from "./entry-correspondence.mjs";
@@ -41,275 +40,6 @@ const NON_SPECIFIC_REUSE_ICON_RE = new RegExp(
 const CORE_GENERIC_SVG_PREFIX_RE = /^(?:systems\/dnd5e\/icons\/svg\/|icons\/svg\/)/i;
 
 /**
- * Strict edition-isolated official compendium pack priority table across all entity categories.
- * Never crosses between 2014 (`dnd5e.*`, `dnd-tashas-cauldron.*`) and 2024 (`dnd-*` 2024 rulebooks & supplements, `dnd5e.*24`).
- * @type {Readonly<Record<
- *   "spell" | "monster" | "item" | "feat" | "optionalfeature" | "race" | "background" | "class" | "subclass" | "classFeature" | "subclassFeature" | "bastion" | "table" | "action" | "condition",
- *   Readonly<Record<"2014" | "2024", readonly string[]>>
- * >> & Partial<Record<EntityType, Readonly<Record<"2014" | "2024", readonly string[]>>>>}
- */
-export const OFFICIAL_PACKS_BY_ENTITY = Object.freeze({
-  spell: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.spells",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.spells",
-      "dnd5e.spells24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.spells",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  monster: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-monster-manual.actors",
-      "dnd-players-handbook.actors",
-      "dnd-dungeon-masters-guide.actors",
-      "dnd-heroes-faerun.actors",
-      "dnd-adventures-faerun.actors",
-      "dnd-forge-artificer.actors",
-      "dnd-ravenloft-horrors-within.actors",
-      "dnd-ravenloft-horrors-within.fallback-actors",
-      "dnd-arcana-unleashed.actors",
-      "dnd-deadfall.actors",
-      "dnd5e.actors24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.monsters",
-      "dnd-tashas-cauldron.tcoe-actors",
-    ]),
-  }),
-  item: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.equipment",
-      "dnd-dungeon-masters-guide.equipment",
-      "dnd-heroes-faerun.items",
-      "dnd-adventures-faerun.items",
-      "dnd-forge-artificer.items",
-      "dnd-ravenloft-horrors-within.items",
-      "dnd-arcana-unleashed.items",
-      "dnd-deadfall.items",
-      "dnd5e.equipment24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.items",
-      "dnd5e.tradegoods",
-      "dnd-tashas-cauldron.tcoe-magic-items",
-    ]),
-  }),
-  feat: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.feats",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-monster-manual.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.feats",
-      "dnd5e.feats24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.feats",
-      "dnd5e.classfeatures",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  optionalfeature: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.classes",
-      "dnd-players-handbook.feats",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.subclasses",
-      "dnd-arcana-unleashed.feats",
-      "dnd5e.classes24",
-      "dnd5e.feats24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.classfeatures",
-      "dnd5e.feats",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  race: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.origins",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd5e.origins24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.races",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  background: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.origins",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.backgrounds",
-      "dnd5e.origins24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.backgrounds",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  class: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.classes",
-      "dnd-forge-artificer.options",
-      "dnd5e.classes24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.classes",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  subclass: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.classes",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.subclasses",
-      "dnd5e.classes24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.subclasses",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  classFeature: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.classes",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-monster-manual.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.subclasses",
-      "dnd5e.classes24",
-      "dnd5e.classfeatures24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.classfeatures",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  subclassFeature: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.classes",
-      "dnd-dungeon-masters-guide.features",
-      "dnd-heroes-faerun.options",
-      "dnd-forge-artificer.options",
-      "dnd-ravenloft-horrors-within.options",
-      "dnd-arcana-unleashed.subclasses",
-      "dnd5e.classes24",
-      "dnd5e.classfeatures24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.classfeatures",
-      "dnd-tashas-cauldron.tcoe-character-options",
-    ]),
-  }),
-  bastion: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-dungeon-masters-guide.bastions",
-      "dnd-forge-artificer.bastions",
-      "dnd-ravenloft-horrors-within.bastions",
-      "dnd-arcana-unleashed.bastions",
-    ]),
-    "2014": Object.freeze([]),
-  }),
-  table: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.tables",
-      "dnd-dungeon-masters-guide.tables",
-      "dnd-monster-manual.tables",
-      "dnd-heroes-faerun.tables",
-      "dnd-adventures-faerun.tables",
-      "dnd-forge-artificer.tables",
-      "dnd-ravenloft-horrors-within.tables",
-      "dnd-arcana-unleashed.tables",
-      "dnd-deadfall.tables",
-      "dnd5e.tables24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.tables",
-      "dnd-tashas-cauldron.tcoe-tables",
-    ]),
-  }),
-  action: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.content",
-      "dnd-dungeon-masters-guide.content",
-      "dnd5e.content24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.rules",
-      "dnd-tashas-cauldron.tcoe-content",
-    ]),
-  }),
-  condition: Object.freeze({
-    "2024": Object.freeze([
-      "dnd-players-handbook.content",
-      "dnd-dungeon-masters-guide.content",
-      "dnd5e.content24",
-    ]),
-    "2014": Object.freeze([
-      "dnd5e.rules",
-      "dnd-tashas-cauldron.tcoe-content",
-    ]),
-  }),
-});
-
-/** @type {Readonly<Record<"2014" | "2024", readonly string[]>>} */
-export const OFFICIAL_SPELL_PACKS_BY_EDITION = OFFICIAL_PACKS_BY_ENTITY.spell;
-
-/** @type {Readonly<Record<"2014" | "2024", readonly string[]>>} */
-export const OFFICIAL_MONSTER_PACKS_BY_EDITION = OFFICIAL_PACKS_BY_ENTITY.monster;
-
-const OFFICIAL_PACK_EDITION_MAP = (() => {
-  /** @type {Map<string, "2014" | "2024">} */
-  const map = new Map();
-  for (const table of Object.values(OFFICIAL_PACKS_BY_ENTITY)) {
-    if (!table) continue;
-    for (const packId of table["2024"]) {
-      map.set(packId, "2024");
-    }
-    for (const packId of table["2014"]) {
-      map.set(packId, "2014");
-    }
-  }
-  return map;
-})();
-
-/** @type {ReadonlySet<string>} */
-export const ALL_OFFICIAL_PACK_IDS = Object.freeze(new Set(OFFICIAL_PACK_EDITION_MAP.keys()));
-
-/**
- * Return the concrete rules edition (`"2014"` or `"2024"`) of a known official pack ID, or `null` if not registered.
- * @param {string | null | undefined} packId
- * @returns {"2014" | "2024" | null}
- */
-export function getOfficialPackEdition(packId) {
-  if (typeof packId !== "string" || !packId.trim()) return null;
-  return OFFICIAL_PACK_EDITION_MAP.get(packId.trim()) ?? null;
-}
-
-/**
  * Extract canonical original English name from a compendium index row or document,
  * delegating directly to `resolveFoundryOriginalEnglishName` in `entry-correspondence.mjs`.
  * @param {SrdSpellLike | Record<string, unknown> | null | undefined} row
@@ -320,51 +50,9 @@ export function resolvePackEntryOriginalName(row) {
 }
 
 /**
- * Return ordered candidate official compendium pack IDs for `entityType` matching a strict rules edition.
- * Never crosses between 2014 and 2024; returns `[]` for `"unknown"` or unmapped entity types.
- * @param {EntityType} entityType
- * @param {RulesEdition} rulesEdition
- * @param {Iterable<string>} availablePackIds
- * @returns {string[]}
- */
-export function selectCandidateEntityPackIds(entityType, rulesEdition, availablePackIds) {
-  const packTable = OFFICIAL_PACKS_BY_ENTITY[entityType];
-  if (!packTable || (rulesEdition !== "2014" && rulesEdition !== "2024")) {
-    return [];
-  }
-  const available = new Set(availablePackIds);
-  return packTable[rulesEdition].filter(packId => available.has(packId));
-}
-
-/**
- * Return ordered official compendium pack IDs across both editions (preferred edition first, then sibling edition)
- * strictly for visual-only (`"visual-sibling"`) icon/portrait fallback.
- * @param {EntityType} entityType
- * @param {RulesEdition} preferredEdition
- * @param {Iterable<string>} availablePackIds
- * @returns {string[]}
- */
-export function selectVisualFallbackEntityPackIds(entityType, preferredEdition, availablePackIds) {
-  const packTable = OFFICIAL_PACKS_BY_ENTITY[entityType];
-  if (!packTable) return [];
-  const available = new Set(availablePackIds);
-  const ordered = preferredEdition === "2014"
-    ? [...packTable["2014"], ...packTable["2024"]]
-    : [...packTable["2024"], ...packTable["2014"]];
-  /** @type {string[]} */
-  const out = [];
-  /** @type {Set<string>} */
-  const seen = new Set();
-  for (const packId of ordered) {
-    if (!available.has(packId) || seen.has(packId)) continue;
-    seen.add(packId);
-    out.push(packId);
-  }
-  return out;
-}
-
-/**
  * Resolve tier gating flags and raw SRD UUID for reuse helpers.
+ * Only confirmed or same-edition correspondence tiers (`explicit`, `strict-identity`,
+ * `same-edition-reprint`) permit mechanics and icon/portrait reuse.
  * @param {SrdSpellLike} srdDoc
  * @param {{ matchTier?: CorrespondenceTier, reuseIcon?: boolean }} [options]
  * @returns {{
@@ -376,14 +64,13 @@ export function selectVisualFallbackEntityPackIds(entityType, preferredEdition, 
  */
 function resolveReuseContext(srdDoc, options = {}) {
   const matchTier = options.matchTier ?? "strict-identity";
-  const allowMechanics = canReuseMechanicsForTier(matchTier);
-  const allowVisuals = canReuseVisualsForTier(matchTier);
-  const reuseIcon = allowVisuals && options.reuseIcon !== false;
+  const allowMatch = canReuseMechanicsForTier(matchTier);
+  const reuseIcon = allowMatch && options.reuseIcon !== false;
   const rawSrdUuid = typeof srdDoc.uuid === "string" && srdDoc.uuid.trim()
     ? srdDoc.uuid.trim()
     : null;
-  const srdSourceUuid = allowMechanics ? rawSrdUuid : null;
-  return { allowMechanics, allowVisuals, reuseIcon, srdSourceUuid };
+  const srdSourceUuid = allowMatch ? rawSrdUuid : null;
+  return { allowMechanics: allowMatch, allowVisuals: allowMatch, reuseIcon, srdSourceUuid };
 }
 
 /**
@@ -714,9 +401,9 @@ function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
     }
     delete doc.flags.neptunium.recipeId;
     delete doc.flags.neptunium.recipeOrigin;
-  }
-  if (srdSourceUuid) {
-    doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
+    if (srdSourceUuid) {
+      doc.flags.neptunium.srdSourceUuid = srdSourceUuid;
+    }
   }
 
   doc.flags.neptunium.conversionHash = computeConversionHash(
@@ -742,9 +429,8 @@ function applyItemSrdReuseCore(convertedDoc, srdDoc, options, mode) {
 }
 
 /**
- * Reuse official SRD icon, native activities, and embedded effects on top of a converted spell
+ * Reuse same-edition pack/SRD icon, native activities, and embedded effects on top of a converted spell
  * while keeping Neptunium's localized name, description, source metadata, and `flags.neptunium`.
- * Respects `options.matchTier`: on `"visual-sibling"`, ONLY non-placeholder, non-generic `img` is borrowed.
  * @param {Dnd5eSpellDocumentData} convertedDoc
  * @param {SrdSpellLike | null | undefined} srdDoc
  * @param {SrdReuseOptions} [options]
@@ -761,10 +447,9 @@ export function applySrdReuse(convertedDoc, srdDoc, options = {}) {
 }
 
 /**
- * Reuse official SRD icon, native `Activities`, `Advancement`, and `ActiveEffect` on top of any converted M5/M6 Item
+ * Reuse same-edition pack/SRD icon, native `Activities`, `Advancement`, and `ActiveEffect` on top of any converted M5/M6 Item
  * (`item`, `feat`, `optionalfeature`, `race`, `background`, `class`, `subclass`, `classFeature`, `subclassFeature`, `bastion`)
  * while preserving Chinese display `name`, localized `description`, `source`, and `flags.neptunium`.
- * Respects `options.matchTier`: on `"visual-sibling"`, ONLY non-placeholder, non-generic `img` is borrowed.
  * @param {Dnd5eGenericItemDocumentData} convertedDoc
  * @param {SrdSpellLike | null | undefined} srdDoc
  * @param {SrdReuseOptions & { reuseAdvancement?: boolean, ignoreSrdAdvancement?: boolean }} [options]

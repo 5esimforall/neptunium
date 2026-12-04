@@ -30,7 +30,7 @@ import {
 } from "./domain/recipes/index.mjs";
 import { convertSpellRecord } from "./domain/spell-converter.mjs";
 import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
-import { normalizeLocalMechanicsReuseMode, normalizeReuseSettings } from "./domain/source-tier.mjs";
+import { normalizeLocalMechanicsReuseMode } from "./domain/source-tier.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
@@ -76,8 +76,6 @@ export const SETTING_SNAPSHOT_STORE_PATH = "snapshotStorePath";
 export const SETTING_DEFAULT_NAME_MODE = "defaultNameMode";
 export const SETTING_DEFAULT_DESCRIPTION_LANGUAGE = "defaultDescriptionLanguage";
 export const SETTING_LOCAL_MECHANICS_REUSE = "localMechanicsReuseMode";
-export const SETTING_REUSE_LOCAL_VISUALS = "reuseLocalVisuals";
-export const SETTING_REUSE_SETTINGS_MIGRATED_V2 = "reuseSettingsMigratedV2";
 export const SETTING_ALLOW_PLAYER_BROWSE = "allowPlayerBrowse";
 export const SETTING_GLOBAL_SEARCH_ENTITIES = "globalSearchEntities";
 export const SETTING_GLOBAL_SEARCH_LIBRARIES = "globalSearchLibraries";
@@ -151,7 +149,7 @@ function readStringSetting(key, fallback) {
 
 /**
  * Read a boolean setting safely with fallback before registration.
- * @param {"reuseLocalVisuals" | "reuseSettingsMigratedV2" | "allowPlayerBrowse"} key
+ * @param {"allowPlayerBrowse"} key
  * @param {boolean} fallback
  * @returns {boolean}
  */
@@ -187,7 +185,6 @@ function readNumberSetting(key, fallback) {
  *   defaultNameMode: SpellDisplayNameMode,
  *   defaultDescriptionLanguage: SpellDescriptionLanguage,
  *   localMechanicsReuseMode: LocalMechanicsReuseMode,
- *   reuseLocalVisuals: boolean,
  *   allowPlayerBrowse: boolean,
  *   globalSearchEntities: NeptuniumGlobalSearchEntities,
  *   globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -222,7 +219,6 @@ function getRuntimeSettings() {
     defaultNameMode,
     defaultDescriptionLanguage,
     localMechanicsReuseMode: normalizeLocalMechanicsReuseMode(readStringSetting(SETTING_LOCAL_MECHANICS_REUSE, "all")),
-    reuseLocalVisuals: readBooleanSetting(SETTING_REUSE_LOCAL_VISUALS, true),
     allowPlayerBrowse: readBooleanSetting(SETTING_ALLOW_PLAYER_BROWSE, true),
     globalSearchEntities: scope.entitiesMode,
     globalSearchLibraries: scope.librariesMode,
@@ -311,7 +307,6 @@ export function getStatus() {
     activeSnapshotId: settings.activeSnapshotId,
     snapshotStorePath: settings.snapshotStorePath,
     localMechanicsReuseMode: settings.localMechanicsReuseMode,
-    reuseLocalVisuals: settings.reuseLocalVisuals,
     allowPlayerBrowse: settings.allowPlayerBrowse,
   };
 }
@@ -431,11 +426,6 @@ export async function openBrowser(options = {}) {
       cprMedkitBridge,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
-      openColdFishPreview: async uuid => {
-        const cf = typeof game !== "undefined" ? game.modules?.get("cold-fish") : undefined;
-        if (!cf?.active || typeof cf.api?.openPreview !== "function") return null;
-        return cf.api.openPreview(uuid);
-      },
       getSettings: getRuntimeSettings,
       activateSnapshot,
     });
@@ -890,28 +880,6 @@ Hooks.once("init", () => {
     },
   });
 
-  game.settings?.register(MODULE_ID, SETTING_REUSE_LOCAL_VISUALS, {
-    name: "NEPTUNIUM.Settings.ReuseLocalVisuals.Name",
-    hint: "NEPTUNIUM.Settings.ReuseLocalVisuals.Hint",
-    scope: "world",
-    config: true,
-    type: Boolean,
-    default: true,
-    onChange: () => {
-      cprMedkitBridge?.invalidateCache();
-      triggerEcosystemSync("local visual reuse change");
-    },
-  });
-
-  game.settings?.register(MODULE_ID, SETTING_REUSE_SETTINGS_MIGRATED_V2, {
-    name: "NEPTUNIUM.Settings.ReuseSettingsMigratedV2.Name",
-    hint: "NEPTUNIUM.Settings.ReuseSettingsMigratedV2.Hint",
-    scope: "world",
-    config: false,
-    type: Boolean,
-    default: false,
-  });
-
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {
     name: "NEPTUNIUM.Settings.AllowPlayerBrowse.Name",
     hint: "NEPTUNIUM.Settings.AllowPlayerBrowse.Hint",
@@ -1089,127 +1057,8 @@ Hooks.once("cprReady", () => {
   cprMedkitBridge?.install();
 });
 
-/**
- * Parse a stored boolean setting value (boolean literal or JSON-stringified boolean) fail-soft.
- * @param {unknown} raw
- * @returns {boolean | undefined}
- */
-function parseStoredBoolean(raw) {
-  if (typeof raw === "boolean") return raw;
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
-  }
-  return undefined;
-}
-
-/**
- * Migrate legacy world settings (`reuseOfficialSrd`, `reuseInstalledPackIcons`) once for the active GM
- * to `localMechanicsReuseMode` + `reuseLocalVisuals`, failing soft without interrupting startup.
- * @param {{
- *   settings?: {
- *     get?: (namespace: string, key: string) => unknown,
- *     set?: (namespace: string, key: string, value: unknown) => Promise<unknown>,
- *     storage?: { get?: (scope: string) => unknown },
- *   } | null,
- *   isGM?: boolean,
- * }} [options]
- * @returns {Promise<{ migrated: boolean, localMechanicsReuseMode?: LocalMechanicsReuseMode, reuseLocalVisuals?: boolean }>}
- */
-export async function migrateLegacyReuseSettingsIfNeeded(options = {}) {
-  const settings = options.settings !== undefined
-    ? options.settings
-    : (typeof game !== "undefined" ? game.settings : undefined);
-  const isGM = options.isGM !== undefined
-    ? options.isGM
-    : (typeof game !== "undefined" ? Boolean(game.user?.isGM) : false);
-
-  if (!isGM || !settings || typeof settings.set !== "function") {
-    return { migrated: false };
-  }
-
-  try {
-    if (typeof settings.get === "function" && settings.get(MODULE_ID, SETTING_REUSE_SETTINGS_MIGRATED_V2) === true) {
-      return { migrated: false };
-    }
-  } catch {
-    // Continue; setting may be uninitialized in mocks.
-  }
-
-  try {
-    const worldStorage = settings.storage?.get?.("world");
-    /** @type {unknown[]} */
-    const entries = Array.isArray(worldStorage)
-      ? worldStorage
-      : (worldStorage && typeof worldStorage === "object"
-        ? (Array.isArray((/** @type {{ contents?: unknown }} */ (worldStorage)).contents)
-          ? /** @type {unknown[]} */ ((/** @type {{ contents: unknown[] }} */ (worldStorage)).contents)
-          : (typeof (/** @type {{ [Symbol.iterator]?: unknown }} */ (worldStorage))[Symbol.iterator] === "function"
-            ? [.../** @type {Iterable<unknown>} */ (worldStorage)]
-            : []))
-        : []);
-
-    /** @type {Map<string, unknown>} */
-    const storedByKey = new Map();
-    for (const item of entries) {
-      if (Array.isArray(item) && typeof item[0] === "string") {
-        storedByKey.set(item[0], item[1]);
-        continue;
-      }
-      if (item && typeof item === "object" && typeof (/** @type {{ key?: unknown }} */ (item)).key === "string") {
-        const rec = /** @type {{ key: string, value?: unknown }} */ (item);
-        storedByKey.set(rec.key, rec.value);
-      }
-    }
-
-    const legacySrd = parseStoredBoolean(storedByKey.get(`${MODULE_ID}.reuseOfficialSrd`));
-    const legacyIcons = parseStoredBoolean(storedByKey.get(`${MODULE_ID}.reuseInstalledPackIcons`));
-    const hasNewMechanics = storedByKey.has(`${MODULE_ID}.${SETTING_LOCAL_MECHANICS_REUSE}`);
-    const hasNewVisuals = storedByKey.has(`${MODULE_ID}.${SETTING_REUSE_LOCAL_VISUALS}`);
-
-    if ((legacySrd !== undefined || legacyIcons !== undefined) && !hasNewMechanics && !hasNewVisuals) {
-      const normalized = normalizeReuseSettings({
-        reuseOfficialSrd: legacySrd,
-        reuseInstalledPackIcons: legacyIcons,
-      });
-      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
-        MODULE_ID,
-        SETTING_LOCAL_MECHANICS_REUSE,
-        normalized.localMechanicsReuseMode,
-      );
-      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
-        MODULE_ID,
-        SETTING_REUSE_LOCAL_VISUALS,
-        normalized.reuseLocalVisuals,
-      );
-      await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
-        MODULE_ID,
-        SETTING_REUSE_SETTINGS_MIGRATED_V2,
-        true,
-      );
-      return {
-        migrated: true,
-        localMechanicsReuseMode: normalized.localMechanicsReuseMode,
-        reuseLocalVisuals: normalized.reuseLocalVisuals,
-      };
-    }
-
-    await /** @type {(ns: string, key: string, value: unknown) => Promise<unknown>} */ (settings.set)(
-      MODULE_ID,
-      SETTING_REUSE_SETTINGS_MIGRATED_V2,
-      true,
-    );
-    return { migrated: false };
-  } catch (err) {
-    console.warn(`${MODULE_ID} | Legacy reuse settings migration skipped`, err);
-    return { migrated: false };
-  }
-}
-
 Hooks.once("ready", () => {
   isReady = true;
-  void migrateLegacyReuseSettingsIfNeeded();
   cprMedkitBridge?.install();
   ecosystemBridge.installDropInterceptors();
   const scope = parseGlobalSearchScope(

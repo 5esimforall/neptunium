@@ -123,7 +123,6 @@ export function createSpellsTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
-    openColdFishPreview = null,
     enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
@@ -395,7 +394,6 @@ export function createSpellsTabController(ctx) {
         externalAutomation: previewResult.externalAutomation ?? null,
         preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
         isMonster: false,
-        openColdFishPreview,
       });
 
       const controls = buildEntityImportControls({

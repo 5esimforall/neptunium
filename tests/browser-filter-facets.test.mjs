@@ -388,7 +388,6 @@ function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {},

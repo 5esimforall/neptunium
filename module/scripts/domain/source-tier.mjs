@@ -3,10 +3,7 @@
 import { EXTERNAL_AUTOMATION_FLAG_MODULES } from "./cpr-medkit.mjs";
 import { canReuseMechanicsForTier } from "./entry-correspondence.mjs";
 import {
-  ALL_OFFICIAL_PACK_IDS,
   DEFAULT_SKIP_ASSET_MODULES,
-  OFFICIAL_PACKS_BY_ENTITY,
-  getOfficialPackEdition,
   toPlainActivities,
   toPlainAdvancements,
   toPlainEffects,
@@ -58,81 +55,37 @@ export function normalizeLocalMechanicsReuseMode(raw) {
 }
 
 /**
- * Normalize new (`localMechanicsReuseMode`, `reuseLocalVisuals`) and legacy (`reuseOfficialSrd`,
- * `reuseInstalledPackIcons`) reuse settings into one coherent decision structure.
- * @param {{
- *   localMechanicsReuseMode?: unknown,
- *   reuseLocalVisuals?: unknown,
- *   reuseOfficialSrd?: unknown,
- *   reuseInstalledPackIcons?: unknown,
- * } | null | undefined} raw
- * @returns {{
- *   localMechanicsReuseMode: LocalMechanicsReuseMode,
- *   reuseLocalVisuals: boolean,
- *   allowOfficialMechanics: boolean,
- *   allowHotPackMechanics: boolean,
- * }}
- */
-export function normalizeReuseSettings(raw) {
-  const input = raw && typeof raw === "object" ? raw : {};
-
-  /** @type {LocalMechanicsReuseMode} */
-  let localMechanicsReuseMode;
-  if (input.localMechanicsReuseMode !== undefined && input.localMechanicsReuseMode !== null && input.localMechanicsReuseMode !== "") {
-    localMechanicsReuseMode = normalizeLocalMechanicsReuseMode(input.localMechanicsReuseMode);
-  } else if (input.reuseOfficialSrd === false) {
-    localMechanicsReuseMode = "off";
-  } else if (input.reuseOfficialSrd === true && input.reuseInstalledPackIcons === false) {
-    localMechanicsReuseMode = "official-only";
-  } else {
-    localMechanicsReuseMode = "all";
-  }
-
-  let reuseLocalVisuals = true;
-  if (typeof input.reuseLocalVisuals === "boolean") {
-    reuseLocalVisuals = input.reuseLocalVisuals;
-  } else if (typeof input.reuseInstalledPackIcons === "boolean" || typeof input.reuseOfficialSrd === "boolean") {
-    reuseLocalVisuals = input.reuseInstalledPackIcons === true
-      || (input.reuseInstalledPackIcons !== false && input.reuseOfficialSrd !== false);
-  }
-
-  return {
-    localMechanicsReuseMode,
-    reuseLocalVisuals,
-    allowOfficialMechanics: localMechanicsReuseMode !== "off",
-    allowHotPackMechanics: localMechanicsReuseMode === "all",
-  };
-}
-
-/**
- * Resolve concrete edition tag (`"2014" | "2024" | null`) from pack metadata / collection suffix.
+ * Resolve concrete edition tag (`"2014" | "2024" | null`) purely from pack metadata or package/collection convention.
  * @param {FoundryPackLike} pack
+ * @param {string} packageName
  * @returns {"2014" | "2024" | null}
  */
-function inferOfficialPackEditionFromMeta(pack) {
-  const known = getOfficialPackEdition(pack.collection);
-  if (known) return known;
+function inferOfficialPackEditionFromMeta(pack, packageName) {
   const rawRules = typeof pack.metadata?.flags?.dnd5e?.rules === "string"
     ? pack.metadata.flags.dnd5e.rules.trim().toLowerCase()
     : "";
   if (rawRules === "2014" || rawRules === "classic") return "2014";
   if (rawRules === "2024" || rawRules === "one") return "2024";
-  const pkg = pack.metadata?.packageName || pack.collection.split(".")[0] || "";
-  if (pkg === "dnd5e") {
+  if (packageName === "dnd5e") {
     return /24$/.test(pack.collection) ? "2024" : "2014";
+  }
+  if (packageName === "dnd-tashas-cauldron") {
+    return "2014";
+  }
+  if (packageName.startsWith("dnd-")) {
+    return "2024";
   }
   return null;
 }
 
 /**
- * Classify a Foundry compendium pack by ecosystem role without relying on a rigid closed whitelist.
+ * Classify a Foundry compendium pack purely from pack metadata without hardcoded official-pack tables.
  * External automation packs (`chris-premades`, `gambits-premades`, `midi-item-showcase-community`, `automated-crafted-creations`)
- * are strictly isolated from raw hot-pack scanning.
+ * are strictly isolated from local pack indexing and reuse.
  * @param {FoundryPackLike} pack
- * @param {EntityType | null} [entityType]
  * @returns {PackClassification}
  */
-export function classifyCompendiumPack(pack, entityType = null) {
+export function classifyCompendiumPack(pack) {
   const collection = typeof pack?.collection === "string" ? pack.collection.trim() : "";
   const packageName = (typeof pack?.metadata?.packageName === "string" && pack.metadata.packageName.trim())
     ? pack.metadata.packageName.trim()
@@ -174,39 +127,25 @@ export function classifyCompendiumPack(pack, entityType = null) {
     };
   }
 
-  const officialEdition = inferOfficialPackEditionFromMeta(pack);
-  const entityTable = entityType ? OFFICIAL_PACKS_BY_ENTITY[entityType] : null;
-  const entityOrder = entityTable && officialEdition ? entityTable[officialEdition] : null;
-  const entityIdx = entityOrder ? entityOrder.indexOf(collection) : -1;
-
   if (packageName === "dnd5e") {
     return {
       packId: collection,
       packageName,
       role: "official-srd",
       packLabel,
-      officialEdition: officialEdition ?? (/24$/.test(collection) ? "2024" : "2014"),
-      priorityRank: 200 + (entityIdx >= 0 ? entityIdx : 50),
+      officialEdition: inferOfficialPackEditionFromMeta(pack, packageName),
+      priorityRank: 200,
     };
   }
 
-  const isExplicitOfficial = ALL_OFFICIAL_PACK_IDS.has(collection);
-  const looksOfficialDndBook = packageName.startsWith("dnd-")
-    && !packageName.startsWith("dnd5e")
-    && (
-      Boolean(pack?.metadata?.flags?.dnd5e?.sourceBook)
-      || Boolean(pack?.metadata?.flags?.dnd5e?.sourceBooks)
-      || pack?.metadata?.packageType === "module"
-    );
-
-  if (isExplicitOfficial || looksOfficialDndBook) {
+  if (packageName.startsWith("dnd-")) {
     return {
       packId: collection,
       packageName,
       role: "official-book",
       packLabel,
-      officialEdition,
-      priorityRank: 100 + (entityIdx >= 0 ? entityIdx : 50),
+      officialEdition: inferOfficialPackEditionFromMeta(pack, packageName),
+      priorityRank: 100,
     };
   }
 

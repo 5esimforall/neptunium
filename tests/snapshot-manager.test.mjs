@@ -133,7 +133,6 @@ function createMemoryEnvironment() {
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
     localMechanicsReuseMode: "all",
-    reuseLocalVisuals: true,
     allowPlayerBrowse: true,
   });
 

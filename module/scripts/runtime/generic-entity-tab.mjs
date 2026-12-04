@@ -186,7 +186,6 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   importer: SpellImporter,
  *   getStorePath: () => string,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
- *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
@@ -226,7 +225,6 @@ export function createGenericEntityTabController(ctx) {
     importer,
     getStorePath,
     findExistingWorldDocument = null,
-    openColdFishPreview = null,
     enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
@@ -455,7 +453,6 @@ export function createGenericEntityTabController(ctx) {
         externalAutomation: previewResult.externalAutomation ?? null,
         preferExternalDefault: Boolean(getPreferExternalAutomation?.()),
         isMonster: false,
-        openColdFishPreview,
       });
 
       const targets = typeof importer.listEntityImportTargets === "function"

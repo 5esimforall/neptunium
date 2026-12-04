@@ -8,7 +8,7 @@ import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosys
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { root } from "../tools/workspace.mjs";
 
-test("importer requests rich pack index fields and enforces two-stage official reuse (same-edition mechanics vs visual-sibling art)", async () => {
+test("importer requests rich pack index fields and enforces single-pass same-edition official reuse without visual-sibling fallback", async () => {
   /** @type {string[][]} */
   const requestedFieldCalls = [];
   let spells24GetDocumentCalls = 0;
@@ -189,7 +189,6 @@ test("importer requests rich pack index fields and enforces two-stage official r
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "official-only",
-      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
   });
@@ -249,8 +248,7 @@ test("importer requests rich pack index fields and enforces two-stage official r
     assert.ok(requestedFieldCalls[0].includes(requiredField), `Missing index field: ${requiredField}`);
   }
 
-  // 2. 2014 PHB Counterspell misses Stage 1 (no 2014 PHB spell pack installed) and hits Stage 2 visual-sibling on 2024 spells24
-  //    Borrowing ONLY the index img without calling getDocument or importing 2024 CON save mechanics!
+  // 2. 2014 PHB Counterspell misses 2014 (no 2014 PHB pack installed) and does NOT borrow cross-edition 2024 art/mechanics
   const counterspell14 = await importer.prepareSpellDocument({
     identity: {
       key: "spell|phb|counterspell",
@@ -278,15 +276,14 @@ test("importer requests rich pack index fields and enforces two-stage official r
     auditNotes: [],
   });
 
-  assert.equal(spells24GetDocumentCalls, 0, "Visual-sibling hit with valid index img should not load full document");
+  assert.equal(spells24GetDocumentCalls, 0);
   assert.equal(counterspell14.srdReused, false);
   assert.equal(counterspell14.srdSourceUuid, null);
-  assert.equal(counterspell14.document.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
+  assert.notEqual(counterspell14.document.img, "icons/magic/defensive/shield-barrier-deflect-teal.webp");
   assert.equal(Object.hasOwn(counterspell14.document.system.activities, "srd24ConSave0001"), false);
   assert.equal(counterspell14.document.flags.neptunium.automationSource, "english-structured");
 
-  // 3. +1 Flame Tongue Longsword hits Stage 2 visual-sibling against base Longsword in dnd5e.items, keeping +1/fire mechanics;
-  //    explicit sideData.img skips visual-sibling fallback!
+  // 3. +1 Flame Tongue Longsword does NOT match base Longsword via visual-sibling; explicit sideData.img overrides builtin icon
   const flameSwordRecord = {
     identity: {
       key: "item|dmg|+1 flame tongue longsword",
@@ -318,7 +315,7 @@ test("importer requests rich pack index fields and enforces two-stage official r
   const flameSwordPrepared = await importer.prepareEntityDocument("item", flameSwordRecord);
   assert.equal(flameSwordPrepared.srdReused, false);
   assert.equal(flameSwordPrepared.srdSourceUuid, null);
-  assert.equal(flameSwordPrepared.document.img, "icons/weapons/swords/sword-broad-steel.webp");
+  assert.notEqual(flameSwordPrepared.document.img, "icons/weapons/swords/sword-broad-steel.webp");
   assert.equal(flameSwordPrepared.document.system.magicalBonus, 1);
 
   const explicitSideImgSword = await importer.prepareEntityDocument("item", {
@@ -391,9 +388,9 @@ test("importer requests rich pack index fields and enforces two-stage official r
   assert.equal(saveAct.damage.parts[0].denomination, 6);
 });
 
-test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (never third-party mechanics), skips virtual/asset packs, and lazily rewrites 512-zh-fix thumbnails", async () => {
-  let reuseLocalVisuals = false;
-  let thumbFetchCount = 0;
+test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips virtual/asset packs, and blocks unlinked hot-packs under official-only", async () => {
+  /** @type {"all" | "official-only" | "off"} */
+  let localMechanicsReuseMode = "official-only";
 
   const packs = [
     {
@@ -425,7 +422,7 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
               uuid: "Compendium.grim-hollow.spells.Item.ghBloodBolt00001",
               name: "鲜血箭 Blood Bolt",
               type: "spell",
-              img: "assets/srd5e/img/TheGiddyLimit/homebrew-img/main/img/GrimHollow/Blood Bolt.webp",
+              img: "modules/grim-hollow/assets/blood-bolt.webp",
               system: { level: 1, source: { custom: "GHPG" } },
             },
           ],
@@ -435,10 +432,10 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
         return {
           uuid: "Compendium.grim-hollow.spells.Item.ghBloodBolt00001",
           name: "Blood Bolt",
-          img: "assets/srd5e/img/TheGiddyLimit/homebrew-img/main/img/GrimHollow/Blood Bolt.webp",
+          img: "modules/grim-hollow/assets/blood-bolt.webp",
           system: {
             activities: {
-              thirdPartyMacroAct: { _id: "thirdPartyMacroAct", type: "attack", name: "Broken 3P Macro" },
+              thirdPartyValidAct: { _id: "thirdPartyValidAct", type: "attack", name: "Blood Bolt Attack" },
             },
           },
         };
@@ -457,7 +454,7 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
               uuid: "Compendium.pugilist-pack.actors.Actor.pugBoss000000001",
               name: "Street Bruiser",
               type: "npc",
-              img: "modules/-pugilist/assets/街霸-street-bruiser.webp",
+              img: "modules/pugilist-pack/assets/street-bruiser.webp",
               system: { details: { cr: 4 }, source: { custom: "PUG" } },
             },
           ],
@@ -467,12 +464,12 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
         return {
           uuid: "Compendium.pugilist-pack.actors.Actor.pugBoss000000001",
           name: "Street Bruiser",
-          img: "modules/-pugilist/assets/街霸-street-bruiser.webp",
-          prototypeToken: { texture: { src: "modules/-pugilist/assets/街霸-street-bruiser.webp" } },
+          img: "modules/pugilist-pack/assets/street-bruiser.webp",
+          prototypeToken: { texture: { src: "modules/pugilist-pack/assets/street-bruiser-token.webp" } },
           items: [
             {
               name: "Haymaker",
-              img: "modules/-pugilist/assets/Pugilist2024/%E4%B8%87%E9%92%A7%E7%97%9B%E5%87%BB-haymaker.webp",
+              img: "modules/pugilist-pack/assets/haymaker.webp",
             },
           ],
         };
@@ -489,21 +486,9 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      localMechanicsReuseMode: "official-only",
-      reuseLocalVisuals,
+      localMechanicsReuseMode,
     }),
     getPacks: () => packs,
-    fetchThumbMap: async () => {
-      thumbFetchCount += 1;
-      return {
-        "assets/srd5e/img/TheGiddyLimit/homebrew-img/main/img/GrimHollow/Blood Bolt.webp":
-          "modules/512-zh-fix/thumbs/aa11bb22cc33dd44.webp",
-        "modules/-pugilist/assets/%E8%A1%97%E9%9C%B8-street-bruiser.webp":
-          "modules/512-zh-fix/thumbs/ee55ff6600112233.webp",
-        "modules/-pugilist/assets/Pugilist2024/%E4%B8%87%E9%92%A7%E7%97%9B%E5%87%BB-haymaker.webp":
-          "modules/512-zh-fix/thumbs/dcec0410eb91e9d3.webp",
-      };
-    },
   });
 
   const bloodBoltRecord = {
@@ -533,22 +518,21 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
     auditNotes: [],
   };
 
-  // Default disabled: does not touch third-party packs or fetch thumb map
-  const whenDisabled = await importer.prepareSpellDocument(bloodBoltRecord);
-  assert.equal(thumbFetchCount, 0);
-  assert.notEqual(whenDisabled.document.img, "modules/512-zh-fix/thumbs/aa11bb22cc33dd44.webp");
+  // official-only: does not touch unlinked third-party packs (neither mechanics nor icons)
+  const underOfficialOnly = await importer.prepareSpellDocument(bloodBoltRecord);
+  assert.equal(underOfficialOnly.srdReused, false);
+  assert.equal(underOfficialOnly.document.flags.neptunium.automationSource, "english-structured");
+  assert.notEqual(underOfficialOnly.document.img, "modules/grim-hollow/assets/blood-bolt.webp");
 
-  // Enabled with official-only mechanics: borrows icon, rewrites to lightweight thumbnail, NEVER imports third-party activities!
-  reuseLocalVisuals = true;
-  const whenEnabled = await importer.prepareSpellDocument(bloodBoltRecord);
-  assert.equal(thumbFetchCount, 1);
-  assert.equal(whenEnabled.srdReused, false);
-  assert.equal(whenEnabled.srdSourceUuid, null);
-  assert.equal(whenEnabled.document.img, "modules/512-zh-fix/thumbs/aa11bb22cc33dd44.webp");
-  assert.equal(Object.hasOwn(whenEnabled.document.system.activities, "thirdPartyMacroAct"), false);
-  assert.equal(whenEnabled.document.flags.neptunium.automationSource, "english-structured");
+  // Switching to "all" reuses both 5.3 mechanics and icon in a single pass, plus third-party monster portrait/token/action icon
+  localMechanicsReuseMode = "all";
+  const underAll = await importer.prepareSpellDocument(bloodBoltRecord);
+  assert.equal(underAll.srdReused, true);
+  assert.equal(underAll.srdSourceUuid, "Compendium.grim-hollow.spells.Item.ghBloodBolt00001");
+  assert.equal(underAll.document.img, "modules/grim-hollow/assets/blood-bolt.webp");
+  assert.equal(Object.hasOwn(underAll.document.system.activities, "thirdPartyValidAct"), true);
+  assert.equal(underAll.document.flags.neptunium.automationSource, "installed-pack");
 
-  // Second call reuses cached thumb map (still 1 fetch!) and rewrites decoded/encoded monster portrait, token & action icon
   const bruiserPrepared = await importer.prepareMonsterDocument({
     identity: {
       key: "monster|pug|en:street bruiser",
@@ -578,10 +562,9 @@ test("reuseLocalVisuals under official-only mechanics borrows visuals ONLY (neve
     sideData: null,
     auditNotes: [],
   });
-  assert.equal(thumbFetchCount, 1, "Thumb map must be fetched lazily once and cached");
-  assert.equal(bruiserPrepared.document.img, "modules/512-zh-fix/thumbs/ee55ff6600112233.webp");
-  assert.equal(bruiserPrepared.document.prototypeToken.texture.src, "modules/512-zh-fix/thumbs/ee55ff6600112233.webp");
-  assert.equal(bruiserPrepared.document.items[0].img, "modules/512-zh-fix/thumbs/dcec0410eb91e9d3.webp");
+  assert.equal(bruiserPrepared.document.img, "modules/pugilist-pack/assets/street-bruiser.webp");
+  assert.equal(bruiserPrepared.document.prototypeToken.texture.src, "modules/pugilist-pack/assets/street-bruiser-token.webp");
+  assert.equal(bruiserPrepared.document.items[0].img, "modules/pugilist-pack/assets/haymaker.webp");
 });
 
 test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium documents, honors Truesight reviewed groups, and rejects ambiguity", async () => {
@@ -770,7 +753,6 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "official-only",
-      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
     getTruesightCatalog: () => truesightCatalog,
@@ -916,7 +898,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
 
-test("main.mjs registers localMechanicsReuseMode & reuseLocalVisuals world settings with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
+test("main.mjs registers localMechanicsReuseMode world setting with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
   const registeredSettings = new Map();
   const hooks = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
@@ -956,12 +938,6 @@ test("main.mjs registers localMechanicsReuseMode & reuseLocalVisuals world setti
     const mod = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?m7=${Date.now()}`);
     for (const fn of hooks.get("init") ?? []) fn();
 
-    const visualsDef = registeredSettings.get("neptunium.reuseLocalVisuals");
-    assert.ok(visualsDef, "Expected neptunium.reuseLocalVisuals to be registered");
-    assert.equal(visualsDef.scope, "world");
-    assert.equal(visualsDef.default, true);
-    assert.equal(visualsDef.type, Boolean);
-    assert.equal(typeof visualsDef.onChange, "function");
     const mechDef = registeredSettings.get("neptunium.localMechanicsReuseMode");
     assert.ok(mechDef, "Expected neptunium.localMechanicsReuseMode to be registered");
     assert.equal(mechDef.scope, "world");
@@ -969,9 +945,8 @@ test("main.mjs registers localMechanicsReuseMode & reuseLocalVisuals world setti
     assert.equal(mechDef.type, String);
     assert.deepEqual(Object.keys(mechDef.choices), ["all", "official-only", "off"]);
     assert.equal(typeof mechDef.onChange, "function");
-    const migratedDef = registeredSettings.get("neptunium.reuseSettingsMigratedV2");
-    assert.ok(migratedDef, "Expected neptunium.reuseSettingsMigratedV2 to be registered");
-    assert.equal(migratedDef.config, false);
+    assert.equal(registeredSettings.has("neptunium.reuseLocalVisuals"), false);
+    assert.equal(registeredSettings.has("neptunium.reuseSettingsMigratedV2"), false);
     assert.equal(typeof mod.api.matchWorldDocumentToSnapshot, "function");
   } finally {
     globalThis.Hooks = prevHooks;
@@ -979,7 +954,7 @@ test("main.mjs registers localMechanicsReuseMode & reuseLocalVisuals world setti
   }
 });
 
-test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and rejected sideData.img does not block icon reuse", async () => {
+test("same-edition SRD monochrome SVG stays without cross-edition fallback upgrade, and rejected sideData.img leaves icon intact", async () => {
   const packs = [
     {
       collection: "dnd5e.spells",
@@ -1055,13 +1030,12 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "official-only",
-      reuseLocalVisuals: true,
     }),
     getPacks: () => packs,
   });
 
-  // Stage 1 reuses 2014 SRD activities (whose img is monochrome evocation.svg), AND Stage 2 still runs to upgrade img to 2024 .webp art!
-  // Also tests that a rejected external sideData.img ("https://...") does NOT falsely block SRD/Stage 2 icon reuse!
+  // Reuses 2014 SRD activities; does NOT cross editions to 2024 .webp art!
+  // Also tests that rejected external sideData.img ("https://...") degrades cleanly while keeping 2014 mechanics.
   const pulse = await importer.prepareSpellDocument({
     identity: {
       key: "spell|phb|arcane pulse",
@@ -1093,7 +1067,7 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
   assert.equal(pulse.srdSourceUuid, "Compendium.dnd5e.spells.Item.srd14SvgSpell001");
   assert.ok(Object.hasOwn(pulse.document.system.activities, "srd14PulseAct001"), "Must keep 2014 SRD mechanics");
   assert.equal(Object.hasOwn(pulse.document.system.activities, "phb24WrongAct001"), false, "Must never adopt 2024 mechanics");
-  assert.equal(pulse.document.img, "icons/magic/sonic/explosion-shock-wave-teal.webp", "Stage 2 must upgrade monochrome SVG to .webp");
+  assert.equal(pulse.document.img, "icons/magic/symbols/runes-carved-stone-purple.webp", "Must keep builtin force icon when 2014 SRD only has generic SVG and never cross editions to 2024");
 
   // Conversely, a valid repaired upstream foundryImg ("broach-crown-gold.webp" -> "brooch-crown-gold.webp") IS honored as explicit!
   const withRepairedFoundryImg = await importer.prepareSpellDocument({
@@ -1153,7 +1127,6 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
     }),
     getPacks: () => [
       {
@@ -1192,7 +1165,7 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
     assert.equal(convertedBastionClaim.candidate.key, "bastion|xdmg|arcane study");
   }
 
-  // Concrete 2014 spell borrows icon from "unknown"-edition community pack when reuseInstalledPackIcons is enabled
+  // Concrete 2014 official spell does NOT borrow visuals from unlinked "unknown"-edition community pack ("visual-sibling" removed)
   const silveryBarbs = await bastionRoundTripImporter.prepareSpellDocument({
     identity: {
       key: "spell|scc|silvery barbs",
@@ -1220,11 +1193,12 @@ test("Stage 1 monochrome SVG does not short-circuit Stage 2/3 .webp upgrade, and
     auditNotes: [],
   });
   assert.equal(silveryBarbs.srdReused, false);
-  assert.equal(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
+  assert.notEqual(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
 });
 
-test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs from official and installed compendiums with thumb rewrites", async () => {
-  let reuseLocalVisuals = true;
+test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs from unified L3 pool", async () => {
+  /** @type {"all" | "official-only" | "off"} */
+  let localMechanicsReuseMode = "all";
 
   const packs = [
     {
@@ -1381,8 +1355,7 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
-    localMechanicsReuseMode: "all",
-    reuseLocalVisuals,
+    localMechanicsReuseMode,
     allowPlayerBrowse: true,
     globalSearchEntities: "all",
     globalSearchLibraries: "all",
@@ -1392,9 +1365,6 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     snapshotClient,
     getSettings,
     getPacks: () => packs,
-    fetchThumbMap: async () => ({
-      "modules/helianas-guide/assets/spells/unshakeable-full.png": "modules/512-zh-fix/thumbs/hgtmh-unshakeable.webp",
-    }),
   });
 
   /** @type {Map<string, any>} */
@@ -1431,10 +1401,10 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     spellPack.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
     "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
   );
-  // 2. Installed 3rd-party HGtMH spell gets installed pack icon rewritten via 512-zh-fix thumbMap!
+  // 2. Installed 3rd-party HGtMH spell gets installed pack icon directly (no 512-zh-fix thumbMap)
   assert.equal(
     spellPack.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
-    "modules/512-zh-fix/thumbs/hgtmh-unshakeable.webp",
+    "modules/helianas-guide/assets/spells/unshakeable-full.png",
   );
   // 3. Uninstalled homebrew KCC Ice Arrow gets element-accurate semantic ice arrow icon (never fire explosion!)
   assert.equal(
@@ -1447,8 +1417,8 @@ test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs fr
     "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
   );
 
-  // 5. Turning reuseLocalVisuals = false and re-syncing invalidates dataset cache and disables all local pack icons
-  reuseLocalVisuals = false;
+  // 5. Turning localMechanicsReuseMode = "off" and re-syncing invalidates dataset cache and disables all local pack icons
+  localMechanicsReuseMode = "off";
   await bridge.syncEcosystem();
   const spellPackAfterOff = registeredPacks.get("neptunium.spells");
   const monsterPackAfterOff = registeredPacks.get("neptunium.monsters");
@@ -1472,8 +1442,8 @@ test("importer.invalidateCache refreshes pack descriptors and snapshot source/en
   let packIndexCalls = 0;
   let sourceCatalogCalls = 0;
 
-  const packV1 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v1.webp", system: { level: 3 } }];
-  const packV2 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v2.webp", system: { level: 3 } }];
+  const packV1 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v1.webp", system: { level: 3, source: { rules: "2014" }, activities: { v1Act: { _id: "v1Act", type: "save", name: "Save" } } } }];
+  const packV2 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v2.webp", system: { level: 3, source: { rules: "2014" }, activities: { v2Act: { _id: "v2Act", type: "save", name: "Save" } } } }];
   const fakePack = {
     collection: "world.custom-spells",
     documentName: "Item",
@@ -1563,8 +1533,7 @@ test("importer.invalidateCache refreshes pack descriptors and snapshot source/en
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
-      localMechanicsReuseMode: "off",
-      reuseLocalVisuals: true,
+      localMechanicsReuseMode: "all",
       allowPlayerBrowse: true,
       globalSearchEntities: "all",
       globalSearchLibraries: "all",
@@ -1577,11 +1546,29 @@ test("importer.invalidateCache refreshes pack descriptors and snapshot source/en
   assert.equal(packIndexCalls, 1);
   assert.equal(sourceCatalogCalls, 1);
 
-  // Cached hit keeps v1 even after pack/snapshot source updates
+  // Cached hit keeps v1 index icon even after pack/snapshot source updates until invalidateCache runs
   packVersion = 2;
   snapshotSourceVersion = 2;
-  const cachedRes = await importer.prepareSpellDocument(spellRecord);
-  assert.equal(cachedRes.document.img, "icons/v1.webp");
+  const cachedIcons = await importer.resolveBatchIndexIcons({
+    spells: [{
+      key: spellRecord.identity.key,
+      bucket: "00",
+      source: "PHB",
+      rulesEdition: "2014",
+      library: "official",
+      pairingStatus: "bilingual",
+      englishName: "Fireball",
+      chineseName: "火球术",
+      level: 3,
+      school: "V",
+      ritual: false,
+      concentration: false,
+      hasSideData: false,
+    }],
+    snapshotId: "snap-inv",
+    storePath: "neptunium-snapshots",
+  });
+  assert.equal(cachedIcons.get(spellRecord.identity.key), "icons/v1.webp");
   assert.equal(packIndexCalls, 1);
   assert.equal(sourceCatalogCalls, 1);
 

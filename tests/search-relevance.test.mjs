@@ -247,7 +247,6 @@ function createRelevanceBrowser({ preferredEdition = "2024" } = {}) {
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {},

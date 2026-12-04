@@ -858,7 +858,6 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
     defaultNameMode: /** @type {const} */ ("zh"),
     defaultDescriptionLanguage: /** @type {const} */ ("zh"),
     localMechanicsReuseMode: /** @type {const} */ ("off"),
-    reuseLocalVisuals: false,
     allowPlayerBrowse: true,
   };
 
@@ -1312,7 +1311,6 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
         defaultNameMode: "zh",
         defaultDescriptionLanguage: "zh",
         localMechanicsReuseMode: "off",
-        reuseLocalVisuals: false,
         allowPlayerBrowse: true,
       }),
       getPacks: () => [],
@@ -1329,7 +1327,6 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
         defaultNameMode: "zh",
         defaultDescriptionLanguage: "zh",
         localMechanicsReuseMode: "off",
-        reuseLocalVisuals: false,
         allowPlayerBrowse: true,
       }),
       activateSnapshot: async () => {},

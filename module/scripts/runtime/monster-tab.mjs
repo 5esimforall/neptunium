@@ -134,7 +134,6 @@ function summarizeItemActivity(system, { tf, tp, labels }) {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
- *   openColdFishPreview?: ((uuid: string) => Promise<unknown>) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   getLang?: () => string,
  *   getPreferredEdition?: () => RulesEdition | null,
@@ -169,7 +168,6 @@ export function createMonsterTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
-    openColdFishPreview = null,
     enrichHtml = null,
     getLang = () => "en",
     getPreferredEdition = () => null,
@@ -339,7 +337,6 @@ export function createMonsterTabController(ctx) {
         externalAutomation: null,
         preferExternalDefault: false,
         isMonster: true,
-        openColdFishPreview,
       });
 
       const controls = buildEntityImportControls({

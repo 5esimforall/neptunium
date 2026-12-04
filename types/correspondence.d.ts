@@ -309,42 +309,17 @@ export interface CorrespondenceMatchCandidate {
   id: string;
   tier: CorrespondenceTier;
   canReuseMechanics: boolean;
-  canReuseVisuals: boolean;
   rulesEdition: RulesEdition;
   img: string | null;
   descriptor: FoundryEntryDescriptor<SrdSpellLike>;
 }
 
-export interface ColdVaultCorrespondenceMatch {
-  uuid: string;
-  collection: string;
-  moduleId: string;
-  packLabel: string;
-  name: string;
-  originalName: string | null;
-  img: string | null;
-  tier: CorrespondenceTier;
-  rulesEdition: RulesEdition;
-}
-
-export interface VisualProvenance {
-  kind: "explicit" | "official-book" | "official-srd" | "hot-pack" | "cold-vault" | "thumb-map" | "builtin";
-  packId?: string | null;
-  packLabel?: string | null;
-  tier?: CorrespondenceTier | null;
-  img: string;
-}
-
 export interface CorrespondenceBundle {
-  officialMatch: CorrespondenceMatchCandidate | null;
-  officialVisualMatch: CorrespondenceMatchCandidate | null;
-  hotPackMatch: CorrespondenceMatchCandidate | null;
-  hotPackVisualMatch: CorrespondenceMatchCandidate | null;
-  coldVaultMatch: ColdVaultCorrespondenceMatch | null;
+  match: CorrespondenceMatchCandidate | null;
   existingWorldUuid: string | null;
   explicitPeerUuids: string[];
   externalAutomation: ExternalAutomationProbeSummary | null;
-  hotPackRejectedReason?: string | null;
+  rejectedReason: string | null;
 }
 
 export interface DeliverySummary {
@@ -354,11 +329,9 @@ export interface DeliverySummary {
   mechanicsUuid: string | null;
   recipeId: string | null;
   recipeOrigin: RecipeOrigin | null;
-  visualSource: VisualProvenance;
   externalAutomation: ExternalAutomationProbeSummary | null;
-  coldVaultMatch: ColdVaultCorrespondenceMatch | null;
   existingWorldUuid: string | null;
-  hotPackRejectedReason?: string | null;
+  rejectedReason: string | null;
 }
 
 export type { SourceCatalogEntry };

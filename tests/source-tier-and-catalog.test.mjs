@@ -6,14 +6,13 @@ import { pathToFileURL } from "node:url";
 
 import {
   classifyCompendiumPack,
-  normalizeReuseSettings,
+  normalizeLocalMechanicsReuseMode,
   validateHotPackMechanismCandidate,
 } from "../module/scripts/domain/source-tier.mjs";
 import { createCprMedkitBridge } from "../module/scripts/runtime/cpr-medkit-bridge.mjs";
 import { buildDeliverySummary } from "../module/scripts/runtime/delivery-summary.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
-import { root } from "../tools/workspace.mjs";
 
 const EN = JSON.parse(readFileSync(new URL("../module/lang/en.json", import.meta.url), "utf8"));
 
@@ -85,55 +84,12 @@ test("classifyCompendiumPack separates all 5 pack roles cleanly", () => {
   assert.equal(virtual.role, "virtual-self");
 });
 
-test("normalizeReuseSettings maps explicit new settings and all 4 legacy combinations", () => {
-  assert.deepEqual(normalizeReuseSettings({}), {
-    localMechanicsReuseMode: "all",
-    reuseLocalVisuals: true,
-    allowOfficialMechanics: true,
-    allowHotPackMechanics: true,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ localMechanicsReuseMode: "official-only", reuseLocalVisuals: false }), {
-    localMechanicsReuseMode: "official-only",
-    reuseLocalVisuals: false,
-    allowOfficialMechanics: true,
-    allowHotPackMechanics: false,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ localMechanicsReuseMode: "off", reuseLocalVisuals: true }), {
-    localMechanicsReuseMode: "off",
-    reuseLocalVisuals: true,
-    allowOfficialMechanics: false,
-    allowHotPackMechanics: false,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ reuseOfficialSrd: true, reuseInstalledPackIcons: true }), {
-    localMechanicsReuseMode: "all",
-    reuseLocalVisuals: true,
-    allowOfficialMechanics: true,
-    allowHotPackMechanics: true,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ reuseOfficialSrd: true, reuseInstalledPackIcons: false }), {
-    localMechanicsReuseMode: "official-only",
-    reuseLocalVisuals: false,
-    allowOfficialMechanics: true,
-    allowHotPackMechanics: false,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ reuseOfficialSrd: false, reuseInstalledPackIcons: true }), {
-    localMechanicsReuseMode: "off",
-    reuseLocalVisuals: true,
-    allowOfficialMechanics: false,
-    allowHotPackMechanics: false,
-  });
-
-  assert.deepEqual(normalizeReuseSettings({ reuseOfficialSrd: false, reuseInstalledPackIcons: false }), {
-    localMechanicsReuseMode: "off",
-    reuseLocalVisuals: false,
-    allowOfficialMechanics: false,
-    allowHotPackMechanics: false,
-  });
+test("normalizeLocalMechanicsReuseMode maps valid modes and defaults safely to all", () => {
+  assert.equal(normalizeLocalMechanicsReuseMode("all"), "all");
+  assert.equal(normalizeLocalMechanicsReuseMode("official-only"), "official-only");
+  assert.equal(normalizeLocalMechanicsReuseMode("off"), "off");
+  assert.equal(normalizeLocalMechanicsReuseMode("unknown"), "all");
+  assert.equal(normalizeLocalMechanicsReuseMode(undefined), "all");
 });
 
 test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gate", () => {
@@ -316,17 +272,14 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
   );
 });
 
-test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external isolation, Cold Fish read-only discovery, and orthogonal toggles", async () => {
+test("entry-catalog & importer enforce 4-layer precedence, 5.3 gate, external isolation, and single localMechanicsReuseMode toggle", async () => {
   let settings = {
     activeSnapshotId: "snap-unified",
     snapshotStorePath: "neptunium-snapshots",
     defaultNameMode: "zh",
     defaultDescriptionLanguage: "zh",
     localMechanicsReuseMode: "all",
-    reuseLocalVisuals: true,
   };
-  let thumbFetches = 0;
-  let coldGetEntryCalls = 0;
 
   const packs = [
     {
@@ -487,48 +440,10 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
     },
   ];
 
-  const coldFishApi = {
-    getStatus: () => ({ activeSnapshotId: "cf-1", ready: true }),
-    getManifest: async () => ({
-      packs: [{ collection: "my-brew.cold-spells", label: "My Brew Vault", sourceBook: "BREW" }],
-    }),
-    searchCatalog: async ({ text }) => {
-      if (String(text).toLowerCase().includes("frost")) {
-        return {
-          entries: [
-            {
-              uuid: "Compendium.my-brew.cold-spells.Item.cfFrost0001",
-              collection: "my-brew.cold-spells",
-              id: "cfFrost0001",
-              documentType: "Item",
-              name: "极寒脉冲",
-              originalName: "Frost Pulse",
-              img: "modules/my-brew/assets/frost-pulse.webp",
-              meta: { subType: "spell", level: 2, source: { custom: "BREW" } },
-            },
-          ],
-        };
-      }
-      return { entries: [] };
-    },
-    getCatalogEntry: async () => {
-      coldGetEntryCalls += 1;
-      throw new Error("EntryCatalog must never read Cold Fish shard payloads");
-    },
-  };
-
   const importer = createSpellImporter({
     snapshotClient: /** @type {any} */ ({ async fetchSourceCatalog() { return []; } }),
     getSettings: () => settings,
     getPacks: () => packs,
-    getColdFishApi: () => coldFishApi,
-    fetchThumbMap: async () => {
-      thumbFetches += 1;
-      return {
-        "modules/grim-hollow/assets/crimson-bolt.webp": "modules/512-zh-fix/thumbs/crimson-bolt.webp",
-        "modules/my-brew/assets/frost-pulse.webp": "modules/512-zh-fix/thumbs/frost-pulse.webp",
-      };
-    },
   });
 
   const fireball24 = {
@@ -558,15 +473,15 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
     auditNotes: [],
   };
 
-  // 1. P2 Official Paid Book beats Official SRD and sets sourcePackId / sourcePackLabel
+  // 1. L3 Official Paid Book beats Official SRD and sets sourcePackId / sourcePackLabel
   const fbBook = await importer.prepareSpellDocument(fireball24);
   assert.equal(fbBook.document.flags.neptunium.automationSource, "official-book");
   assert.equal(fbBook.document.flags.neptunium.sourcePackId, "dnd-players-handbook.spells");
   assert.equal(fbBook.document.flags.neptunium.sourcePackLabel, "Player's Handbook");
   assert.ok(Object.hasOwn(fbBook.document.system.activities, "bookSave001"));
-  assert.equal(fbBook.delivery.visualSource.kind, "official-book");
+  assert.equal(fbBook.delivery.mechanicsSource, "official-book");
 
-  // 2. P0 errata recipe overrides P2 official book while keeping P2 visual
+  // 2. L2 errata recipe overrides L3 mechanics while keeping L3 icon (without marking srdReused)
   const fbRecipe = await importer.prepareSpellDocument(fireball24, {
     extraRecipes: [
       {
@@ -579,11 +494,13 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
       },
     ],
   });
+  assert.equal(fbRecipe.srdReused, false);
   assert.equal(fbRecipe.document.flags.neptunium.automationSource, "recipe");
   assert.equal(fbRecipe.document.img, "modules/dnd-players-handbook/assets/fireball-book.webp");
   assert.equal(fbRecipe.delivery.recipeId, "spell.xphb.fireball.test-override");
+  assert.equal(fbRecipe.delivery.mechanicsUuid, null);
 
-  // 3. P3 5.3 valid hot-pack reuses mechanics + thumb-rewritten visual and records installed-pack provenance
+  // 3. L3 5.3 valid hot-pack reuses mechanics + pack icon in one pass and records installed-pack provenance
   const boltRec = {
     identity: {
       key: "spell|ghpg|crimson bolt",
@@ -616,17 +533,16 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
   assert.equal(boltHot.document.flags.neptunium.sourcePackId, "grim-hollow.spells");
   assert.equal(boltHot.document.flags.neptunium.sourcePackLabel, "Grim Hollow Spells");
   assert.ok(Object.hasOwn(boltHot.document.system.activities, "ghBoltAct01"));
-  assert.equal(boltHot.document.img, "modules/512-zh-fix/thumbs/crimson-bolt.webp");
-  assert.equal(boltHot.delivery.visualSource.kind, "thumb-map");
+  assert.equal(boltHot.document.img, "modules/grim-hollow/assets/crimson-bolt.webp");
 
-  // 4. Switching localMechanicsReuseMode -> "official-only" blocks heuristic P3 mechanics while still reusing visuals
+  // 4. Switching localMechanicsReuseMode -> "official-only" blocks unlinked L3 hot-packs (no independent visual fallback)
   settings.localMechanicsReuseMode = "official-only";
-  const boltVisOnly = await importer.prepareSpellDocument(boltRec);
-  assert.equal(boltVisOnly.srdReused, false);
-  assert.equal(boltVisOnly.document.flags.neptunium.automationSource, "english-structured");
-  assert.equal(boltVisOnly.document.img, "modules/512-zh-fix/thumbs/crimson-bolt.webp");
+  const boltOfficialOnly = await importer.prepareSpellDocument(boltRec);
+  assert.equal(boltOfficialOnly.srdReused, false);
+  assert.equal(boltOfficialOnly.document.flags.neptunium.automationSource, "english-structured");
+  assert.notEqual(boltOfficialOnly.document.img, "modules/grim-hollow/assets/crimson-bolt.webp");
 
-  // 5. Rejected legacy 3.x hot-pack under "all" records hotPackRejectedReason and falls back to native + visual
+  // 5. Rejected legacy 3.x hot-pack under "all" records delivery.rejectedReason and stays L4 native without borrowing art
   settings.localMechanicsReuseMode = "all";
   const blightedRec = {
     ...boltRec,
@@ -641,57 +557,19 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
   };
   const blighted = await importer.prepareSpellDocument(blightedRec);
   assert.equal(blighted.srdReused, false);
-  assert.equal(blighted.delivery.hotPackRejectedReason, "legacy-3x-shell");
+  assert.equal(blighted.delivery.rejectedReason, "legacy-3x-shell");
   assert.equal(blighted.document.flags.neptunium.automationSource, "english-structured");
-  assert.equal(blighted.document.img, "modules/grim-hollow/assets/blighted-ray.webp");
+  assert.notEqual(blighted.document.img, "modules/grim-hollow/assets/blighted-ray.webp");
 
-  // 6. Cold Fish read-only discovery enriches coldVaultMatch & visual fallback without touching shards
-  const frostRec = {
-    identity: {
-      key: "spell|brew|frost pulse",
-      prop: "spell",
-      source: "BREW",
-      rulesEdition: "2014",
-      englishName: "Frost Pulse",
-      chineseName: "极寒脉冲",
-      library: "third-party",
-    },
-    pairingStatus: "bilingual",
-    english: {
-      name: "Frost Pulse",
-      source: "BREW",
-      level: 2,
-      school: "V",
-      time: [{ number: 1, unit: "action" }],
-      range: { type: "point", distance: { type: "feet", amount: 60 } },
-      components: { v: true },
-      duration: [{ type: "instant" }],
-      entries: ["Deals {@damage 3d8} cold damage."],
-    },
-    chinese: { name: "极寒脉冲", ENG_name: "Frost Pulse", source: "BREW", entries: ["造成 3d8 冷冻伤害。"] },
-    sideData: null,
-    auditNotes: [],
-  };
-  const frost = await importer.prepareSpellDocument(frostRec);
-  assert.equal(frost.correspondence.coldVaultMatch?.uuid, "Compendium.my-brew.cold-spells.Item.cfFrost0001");
-  assert.equal(frost.correspondence.coldVaultMatch?.packLabel, "My Brew Vault");
-  assert.equal(frost.document.img, "modules/512-zh-fix/thumbs/frost-pulse.webp");
-  assert.equal(frost.delivery.visualSource.kind, "cold-vault");
-  assert.equal(coldGetEntryCalls, 0);
-
-  // 7. Orthogonal "off" + reuseLocalVisuals: false disables all pack visuals & thumbMap fetches
+  // 6. "off" disables all local pack alignment completely
   settings.localMechanicsReuseMode = "off";
-  settings.reuseLocalVisuals = false;
-  const fetchesBefore = thumbFetches;
   const fbOff = await importer.prepareSpellDocument(fireball24);
-  assert.equal(thumbFetches, fetchesBefore);
   assert.equal(fbOff.srdReused, false);
   assert.equal(fbOff.document.flags.neptunium.automationSource, "english-structured");
   assert.notEqual(fbOff.document.img, "modules/dnd-players-handbook/assets/fireball-book.webp");
 
-  // 8. Monsters preserve bilingual statblock/action synthesis even with official pack installed
+  // 7. Monsters preserve bilingual statblock/action synthesis even with official pack installed
   settings.localMechanicsReuseMode = "all";
-  settings.reuseLocalVisuals = true;
   const goblin = await importer.prepareMonsterDocument({
     identity: {
       key: "monster|mm|en:goblin",
@@ -728,11 +606,10 @@ test("entry-catalog & importer enforce P0->P5 precedence, 5.3 gate, external iso
   assert.equal(goblin.document.items[0].img, "icons/weapons/swords/scimitar.webp");
 });
 
-test("cpr-medkit-bridge reports isolatedOtherEdition and resolveNeptuniumCandidate avoids recursive probing", async () => {
+test("cpr-medkit-bridge enforces edition isolation on external probe and avoids recursive probing in resolveNeptuniumCandidate", async () => {
   const probeCalls = [];
   const settings = {
     localMechanicsReuseMode: "all",
-    reuseLocalVisuals: true,
     preferExternalAutomationOnImport: "player-and-standalone",
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
@@ -849,11 +726,6 @@ test("cpr-medkit-bridge reports isolatedOtherEdition and resolveNeptuniumCandida
       available: false,
       preferredSource: null,
       sources: [],
-      edition: "2024",
-      isolatedOtherEdition: {
-        edition: "2014",
-        sources: ["gambits-premades"],
-      },
     });
 
     await cprGlobal.utils.compendiumUtils.getAllAutomations(
@@ -881,65 +753,7 @@ test("cpr-medkit-bridge reports isolatedOtherEdition and resolveNeptuniumCandida
   }
 });
 
-test("migrateLegacyReuseSettingsIfNeeded migrates GM world settings once and fails soft", async () => {
-  const prevHooks = globalThis.Hooks;
-  globalThis.Hooks = /** @type {any} */ ({
-    on() { return 1; },
-    once() { return 1; },
-    off() {},
-    callAll() { return true; },
-  });
-
-  try {
-    const main = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?mig=${Date.now()}`);
-    const written = new Map();
-    const mockSettings = {
-      get: (_ns, k) => written.get(k),
-      set: async (_ns, k, v) => { written.set(k, v); },
-      storage: {
-        get: () => [
-          { key: "neptunium.reuseOfficialSrd", value: "true" },
-          { key: "neptunium.reuseInstalledPackIcons", value: false },
-        ],
-      },
-    };
-
-    const nonGm = await main.migrateLegacyReuseSettingsIfNeeded({ settings: mockSettings, isGM: false });
-    assert.deepEqual(nonGm, { migrated: false });
-    assert.equal(written.size, 0);
-
-    const gmRes = await main.migrateLegacyReuseSettingsIfNeeded({ settings: mockSettings, isGM: true });
-    assert.deepEqual(gmRes, {
-      migrated: true,
-      localMechanicsReuseMode: "official-only",
-      reuseLocalVisuals: false,
-    });
-    assert.equal(written.get("localMechanicsReuseMode"), "official-only");
-    assert.equal(written.get("reuseLocalVisuals"), false);
-    assert.equal(written.get("reuseSettingsMigratedV2"), true);
-
-    // Second run is a clean no-op
-    written.set("localMechanicsReuseMode", "all");
-    const secondRun = await main.migrateLegacyReuseSettingsIfNeeded({ settings: mockSettings, isGM: true });
-    assert.deepEqual(secondRun, { migrated: false });
-    assert.equal(written.get("localMechanicsReuseMode"), "all");
-
-    // Failing settings.set fails soft without throwing
-    const throwingRes = await main.migrateLegacyReuseSettingsIfNeeded({
-      isGM: true,
-      settings: {
-        get: () => false,
-        set: async () => { throw new Error("read-only"); },
-        storage: { get: () => [{ key: "neptunium.reuseOfficialSrd", value: false }] },
-      },
-    });
-    assert.deepEqual(throwingRes, { migrated: false });
-  } finally {
-    globalThis.Hooks = prevHooks;
-  }
-});
-
-test("buildDeliverySummary renders handover + base, isolated edition, hot-pack rejection, and Cold Fish preview trigger", async () => {
+test("buildDeliverySummary renders handover + base, world badge, hot-pack rejection, and native fallback", async () => {
   const restore = installDomStubs();
   try {
     const el = (tag, text, cls) => {
@@ -953,7 +767,6 @@ test("buildDeliverySummary renders handover + base, isolated edition, hot-pack r
       t(suffix).replace(/\{(\w+)\}/g, (_m, k) => (k in data ? String(data[k]) : _m));
     const pairingLabel = status => t(`Pairing.${status}`);
 
-    const clickedUuids = [];
     const handedOverBox = buildDeliverySummary({
       el,
       t,
@@ -968,42 +781,26 @@ test("buildDeliverySummary renders handover + base, isolated edition, hot-pack r
         mechanicsUuid: "Compendium.dnd-players-handbook.spells.Item.1",
         recipeId: null,
         recipeOrigin: null,
-        visualSource: { kind: "thumb-map", packId: "gh.spells", packLabel: "Grim Hollow", img: "thumbs/a.webp" },
         externalAutomation: { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] },
-        coldVaultMatch: {
-          uuid: "Compendium.my-brew.cold.Item.cf01",
-          collection: "my-brew.cold",
-          moduleId: "my-brew",
-          packLabel: "My Brew",
-          name: "Custom",
-          originalName: "Custom",
-          img: null,
-          tier: "strict-identity",
-          rulesEdition: "2024",
-        },
         existingWorldUuid: "Item.world01",
-        hotPackRejectedReason: "legacy-3x-shell",
+        rejectedReason: "legacy-3x-shell",
       },
       externalAutomation: { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] },
       preferExternalDefault: true,
       isMonster: false,
-      openColdFishPreview: async uuid => { clickedUuids.push(uuid); },
     });
 
-    assert.equal(findAll(handedOverBox, n => hasClass(n, "np-delivery-external-handover"))[0]?.textContent,
-      "Import hands over to CPR · Base: Official Rulebook (Player's Handbook)");
+    assert.equal(
+      findAll(handedOverBox, n => hasClass(n, "np-delivery-external-handover"))[0]?.textContent,
+      "Import hands over to CPR · Base: Official Rulebook (Player's Handbook)",
+    );
     assert.equal(findAll(handedOverBox, n => hasClass(n, "np-delivery-world"))[0]?.title, "Item.world01");
     assert.equal(
       findAll(handedOverBox, n => hasClass(n, "np-delivery-rejected"))[0]?.title,
       EN["NEPTUNIUM.Delivery.HotPackRejectedReason.legacy-3x-shell"],
     );
 
-    const coldBtn = findAll(handedOverBox, n => hasClass(n, "np-delivery-cold-btn"))[0];
-    assert.ok(coldBtn);
-    await coldBtn.onclick();
-    assert.deepEqual(clickedUuids, ["Compendium.my-brew.cold.Item.cf01"]);
-
-    const isolatedBox = buildDeliverySummary({
+    const nativeBox = buildDeliverySummary({
       el,
       t,
       tf,
@@ -1015,12 +812,14 @@ test("buildDeliverySummary renders handover + base, isolated edition, hot-pack r
         available: false,
         preferredSource: null,
         sources: [],
-        edition: "2024",
-        isolatedOtherEdition: { edition: "2014", sources: ["gambits-premades"] },
       },
       preferExternalDefault: false,
     });
-    assert.equal(findAll(isolatedBox, n => hasClass(n, "np-delivery-isolated"))[0]?.textContent, "Isolated 2014: GPS");
+    assert.equal(
+      findAll(nativeBox, n => hasClass(n, "np-delivery-primary"))[0]?.textContent,
+      "Mechanics Base: English Structured Native",
+    );
+    assert.equal(findAll(nativeBox, n => hasClass(n, "np-delivery-rejected")).length, 0);
   } finally {
     restore();
   }

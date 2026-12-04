@@ -53,20 +53,7 @@ declare module "fvtt-types/configuration" {
       };
     };
     babele: {};
-    "512-zh-fix": {};
     "chris-premades": {};
-    "cold-fish": {
-      api?: {
-        getStatus?: () => Record<string, unknown>;
-        getManifest?: (snapshotId?: string | null) => Promise<Record<string, unknown>>;
-        searchCatalog?: (
-          filter?: Record<string, unknown>,
-          options?: Record<string, unknown>,
-        ) => Promise<Record<string, unknown>>;
-        getCatalogEntry?: (uuid: string, options?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
-        openPreview?: (uuid: string, options?: Record<string, unknown>) => Promise<unknown>;
-      };
-    };
   }
 
   interface SettingConfig {
@@ -75,8 +62,6 @@ declare module "fvtt-types/configuration" {
     "neptunium.defaultNameMode": SpellDisplayNameMode;
     "neptunium.defaultDescriptionLanguage": SpellDescriptionLanguage;
     "neptunium.localMechanicsReuseMode": LocalMechanicsReuseMode;
-    "neptunium.reuseLocalVisuals": boolean;
-    "neptunium.reuseSettingsMigratedV2": boolean;
     "neptunium.allowPlayerBrowse": boolean;
     "neptunium.globalSearchEntities": NeptuniumGlobalSearchEntities;
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;

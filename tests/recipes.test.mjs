@@ -847,7 +847,6 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
         defaultNameMode: "zh",
         defaultDescriptionLanguage: "zh",
         localMechanicsReuseMode: "official-only",
-        reuseLocalVisuals: true,
       }),
       getPacks: () => packs,
     });

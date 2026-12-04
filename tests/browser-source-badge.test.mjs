@@ -318,7 +318,6 @@ function buildTestBrowser({ sourceCatalogEntries = [], lang = "cn" } = {}) {
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
       localMechanicsReuseMode: "all",
-      reuseLocalVisuals: true,
       allowPlayerBrowse: true,
     }),
     activateSnapshot: async () => {},
