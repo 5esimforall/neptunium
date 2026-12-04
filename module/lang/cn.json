@@ -89,6 +89,8 @@
   "NEPTUNIUM.Actions.DismissError": "关闭错误提示",
   "NEPTUNIUM.Pagination.Prev": "上一页",
   "NEPTUNIUM.Pagination.Next": "下一页",
+  "NEPTUNIUM.Pagination.Label": "分页",
+  "NEPTUNIUM.Pagination.PageInputLabel": "页码（共 {total} 页），输入后按回车跳转",
   "NEPTUNIUM.Filter.SearchPlaceholder": "搜索中英文名称或来源代号…",
   "NEPTUNIUM.Filter.MonsterSearchPlaceholder": "搜索怪物中英文名称、生物类型、CR 或来源…",
   "NEPTUNIUM.Filter.LevelAll": "全部环阶",

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 import { buildParentDisplayNames, lookupParentDisplayName } from "../module/scripts/domain/entity-index.mjs";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
+import { createDefaultBrowserUiState, normalizeBrowserUiState } from "../module/scripts/runtime/browser-ui-state.mjs";
 import { createDnd5eLabelResolver } from "../module/scripts/runtime/dnd5e-labels.mjs";
 import {
   createCommonFacets,
@@ -558,6 +559,39 @@ test("the filter row keeps search, entity facets, and sort; provenance facets op
   toggle.onclick();
   assert.equal(more.hidden, true);
   assert.equal(toggle.textContent, 'NEPTUNIUM.Filter.MoreFiltersActive:{"count":2}', "the closed toggle still shows the count");
+});
+
+test("the More Filters disclosure state is part of the persisted view state", () => {
+  const { shell, env } = makeShell();
+  shell.setEntries(ENTRIES);
+  assert.equal(shell.getViewState().moreFiltersOpen, false);
+  const statesBefore = env.states;
+  moreToggleOf(shell.element).onclick();
+  assert.equal(shell.getViewState().moreFiltersOpen, true);
+  assert.equal(env.states, statesBefore + 1, "opening the disclosure reports the tab state");
+
+  const reopened = makeShell({ initialState: { moreFiltersOpen: true } }).shell;
+  reopened.setEntries(ENTRIES);
+  assert.equal(moreToggleOf(reopened.element).getAttribute("aria-expanded"), "true");
+  assert.equal(moreRowOf(reopened.element).hidden, false, "a restored open disclosure shows its facets");
+
+  for (const stored of [{ moreFiltersOpen: "yes" }, { moreFiltersOpen: 1 }, {}]) {
+    const closed = makeShell({ initialState: stored }).shell;
+    closed.setEntries(ENTRIES);
+    assert.equal(moreRowOf(closed.element).hidden, true, `${JSON.stringify(stored)} keeps the disclosure closed`);
+  }
+
+  const defaults = createDefaultBrowserUiState();
+  assert.equal(defaults.monsters.moreFiltersOpen, false);
+  const normalized = normalizeBrowserUiState({
+    spells: { moreFiltersOpen: true },
+    monsters: { moreFiltersOpen: "true" },
+    compendium: { moreFiltersOpen: true },
+  });
+  assert.deepEqual(
+    [normalized.spells.moreFiltersOpen, normalized.monsters.moreFiltersOpen, normalized.compendium.moreFiltersOpen],
+    [true, false, true],
+  );
 });
 
 test("clear filters resets search and every facet, keeps the sort, and is disabled with nothing to clear", () => {

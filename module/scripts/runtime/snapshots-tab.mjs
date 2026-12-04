@@ -6,6 +6,7 @@ import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import { assessSnapshotHealth } from "../domain/snapshot-health.mjs";
 import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
+import { createPageNavigator } from "./page-navigator.mjs";
 import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -312,13 +313,17 @@ export function createSnapshotsTabController(ctx) {
   auditFilterBar.append(auditSearch, auditStatusSel, auditPropSel, auditCountSummary);
 
   const auditBody = el("div", null, "np-audit-body");
-  const auditPagination = el("nav", null, "np-pagination np-audit-pagination");
-  const auditPrevBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Prev"), "np-btn np-btn-secondary"));
-  auditPrevBtn.type = "button";
-  const auditPageLabel = el("span", "1 / 1", "np-page-label");
-  const auditNextBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Next"), "np-btn np-btn-secondary"));
-  auditNextBtn.type = "button";
-  auditPagination.append(auditPrevBtn, auditPageLabel, auditNextBtn);
+  const auditPageNavigator = createPageNavigator({
+    el,
+    t,
+    tf,
+    className: "np-audit-pagination",
+    onPageChange: nextPage => {
+      auditPage = nextPage;
+      renderAuditInspector({ resetScroll: true });
+    },
+  });
+  const auditPagination = auditPageNavigator.element;
 
   auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody, auditPagination);
 
@@ -832,9 +837,7 @@ export function createSnapshotsTabController(ctx) {
     const totalPages = Math.max(1, Math.ceil(filtered.length / AUDIT_PAGE_SIZE));
     auditPage = Math.max(0, Math.min(auditPage, totalPages - 1));
     auditPagination.hidden = filtered.length <= AUDIT_PAGE_SIZE;
-    auditPrevBtn.disabled = auditPage === 0;
-    auditNextBtn.disabled = (auditPage + 1) >= totalPages;
-    auditPageLabel.textContent = `${auditPage + 1} / ${totalPages}`;
+    auditPageNavigator.update(auditPage, totalPages);
 
     const finalSig = [
       auditTargetId,
@@ -1044,16 +1047,6 @@ export function createSnapshotsTabController(ctx) {
   auditPropSel.onchange = () => {
     auditFilter.prop = auditPropSel.value;
     auditPage = 0;
-    renderAuditInspector({ resetScroll: true });
-  };
-  auditPrevBtn.onclick = () => {
-    if (auditPage > 0) {
-      auditPage -= 1;
-      renderAuditInspector({ resetScroll: true });
-    }
-  };
-  auditNextBtn.onclick = () => {
-    auditPage += 1;
     renderAuditInspector({ resetScroll: true });
   };
 

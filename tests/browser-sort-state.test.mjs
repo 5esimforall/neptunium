@@ -13,7 +13,7 @@ import {
   parseBrowserUiState,
   serializeBrowserUiState,
 } from "../module/scripts/runtime/browser-ui-state.mjs";
-import { StubDomElement, findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { StubDomElement, findAll, hasClass, installDomStubs, readPageLabel } from "./helpers/dom-stub.mjs";
 
 function flushMicrotasks() {
   return new Promise(resolve => setTimeout(resolve, 10));
@@ -815,6 +815,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const compRows1 = findAll(compView1, n => hasClass(n, "np-row"));
     compRows1[1].onclick();
     await flushMicrotasks();
+    findAll(compView1, n => hasClass(n, "np-filter-more-toggle"))[0].onclick();
 
     // Switch back to Spells and scroll list again? Actually leave Compendium active to test activeTab restoration!
     await app1._onClose();
@@ -836,6 +837,8 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(parsedSaved.compendium.entityType, "class");
     assert.equal(parsedSaved.compendium.sortMode, "name-desc");
     assert.equal(parsedSaved.compendium.selectedKey, "class|phb|bard");
+    assert.equal(parsedSaved.compendium.moreFiltersOpen, true);
+    assert.equal(parsedSaved.spells.moreFiltersOpen, false);
 
     // 2. Reopen SAME closed instance
     const rootReopen = await app1._renderHTML();
@@ -844,6 +847,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const compViewReopen = findAll(rootReopen, n => hasClass(n, "np-compendium-view"))[0];
     assert.equal(compViewReopen.hidden, false);
     assert.equal(findAll(compViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "name-desc");
+    assert.equal(findAll(compViewReopen, n => hasClass(n, "np-filter-more"))[0].hidden, false, "the open More Filters disclosure is restored");
     assert.equal(
       findAll(compViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       "class|phb|bard",
@@ -857,7 +861,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const spellViewReopen = findAll(rootReopen, n => hasClass(n, "np-spells-view"))[0];
     assert.equal(findAll(rootReopen, n => hasClass(n, "np-review-toggle-btn"))[0].getAttribute("aria-pressed"), "true");
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "pending-first");
-    assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-page-label"))[0].textContent, "2 / 2");
+    assert.equal(readPageLabel(spellViewReopen), "2 / 2");
     assert.equal(
       findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       targetSpellKey,

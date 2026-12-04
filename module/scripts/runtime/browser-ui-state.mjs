@@ -46,6 +46,7 @@ export const PAIRING_STATUSES = /** @type {ReadonlySet<string>} */ (new Set(["bi
  *   page: number,
  *   listScrollTop: number,
  *   detailScrollTop: number,
+ *   moreFiltersOpen: boolean,
  * }} BrowserTabViewState
  */
 
@@ -198,6 +199,7 @@ export function createDefaultBrowserUiState() {
       page: 0,
       listScrollTop: 0,
       detailScrollTop: 0,
+      moreFiltersOpen: false,
     },
     monsters: {
       filters: {
@@ -217,6 +219,7 @@ export function createDefaultBrowserUiState() {
       page: 0,
       listScrollTop: 0,
       detailScrollTop: 0,
+      moreFiltersOpen: false,
     },
     compendium: {
       entityType: "item",
@@ -239,6 +242,7 @@ export function createDefaultBrowserUiState() {
       page: 0,
       listScrollTop: 0,
       detailScrollTop: 0,
+      moreFiltersOpen: false,
     },
   };
 }
@@ -303,6 +307,7 @@ export function normalizeBrowserUiState(raw) {
       page: normalizeNonNegativeInt(spellsRaw?.page),
       listScrollTop: normalizeNonNegativeScroll(spellsRaw?.listScrollTop),
       detailScrollTop: normalizeNonNegativeScroll(spellsRaw?.detailScrollTop),
+      moreFiltersOpen: spellsRaw?.moreFiltersOpen === true,
     },
     monsters: {
       filters: {
@@ -322,6 +327,7 @@ export function normalizeBrowserUiState(raw) {
       page: normalizeNonNegativeInt(monstersRaw?.page),
       listScrollTop: normalizeNonNegativeScroll(monstersRaw?.listScrollTop),
       detailScrollTop: normalizeNonNegativeScroll(monstersRaw?.detailScrollTop),
+      moreFiltersOpen: monstersRaw?.moreFiltersOpen === true,
     },
     compendium: {
       entityType: typeof compRaw?.entityType === "string" && BROWSABLE_GENERIC_ENTITY_SET.has(compRaw.entityType)
@@ -346,6 +352,7 @@ export function normalizeBrowserUiState(raw) {
       page: normalizeNonNegativeInt(compRaw?.page),
       listScrollTop: normalizeNonNegativeScroll(compRaw?.listScrollTop),
       detailScrollTop: normalizeNonNegativeScroll(compRaw?.detailScrollTop),
+      moreFiltersOpen: compRaw?.moreFiltersOpen === true,
     },
   };
 }

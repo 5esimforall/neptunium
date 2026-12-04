@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
-import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { findAll, hasClass, installDomStubs, readPageLabel } from "./helpers/dom-stub.mjs";
 
 function makeSpellDoc(entry) {
   return {
@@ -248,8 +248,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(monsterViewFirst.hidden, false);
     assert.equal(spellViewFirst.hidden, true);
 
-    const monsterPageLabel = findAll(monsterViewFirst, n => hasClass(n, "np-page-label"))[0];
-    assert.equal(monsterPageLabel.textContent, "2 / 2");
+    assert.equal(readPageLabel(monsterViewFirst), "2 / 2");
     const selectedMonsterRow = findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedMonsterRow?.dataset.key, "monster|mm|monster-63");
     const monsterTitle = findAll(monsterViewFirst, n => hasClass(n, "np-detail-title"))[0];
@@ -266,8 +265,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(spellViewFirst.hidden, false);
     assert.equal(monsterViewFirst.hidden, true);
 
-    const spellPageLabel = findAll(spellViewFirst, n => hasClass(n, "np-page-label"))[0];
-    assert.equal(spellPageLabel.textContent, "2 / 2");
+    assert.equal(readPageLabel(spellViewFirst), "2 / 2");
     const selectedSpellRow = findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedSpellRow?.dataset.key, "spell|phb|spell-62");
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术62");

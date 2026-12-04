@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { ENTITY_PAGE_SIZE, createEntityTabShell } from "../module/scripts/runtime/entity-tab-shell.mjs";
-import { StubDomElement, dispatchStubEvent, findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { parsePageJump } from "../module/scripts/runtime/page-navigator.mjs";
+import { StubDomElement, dispatchStubEvent, findAll, hasClass, installDomStubs, readPageLabel } from "./helpers/dom-stub.mjs";
 
 const el = (tag, text = null, cls = null) => {
   const node = new StubDomElement(tag);
@@ -67,7 +68,7 @@ function makeKeyboardShell(count) {
   const row = key => rows().find(r => r.dataset.key === key);
   const selectedKeys = () => rows().filter(r => r.getAttribute("aria-selected") === "true").map(r => r.dataset.key);
   const tabStops = () => rows().filter(r => r.getAttribute("tabindex") === "0").map(r => r.dataset.key);
-  const pageLabel = () => findAll(root, n => hasClass(n, "np-page-label"))[0].textContent;
+  const pageLabel = () => readPageLabel(root);
   const search = findAll(root, n => hasClass(n, "np-search"))[0];
   /** Press `key` on the focused row (or the selected one) and return the stub event. */
   const press = (key, init = {}) => {
@@ -155,6 +156,112 @@ test("arrow, page, and home/end keys move the selection across pages and focus t
     assert.equal(h.pageLabel(), "1 / 3");
     assert.deepEqual(h.selectedKeys(), ["e000"]);
     assert.equal(globalThis.document.activeElement, h.row("e000"));
+  } finally {
+    restore();
+  }
+});
+
+test("page jump input is read as a clamped page number and anything else is rejected", () => {
+  assert.equal(parsePageJump("5", 90), 4);
+  assert.equal(parsePageJump(" 7 ", 90), 6, "surrounding spaces are ignored");
+  assert.equal(parsePageJump("+3", 90), 2);
+  assert.equal(parsePageJump("１２", 90), 11, "full-width digits from a Chinese input method count");
+  assert.equal(parsePageJump("90", 90), 89);
+  assert.equal(parsePageJump("91", 90), 89, "past the last page clamps to the last page");
+  assert.equal(parsePageJump("100000", 90), 89);
+  assert.equal(parsePageJump("0", 90), 0, "zero clamps to the first page");
+  assert.equal(parsePageJump("-3", 90), 0);
+  assert.equal(parsePageJump("－2", 90), 0, "a full-width minus is still a negative number");
+  for (const raw of ["", "   ", "2.5", "1e2", "abc", "3页", "0x10", "--1"]) {
+    assert.equal(parsePageJump(raw, 90), null, `${JSON.stringify(raw)} is rejected`);
+  }
+  assert.equal(parsePageJump(3, 90), null, "only typed text is parsed");
+  assert.equal(parsePageJump(null, 90), null);
+  assert.equal(parsePageJump("1", 0), null, "there is no page to jump to without pages");
+  assert.equal(parsePageJump("1", 1), 0);
+});
+
+test("the page field jumps to a typed page, steps with Up / Down, and leaves the selection to the list keys", async () => {
+  const restore = installDomStubs();
+  try {
+    const h = makeKeyboardShell(120);
+    await h.shell.onActivate();
+    const field = findAll(h.root, n => hasClass(n, "np-page-input"))[0];
+    const nav = findAll(h.root, n => hasClass(n, "np-pagination"))[0];
+    assert.equal(field.getAttribute("role"), "spinbutton");
+    assert.equal(field.getAttribute("aria-label"), 'NEPTUNIUM.Pagination.PageInputLabel:{"total":3}');
+    assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map(name => field.getAttribute(name)), ["1", "3", "1"]);
+    assert.equal(nav.getAttribute("aria-label"), "NEPTUNIUM.Pagination.Label");
+    assert.equal(h.pageLabel(), "1 / 3");
+
+    // Enter jumps; the selection stays where it was and the first row of the new page holds the tab stop
+    field.value = "3";
+    const enter = dispatchStubEvent(field, "keydown", { key: "Enter" });
+    assert.equal(enter.defaultPrevented, true);
+    assert.equal(enter.propagationStopped, true);
+    assert.equal(h.pageLabel(), "3 / 3");
+    assert.equal(field.getAttribute("aria-valuenow"), "3");
+    assert.equal(h.rows()[0].dataset.key, "e100");
+    assert.equal(h.shell.getViewState().page, 2, "the jumped page is the persisted page");
+    assert.deepEqual(h.selectedKeys(), [], "the selected row is on another page");
+    assert.deepEqual(h.tabStops(), ["e100"]);
+    assert.equal(h.env.previewRequests.at(-1), "e000", "jumping does not load another preview");
+
+    // Out-of-range input clamps; rejected input restores the current page
+    field.value = "0";
+    field.onchange();
+    assert.equal(h.pageLabel(), "1 / 3");
+    field.value = "999";
+    field.onchange();
+    assert.equal(h.pageLabel(), "3 / 3");
+    field.value = "abc";
+    field.onchange();
+    assert.equal(h.pageLabel(), "3 / 3", "text that is not a page number restores the current page");
+    assert.equal(h.shell.getViewState().page, 2);
+
+    // Up / Down step the page number and stop at the ends
+    const up = dispatchStubEvent(field, "keydown", { key: "ArrowUp" });
+    assert.equal(up.propagationStopped, true);
+    assert.equal(h.pageLabel(), "3 / 3", "Up on the last page stays there");
+    dispatchStubEvent(field, "keydown", { key: "ArrowDown" });
+    assert.equal(h.pageLabel(), "2 / 3");
+    dispatchStubEvent(field, "keydown", { key: "ArrowUp" });
+    assert.equal(h.pageLabel(), "3 / 3");
+
+    // Escape restores typed text and is consumed only then; Enter that confirms an input method candidate waits
+    field.value = "1";
+    const escape = dispatchStubEvent(field, "keydown", { key: "Escape" });
+    assert.equal(escape.propagationStopped, true);
+    assert.equal(field.value, "3");
+    const idleEscape = dispatchStubEvent(field, "keydown", { key: "Escape" });
+    assert.equal(idleEscape.propagationStopped, false, "an untouched field lets Escape reach Foundry");
+    field.value = "1";
+    const composing = dispatchStubEvent(field, "keydown", { key: "Enter", isComposing: true });
+    assert.equal(composing.defaultPrevented, false);
+    assert.equal(field.value, "1", "the typed text stays while composing");
+    assert.equal(h.shell.getViewState().page, 2);
+    dispatchStubEvent(field, "keydown", { key: "Enter" });
+    assert.equal(h.pageLabel(), "1 / 3");
+
+    // List keys still move the selection across pages and the field follows
+    h.row("e049").onclick();
+    h.row("e049").focus();
+    h.press("ArrowDown");
+    assert.equal(h.pageLabel(), "2 / 3");
+    assert.deepEqual(h.selectedKeys(), ["e050"]);
+  } finally {
+    restore();
+  }
+});
+
+test("a single page disables the page field and both buttons", () => {
+  const restore = installDomStubs();
+  try {
+    const h = makeKeyboardShell(10);
+    const field = findAll(h.root, n => hasClass(n, "np-page-input"))[0];
+    assert.equal(h.pageLabel(), "1 / 1");
+    assert.equal(field.disabled, true);
+    assert.ok(findAll(h.root, n => hasClass(n, "np-page-prev") || hasClass(n, "np-page-next")).every(button => button.disabled));
   } finally {
     restore();
   }

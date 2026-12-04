@@ -4,6 +4,7 @@ import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";
+import { createPageNavigator } from "./page-navigator.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -395,11 +396,13 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * the first result instead, and a change that leaves no results clears the selection.
  *
  * The list is a single-select listbox with one tab stop (roving `tabindex`): arrow keys, Home / End, and
- * PageUp / PageDown move the selection across pages and focus the new row. Search waits while an IME
+ * PageUp / PageDown move the selection across pages and focus the new row. Below the list, the page navigator
+ * turns pages or jumps to a typed page without moving the selection. Search waits while an IME
  * composition is running and filters once it ends.
  *
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
- * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. Tab-specific
+ * disclosure whose toggle counts the active ones and whose open state persists with the view state, and Clear
+ * Filters resets search and every facet. Tab-specific
  * toolbar actions (such as the GM spell review controls) follow Clear Filters in the same row. The import
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
@@ -440,12 +443,14 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *     page?: number,
  *     listScrollTop?: number,
  *     detailScrollTop?: number,
+ *     moreFiltersOpen?: boolean,
  *   } | null,
  *   onStateChange?: ((viewState: {
  *     selectedKey: string | null,
  *     page: number,
  *     listScrollTop: number,
  *     detailScrollTop: number,
+ *     moreFiltersOpen: boolean,
  *   }) => void) | null,
  * }} config
  */
@@ -595,20 +600,24 @@ export function createEntityTabShell(config) {
   );
   moreRow.append(...facetElements.filter(control => isMoreFacet(control.facet)).map(control => control.element));
   filterBar.append(filterRow, moreRow);
-  let moreFiltersOpen = false;
+  let moreFiltersOpen = initialState?.moreFiltersOpen === true;
 
   const splitBody = el("div", null, "np-split");
   const rail = el("aside", null, "np-rail");
   const listContainer = el("div", null, "np-list");
   listContainer.setAttribute("aria-label", listAriaLabel);
-  const pagination = el("nav", null, "np-pagination");
-  const prevBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Prev"), "np-btn np-btn-secondary"));
-  prevBtn.type = "button";
-  const pageLabel = el("span", "1 / 1", "np-page-label");
-  const nextBtn = /** @type {HTMLButtonElement} */ (el("button", t("Pagination.Next"), "np-btn np-btn-secondary"));
-  nextBtn.type = "button";
-  pagination.append(prevBtn, pageLabel, nextBtn);
-  rail.append(listContainer, pagination);
+  const pageNavigator = createPageNavigator({
+    el,
+    t,
+    tf,
+    onPageChange: nextPage => {
+      hasPendingInitialScroll = false;
+      page = nextPage;
+      renderList({ resetScroll: true });
+      emitStateChange();
+    },
+  });
+  rail.append(listContainer, pageNavigator.element);
 
   const detailPane = el("section", null, "np-detail");
   detailPane.setAttribute("aria-label", detailAriaLabel);
@@ -704,8 +713,8 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Snapshot the current selection, page, and scroll offsets cleanly whether active or hidden.
-   * @returns {{ selectedKey: string | null, page: number, listScrollTop: number, detailScrollTop: number }}
+   * Snapshot the current selection, page, scroll offsets, and More Filters state whether active or hidden.
+   * @returns {{ selectedKey: string | null, page: number, listScrollTop: number, detailScrollTop: number, moreFiltersOpen: boolean }}
    */
   const getViewState = () => {
     const liveList = readScrollTop(listContainer);
@@ -717,6 +726,7 @@ export function createEntityTabShell(config) {
       page,
       listScrollTop: useSavedScroll ? savedListScrollTop : liveList,
       detailScrollTop: useSavedScroll ? savedDetailScrollTop : liveDetail,
+      moreFiltersOpen,
     };
   };
 
@@ -898,9 +908,7 @@ export function createEntityTabShell(config) {
       shown: filteredEntries.length,
       total: allEntries.length,
     });
-    pageLabel.textContent = `${page + 1} / ${totalPages}`;
-    prevBtn.disabled = page <= 0;
-    nextBtn.disabled = page + 1 >= totalPages;
+    pageNavigator.update(page, totalPages);
 
     const slice = filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
     const prevKeys = renderedSliceKeys;
@@ -1076,27 +1084,13 @@ export function createEntityTabShell(config) {
   moreToggle.onclick = () => {
     moreFiltersOpen = !moreFiltersOpen;
     syncFilterControls();
+    emitStateChange();
   };
 
   clearButton.onclick = () => {
     resetFilters();
     applyFilterChange();
     searchInput.focus?.();
-  };
-
-  prevBtn.onclick = () => {
-    if (page > 0) {
-      hasPendingInitialScroll = false;
-      page -= 1;
-      renderList({ resetScroll: true });
-      emitStateChange();
-    }
-  };
-  nextBtn.onclick = () => {
-    hasPendingInitialScroll = false;
-    page += 1;
-    renderList({ resetScroll: true });
-    emitStateChange();
   };
 
   const render = () => {

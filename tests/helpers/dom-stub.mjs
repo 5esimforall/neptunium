@@ -233,6 +233,17 @@ export function hasClass(node, cls) {
 }
 
 /**
+ * Read the first page navigator under `root` as "page / total" (the page field value and the page count).
+ * @param {unknown} root
+ * @returns {string | null}
+ */
+export function readPageLabel(root) {
+  const input = findAll(root, n => hasClass(n, "np-page-input"))[0];
+  const total = findAll(root, n => hasClass(n, "np-page-total"))[0];
+  return input && total ? `${input.value} ${total.textContent}` : null;
+}
+
+/**
  * Install `document`, `HTMLElement`, and `Hooks` globals for UI tests and return a cleanup callback.
  * @param {{
  *   onCreateElement?: (node: StubDomElement, tag: string) => void,

@@ -89,6 +89,8 @@
   "NEPTUNIUM.Actions.DismissError": "Dismiss error",
   "NEPTUNIUM.Pagination.Prev": "Prev",
   "NEPTUNIUM.Pagination.Next": "Next",
+  "NEPTUNIUM.Pagination.Label": "Pagination",
+  "NEPTUNIUM.Pagination.PageInputLabel": "Page number (of {total}); press Enter to jump",
   "NEPTUNIUM.Filter.SearchPlaceholder": "Search Chinese / English name or source…",
   "NEPTUNIUM.Filter.MonsterSearchPlaceholder": "Search monster name, type, CR, or source…",
   "NEPTUNIUM.Filter.LevelAll": "All Levels",
