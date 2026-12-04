@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "./conversion-notice.mjs";
 import { createEmptySemantics, extractCreatureFeatureSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
@@ -19,6 +20,7 @@ import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonsterEntry} Raw5etoolsMonsterEntry */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonsterSpellcasting} Raw5etoolsMonsterSpellcasting */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellSource} Dnd5eSpellSource */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
@@ -600,7 +602,7 @@ function detectMagicWeaponsTrait(monster) {
  *   spellAbility: string,
  *   hasMagicWeapons: boolean,
  *   hasEnglishMonster: boolean,
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  * }} params
  */
 function convertSingleCreatureFeature({
@@ -735,7 +737,7 @@ function convertSingleCreatureFeature({
     });
 
     if (hasEnglishMonster) {
-      warnings.push(`Entry "${displayName}" is missing an English counterpart; skipped prose rule extraction.`);
+      warnings.push(conversionNotice("monster-feature-english-missing", { name: displayName }));
     }
 
     const zhSystem = emitZhWeapon && resolvedZhAttack
@@ -1004,7 +1006,7 @@ function extractLairActionEntries(lg, lang) {
  *   items: Dnd5eNpcEmbeddedItem[],
  *   spellReferences: MonsterSpellReference[],
  *   legendaryResistanceMax: number,
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   degraded: boolean,
  * }}
  */
@@ -1017,7 +1019,7 @@ export function buildMonsterEmbeddedItems(record, context) {
 
   /** @type {Dnd5eNpcEmbeddedItem[]} */
   const items = [];
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   let legendaryResistanceMax = 0;
   const degraded = false;

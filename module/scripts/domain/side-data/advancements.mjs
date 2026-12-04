@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "../conversion-notice.mjs";
 import {
   buildAsciiIdentifier,
   deterministicFoundryId,
@@ -15,6 +16,7 @@ import {
 } from "./effects.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 
 /**
  * Normalize a single `ScaleValue` level entry to `dnd5e` `5.3.3` format (`{ number, faces }` or `{ value }`).
@@ -86,7 +88,7 @@ function normalizeScaleValueEntry(scaleType, rawVal) {
  * @param {unknown[]} rawAdvancements
  * @param {{
  *   canonicalKey: string,
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   rulesEdition?: RulesEdition,
  *   resolveSpellUuid?: (ref: { name: string, source: string, rulesEdition: RulesEdition }) => string | null,
  * }} ctx
@@ -100,7 +102,7 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
     const trimmed = rawUuid.trim();
     if (!trimmed) return null;
     if (trimmed.startsWith("Compendium.neptunium.")) {
-      ctx.warnings.push(`Dropped virtual UUID "${trimmed}" from advancement configuration.`);
+      ctx.warnings.push(conversionNotice("advancement-virtual-uuid-dropped", { uuid: trimmed }));
       return null;
     }
     if (FOUNDRY_UUID_RE.test(trimmed)) return trimmed;
@@ -114,7 +116,7 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
           return resolved;
         }
       }
-      ctx.warnings.push(`Dropped unresolved pseudo-UUID "${trimmed}" from advancement configuration.`);
+      ctx.warnings.push(conversionNotice("advancement-pseudo-uuid-dropped", { uuid: trimmed }));
       return null;
     }
     return trimmed;
@@ -143,7 +145,7 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
       const asciiIdent = buildAsciiIdentifier(rawIdent || title);
       const safeIdent = asciiIdent || `scale-${shortHashHex(`${ctx.canonicalKey}|${idx}|${title}`, 6)}`;
       if (!asciiIdent) {
-        ctx.warnings.push(`ScaleValue "${title || idx}" lacked an ASCII identifier; assigned "${safeIdent}" (Rule 53).`);
+        ctx.warnings.push(conversionNotice("scale-value-identifier-assigned", { title: title || idx, identifier: safeIdent }));
       }
       const scaleType = typeof rawCfg.type === "string" && rawCfg.type ? rawCfg.type : "string";
       const rawScaleMap = rawCfg.scale && typeof rawCfg.scale === "object" && !Array.isArray(rawCfg.scale)
@@ -212,7 +214,7 @@ export function hydrateSideDataAdvancements(rawAdvancements, ctx) {
         .map(s => s.trim().toLowerCase())
         .filter(s => {
           if (VALID_ACTOR_SIZES.has(s)) return true;
-          ctx.warnings.push(`Dropped invalid Size advancement token "${s}" (Rule 50).`);
+          ctx.warnings.push(conversionNotice("size-advancement-token-dropped", { token: s }));
           return false;
         });
       out.push({

@@ -18,6 +18,7 @@ import {
   stripTags,
 } from "./text-renderer.mjs";
 
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eTableResultData} Dnd5eTableResultData */
@@ -171,7 +172,7 @@ export function convertTableRecord(record, options) {
     throw new Error(`Table "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -379,7 +380,7 @@ export function convertJournalRecord(record, options) {
     throw new Error(`Journal entity "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];

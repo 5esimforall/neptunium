@@ -33,6 +33,7 @@ import { mergeSideData } from "./side-data.mjs";
 import { escapeHtml, renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionResult} GenericItemConversionResult */
@@ -634,7 +635,7 @@ export function convertRaceRecord(record, options) {
     throw new Error(`Race "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -988,7 +989,7 @@ export function convertBackgroundRecord(record, options) {
     throw new Error(`Background "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];

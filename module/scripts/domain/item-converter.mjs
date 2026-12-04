@@ -29,6 +29,7 @@ import { detectSaveDamageMode, extractPlayerFeatureSemantics } from "./semantics
 import { mergeSideData } from "./side-data.mjs";
 import { renderEntries, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
 
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
@@ -379,7 +380,7 @@ export function convertItemRecord(record, options) {
   const enFlat = record.english ? flattenItemRaw(record.english) : null;
   const zhFlat = record.chinese ? flattenItemRaw(record.chinese) : null;
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];

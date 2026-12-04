@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "./conversion-notice.mjs";
 import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
@@ -41,6 +42,7 @@ export {
 };
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
@@ -81,7 +83,7 @@ export function buildSpellIdentifier(englishName) {
  * @param {Raw5etoolsSpell} structuralSpell
  * @param {Raw5etoolsSpell | null} chineseSpell
  * @param {string} descriptionLanguage
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @returns {{ type: string, value: number | null, condition: string }}
  */
 function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, warnings) {
@@ -91,14 +93,14 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
     : null;
 
   if (!rawTime) {
-    warnings.push("Missing casting time; defaulted to special.");
+    warnings.push(conversionNotice("spell-casting-time-missing"));
     return { type: "special", value: null, condition: "" };
   }
 
   const rawUnit = typeof rawTime.unit === "string" ? rawTime.unit.trim() : "";
   const mappedType = TIME_UNIT_MAP[rawUnit.toLowerCase()];
   if (!mappedType) {
-    warnings.push(`Unrecognized casting time unit "${rawUnit}"; defaulted to special.`);
+    warnings.push(conversionNotice("spell-casting-time-unit-unknown", { unit: rawUnit }));
   }
   const type = mappedType ?? "special";
 
@@ -132,7 +134,7 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
  * (`Bundle.js:134533..134728`).
  * @param {Raw5etoolsSpell} structuralSpell
  * @param {TargetAreaIr | null} approxTarget
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @returns {{
  *   range: { value: string, units: string, special: string },
  *   target: Dnd5eSpellSystemData["target"],
@@ -156,7 +158,7 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
   };
 
   if (!rawRange) {
-    warnings.push("Missing spell range; defaulted to special.");
+    warnings.push(conversionNotice("spell-range-missing"));
   } else {
     const rangeType = typeof rawRange.type === "string" ? rawRange.type.trim().toLowerCase() : "point";
     const distObj = rawRange.distance && typeof rawRange.distance === "object" && !Array.isArray(rawRange.distance)
@@ -204,13 +206,13 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
         } else {
           const label = amountStr && distTypeRaw ? `${amountStr} ${distTypeRaw}` : (distTypeRaw || "Special");
           if (distTypeRaw) {
-            warnings.push(`Unrecognized range distance type "${distTypeRaw}"; mapped to special ("${label}").`);
+            warnings.push(conversionNotice("spell-range-distance-unknown", { distance: distTypeRaw, label }));
           }
           range = { value: "", units: "spec", special: label };
         }
       }
     } else {
-      warnings.push(`Unrecognized spell range type "${rangeType}"; defaulted to special.`);
+      warnings.push(conversionNotice("spell-range-type-unknown", { type: rangeType }));
     }
   }
 
@@ -267,7 +269,7 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
 /**
  * Convert 5etools `duration[0]` into `dnd5e` duration + seconds + concentration flag (`Bundle.js:134505`).
  * @param {Raw5etoolsSpell} structuralSpell
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @returns {{
  *   duration: { value: string, units: string, special: string },
  *   concentration: boolean,
@@ -281,7 +283,7 @@ function convertDuration(structuralSpell, warnings) {
     : null;
 
   if (!d0) {
-    warnings.push("Missing spell duration; defaulted to special.");
+    warnings.push(conversionNotice("spell-duration-missing"));
     return {
       duration: { value: "", units: "spec", special: "" },
       concentration: false,
@@ -311,7 +313,7 @@ function convertDuration(structuralSpell, warnings) {
     const rawAmount = typeof inner.amount === "number" && Number.isFinite(inner.amount) ? inner.amount : 1;
 
     if (!mapped) {
-      warnings.push(`Unrecognized timed duration unit "${innerType}"; defaulted to special.`);
+      warnings.push(conversionNotice("spell-duration-unit-unknown", { unit: innerType }));
       return {
         duration: { value: "", units: "spec", special: innerType },
         concentration,
@@ -328,7 +330,7 @@ function convertDuration(structuralSpell, warnings) {
     };
   }
 
-  warnings.push(`Unrecognized duration type "${durType}"; defaulted to special.`);
+  warnings.push(conversionNotice("spell-duration-type-unknown", { type: durType }));
   return {
     duration: { value: "", units: "spec", special: durType },
     concentration,
@@ -390,7 +392,7 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  * @returns {{
  *   activities: Record<string, Dnd5eActivity>,
  *   effects: Dnd5eActiveEffectData[],
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  * }}
  */
 function buildGeneratedSpellAutomation(semantics, ctx) {
@@ -442,7 +444,7 @@ export function convertSpellRecord(record, options) {
     throw new Error(`Spell "${record.identity.key}" is missing a valid school code.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -453,13 +455,13 @@ export function convertSpellRecord(record, options) {
     level = 9;
     degraded = true;
     degradationReasons.push("epic-level-clamped");
-    warnings.push(`Spell level ${rawLevel} exceeds dnd5e 5.3 max (9); clamped to 9.`);
+    warnings.push(conversionNotice("epic-level-clamped", { level: rawLevel }));
   }
 
   const rawSchoolCode = structuralSpell.school.trim().toUpperCase();
   const school = SPELL_SCHOOL_MAP[rawSchoolCode] ?? "";
   if (!school) {
-    warnings.push(`Unrecognized spell school code "${structuralSpell.school}"; left blank.`);
+    warnings.push(conversionNotice("spell-school-unknown", { school: structuralSpell.school }));
   }
 
   const nameMode = options.nameMode ?? "zh";

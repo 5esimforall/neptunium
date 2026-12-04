@@ -125,6 +125,8 @@ flowchart TD
 
 当条目在浏览器被预览、通过虚拟合集拖放或由 API/Medkit 按需请求时，领域转换器从 `ShardRecord` 出发，沿**规则结构轨**、**桌面语言轨**、**配方/侧载裁决链**与**双尺度规范对应复用**生成原生 `dnd5e` `5.3.x` 文档，并在出口统一归一化与剥离虚拟指针。
 
+转换过程中的回落、改写与降级以 `{ code, params }` 转换说明随结果返回（`warnings`），代码与英文模板登记在 [conversion-notice.mjs](module/scripts/domain/conversion-notice.mjs)。浏览器详情页经 `formatConversionNotice` 按 `NEPTUNIUM.ConversionNotice.<code>` 本地化显示，未登记译文回落英文模板；离线语料检查与法术审计按代码汇总 `noticeCodeCounts`。
+
 ```mermaid
 flowchart TD
     S2_REC["按需拉取 ShardRecord (english / chinese / sideData / recipe)"] --> S2_RULE{"规则结构源判定"}

@@ -1,4 +1,5 @@
 import type { EntityType, LibraryKind } from "./fiveetools.d.ts";
+import type { ConversionNotice } from "./foundry-dnd5e.d.ts";
 import type { AbilityCode, BuffChangeIr, SaveDamageMode } from "./rule-semantics.d.ts";
 
 export type LocalizedLabel = string | {
@@ -561,7 +562,7 @@ export interface ResolvedAutomationResult {
   readonly recipeOrigin: RecipeOrigin | null;
   readonly recipeTemplate: RecipeTemplateName | null;
   readonly overrideSrd: boolean;
-  readonly warnings: string[];
+  readonly warnings: ConversionNotice[];
 }
 
 export interface RecipeRegistrationResult {

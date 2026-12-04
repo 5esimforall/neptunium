@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "../conversion-notice.mjs";
 import {
   ACTIVE_EFFECT_MODE_MAP,
   DEFAULT_SPELL_IMG,
@@ -16,6 +17,7 @@ import {
 import { fnv1a32 } from "../identity.mjs";
 import { renderEntries } from "../text-renderer.mjs";
 
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').AutomationLabelLocale} AutomationLabelLocale */
@@ -64,7 +66,7 @@ export function sanitizeShortText(rawText) {
  * Ported from Plutonium `SideDataInterfaceBase` with `dnd5e` `5.3.3` path, formula, icon, and DAE turn-duration guards.
  * @param {unknown[]} rawEffects
  * @param {string} canonicalKey
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @param {string} [fallbackImg]
  * @param {{
  *   isSpell?: boolean,
@@ -155,7 +157,7 @@ export function convertSideDataEffects(
           if (mapped !== undefined) {
             mode = mapped;
           } else {
-            warnings.push(`Unrecognized ActiveEffect change mode "${chObj.mode}" on "${effectName}"; defaulted to ADD (2).`);
+            warnings.push(conversionNotice("effect-change-mode-unknown", { mode: chObj.mode, effect: effectName }));
           }
         }
         let strVal = stringifyChangeValue(chObj.value);

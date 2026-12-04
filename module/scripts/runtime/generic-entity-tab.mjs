@@ -136,6 +136,7 @@ function buildProgressionPreview(el, t, tf, doc) {
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   labels: Dnd5eLabelResolver,
+ *   formatNotice: (notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
@@ -174,6 +175,7 @@ export function createGenericEntityTabController(ctx) {
     t,
     tf,
     labels,
+    formatNotice,
     editionLabel,
     libraryLabel,
     pairingLabel,
@@ -552,7 +554,7 @@ export function createGenericEntityTabController(ctx) {
 
       detailPane.append(detailHeader, pills, controls);
 
-      const warnBox = buildConversionWarningBox(el, t, previewResult, npFlags.degradationReasons);
+      const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
 
       // Render tailored body by Foundry document kind

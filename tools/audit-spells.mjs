@@ -365,6 +365,7 @@ export async function runAuditSpellsCli(argv) {
           effectStats: fullReport.effectStats,
           breakdowns: fullReport.breakdowns,
           countsByCode: fullReport.countsByCode,
+          noticeCodeCounts: fullReport.noticeCodeCounts,
           templateTriage: fullReport.templateTriage,
           ...(referenceComparison ? { referenceComparison, referenceSources } : {}),
         },
@@ -392,6 +393,13 @@ export async function runAuditSpellsCli(argv) {
     });
     for (const row of sorted) {
       console.log(`  [${row.tier}/${row.severity}] ${row.code}: ${row.count}`);
+    }
+    const noticeRows = Object.entries(fullReport.noticeCodeCounts);
+    if (noticeRows.length > 0) {
+      console.log("Conversion notices:");
+      for (const [code, count] of noticeRows) {
+        console.log(`  ${code}: ${count}`);
+      }
     }
     if (referenceComparison) {
       const m = referenceComparison.matchedCount;

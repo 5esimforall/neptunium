@@ -1,6 +1,9 @@
 // @ts-check
 
+import { conversionNotice } from "../conversion-notice.mjs";
+
 /** @typedef {import('../../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eDamagePart} Dnd5eDamagePart */
 
@@ -443,7 +446,7 @@ export function wrapBareFunctionDice(formula) {
  *   isSpell?: boolean,
  *   isCreature?: boolean,
  *   allowItemLevel?: boolean,
- *   warnings?: string[],
+ *   warnings?: ConversionNotice[],
  *   contextLabel?: string,
  * }} [options]
  * @returns {string}
@@ -472,12 +475,12 @@ export function normalizeDnd5eFormula(rawFormula, options = {}) {
         (_, cls) => (isCreature ? "@flags.dnd5e.summon.level" : `@classes.${String(cls).toLowerCase()}.levels`),
       )
       .replace(/@srd5e\.[a-zA-Z0-9_.-]+/g, "0");
-    warnings?.push(`Rewrote Plutonium-private "@srd5e.*" variable to native dnd5e path in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-srd5e-rewritten", { context: contextLabel }));
   }
 
   if (out.includes("@attributes.spelldc")) {
     out = out.replace(/@attributes\.spelldc\b/g, "@attributes.spell.dc");
-    warnings?.push(`Rewrote legacy "@attributes.spelldc" to "@attributes.spell.dc" in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-spelldc-rewritten", { context: contextLabel }));
   }
   if (out.includes("@attributes.spellmod")) {
     out = out.replace(/@attributes\.spellmod\b/g, "@attributes.spell.mod");
@@ -487,28 +490,28 @@ export function normalizeDnd5eFormula(rawFormula, options = {}) {
     DOUBLE_LEVEL_RE.lastIndex = 0;
     const levelVar = isCreature ? "@attributes.spell.level" : "@details.level";
     out = out.replace(DOUBLE_LEVEL_RE, levelVar);
-    warnings?.push(`Rewrote double-counting "@details.level + @attributes.spell.level" to "${levelVar}" in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-double-level-rewritten", { replacement: levelVar, context: contextLabel }));
   }
 
   if (ABILITY_SAVE_OBJ_RE.test(out)) {
     ABILITY_SAVE_OBJ_RE.lastIndex = 0;
     out = out.replace(ABILITY_SAVE_OBJ_RE, "@abilities.$1.save.value");
-    warnings?.push(`Rewrote "@abilities.<abl>.save" object path to ".save.value" in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-ability-save-rewritten", { context: contextLabel }));
   }
 
   if (hasBareFunctionDice(out)) {
     out = wrapBareFunctionDice(out);
-    warnings?.push(`Wrapped bare function dice expression in parentheses in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-function-dice-wrapped", { context: contextLabel }));
   }
 
   if (!isSpell && !allowItemLevel && /@item\.level\b/.test(out)) {
     const replacement = isCreature ? "@flags.dnd5e.summon.level" : "1";
     out = out.replace(/@item\.level\b/g, replacement);
-    warnings?.push(`Replaced "@item.level" on non-spell item with "${replacement}" in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-item-level-replaced", { replacement, context: contextLabel }));
   }
 
   if (UNSUPPORTED_COND_FN_RE.test(out) && /[@\d]/.test(out) && !/<[a-z]/i.test(out)) {
-    warnings?.push(`Formula "${out.slice(0, 60)}" uses unsupported Foundry conditional function (if/gte/lte/gt/lt/eq/ne) in ${contextLabel}.`);
+    warnings?.push(conversionNotice("formula-conditional-unsupported", { formula: out.slice(0, 60), context: contextLabel }));
   }
 
   return out;
@@ -517,7 +520,7 @@ export function normalizeDnd5eFormula(rawFormula, options = {}) {
 /**
  * Normalize an `ActiveEffect` change key to `dnd5e` `5.3.3` paths (Rule 23: `attributes.senses.ranges.<sense>`).
  * @param {string} rawKey
- * @param {string[]} [warnings]
+ * @param {ConversionNotice[]} [warnings]
  * @returns {string}
  */
 export function normalizeActiveEffectChangeKey(rawKey, warnings) {
@@ -526,7 +529,7 @@ export function normalizeActiveEffectChangeKey(rawKey, warnings) {
   const senseMatch = LEGACY_SENSE_KEY_RE.exec(trimmed);
   if (senseMatch) {
     const normalized = `system.attributes.senses.ranges.${senseMatch[1].toLowerCase()}`;
-    warnings?.push(`Migrated legacy sense key "${trimmed}" to "${normalized}".`);
+    warnings?.push(conversionNotice("effect-sense-key-migrated", { key: trimmed, normalized }));
     return normalized;
   }
   return trimmed;
@@ -628,7 +631,7 @@ export function resolveCanonicalResourceIdentifier(rawTarget, rulesEdition = "un
  *   rulesEdition?: RulesEdition,
  *   isSpell?: boolean,
  *   isCreature?: boolean,
- *   warnings?: string[],
+ *   warnings?: ConversionNotice[],
  * }} [options]
  * @returns {Record<string, unknown>[]}
  */
@@ -667,18 +670,18 @@ export function normalizeConsumptionTargets(rawTargets, options = {}) {
       if (lowerTarget === "pact" || lowerTarget === "spells.pact" || lowerTarget === "spells.pact.value") {
         type = "attribute";
         target = "spells.pact.value";
-        warnings?.push('Rewrote invalid spellSlots "pact" consumption to attribute "spells.pact.value".');
+        warnings?.push(conversionNotice("consumption-pact-slot-rewritten"));
       } else if (!/^[1-9]$/.test(target)) {
         const clamped = Number.parseInt(target, 10);
         const safeSlot = Number.isFinite(clamped) && clamped >= 1 && clamped <= 9 ? String(clamped) : "1";
-        warnings?.push(`Invalid spellSlots target "${target}"; normalized to "${safeSlot}".`);
+        warnings?.push(conversionNotice("consumption-spell-slot-normalized", { target, slot: safeSlot }));
         target = safeSlot;
       }
     }
 
     // Rule 52: `activityUses` in dnd5e 5.3.3 only ever deducts the owning activity's own uses
     if (type === "activityUses" && target && target !== activityId) {
-      warnings?.push(`Cleared cross-activity target "${target}" on activityUses consumption (dnd5e 5.3.3 only deducts own uses).`);
+      warnings?.push(conversionNotice("consumption-cross-activity-cleared", { target }));
       target = "";
     }
 
@@ -735,7 +738,7 @@ export function normalizeConsumptionTargets(rawTargets, options = {}) {
         if (!prevScale.mode && curScale.mode) {
           prev.scaling = { ...curScale };
         }
-        warnings?.push(`Merged duplicate consumption target (${type}:${target || "self"}) on activity "${activityId || "unnamed"}".`);
+        warnings?.push(conversionNotice("consumption-target-merged", { type, target: target || "self", activity: activityId || "unnamed" }));
       }
     } else {
       passthrough.push(normalized);
@@ -758,7 +761,7 @@ export function normalizeConsumptionTargets(rawTargets, options = {}) {
  *   uses?: { max?: string },
  *   activities?: Record<string, Dnd5eActivity>,
  * }} spellSystem
- * @param {string[]} [warnings]
+ * @param {ConversionNotice[]} [warnings]
  * @returns {number} Number of activities adjusted
  */
 export function sanitizeInnateSpellActivities(spellSystem, warnings) {
@@ -846,7 +849,7 @@ export function sanitizeInnateSpellActivities(spellSystem, warnings) {
  * @param {Record<string, Dnd5eActivity>} activities
  * @param {{
  *   unconditionalOnHitSave?: boolean,
- *   warnings?: string[],
+ *   warnings?: ConversionNotice[],
  * }} [options]
  */
 export function applyAttackOtherActivityPolicy(activities, options = {}) {
@@ -868,7 +871,7 @@ export function applyAttackOtherActivityPolicy(activities, options = {}) {
         act.otherActivityId = existing;
         continue;
       }
-      options.warnings?.push(`Invalid otherActivityId "${existing}" on attack "${act.name || act._id}"; reset to "none".`);
+      options.warnings?.push(conversionNotice("attack-other-activity-reset", { otherActivityId: existing, attack: act.name || act._id }));
       act.otherActivityId = "none";
       continue;
     }
@@ -897,7 +900,7 @@ export function applyAttackOtherActivityPolicy(activities, options = {}) {
  * falling back cleanly to `fallbackImg` with a warning if invalid.
  * @param {unknown} rawImg
  * @param {string} fallbackImg
- * @param {string[]} [warnings]
+ * @param {ConversionNotice[]} [warnings]
  * @param {string} [contextLabel]
  * @returns {string}
  */
@@ -907,7 +910,7 @@ export function sanitizeIconPath(rawImg, fallbackImg, warnings, contextLabel = "
   }
   const repaired = repairUpstreamIconPath(rawImg);
   if (!isValidFoundryIconPath(repaired)) {
-    warnings?.push(`Invalid or non-existent icon path "${rawImg.trim()}" in ${contextLabel}; fell back to "${fallbackImg}".`);
+    warnings?.push(conversionNotice("icon-path-invalid", { path: rawImg.trim(), context: contextLabel, fallback: fallbackImg }));
     return fallbackImg;
   }
   return repaired;
@@ -921,7 +924,7 @@ export function sanitizeIconPath(rawImg, fallbackImg, warnings, contextLabel = "
  *   isCreature?: boolean,
  *   isHealing?: boolean,
  *   fallbackDamageTypes?: string[],
- *   warnings?: string[],
+ *   warnings?: ConversionNotice[],
  *   contextLabel?: string,
  * }} [options]
  * @returns {Dnd5eDamagePart}
@@ -950,7 +953,7 @@ export function sanitizeDamagePart(part, options = {}) {
     }
   }
   if (invalidTypes.length > 0) {
-    warnings?.push(`Dropped invalid ${isHealing ? "healing" : "damage"} type(s) ${JSON.stringify(invalidTypes)} in ${contextLabel}.`);
+    warnings?.push(conversionNotice(isHealing ? "healing-types-dropped" : "damage-types-dropped", { types: JSON.stringify(invalidTypes), context: contextLabel }));
   }
 
   // Guard non-dice junk formulas (e.g. broken upstream sideData string-split tuples like formula "p"/"2" with types ["i"]/["d"])
@@ -960,7 +963,7 @@ export function sanitizeDamagePart(part, options = {}) {
     const formulaText = typeof out.custom.formula === "string" ? out.custom.formula.trim() : "";
     if (!/\d*d\d+|@/i.test(formulaText)) {
       out.custom = { enabled: false, formula: "" };
-      warnings?.push(`Cleared non-dice formula "${formulaText}" with invalid damage types in ${contextLabel}.`);
+      warnings?.push(conversionNotice("damage-formula-cleared", { formula: formulaText, context: contextLabel }));
     }
   }
 

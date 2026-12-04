@@ -68,7 +68,7 @@ function convertAndAudit(record) {
 test("Rule-7 architectural independence: spell-auditor.mjs does not import converter or semantics parsers", async () => {
   const src = await readFile(join(root, "tools/lib/spell-auditor.mjs"), "utf8");
   const importSpecifiers = [...src.matchAll(/(?:import|export)\s+[\s\S]*?\bfrom\s+["']([^"']+)["']/g)].map(m => m[1]);
-  assert.deepEqual(importSpecifiers, ["./corpus-linter.mjs"]);
+  assert.deepEqual(importSpecifiers, ["../../module/scripts/domain/conversion-notice.mjs", "./corpus-linter.mjs"]);
 });
 
 test("clean combat spell (Fireball) passes L0–L3 and classifies as simple-combat", () => {
@@ -502,7 +502,7 @@ test("L1 checks catch blank school, ft range fallback, multi-save truncation, mi
   const brokenTrickyCodes = new Set(auditSingleSpell({
     record: tricky,
     document: trickyBrokenDoc,
-    warnings: ['Unrecognized range distance type "ft"; fell back to "spec".'],
+    warnings: [{ code: "spell-range-distance-unknown", params: { distance: "ft", label: "ft" } }],
     degraded: false,
   }).findings.map(f => f.code));
   assert.equal(brokenTrickyCodes.has("L1_RANGE_FALLBACK_SPEC"), true);

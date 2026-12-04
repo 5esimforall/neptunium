@@ -10,6 +10,7 @@ import {
   convertFeatureRecord,
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
+import { countConversionNoticeCodes } from "../module/scripts/domain/conversion-notice.mjs";
 import { deterministicFoundryId } from "../module/scripts/domain/conversion-utils.mjs";
 import { lintConvertedCorpus } from "./lib/corpus-linter.mjs";
 import { sanitizeInnateSpellActivities } from "../module/scripts/domain/dnd5e/dnd5e-rules.mjs";
@@ -22,6 +23,7 @@ import { convertJournalRecord, convertTableRecord } from "../module/scripts/doma
 import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs";
 
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
 /** @typedef {import('../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
@@ -166,13 +168,25 @@ async function buildRecordsFromSources({ chineseDir, englishZip = null, offline 
 export function convertAndLintRecords({ snapshotId, recordsByType }) {
   /** @type {Array<{ document: Record<string, unknown>, sourceRow?: Record<string, unknown> | null, embeddedSourceByItemId?: Map<string, Record<string, unknown>> }>} */
   const convertedEntries = [];
+  /** @type {ConversionNotice[]} */
+  const notices = [];
+  /**
+   * Record a conversion result's notices for the per-code summary.
+   * @template {{ warnings: ConversionNotice[] }} T
+   * @param {T} res
+   * @returns {T}
+   */
+  const collectNotices = res => {
+    notices.push(...res.warnings);
+    return res;
+  };
 
   // Index converted spells by `(edition, normName)` for monster innate spell embedding checks
   /** @type {Map<string, Dnd5eSpellDocumentData>} */
   const spellDocByEditionAndName = new Map();
   for (const rawRec of recordsByType.get("spell") ?? []) {
     const rec = /** @type {SpellShardRecord} */ (rawRec);
-    const res = convertSpellRecord(rec, { snapshotId });
+    const res = collectNotices(convertSpellRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -187,7 +201,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("monster") ?? []) {
     const rec = /** @type {MonsterShardRecord} */ (rawRec);
-    const res = convertMonsterRecord(rec, { snapshotId });
+    const res = collectNotices(convertMonsterRecord(rec, { snapshotId }));
     // Materialize up to 8 referenced innate/atwill/spellcasting spells to verify Rule 55 & Rule 10 across corpus
     for (const spRef of res.spellReferences.slice(0, 8)) {
       const edOrder = rec.identity.rulesEdition === "2024" ? ["2024", "2014"] : ["2014", "2024"];
@@ -223,7 +237,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("item") ?? []) {
     const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-    const res = convertItemRecord(rec, { snapshotId });
+    const res = collectNotices(convertItemRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -232,7 +246,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("class") ?? []) {
     const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-    const res = convertClassRecord(rec, { snapshotId });
+    const res = collectNotices(convertClassRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -241,7 +255,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("subclass") ?? []) {
     const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-    const res = convertSubclassRecord(rec, { snapshotId });
+    const res = collectNotices(convertSubclassRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -251,7 +265,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
   for (const prop of /** @type {const} */ (["classFeature", "subclassFeature", "feat", "optionalfeature"])) {
     for (const rawRec of recordsByType.get(prop) ?? []) {
       const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-      const res = convertFeatureRecord(rec, { snapshotId });
+      const res = collectNotices(convertFeatureRecord(rec, { snapshotId }));
       convertedEntries.push({
         document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
         sourceRow: rec.english ?? rec.chinese ?? null,
@@ -261,7 +275,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("background") ?? []) {
     const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-    const res = convertBackgroundRecord(rec, { snapshotId });
+    const res = collectNotices(convertBackgroundRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -286,7 +300,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
       const rName = normalizeKeyPart(raw?.raceName);
       if (rSrc && rName) parentRace = baseRaceBySourceAndName.get(`${rSrc}|${rName}`) ?? null;
     }
-    const res = convertRaceRecord(rec, { snapshotId, parentRace });
+    const res = collectNotices(convertRaceRecord(rec, { snapshotId, parentRace }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
@@ -296,7 +310,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
   for (const prop of /** @type {const} */ (["action", "condition"])) {
     for (const rawRec of recordsByType.get(prop) ?? []) {
       const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-      const res = convertJournalRecord(rec, { snapshotId });
+      const res = collectNotices(convertJournalRecord(rec, { snapshotId }));
       convertedEntries.push({
         document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
         sourceRow: rec.english ?? rec.chinese ?? null,
@@ -306,14 +320,17 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
 
   for (const rawRec of recordsByType.get("table") ?? []) {
     const rec = /** @type {GenericEntityShardRecord} */ (rawRec);
-    const res = convertTableRecord(rec, { snapshotId });
+    const res = collectNotices(convertTableRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
       sourceRow: rec.english ?? rec.chinese ?? null,
     });
   }
 
-  return lintConvertedCorpus(convertedEntries);
+  return {
+    ...lintConvertedCorpus(convertedEntries),
+    noticeCodeCounts: countConversionNoticeCodes(notices),
+  };
 }
 
 /**
@@ -363,6 +380,7 @@ export async function runLintCorpusCli(argv) {
       errorCount: summary.errorCount,
       warningCount: summary.warningCount,
       countsByRule: summary.countsByRule,
+      noticeCodeCounts: summary.noticeCodeCounts,
       sampleReports: summary.reports.slice(0, 20),
     }, null, 2));
   } else {
@@ -372,6 +390,13 @@ export async function runLintCorpusCli(argv) {
     );
     for (const [rule, cnt] of Object.entries(summary.countsByRule).sort((a, b) => Number(a[0]) - Number(b[0]))) {
       console.log(`  Rule ${rule}: ${cnt.errors} error(s), ${cnt.warnings} warning(s)`);
+    }
+    const noticeRows = Object.entries(summary.noticeCodeCounts);
+    if (noticeRows.length > 0) {
+      console.log("Conversion notices:");
+      for (const [code, count] of noticeRows) {
+        console.log(`  ${code}: ${count}`);
+      }
     }
     const errSamples = summary.reports.filter(r => r.issues.some(i => i.severity === "error")).slice(0, 15);
     for (const rep of errSamples) {

@@ -491,7 +491,7 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
     },
   }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true });
   assert.equal(Object.values(witchBoltRes.document.system.activities)[0].effects.length, 0);
-  assert.ok(witchBoltRes.warnings.some(w => w.includes("missingId")));
+  assert.ok(witchBoltRes.warnings.some(w => w.code === "side-data-effect-unresolved" && w.params.foundryId === "missingId"));
 
   const guardians = convertSpellRecord(makeRecord({
     source: "XPHB",
@@ -585,6 +585,7 @@ test("handles zh-only structured conversion, epic level clamping, validation err
   assert.equal(epic.degraded, true);
   assert.equal(epic.document.flags.neptunium.automationSource, "chinese-structured");
   assert.deepEqual(epic.document.flags.neptunium.degradationReasons, ["epic-level-clamped"]);
+  assert.deepEqual(epic.warnings, [{ code: "epic-level-clamped", params: { level: 12 } }]);
 
   // Deterministic across repeated conversions
   const second = convertSpellRecord(makeRecord({
@@ -883,7 +884,7 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
     },
   }), { snapshotId: "snap-b1" });
   assert.deepEqual(rangeFt.document.system.range, { value: "60", units: "ft", special: "" });
-  assert.equal(rangeFt.warnings.some(w => w.includes("Unrecognized")), false);
+  assert.equal(rangeFt.warnings.some(w => w.code.startsWith("spell-range-")), false);
 
   const rangeMile = convertSpellRecord(makeRecord({
     source: "PHB",
@@ -937,7 +938,7 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
     },
   }), { snapshotId: "snap-b1" });
   assert.deepEqual(rangePlane.document.system.range, { value: "", units: "spec", special: "Same plane" });
-  assert.equal(rangePlane.warnings.some(w => w.includes("Unrecognized")), false);
+  assert.equal(rangePlane.warnings.some(w => w.code.startsWith("spell-range-")), false);
 
   // 3. L0 fixes: Booming Blade double-level rewrite & PHB Witch Bolt curated sideData fallback
   const booming = convertSpellRecord(makeRecord({
@@ -1002,7 +1003,7 @@ test("Batch 1 systemic spell fixes: conditions, ranges, formulas, multi-activity
       ],
     },
   }), { snapshotId: "snap-b1", useUpstreamSpellSideData: true });
-  assert.equal(witchBolt.warnings.some(w => w.includes("Unresolved sideData effect foundryId")), false);
+  assert.equal(witchBolt.warnings.some(w => w.code === "side-data-effect-unresolved"), false);
   assert.ok(witchBolt.document.effects.some(e => e.name === "Witch Bolt" || e.name === "巫术箭"));
 
   // 4. Multi-activity scaling (Spirit Guardians scales both; Wall of Fire initial-only stays selective)

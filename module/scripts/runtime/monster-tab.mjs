@@ -91,6 +91,7 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   labels: Dnd5eLabelResolver,
+ *   formatNotice: (notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
@@ -126,6 +127,7 @@ export function createMonsterTabController(ctx) {
     t,
     tf,
     labels,
+    formatNotice,
     editionLabel,
     libraryLabel,
     pairingLabel,
@@ -482,7 +484,7 @@ export function createMonsterTabController(ctx) {
 
       detailPane.append(detailHeader, pills, controls);
 
-      const warnBox = buildConversionWarningBox(el, t, previewResult);
+      const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
 
       const statGrid = el("dl", null, "np-props-grid");

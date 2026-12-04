@@ -31,6 +31,7 @@ import {
 export { UPSTREAM_ICON_TYPO_REPAIRS, repairUpstreamIconPath };
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 
@@ -42,7 +43,7 @@ export { UPSTREAM_ICON_TYPO_REPAIRS, repairUpstreamIconPath };
  *   defaultImg?: unknown,
  *   enrichedDefaultImg: string,
  *   fallbackImg: string,
- *   warnings?: string[],
+ *   warnings?: ConversionNotice[],
  *   contextPrefix?: string,
  * }} params
  * @returns {string}

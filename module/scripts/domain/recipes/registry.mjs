@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "../conversion-notice.mjs";
 import { normalizeKeyPart } from "../identity.mjs";
 import { extractInlineRecipe, extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 import { compileRecipe } from "./compiler.mjs";
@@ -8,6 +9,7 @@ import SPELLS_SHOWCASE_RECIPES from "./data/spells-showcase.mjs";
 import { deriveRecipeId, validateRecipe, validateRecipeList } from "./validator.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../../types/recipes.d.ts').RecipeOrigin} RecipeOrigin */
 /** @typedef {import('../../../../types/recipes.d.ts').RecipePriority} RecipePriority */
 /** @typedef {import('../../../../types/recipes.d.ts').RecipeRegistrationResult} RecipeRegistrationResult */
@@ -394,7 +396,7 @@ export function resolveEffectiveAutomation({
 }) {
   const query = { prop, source, englishName, chineseName, className, subclassName };
   const compileCtx = { ...context, isSpell: context.isSpell ?? (prop === "spell") };
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
 
   /** @type {Record<string, unknown> | null} */
@@ -438,9 +440,11 @@ export function resolveEffectiveAutomation({
   const validateAndBuildEntry = (rawRecipe, origin, defaultOverrideSrd = false) => {
     const check = validateRecipe(rawRecipe, { requireBilingual: false });
     if (!check.valid) {
-      warnings.push(
-        `Ignored invalid ${origin} recipe for "${englishName || chineseName || source}": ${check.issues.map(i => `${i.path}: ${i.message}`).join("; ")}`,
-      );
+      warnings.push(conversionNotice("recipe-invalid", {
+        origin,
+        name: englishName || chineseName || source,
+        issues: check.issues.map(i => `${i.path}: ${i.message}`).join("; "),
+      }));
       return null;
     }
     return {

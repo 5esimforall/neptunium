@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "../conversion-notice.mjs";
 import {
   ABILITY_CODE_MAP,
   createBaseActivity,
@@ -28,6 +29,7 @@ import {
 } from "./effects.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActivityActivation} Dnd5eActivityActivation */
@@ -102,7 +104,7 @@ export function resolveSideDataActivation(rawActActivation, parentActivation) {
 /**
  * Normalize `uses.recovery` array entries for `dnd5e` `5.3.3` DataModels.
  * @param {unknown} rawRecovery
- * @param {{ isSpell: boolean, isCreature: boolean, warnings: string[] }} ctx
+ * @param {{ isSpell: boolean, isCreature: boolean, warnings: ConversionNotice[] }} ctx
  * @returns {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule[]}
  */
 export function normalizeUsesRecoveryList(rawRecovery, ctx) {
@@ -144,7 +146,7 @@ export function normalizeUsesRecoveryList(rawRecovery, ctx) {
  *   level?: number,
  *   activation: { type: string, value: number | null, condition: string },
  *   idByFoundryId: Map<string, string>,
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   defaultSpellSlot?: boolean,
  *   rulesEdition?: RulesEdition,
  *   isSpell?: boolean,
@@ -297,9 +299,9 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
           castFallbackFlavor = `Cast ${spellLabel}`;
         }
         if (isClassOrSubclassFeature) {
-          ctx.warnings.push(`Downgraded "cast" activity "${actName || spellLabel || _id}" on class/subclass feature to "utility" (dnd5e 5.3.3 level-up safety, Rule 11).`);
+          ctx.warnings.push(conversionNotice("cast-activity-feature-downgraded", { activity: actName || spellLabel || _id }));
         } else {
-          ctx.warnings.push(`Downgraded unresolved "cast" activity "${actName || spellLabel || _id}" to "utility" (no resolved spell UUID).`);
+          ctx.warnings.push(conversionNotice("cast-activity-unresolved-downgraded", { activity: actName || spellLabel || _id }));
         }
       } else {
         const rawChallenge = rawSpell.challenge && typeof rawSpell.challenge === "object" && !Array.isArray(rawSpell.challenge)
@@ -546,7 +548,7 @@ export function hydrateSideDataActivities(rawActivitiesInput, ctx) {
         if (typeof refObj.foundryId === "string") {
           resolvedId = ctx.idByFoundryId.get(refObj.foundryId) ?? "";
           if (!resolvedId) {
-            ctx.warnings.push(`Unresolved sideData effect foundryId "${refObj.foundryId}" in activity "${actName || actType}".`);
+            ctx.warnings.push(conversionNotice("side-data-effect-unresolved", { foundryId: refObj.foundryId, activity: actName || actType }));
             continue;
           }
         } else if (typeof refObj._id === "string" && /^[A-Za-z0-9]{16}$/.test(refObj._id)) {

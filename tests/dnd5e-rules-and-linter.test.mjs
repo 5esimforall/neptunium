@@ -91,7 +91,9 @@ test("normalizeDnd5eFormula and wrapBareFunctionDice enforce Rules 38, 41, 44, 4
     }),
     "(@attributes.spell.level + 1)d8",
   );
-  assert.ok(doubleLevelWarnings.some(w => w.includes("double-counting")));
+  assert.deepEqual(doubleLevelWarnings, [
+    { code: "formula-double-level-rewritten", params: { replacement: "@details.level", context: "formula" } },
+  ]);
 
   // Agonizing Blast style @srd5e.name.<x>
   assert.equal(
@@ -102,7 +104,7 @@ test("normalizeDnd5eFormula and wrapBareFunctionDice enforce Rules 38, 41, 44, 4
   // Rule 41: unsupported conditional function emits warning
   const condWarnings = [];
   normalizeDnd5eFormula("if(gte(@details.level, 10), 30, 10)", { isSpell: false, warnings: condWarnings });
-  assert.ok(condWarnings.some(w => w.includes("conditional function")));
+  assert.ok(condWarnings.some(w => w.code === "formula-conditional-unsupported"));
 
   // Rule 23: legacy ActiveEffect sense key migration
   const senseWarnings = [];
@@ -110,7 +112,10 @@ test("normalizeDnd5eFormula and wrapBareFunctionDice enforce Rules 38, 41, 44, 4
     normalizeActiveEffectChangeKey("system.attributes.senses.darkvision", senseWarnings),
     "system.attributes.senses.ranges.darkvision",
   );
-  assert.equal(senseWarnings.length, 1);
+  assert.deepEqual(senseWarnings, [{
+    code: "effect-sense-key-migrated",
+    params: { key: "system.attributes.senses.darkvision", normalized: "system.attributes.senses.ranges.darkvision" },
+  }]);
 });
 
 test("normalizeConsumptionTargets and resolveCanonicalResourceIdentifier enforce Rules 13, 39, 49, 52, and 54", () => {

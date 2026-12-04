@@ -343,9 +343,66 @@ export interface SpellConversionOptions {
   extraRecipes?: readonly RuleRecipe[];
 }
 
+/** Stable codes for conversion notices emitted by domain converters (templates in `conversion-notice.mjs`). */
+export type ConversionNoticeCode =
+  | "spell-casting-time-missing"
+  | "spell-casting-time-unit-unknown"
+  | "spell-range-missing"
+  | "spell-range-distance-unknown"
+  | "spell-range-type-unknown"
+  | "spell-duration-missing"
+  | "spell-duration-unit-unknown"
+  | "spell-duration-type-unknown"
+  | "epic-level-clamped"
+  | "spell-school-unknown"
+  | "monster-feature-english-missing"
+  | "monster-cr-invalid"
+  | "monster-cr-missing"
+  | "monster-cr-unstated"
+  | "monster-cr-unknown"
+  | "monster-ability-invalid"
+  | "monster-ac-missing"
+  | "monster-hp-special"
+  | "monster-hp-missing"
+  | "monster-size-normalized"
+  | "recipe-invalid"
+  | "cast-activity-feature-downgraded"
+  | "cast-activity-unresolved-downgraded"
+  | "side-data-effect-unresolved"
+  | "effect-change-mode-unknown"
+  | "effect-sense-key-migrated"
+  | "advancement-virtual-uuid-dropped"
+  | "advancement-pseudo-uuid-dropped"
+  | "scale-value-identifier-assigned"
+  | "size-advancement-token-dropped"
+  | "formula-srd5e-rewritten"
+  | "formula-spelldc-rewritten"
+  | "formula-double-level-rewritten"
+  | "formula-ability-save-rewritten"
+  | "formula-function-dice-wrapped"
+  | "formula-item-level-replaced"
+  | "formula-conditional-unsupported"
+  | "consumption-pact-slot-rewritten"
+  | "consumption-spell-slot-normalized"
+  | "consumption-cross-activity-cleared"
+  | "consumption-target-merged"
+  | "attack-other-activity-reset"
+  | "icon-path-invalid"
+  | "damage-types-dropped"
+  | "healing-types-dropped"
+  | "damage-formula-cleared";
+
+export type ConversionNoticeParams = Readonly<Record<string, string | number>>;
+
+/** A localizable conversion note: a stable code plus display parameters filled into the code's template. */
+export interface ConversionNotice {
+  readonly code: ConversionNoticeCode;
+  readonly params: ConversionNoticeParams;
+}
+
 export interface SpellConversionResult {
   document: Dnd5eSpellDocumentData;
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
   overrideSrd?: boolean;
 }
@@ -797,7 +854,7 @@ export interface MonsterConversionOptions {
 export interface MonsterConversionResult {
   document: Dnd5eNpcDocumentData;
   spellReferences: MonsterSpellReference[];
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
   overrideSrd?: boolean;
 }
@@ -866,7 +923,7 @@ export interface GenericEntityPreviewResult {
   prop: EntityType;
   documentName: "Item" | "RollTable" | "JournalEntry";
   document: GenericEntityDocumentData;
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
   srdReused: boolean;
   srdSourceUuid: string | null;
@@ -1136,13 +1193,13 @@ export interface Dnd5eJournalDocumentData {
 
 export interface TableConversionResult {
   document: Dnd5eRollTableDocumentData;
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
 }
 
 export interface JournalConversionResult {
   document: Dnd5eJournalDocumentData;
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
 }
 
@@ -1164,7 +1221,7 @@ export interface Dnd5eGenericItemDocumentData {
 
 export interface GenericItemConversionResult {
   document: Dnd5eGenericItemDocumentData;
-  warnings: string[];
+  warnings: ConversionNotice[];
   degraded: boolean;
   overrideSrd?: boolean;
 }

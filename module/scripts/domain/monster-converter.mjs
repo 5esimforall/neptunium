@@ -1,5 +1,6 @@
 // @ts-check
 
+import { conversionNotice } from "./conversion-notice.mjs";
 import {
   ABILITY_KEYS,
   ALIGNMENT_CODE_LABELS,
@@ -35,6 +36,7 @@ export { computeProficiencyBonus };
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcDocumentData} Dnd5eNpcDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcSystemData} Dnd5eNpcSystemData */
@@ -99,7 +101,7 @@ function formatResidualBonus(delta) {
  * Parse 5etools `cr` (number, `"1/8"`, `"1/4"`, `"1/2"`, numeric string, or `{ cr, lair, coven }`).
  * Returns `null` cleanly for unstated (`"—"`, `"Unknown"`) brew CRs.
  * @param {unknown} rawCr
- * @param {string[]} [warnings]
+ * @param {ConversionNotice[]} [warnings]
  * @returns {number | null}
  */
 export function parseChallengeRating(rawCr, warnings = []) {
@@ -110,19 +112,19 @@ export function parseChallengeRating(rawCr, warnings = []) {
 
   if (typeof target === "number") {
     if (Number.isFinite(target) && target >= 0) return target;
-    warnings.push(`Invalid numeric challenge rating "${target}"; defaulted to null.`);
+    warnings.push(conversionNotice("monster-cr-invalid", { cr: target }));
     return null;
   }
 
   if (typeof target !== "string") {
-    warnings.push("Monster is missing a numeric challenge rating; defaulted CR to null (PB 2).");
+    warnings.push(conversionNotice("monster-cr-missing"));
     return null;
   }
 
   const trimmed = target.trim();
   const lower = trimmed.toLowerCase();
   if (!trimmed || trimmed === "—" || trimmed === "-" || lower === "unknown" || lower === "varies" || trimmed === "未知" || trimmed === "不详") {
-    warnings.push(`Unstated challenge rating "${trimmed || "empty"}"; defaulted CR to null (PB 2).`);
+    warnings.push(conversionNotice("monster-cr-unstated", { cr: trimmed || "empty" }));
     return null;
   }
 
@@ -135,7 +137,7 @@ export function parseChallengeRating(rawCr, warnings = []) {
   const num = Number(trimmed);
   if (Number.isFinite(num) && num >= 0) return num;
 
-  warnings.push(`Unrecognized challenge rating "${trimmed}"; defaulted CR to null (PB 2).`);
+  warnings.push(conversionNotice("monster-cr-unknown", { cr: trimmed }));
   return null;
 }
 
@@ -165,7 +167,7 @@ export function buildMonsterIdentifier(englishName) {
  * Convert ability scores and saving throws so Foundry's computed saves match 5etools exactly.
  * @param {Raw5etoolsMonster} monster
  * @param {number} pb
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @returns {{
  *   abilities: Dnd5eNpcSystemData["abilities"],
  *   rawScores: Record<string, number>,
@@ -188,7 +190,7 @@ function convertAbilities(monster, pb, warnings) {
       if (Number.isFinite(parsed) && parsed >= 1) {
         value = Math.trunc(parsed);
       } else {
-        warnings.push(`Ability "${ab}" has invalid value "${String(rawScore)}"; defaulted to 10.`);
+        warnings.push(conversionNotice("monster-ability-invalid", { ability: ab, value: String(rawScore) }));
       }
     }
 
@@ -284,13 +286,13 @@ function convertSkills(monster, abilities, pb) {
  * and flat fallback without external armor items.
  * @param {Raw5etoolsMonster} monster
  * @param {Record<string, number>} rawScores
- * @param {string[]} warnings
+ * @param {ConversionNotice[]} warnings
  * @returns {{ calc: string, flat: number | null, formula?: string | null }}
  */
 function convertArmorClass(monster, rawScores, warnings) {
   const list = Array.isArray(monster.ac) ? monster.ac : [];
   if (!list.length) {
-    warnings.push("Monster is missing numeric AC; defaulted AC to 10.");
+    warnings.push(conversionNotice("monster-ac-missing"));
     return { calc: "flat", flat: 10 };
   }
 
@@ -330,7 +332,7 @@ function convertArmorClass(monster, rawScores, warnings) {
     }
   }
 
-  warnings.push("Monster is missing numeric AC; defaulted AC to 10.");
+  warnings.push(conversionNotice("monster-ac-missing"));
   return { calc: "flat", flat: 10 };
 }
 
@@ -916,7 +918,7 @@ export function convertMonsterRecord(record, options) {
     ? options.defaultImg.trim()
     : DEFAULT_MONSTER_IMG;
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -939,9 +941,9 @@ export function convertMonsterRecord(record, options) {
   let hpMax = typeof hpObj?.average === "number" && Number.isFinite(hpObj.average) ? Math.max(0, Math.round(hpObj.average)) : 10;
   if (!hpObj || typeof hpObj.average !== "number") {
     if (hpObj?.special && typeof hpObj.special === "string") {
-      warnings.push(`Monster HP uses special value "${hpObj.special}"; defaulted HP max to 10.`);
+      warnings.push(conversionNotice("monster-hp-special", { value: hpObj.special }));
     } else {
-      warnings.push("Monster is missing numeric average HP; defaulted HP max to 10.");
+      warnings.push(conversionNotice("monster-hp-missing"));
     }
   }
   const hpFormula = typeof hpObj?.formula === "string" && hpObj.formula.trim()
@@ -1102,7 +1104,7 @@ export function convertMonsterRecord(record, options) {
   if (typeof system.traits.size !== "string" || !VALID_ACTOR_SIZES.has(system.traits.size)) {
     const rawSz = String(system.traits.size ?? "").trim().toLowerCase();
     const mappedSz = sizeAliasMap[/** @type {keyof typeof sizeAliasMap} */ (rawSz)];
-    warnings.push(`Invalid actor traits.size "${String(system.traits.size)}"; normalized to "${mappedSz ?? sizeInfo.size}".`);
+    warnings.push(conversionNotice("monster-size-normalized", { size: String(system.traits.size), normalized: mappedSz ?? sizeInfo.size }));
     system.traits.size = mappedSz ?? sizeInfo.size;
   }
 

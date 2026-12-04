@@ -5,6 +5,7 @@ import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ec
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
@@ -216,23 +217,29 @@ export function buildEntityImportControls(options) {
 }
 
 /**
- * Build a warning callout box when conversion produced warnings or degraded automation.
+ * Build a warning callout box when conversion produced notices or degraded automation.
+ * Notices render through the shared formatter; degradation reason codes without a matching notice render by code.
  * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
  * @param {(suffix: string) => string} t
- * @param {{ degraded: boolean, warnings: readonly string[] }} previewResult
- * @param {readonly string[]} [fallbackReasons]
+ * @param {(notice: { code: string, params?: Readonly<Record<string, string | number>> }) => string} formatNotice
+ * @param {{ degraded: boolean, warnings: readonly ConversionNotice[] }} previewResult
+ * @param {readonly string[]} [degradationReasons]
  * @returns {HTMLElement | null}
  */
-export function buildConversionWarningBox(el, t, previewResult, fallbackReasons = []) {
+export function buildConversionWarningBox(el, t, formatNotice, previewResult, degradationReasons = []) {
   if (!previewResult.degraded && previewResult.warnings.length === 0) return null;
   const warnBox = el("div", null, "np-warning-box");
   warnBox.append(el("strong", t(previewResult.degraded ? "Warning.DegradedTitle" : "Warning.NotesTitle")));
   const ul = el("ul");
-  for (const msg of previewResult.warnings) {
-    ul.append(el("li", msg));
+  /** @type {Set<string>} */
+  const noticeCodes = new Set(previewResult.warnings.map(notice => notice.code));
+  for (const notice of previewResult.warnings) {
+    ul.append(el("li", formatNotice(notice)));
   }
-  if (previewResult.warnings.length === 0 && fallbackReasons.length > 0) {
-    ul.append(el("li", fallbackReasons.join(", ")));
+  for (const reason of degradationReasons) {
+    if (!noticeCodes.has(reason)) {
+      ul.append(el("li", formatNotice({ code: reason, params: {} })));
+    }
   }
   warnBox.append(ul);
   return warnBox;

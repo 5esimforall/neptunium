@@ -6,15 +6,18 @@
  * Architectural invariant (`转换常见错误.md` Rule 7):
  * This module MUST NOT import or reuse parsers/normalizers from `module/scripts/domain/semantics/*`,
  * `spell-converter.mjs`, `conversion-utils.mjs`, or `dnd5e-rules.mjs`.
- * Only `lintSingleDocument` from `./corpus-linter.mjs` (itself independent) is imported.
+ * Only `lintSingleDocument` from `./corpus-linter.mjs` (itself independent) and the conversion notice
+ * formatter/counter from `conversion-notice.mjs` (reads converter notices by code) are imported.
  */
 
+import { countConversionNoticeCodes, formatConversionNotice } from "../../module/scripts/domain/conversion-notice.mjs";
 import { lintSingleDocument } from "./corpus-linter.mjs";
 
 /** @typedef {import('../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
 /** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
 /** @typedef {import('../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
@@ -46,7 +49,7 @@ import { lintSingleDocument } from "./corpus-linter.mjs";
  * @typedef {{
  *   record: SpellShardRecord,
  *   document: Dnd5eSpellDocumentData | null,
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   degraded: boolean,
  *   convertError?: string | null,
  * }} SpellAuditInputEntry
@@ -741,9 +744,9 @@ export function auditSingleSpell(entry) {
     addFinding(findings, "L0_DEGRADED", "Spell marked degraded during conversion.");
   }
 
-  for (const w of warnings) {
-    if (w.includes("Unresolved sideData effect foundryId")) {
-      addFinding(findings, "L0_UNRESOLVED_SIDEDATA_EFFECT", w);
+  for (const notice of warnings) {
+    if (notice.code === "side-data-effect-unresolved") {
+      addFinding(findings, "L0_UNRESOLVED_SIDEDATA_EFFECT", formatConversionNotice(notice));
     }
   }
 
@@ -788,11 +791,11 @@ export function auditSingleSpell(entry) {
     );
   }
 
-  for (const w of warnings) {
-    if (w.includes("Unrecognized range distance type") || w.includes("Unrecognized spell range type")) {
-      addFinding(findings, "L1_RANGE_FALLBACK_SPEC", w);
-      break;
-    }
+  const rangeFallback = warnings.find(notice => (
+    notice.code === "spell-range-distance-unknown" || notice.code === "spell-range-type-unknown"
+  ));
+  if (rangeFallback) {
+    addFinding(findings, "L1_RANGE_FALLBACK_SPEC", formatConversionNotice(rangeFallback));
   }
 
   if (Array.isArray(raw?.time) && raw.time.length > 1) {
@@ -1463,6 +1466,7 @@ export function auditSpellCorpus(entries, options = {}) {
     effectStats,
     breakdowns,
     countsByCode,
+    noticeCodeCounts: countConversionNoticeCodes(entries.flatMap(entry => entry.warnings)),
     templateTriage,
     stratifiedSample,
     recordsWithFindings: allReports.filter(r => r.findings.length > 0),

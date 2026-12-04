@@ -44,6 +44,7 @@ import { mergeSideData } from "./side-data.mjs";
 import { stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
@@ -626,7 +627,7 @@ export function convertClassRecord(record, options) {
     throw new Error(`Class "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -1071,7 +1072,7 @@ export function convertSubclassRecord(record, options) {
     throw new Error(`Subclass "${record.identity.key}" has neither English nor Chinese data.`);
   }
 
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];
@@ -1312,7 +1313,7 @@ export function convertFeatureRecord(record, options) {
   }
 
   const prop = record.identity.prop;
-  /** @type {string[]} */
+  /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
   const degradationReasons = [];

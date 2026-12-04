@@ -1,6 +1,7 @@
 // @ts-check
 
 import { BROWSABLE_GENERIC_ENTITY_SET } from "../domain/entity-index.mjs";
+import { formatConversionNotice } from "../domain/conversion-notice.mjs";
 import { normalizePreferExternalMode } from "../domain/cpr-medkit.mjs";
 import {
   createSourceCatalogLookup,
@@ -158,6 +159,8 @@ export function createNeptuniumBrowserClass(deps) {
   const t = (/** @type {string} */ suffix) => localize(`NEPTUNIUM.${suffix}`);
   const tf = (/** @type {string} */ suffix, /** @type {Record<string, unknown>} */ data) => format(`NEPTUNIUM.${suffix}`, data);
   const labels = createDnd5eLabelResolver(getDnd5eConfig ? { getConfig: getDnd5eConfig, localize } : { localize });
+  const formatNotice = (/** @type {{ code: string, params?: Readonly<Record<string, string | number>> }} */ notice) =>
+    formatConversionNotice(notice, localize);
 
   const BaseApp = getApplicationV2Base();
 
@@ -402,6 +405,7 @@ export function createNeptuniumBrowserClass(deps) {
         t,
         tf,
         labels,
+        formatNotice,
         editionLabel,
         libraryLabel,
         pairingLabel,

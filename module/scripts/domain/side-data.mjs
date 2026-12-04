@@ -25,6 +25,7 @@ import { renderEntries } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivityActivation} Dnd5eActivityActivation */
@@ -288,7 +289,7 @@ export function mergeSideDataDefinitions(base, overlay) {
  *   canonicalKey: string,
  *   level?: number,
  *   activation: { type: string, value: number | null, condition: string },
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   fallbackImg?: string,
  *   defaultSpellSlot?: boolean,
  *   rulesEdition?: RulesEdition,
@@ -588,7 +589,7 @@ export function mergeSideData({
  *   system: object,
  *   prototypeToken: Dnd5eNpcDocumentData["prototypeToken"],
  *   items: Dnd5eNpcEmbeddedItem[],
- *   warnings: string[],
+ *   warnings: ConversionNotice[],
  *   rulesEdition?: RulesEdition,
  *   locale?: AutomationLabelLocale,
  *   parentEnglishName?: string | null,
