@@ -610,7 +610,7 @@ export async function previewEntity(entityType, key, options = {}) {
 }
 
 /**
- * Fetch, convert (with SRD-first + idempotent World dependency materialization), and import an M5/M6 entity.
+ * Import an M5/M6 entity with official group-member UUIDs or idempotently materialized World dependencies.
  * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
  * @param {string} key
  * @param {string} [targetId]
@@ -800,7 +800,7 @@ Hooks.once("init", () => {
   const onStoreOrSnapshotChange = () => {
     storeOrSnapshotChangeSeq += 1;
     snapshotClient.clearCache();
-    importer.invalidateCache?.({ snapshots: true });
+    importer.invalidateCache?.();
     ecosystemBridge.invalidateCache();
     cprMedkitBridge?.invalidateCache();
     Hooks.callAll("neptuniumSnapshotChanged", {
@@ -875,10 +875,7 @@ Hooks.once("init", () => {
       off: "NEPTUNIUM.Settings.LocalMechanicsReuse.Off",
     },
     default: "all",
-    onChange: () => {
-      cprMedkitBridge?.invalidateCache();
-      triggerEcosystemSync("local mechanics reuse change");
-    },
+    onChange: () => cprMedkitBridge?.invalidateCache(),
   });
 
   game.settings?.register(MODULE_ID, SETTING_ALLOW_PLAYER_BROWSE, {
@@ -1146,21 +1143,7 @@ Hooks.on("preUpdateJournalEntry", (doc, changes, options) => {
   guardNeptuniumFlags(doc, changes, options);
 });
 
-/**
- * Invalidate cached compendium correspondence descriptors when a document inside a compendium pack changes.
- * @param {unknown} doc
- */
-function invalidatePackCacheForDoc(doc) {
-  const packId = doc && typeof doc === "object" && typeof (/** @type {{ pack?: unknown }} */ (doc)).pack === "string"
-    ? String((/** @type {{ pack?: unknown }} */ (doc)).pack).trim()
-    : "";
-  if (packId) {
-    importer.invalidateCache?.({ packId });
-  }
-}
-
 Hooks.on("createItem", (doc, options, userId) => {
-  invalidatePackCacheForDoc(doc);
   void cprMedkitBridge?.handleCreateItemHook(
     doc,
     /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (options ?? {})),
@@ -1168,24 +1151,8 @@ Hooks.on("createItem", (doc, options, userId) => {
   );
 });
 
-for (const packHook of [
-  "updateItem",
-  "deleteItem",
-  "createActor",
-  "updateActor",
-  "deleteActor",
-  "createRollTable",
-  "updateRollTable",
-  "deleteRollTable",
-]) {
-  Hooks.on(/** @type {"updateItem"} */ (packHook), doc => {
-    invalidatePackCacheForDoc(doc);
-  });
-}
-
 for (const babeleEvent of ["babele.ready", "babele.dataLoaded", "babele.reinitialized"]) {
   Hooks.on(/** @type {"babele.ready"} */ (babeleEvent), () => {
-    importer.invalidateCache?.({ packs: true });
     cprMedkitBridge?.invalidateCache();
   });
 }

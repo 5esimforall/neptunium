@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
-import { describeSnapshotEntry } from "../module/scripts/domain/entry-correspondence.mjs";
+import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { buildDeliverySummary } from "../module/scripts/runtime/delivery-summary.mjs";
 import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
@@ -27,16 +28,12 @@ const source = { book: "XPHB", rules: "2024" };
 const packUuid = (pack, id) => `Compendium.${pack}.Item.${id}`;
 const pack = (collection, label, documents, calls = []) => ({
   collection, documentName: "Item", metadata: { label },
-  async getIndex() {
-    return new Map(documents.map(({ _id, type, name, img, system }) => [_id, {
-      _id, type, name, img, system: { source: system.source, level: 1 },
-    }]));
-  },
+  getIndex() { assert.fail("member loading must not index an installed pack"); },
   async getDocument(id) {
     calls.push(packUuid(collection, id));
     const doc = documents.find(doc => doc._id === id);
     // Real Document fields are not own enumerable properties. Only plain source data belongs in composition.
-    return doc ? { toObject: () => structuredClone(doc) } : null;
+    return doc ? { visible: doc.visible, toObject: () => structuredClone(doc) } : null;
   },
 });
 const spell = (id, extra = {}) => ({
@@ -51,16 +48,27 @@ test("world import and its rendered preview credit book mechanics and a differen
   const book = pack(bookId, "玩家手册", [spell("book", { system: {
     source, activities: { bookSave: { _id: "bookSave", type: "save", name: "Save" } },
   } })], loads);
-  const gallery = pack(artId, "法术图鉴", [spell("painting", { img: art })], loads);
+  const gallery = pack(artId, "法术图鉴", [spell("painting", { img: art }), spell("namesake")], loads);
+  const srd = pack("dnd5e.spells24", "SRD", [spell("srd")], loads);
+  const publisher = pack("publisher.spells", "Publisher", [spell("publisher")], loads);
+  const installed = new Map([gallery, book, publisher, srd].map(p => [p.collection, p]));
+  installed.values = () => assert.fail("the Foundry collection should be addressed by group member UUID, not enumerated");
+  const catalog = catalogFixture([[identity.key, "2024", packUuid(bookId, "book"), packUuid(srd.collection, "srd"),
+    packUuid(publisher.collection, "publisher"), packUuid(artId, "painting"), "Item.world"]], "unreviewed");
   const writes = [];
   const importer = createSpellImporter({
-    snapshotClient: {}, getSettings: () => settings, getPacks: () => [gallery, book],
+    snapshotClient: {}, getSettings: () => settings, getPacks: () => installed,
+    getTruesightCatalog: () => catalog, getItems: () => [{ uuid: "Item.world", name: "Signal", type: "spell", system: { source } }],
     canCreateWorldItem: () => true, createItem: async data => { writes.push(data); return data; },
   });
 
   const prepared = await importer.prepareSpellDocument(record);
   assert.deepEqual(writes, [], "preview must not create a world document");
-  assert.deepEqual(loads.sort(), [packUuid(artId, "painting"), packUuid(bookId, "book")]);
+  assert.deepEqual(loads.sort(), [packUuid(artId, "painting"), packUuid(bookId, "book"), packUuid(srd.collection, "srd"),
+    packUuid(publisher.collection, "publisher")].sort(), "the unreviewed world already has deterministic members, not the gallery namesake");
+  assert.deepEqual(prepared.provenance.mechanics.rejected.map(r => r.uuid).sort(),
+    [packUuid(srd.collection, "srd"), packUuid(publisher.collection, "publisher"), packUuid(artId, "painting"), "Item.world"].sort());
+  assert.equal(prepared.delivery.existingWorldUuid, "Item.world");
   const imported = await importer.importSpellData(prepared.document, "world", { externalHandover: prepared.provenance.externalHandover });
   assert.equal(writes.length, 1);
   assert.equal(imported.system.activities.bookSave.type, "save");
@@ -124,35 +132,43 @@ test("member adapter includes all reviewed peers and exact visible world copies,
   const skipped = [];
   const unreadable = pack("a-broken-pack.spells", "", [spell("stub")]);
   unreadable.getDocument = async () => { throw new Error("member removed after indexing"); };
+  // The virtual UUID and an owned embedded Item reach different groups. An old/hidden copy must not seed either.
+  const blocked = [
+    { collection: "hidden.pack", visible: false }, { collection: "chris-premades.spells" },
+    { collection: "gambits-premades.spells" }, { collection: "midi-item-showcase-community.spells" },
+    { collection: "other.fallback", metadata: { flags: { truesight: { delivery: "fallback" } } } },
+    { collection: "cold.vault", metadata: { flags: { truesight: { delivery: "cold" } } } },
+    { collection: "boss-loot-assets-premium.icons" }, { collection: "neptunium.spells" },
+  ].map(meta => ({ ...meta, documentName: "Item", getDocument() { skipped.push(meta.collection); return spell("blocked"); } }));
+  const hiddenDoc = pack("publisher.hidden", "", [spell("masked", { visible: false })]);
+  const ungrouped = pack("dnd-namesake.spells", "", [spell("identical")], skipped);
+  const projection = catalogFixture([
+    [identity.key, "2024", ...peers, packUuid(unreadable.collection, "stub"), packUuid(hiddenDoc.collection, "masked"),
+      ...blocked.map(p => packUuid(p.collection, "blocked")), "Item.hidden", "Actor.hidden.Item.copy", "Actor.limited.Item.copy"],
+    [ownedCopy.uuid, "2024", embedded.uuid],
+    [old.uuid, "2024", packUuid(ungrouped.collection, "identical")],
+  ]);
   const catalog = createEntryCatalog({
     snapshotClient: {},
     getItems: () => [copy("Item.first"), copy("Item.second"), old, copy("Item.hidden", { visible: false })],
-    getActors: () => [{ id: "hero", items: [embedded, ownedCopy] }, { id: "hidden", visible: false, items: [copy("Actor.hidden.Item.copy")] }],
-    getPacks: () => [
-      reviewed, unreadable, pack("ambiguous.items", "", [spell("duplicate1"), spell("duplicate2")]),
-      ...[{ collection: "hidden.pack", visible: false }, { collection: "chris-premades.spells" },
-        { collection: "cold.vault", metadata: { flags: { truesight: { delivery: "cold" } } } }].map(meta => ({
-        ...meta, documentName: "Item", getIndex() { skipped.push(meta.collection); return new Map(); },
-      })),
+    getUser: () => ({ id: "player" }),
+    getActors: () => [
+      { id: "hero", testUserPermission: (user, permission) => user.id === "player" && permission === "OBSERVER", items: [embedded, ownedCopy] },
+      { id: "hidden", visible: false, items: [copy("Actor.hidden.Item.copy")] },
+      { id: "limited", visible: true, testUserPermission: () => false, get items() { assert.fail("LIMITED may not inspect inventory"); } },
     ],
-    getTruesightCatalog: () => ({
-      read: seeds => {
-        assert.deepEqual(new Set(seeds), new Set([virtual, "Item.first", "Item.second", ownedCopy.uuid]));
-        return {
-          entries: { [virtual]: { key: "group", status: "member" } },
-          groups: { group: { members: [virtual, ...peers, embedded.uuid, "Item.hidden"] } },
-        };
-      },
-    }),
+    getPacks: () => [reviewed, unreadable, hiddenDoc, ungrouped, ...blocked],
+    getTruesightCatalog: () => projection,
   });
-  const members = await catalog.resolveComposeMembers(describeSnapshotEntry(record), { snapshotId });
+  const members = await catalog.resolveComposeMembers(identity, { snapshotId, expectedType: "spell" });
+  assert.deepEqual(projection.calls, [[virtual, "Item.first", "Item.second", ownedCopy.uuid]]);
   assert.deepEqual(skipped, []);
+  assert.equal(members.length, 8, "only four world rows, three publisher rows and the vanished member");
   assert.deepEqual(members.filter(m => m.role === "world").map(m => m.uuid).sort(), [ownedCopy.uuid, embedded.uuid, "Item.first", "Item.second"]);
   assert.deepEqual(members.filter(m => m.packId === reviewed.collection).map(m => m.uuid).sort(), peers.slice(0, 3));
   assert.equal(members.find(m => m.uuid === peers[2]).rulesEdition, "2014"); // composition rejects even reviewed cross-edition art
   const missing = members.find(m => m.packId === unreadable.collection);
   assert.equal(missing.document, null);
-  assert.equal(members.some(m => m.packId === "ambiguous.items"), false);
   assert.equal(members.filter(m => m.packId === reviewed.collection).every(m => m.role === "publisher-pack" && m.document.name), true);
 
   const preview = await createSpellImporter({ snapshotClient: {}, getSettings: () => settings, entryCatalog: catalog }).prepareSpellDocument(record);
@@ -166,14 +182,16 @@ test("member adapter includes all reviewed peers and exact visible world copies,
   assert.ok(preview.delivery.existingWorldUuid);
 });
 
-test("a live declared edition supersedes a stale index; an unstamped body does not override the index with a UUID guess", async () => {
-  const packId = "dnd5e.spells"; // Normally inferred as 2014, but this index row explicitly declares 2024.
+test("a live declared edition supersedes stale catalog rules; an unstamped member uses its own projected edition", async () => {
+  const packId = "dnd5e.spells"; // A package name or another group member is not evidence of this document's edition.
   const donor = pack(packId, "SRD", [spell("signal")]);
   const img = "icons/magic/light/beam.webp";
   const uuid = packUuid(packId, "signal");
   let bodySource = { rules: "classic" };
+  const projection = catalogFixture([[identity.key, "2024", uuid]]);
   donor.getDocument = async () => ({ uuid, toObject: () => ({ ...spell("signal"), uuid, img, system: { source: bodySource } }) });
-  const importer = createSpellImporter({ snapshotClient: {}, getSettings: () => settings, getPacks: () => [donor] });
+  const importer = createSpellImporter({ snapshotClient: {}, getSettings: () => settings, getPacks: () => [donor],
+    getTruesightCatalog: () => projection });
   const mismatch = await importer.prepareSpellDocument(record);
   assert.notEqual(mismatch.document.img, img);
   assert.deepEqual(mismatch.provenance.visual.rejected, [{ uuid, reason: "edition-mismatch" }]);
@@ -181,6 +199,63 @@ test("a live declared edition supersedes a stale index; an unstamped body does n
   const same = await importer.prepareSpellDocument(record);
   assert.equal(same.document.img, img);
   assert.equal(same.provenance.visual.uuid, uuid);
+  projection.getMember(uuid).rules = "2014"; // Group still says 2024. Do not cache a previous decision.
+  assert.deepEqual((await importer.prepareSpellDocument(record)).provenance.visual.rejected, [{ uuid, reason: "edition-mismatch" }]);
+});
+
+test("inactive, not-ready or failed catalog: preview and import keep the native conversion, not even stale copy artwork", async () => {
+  const external = pack("dnd5e.spells24", "", [spell("signal")]);
+  const copy = { uuid: "Item.ours", name: "Edited copy", type: "spell", img: "worlds/custom.webp",
+    flags: { neptunium: { prop: identity.prop, key: identity.key, snapshotId } } };
+  const base = convertSpellRecord(record, { snapshotId, nameMode: "zh", descriptionLanguage: "zh" }).document;
+  const notReady = catalogFixture([[identity.key, "2024", packUuid(external.collection, "signal")]], "not-ready");
+  const failed = { getStatus: () => ({ status: "ready" }), read() { throw Error("index unavailable"); } };
+  const becameUnavailable = { ...catalogFixture([[identity.key, "2024", packUuid(external.collection, "signal")]], "not-ready"),
+    getStatus: () => ({ status: "ready" }) };
+  for (const truesight of [null, notReady, failed, becameUnavailable]) {
+    let packReads = 0;
+    const catalog = createEntryCatalog({
+      snapshotClient: {}, getTruesightCatalog: () => truesight, getPacks: () => { packReads++; return [external]; },
+      getItems: () => [copy, { ...copy, uuid: "Item.other", flags: {} },
+        { ...copy, uuid: "Item.hidden", visible: false }],
+    });
+    const members = await catalog.resolveComposeMembers(identity, { snapshotId });
+    assert.deepEqual(members.map(({ role, uuid }) => [role, uuid]), [["world", copy.uuid]]);
+    const importer = createSpellImporter({ snapshotClient: {}, getSettings: () => settings, entryCatalog: catalog,
+      canCreateWorldItem: () => true, createItem: async data => data });
+    const { document, delivery } = await importer.prepareSpellDocument(record);
+    const imported = await importer.importSpellData(document);
+    assert.deepEqual(imported.system, base.system);
+    assert.equal(imported.name, base.name);
+    assert.equal(imported.img, base.img);
+    assert.equal(delivery.mechanicsSource, "english-structured");
+    assert.equal(delivery.mechanicsUuid, null);
+    assert.deepEqual(delivery.visualSources.map(v => v.source), ["base"]);
+    assert.equal(delivery.existingWorldUuid, copy.uuid);
+    assert.equal(packReads, 0);
+  }
+  assert.deepEqual(notReady.calls, [], "a known not-ready index is not awaited");
+  assert.equal(becameUnavailable.calls.length, 2, "ignore a projection that became unreadable after getStatus");
+});
+
+test("default module adapter ignores a disabled or incompatible catalog and reloads the current projection for each request", async t => {
+  const installedGame = Object.getOwnPropertyDescriptor(globalThis, "game");
+  t.after(() => { if (installedGame) Object.defineProperty(globalThis, "game", installedGame); else delete globalThis.game; });
+  const p = pack("dnd5e.spells24", "SRD", [spell("grouped")]);
+  const uuid = packUuid(p.collection, "grouped");
+  const mod = { active: false, api: { apiVersion: 1, catalog: catalogFixture([[identity.key, "2024", uuid]]) } };
+  Object.defineProperty(globalThis, "game", { configurable: true, value: { modules: new Map([["truesight", mod]]) } });
+  const catalog = createEntryCatalog({ snapshotClient: {}, getPacks: () => [p] });
+  const read = async () => (await catalog.resolveComposeMembers(identity, { snapshotId })).map(m => m.uuid);
+  assert.deepEqual(await read(), []);
+  mod.active = true;
+  mod.api.apiVersion = 2;
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(mod.api.catalog.calls, []);
+  mod.api.apiVersion = 1;
+  assert.deepEqual(await read(), [uuid]);
+  mod.api.catalog = catalogFixture([]); // Permissions or effective membership changed.
+  assert.deepEqual(await read(), []);
 });
 
 test("creation follows the edition-bound expectation and one-shot intent, not a second unconditional handover", async () => {

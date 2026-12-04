@@ -136,7 +136,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "updateRollTable",
       "deleteRollTable",
     ]) {
-      assert.ok(hooks.has(packHook), `Expected hook ${packHook} to be registered`);
+      assert.equal(hooks.has(packHook), false, `No local correspondence pool to invalidate on ${packHook}`);
     }
 
     for (const fn of hooks.get("init")) fn();

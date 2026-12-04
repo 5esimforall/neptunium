@@ -1,3 +1,4 @@
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
@@ -772,21 +773,6 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
         collection: "dnd-players-handbook.spells",
         documentName: "Item",
         locked: true,
-        async getIndex() {
-          return new Map([
-            [
-              "srd24ArcBurst001",
-              {
-                _id: "srd24ArcBurst001",
-                uuid: "Compendium.dnd-players-handbook.spells.Item.srd24ArcBurst001",
-                name: "Arcane Burst",
-                type: "spell",
-                img: "icons/magic/lightning/bolt-blue.webp",
-                system: { level: 2, source: { book: "PHB", rules: "2024" } },
-              },
-            ],
-          ]);
-        },
         async getDocument() {
           return {
             uuid: "Compendium.dnd-players-handbook.spells.Item.srd24ArcBurst001",
@@ -805,21 +791,6 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
         collection: "dnd5e.items",
         documentName: "Item",
         locked: true,
-        async getIndex() {
-          return new Map([
-            [
-              "srd14Torch000001",
-              {
-                _id: "srd14Torch000001",
-                uuid: "Compendium.dnd5e.items.Item.srd14Torch000001",
-                name: "Torch",
-                type: "equipment",
-                img: "icons/sundries/lights/torch-brown.webp",
-                system: { source: { book: "PHB", rules: "2014" } },
-              },
-            ],
-          ]);
-        },
         async getDocument() {
           return {
             uuid: "Compendium.dnd5e.items.Item.srd14Torch000001",
@@ -849,6 +820,10 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
         localMechanicsReuseMode: "official-only",
       }),
       getPacks: () => packs,
+      getTruesightCatalog: () => catalogFixture([
+        [upstreamSpell.identity.key, "2024", "Compendium.dnd-players-handbook.spells.Item.srd24ArcBurst001"],
+        ["item|phb|torch", "2014", "Compendium.dnd5e.items.Item.srd14Torch000001"],
+      ]),
     });
 
     const plainSpellNoImg = {

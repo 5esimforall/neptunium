@@ -1,7 +1,6 @@
 // @ts-check
 
 import { EXTERNAL_AUTOMATION_FLAG_MODULES } from "./cpr-medkit.mjs";
-import { canReuseMechanicsForTier } from "./entry-correspondence.mjs";
 import {
   DEFAULT_SKIP_ASSET_MODULES,
   toPlainActivities,
@@ -9,13 +8,10 @@ import {
   toPlainEffects,
 } from "./srd-reuse.mjs";
 
-/** @typedef {import('../../../types/correspondence.d.ts').CorrespondenceTier} CorrespondenceTier */
 /** @typedef {import('../../../types/correspondence.d.ts').HotPackSafetyCheckResult} HotPackSafetyCheckResult */
 /** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/correspondence.d.ts').PackClassification} PackClassification */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
-/** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryPackLike} FoundryPackLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellAutomationSource} SpellAutomationSource */
 
@@ -55,33 +51,9 @@ export function normalizeLocalMechanicsReuseMode(raw) {
 }
 
 /**
- * Resolve concrete edition tag (`"2014" | "2024" | null`) purely from pack metadata or package/collection convention.
- * @param {FoundryPackLike} pack
- * @param {string} packageName
- * @returns {"2014" | "2024" | null}
- */
-function inferOfficialPackEditionFromMeta(pack, packageName) {
-  const rawRules = typeof pack.metadata?.flags?.dnd5e?.rules === "string"
-    ? pack.metadata.flags.dnd5e.rules.trim().toLowerCase()
-    : "";
-  if (rawRules === "2014" || rawRules === "classic") return "2014";
-  if (rawRules === "2024" || rawRules === "one") return "2024";
-  if (packageName === "dnd5e") {
-    return /24$/.test(pack.collection) ? "2024" : "2014";
-  }
-  if (packageName === "dnd-tashas-cauldron") {
-    return "2014";
-  }
-  if (packageName.startsWith("dnd-")) {
-    return "2024";
-  }
-  return null;
-}
-
-/**
  * Classify a Foundry compendium pack purely from pack metadata without hardcoded official-pack tables.
  * External automation packs (`chris-premades`, `gambits-premades`, `midi-item-showcase-community`, `automated-crafted-creations`)
- * are strictly isolated from local pack indexing and reuse.
+ * are never composition donors.
  * @param {FoundryPackLike} pack
  * @returns {PackClassification}
  */
@@ -100,8 +72,6 @@ export function classifyCompendiumPack(pack) {
       packageName,
       role: "virtual-self",
       packLabel,
-      officialEdition: null,
-      priorityRank: 900,
     };
   }
 
@@ -111,8 +81,6 @@ export function classifyCompendiumPack(pack) {
       packageName,
       role: "skip-asset",
       packLabel,
-      officialEdition: null,
-      priorityRank: 950,
     };
   }
 
@@ -122,8 +90,6 @@ export function classifyCompendiumPack(pack) {
       packageName,
       role: "external-automation",
       packLabel,
-      officialEdition: null,
-      priorityRank: 850,
     };
   }
 
@@ -133,8 +99,6 @@ export function classifyCompendiumPack(pack) {
       packageName,
       role: "official-srd",
       packLabel,
-      officialEdition: inferOfficialPackEditionFromMeta(pack, packageName),
-      priorityRank: 200,
     };
   }
 
@@ -144,8 +108,6 @@ export function classifyCompendiumPack(pack) {
       packageName,
       role: "official-book",
       packLabel,
-      officialEdition: inferOfficialPackEditionFromMeta(pack, packageName),
-      priorityRank: 100,
     };
   }
 
@@ -156,8 +118,6 @@ export function classifyCompendiumPack(pack) {
     role: "hot-pack",
     subRole,
     packLabel,
-    officialEdition: null,
-    priorityRank: subRole === "publisher-pack" ? 300 : 400,
   };
 }
 
@@ -224,19 +184,13 @@ function inspectActivities53(rawActivities) {
 }
 
 /**
- * Inspect whether a candidate hot-pack document passes the dnd5e 5.3 mechanism reuse safety gate.
- * Rejects cross-edition visual-siblings, edition mismatches, official spells backed only by
- * unversioned community entries (unless explicitly grouped by Truesight), legacy 3.x shells,
- * external automation macro flags, and empty stubs that would erase synthesized mechanics.
+ * Check the dnd5e 5.3 structure of a same-edition hot-pack member. Composition
+ * already checks the edition for every role; this gate rejects legacy 3.x shells,
+ * external automation macro flags and empty stubs that would erase synthesized mechanics.
  * @param {{
  *   candidateDoc: Record<string, unknown> | null | undefined,
  *   convertedDoc?: Record<string, unknown> | null,
  *   entityType: EntityType,
- *   matchTier: CorrespondenceTier,
- *   candidateEdition?: RulesEdition,
- *   snapshotEdition: RulesEdition,
- *   snapshotLibrary: LibraryKind | "unknown",
- *   hasExplicitPeer?: boolean,
  * }} params
  * @returns {HotPackSafetyCheckResult}
  */
@@ -244,40 +198,14 @@ export function validateHotPackMechanismCandidate({
   candidateDoc,
   convertedDoc = null,
   entityType,
-  matchTier,
-  candidateEdition = "unknown",
-  snapshotEdition,
-  snapshotLibrary,
-  hasExplicitPeer = false,
 }) {
   if (!candidateDoc || typeof candidateDoc !== "object") {
     return { eligible: false, reason: "missing-document" };
-  }
-  if (!canReuseMechanicsForTier(matchTier)) {
-    return { eligible: false, reason: "tier-visual-only" };
   }
 
   const sys = candidateDoc.system && typeof candidateDoc.system === "object"
     ? /** @type {Record<string, unknown>} */ (candidateDoc.system)
     : {};
-  const sysSrc = sys.source && typeof sys.source === "object"
-    ? /** @type {Record<string, unknown>} */ (sys.source)
-    : null;
-  const rawSysRules = typeof sysSrc?.rules === "string" ? sysSrc.rules.trim().toLowerCase() : "";
-  /** @type {RulesEdition} */
-  const docEdition = rawSysRules === "2014" || rawSysRules === "classic"
-    ? "2014"
-    : (rawSysRules === "2024" || rawSysRules === "one" ? "2024" : "unknown");
-  const effectiveCandEdition = candidateEdition !== "unknown" ? candidateEdition : docEdition;
-
-  if (snapshotEdition === "2014" || snapshotEdition === "2024") {
-    if ((effectiveCandEdition === "2014" || effectiveCandEdition === "2024") && effectiveCandEdition !== snapshotEdition) {
-      return { eligible: false, reason: "edition-mismatch" };
-    }
-    if (snapshotLibrary === "official" && effectiveCandEdition === "unknown" && !hasExplicitPeer) {
-      return { eligible: false, reason: "edition-unknown-for-official" };
-    }
-  }
 
   if (hasForeignAutomationFlags(candidateDoc.flags)) {
     return { eligible: false, reason: "foreign-automation-flags" };

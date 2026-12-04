@@ -26,7 +26,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **已完成** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
-| **架构收敛：收集、认定与组装** | **进行中**（导入与预览已接入组装） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
+| **架构收敛：收集、认定与组装** | **进行中**（导入与预览已按 Truesight 有效成员组装） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
 
 ### 架构收敛：收集、认定与组装
 
@@ -34,8 +34,8 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 | 现状 | 目标 |
 | --- | --- |
-| [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的过渡入口 `resolveComposeMembers` 归集 [本地同代际对应](module/scripts/domain/entry-correspondence.mjs)、Truesight 已确认同组成员及当前快照的既有世界副本 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
-| Truesight 已提供确定性与已审核成员投影；Neptunium 的 fallback 索引已提供[逐类型身份证据](ECOSYSTEM_CONTRACT.md#2-虚拟索引行如何证明对应) | 组装与刷新统一消费该投影；证据不足或同一侧的实现不唯一时不自行认定 |
+| [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的 `resolveComposeMembers` 已只从 Truesight 有效组取外部成员；目录不可用时只识别自身世界副本，交付自身转换。检索虚拟行使用自身图标 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
+| Truesight 已提供确定性与已审核成员投影；Neptunium 的 fallback 索引提供[逐类型身份证据](ECOSYSTEM_CONTRACT.md#2-虚拟索引行如何证明对应)，导入与预览已消费该投影，刷新尚待迁移 | 组装与刷新统一消费该投影；证据不足或同一侧的实现不唯一时不自行认定 |
 | 导入与预览已接入 [compose.mjs](module/scripts/domain/compose.mjs)：文本、机制与视觉分开记账；`automationSource` 和 `DeliverySummary` 均投影自出处。配方阶梯只在原生底座内生效 | 纯领域组装函数按文本、规则机制、视觉三个维度独立挑选，输出文档与逐维度出处表；配方是规则机制维度的候选，交付摘要只渲染出处表 |
 | 世界刷新经 `matchWorldDocumentToSnapshot`（底层为 `matchFoundryToSnapshotIndex`）自行对齐未标记文档 | 刷新即对 Truesight 认定的成员重新组装，再逐维度比较 |
 | Medkit 候选靠 `skipExternalProbe` 阻止递归探测外部自动化 | Medkit 候选是“规则机制维度固定为 Neptunium”的一次组装，结构上不再回调 Medkit |
@@ -45,7 +45,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 1. **Truesight 确定性对应层**：成员关系加入免审核层，处理身份在任一侧不唯一、GM 分开决定与证据变化；Slow Insert 与 fvtt-zh-aliases 消费同一份有效投影并回归验证。
 2. **补齐身份证据（已完成）**：经 Bifrost 注册的按需条目携带出版来源、英文原名、规则代际与可证实的类型上下文；[消费者测试](tests/truesight-identity.test.mjs) 覆盖免审对应及保持独立的边界。
 3. **组装函数**：在 `module/scripts/domain/` 实现逐维度组装与出处表，取代 L1–L4 与 `srd-reuse` 的裁决；浏览器交付摘要改为渲染出处表。
-4. **移除自有对应**：删除 `entry-catalog` 与 `entry-correspondence` 中匹配外部合集和世界文档的部分，组装与刷新改读 Truesight 成员关系；未启用 Truesight 时只交付自身转换。
+4. **移除自有对应（组装侧 C6 已完成）**：已删除快照到外部合集的本地匹配、合集索引池及检索列表的视觉配对。组装改读 Truesight；无可读目录时只交付自身转换。世界文档到快照的本地反查暂供 C7 刷新、C8 Medkit，待两方迁移后移除。
 5. **统一交付**：导入、拖放、存量刷新与 Medkit 候选改走同一组装入口，移除 `skipExternalProbe`。
 
 验收覆盖：
@@ -60,7 +60,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 ### 核心职责与减负（待决）
 
 “Babele 静态补译”（迁移至 [tools/babele-gap-pack.mjs](tools/babele-gap-pack.mjs)）与“DOM 测试夹具”（抽取至 [tests/helpers/dom-stub.mjs](tests/helpers/dom-stub.mjs)）已完成收敛。
-原先待决的“世界刷新范围”与“全局搜索图标”随架构收敛解决：未标记世界文档的识别与检索列表的跨合集匹配都改由 Truesight 成员关系提供，Neptunium 删除对应的维护责任，用户保留这两项能力。剩余待决事项如下：
+原先待决的“世界刷新范围”与“全局搜索图标”纳入架构收敛：未标记世界文档的识别将在 C7 改读 Truesight；检索列表已直接使用条目自身的索引图标，同组立绘在预览和导入时选择。剩余待决事项如下：
 
 | 待决事项 | 建议归属 | 可删除的维护责任 | 采纳后用户失去的能力 |
 | --- | --- | --- | --- |

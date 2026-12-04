@@ -8,12 +8,16 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 
 | 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
 | --- | --- | --- |
-| **Neptunium** | 5etools 离线双语快照、按需原生转换、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供携带确定性对应证据的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
-| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；Neptunium 在导入与存量文档对齐时可选只读查询 Truesight 已确认的同组 UUID，不修改 Truesight 状态。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
+| **Neptunium** | 5etools 离线双语快照、按需转换与按维度组装、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供携带确定性对应证据的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
+| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；组装的外部成员只来自当前客户端 [catalog API v1](../truesight/module/README.md#目录与状态) 的有效成员投影（确定性对应 + 已审核关系）；不发布审核、不改组。存量刷新和 Medkit 仍沿用已有的世界文档反查路径。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 通过 Bifrost `delivery: "fallback"` 让位给冷库与热合集，并通过 `libWrapper` 声明互跳各自拖放载荷，绝不直接调用 Cold Fish API、索引或读取冷库分片正文。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
 | **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport`（默认 `"player-and-standalone"`）在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方（携带 `pack: "neptunium"` 与 `flags["chris-premades"].info` 以兼容 `ItemMedkit` 与 `ActorMedkit`）参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在世界可控刷新及离线 Babele 补缺导出中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
+
+**预览与导入怎样消费成员**：以条目的虚拟 UUID 及 `flags.neptunium` 中 `(prop, key, snapshotId)` 一致的可见世界副本为种子，在启用的 `game.modules.get("truesight").api`（`apiVersion === 1`）上调用 `catalog.read(seeds)`。只消费状态为 `member` 的种子所指向的 `groups.get(key).members`；`ready` 和 `unreviewed` 均可读，后者无需等待首次审核。按 UUID 去重，按当前玩家的可见性筛选（角色内嵌 Item 要求对角色至少有 `OBSERVER` 权限），只加载真实热合集和世界文档；正文未声明规则代际时，可读该成员自己的 `catalog.getMember(uuid).rules`。CPR / GPS / MISC 等自动化包即使在组中也只走独立的 Medkit 通道。
+
+**目录不可用时**：未启用、接口不兼容、未就绪或读取失败时，不等待索引、不自行扫描合集。Neptunium 只凭自己的 flags 报告可见世界副本；未成组的自身副本只供“已存在”标记，预览和导入的文本、机制与视觉仍取自身转换。Quick Insert 使用条目自身的索引图标，不依赖目录就绪，也不代表组装后的立绘。
 
 所有共享的零依赖跨模组适配层（`truesight-pack-bridge.mjs`、`quick-insert-bridge.mjs`、`drop-interceptor.mjs`、`lru-cache.mjs`）均由 [Bifrost](../bifrost/README.md) 统一维护并同步至 `module/scripts/shared/`，消费方只需依赖稳定契约结构而无需硬编码模块内部实现。
 
@@ -104,7 +108,7 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 - **拖放与按需物化**：`installDocumentDropInterceptor` 在 `Item`、`Actor`、`RollTable`、`JournalEntry` 的 `fromDropData` 上拦截 Neptunium 拖放载荷，按需拉取分片并转换为原生文档；对 `Actor`、`RollTable`、`JournalEntry` 先按 `flags.neptunium.key` 复用当前快照已存在的世界文档，避免重复创建。世界启用 libWrapper 时，拦截以 `neptunium` 名义注册为 `MIXED` 包装（目标为 `CONFIG.<type>.documentClass.fromDropData`，系统子类替换核心类时另加核心基类），只认领 Neptunium 载荷，其余载荷交给链上其他包装；Neptunium 与 Cold Fish 互相声明认领自身载荷时跳过对方属于预期，不触发 libWrapper 冲突提示。未启用 libWrapper 时直接替换 `fromDropData`，多提供方逐层透传。
 - **来源指针剥离**：在 `getDocument`、`fromDropData` 与所有 `import*Data` 写入路径之前，均强制执行 `Compendium.neptunium.*` 剥离（清除 `_stats.compendiumSource` 中的虚拟前缀）。
 - **日志链接边界**：Quick Insert 的 `getJournalLink()` 仅在世界内已存在真实持久化文档时返回 `@UUID[<真实UUID>]{<名称>}`；未导入条目仅返回纯文本名称，不向日志正文注入失效虚拟链接。
-- **依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，优先绑定同代际真实官方合集 UUID，否则先在托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。
+- **依赖物化边界**：职业、子职、背景与种族的 `Advancement`（`ItemGrant` / `ItemChoice`）在导入或刷新规则机制时，先解析快照内引用。允许机制复用时，优先绑定该快照条目的可见、同代际官方同组成员 UUID；否则复用已存在的可见自身文档，或在显式物化时于托管世界文件夹内幂等创建依赖 `Item` 并写入真实 `Item.<id>`，绝不残留虚拟或伪 UUID。
 
 ## 四、公开模块 API（`apiVersion: 1`）与生命周期 Hook
 
@@ -139,7 +143,7 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | `neptuniumRecipesChanged` | Neptunium 触发 | 载荷为 `{ origin: "world" \| "api", registeredIds?: string[], removedCount?: number, invalidCount?: number }`。在修改 `customRecipesJson` 世界设置或调用 `registerRecipes` / `unregisterRecipes` 成功变更运行期配方后触发，外部只读监听方可据此提示或刷新派生 preview。 |
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
-| `babele.ready` / `babele.dataLoaded` / `babele.reinitialized` | Neptunium 监听 | 在 Babele 加载或重载译文后使合集对应与 Medkit 缓存失效，保证对第三方合集 `originalName` 的只读识别始终新鲜。 |
+| `babele.ready` / `babele.dataLoaded` / `babele.reinitialized` | Neptunium 监听 | 在 Babele 加载或重载译文后使 Medkit 候选缓存失效。组装不持有外部合集对应缓存。 |
 | `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（显式导入 Item 依据组装时的目标、同代际探测和本次预览选择在创建后移交，抑制重复触发）。 |
 
 ## 五、干净退场保证

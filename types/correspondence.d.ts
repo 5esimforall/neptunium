@@ -165,29 +165,6 @@ export interface DescribeFoundryOptions {
   sourceBooks?: Readonly<Record<string, string>> | null;
 }
 
-export interface FoundryCorrespondenceIndexOptions {
-  packId?: string | null;
-  documentName?: string | null;
-  packPriority?: readonly string[];
-  sourceAliasMap?: ReadonlySourceAliasLookup | null;
-  sourceBooks?: Readonly<Record<string, string>> | null;
-  sourceBooksByPack?:
-    | ReadonlyMap<string, Readonly<Record<string, string>>>
-    | Readonly<Record<string, Readonly<Record<string, string>>>>
-    | null;
-}
-
-export interface FoundryCorrespondenceIndex<TRaw = unknown> {
-  entries: FoundryEntryDescriptor<TRaw>[];
-  byUuid: Map<string, FoundryEntryDescriptor<TRaw>>;
-  byNeptuniumKey: Map<string, FoundryEntryDescriptor<TRaw>[]>;
-  byPropSourceName: Map<string, FoundryEntryDescriptor<TRaw>[]>;
-  byPropName: Map<string, FoundryEntryDescriptor<TRaw>[]>;
-  byBaseItem: Map<string, FoundryEntryDescriptor<TRaw>[]>;
-  packRank: Map<string, number>;
-  totalIndexed: number;
-}
-
 export interface SnapshotCorrespondenceIndexInput {
   spells?: readonly SpellIndexEntry[];
   monsters?: readonly MonsterIndexEntry[];
@@ -226,15 +203,6 @@ export interface CorrespondenceMatchMiss<TCandidate> {
 export type CorrespondenceMatchResult<TCandidate> =
   | CorrespondenceMatchHit<TCandidate>
   | CorrespondenceMatchMiss<TCandidate>;
-
-export interface MatchSnapshotToFoundryOptions {
-  allowVisualSibling?: boolean;
-  requireConcreteEdition?: boolean;
-  explicitPeerUuids?: ReadonlySet<string> | Iterable<string> | null;
-  packPriority?: readonly string[] | null;
-  allowMissingCandidateOwner?: boolean;
-  sourceAliasMap?: ReadonlySourceAliasLookup | null;
-}
 
 export interface MatchFoundryToSnapshotOptions {
   allowVisualSibling?: boolean;
@@ -292,8 +260,6 @@ export interface PackClassification {
   role: EntrySourceRole;
   subRole?: HotPackSubRole;
   packLabel: string;
-  officialEdition: "2014" | "2024" | null;
-  priorityRank: number;
 }
 
 export interface HotPackSafetyCheckResult {
@@ -301,18 +267,15 @@ export interface HotPackSafetyCheckResult {
   reason: string | null;
 }
 
-export interface CorrespondenceMatchCandidate {
-  role: "official-book" | "official-srd" | "hot-pack";
-  packId: string;
-  packLabel: string;
-  packageName: string;
-  uuid: string;
-  id: string;
-  tier: CorrespondenceTier;
-  canReuseMechanics: boolean;
-  rulesEdition: RulesEdition;
-  img: string | null;
-  descriptor: FoundryEntryDescriptor<SrdSpellLike>;
+/** Read-only subset of Truesight API v1. A scoped read expands groups, not peer entry DTOs. */
+export interface TruesightCatalogReader {
+  getStatus(): { status: string };
+  read(uuids: readonly string[]): {
+    status: string;
+    entries: ReadonlyMap<string, { key: string | null; status: string }>;
+    groups: ReadonlyMap<string, { members: readonly string[] }>;
+  };
+  getMember(uuid: string): { key: string | null; status: string; rules?: RulesEdition | null } | undefined;
 }
 
 export interface DeliverySummary {

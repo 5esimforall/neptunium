@@ -5,9 +5,8 @@ import {
   convertFeatureRecord,
   convertSubclassRecord,
   extractClassDependencyRefs,
-  resolveParentClassIdentifier,
 } from "../domain/class-converter.mjs";
-import { composeDocument, provenanceToDeliverySummary } from "../domain/compose.mjs";
+import { compareComposeMembers, composeDocument, provenanceToDeliverySummary } from "../domain/compose.mjs";
 import { buildAsciiIdentifier, deterministicFoundryId } from "../domain/conversion-utils.mjs";
 import { normalizePreferExternalMode, shouldHandoverOnImport } from "../domain/cpr-medkit.mjs";
 import { sanitizeInnateSpellActivities } from "../domain/dnd5e/dnd5e-rules.mjs";
@@ -23,7 +22,6 @@ import {
 import { normalizeKeyPart, shardBucket } from "../domain/identity.mjs";
 import { convertItemRecord, extractItemAttachedSpellRefs } from "../domain/item-converter.mjs";
 import { convertMonsterRecord } from "../domain/monster-converter.mjs";
-import { OFFICIAL_SOURCE_CODE_SET } from "../domain/official-sources.mjs";
 import {
   convertBackgroundRecord,
   convertRaceRecord,
@@ -43,8 +41,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/correspondence.d.ts').ReadonlySourceAliasLookup} ReadonlySourceAliasLookup */
 /** @typedef {import('../../../types/correspondence.d.ts').SnapshotCorrespondenceIndex} SnapshotCorrespondenceIndex */
-/** @typedef {import('../../../types/correspondence.d.ts').SnapshotDependencyQuery} SnapshotDependencyQuery */
-/** @typedef {import('../../../types/correspondence.d.ts').SnapshotEntryDescriptor} SnapshotEntryDescriptor */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
@@ -78,21 +74,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 
 const SPELL_TAG_RE = /@spell\[([^|\]]+)(?:\|([^\]]+))?\]/gi;
-
-/**
- * Check whether a 5etools source abbreviation or book alias belongs to the official catalog.
- * @param {string | null | undefined} rawSource
- * @returns {boolean}
- */
-function isOfficialSourceRef(rawSource) {
-  if (!rawSource) return false;
-  if (OFFICIAL_SOURCE_CODE_SET.has(normalizeKeyPart(rawSource))) return true;
-  const resolved = resolveSourceCodes(rawSource, { allowUnknownDirect: false });
-  for (const code of resolved) {
-    if (OFFICIAL_SOURCE_CODE_SET.has(code)) return true;
-  }
-  return false;
-}
 
 /**
  * Strip any defensive `Compendium.neptunium.*` source pointer so imported documents never persist virtual UUIDs.
@@ -163,7 +144,7 @@ function extractSideDataSpellTagRefs(sideData, rulesEdition) {
  *   getJournals?: () => unknown,
  *   getFolders?: () => unknown,
  *   getUser?: () => { id?: string, isGM?: boolean } | null | undefined,
- *   getTruesightCatalog?: () => unknown,
+ *   getTruesightCatalog?: () => import('../../../types/correspondence.d.ts').TruesightCatalogReader | null | undefined,
  *   canCreateWorldItem?: () => boolean,
  *   createItem?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
  *   canCreateWorldActor?: () => boolean,
@@ -188,12 +169,7 @@ export function createSpellImporter(deps) {
     getJournals = () => (typeof game !== "undefined" ? game.journal : undefined),
     getFolders = () => (typeof game !== "undefined" ? game.folders : undefined),
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
-    getTruesightCatalog = () => {
-      if (typeof game === "undefined") return null;
-      const mod = game.modules?.get?.("truesight");
-      if (!mod || mod.active === false) return null;
-      return mod.api?.catalog ?? null;
-    },
+    getTruesightCatalog,
     canCreateWorldItem = () => {
       const user = getUser();
       if (user?.isGM) return true;
@@ -288,6 +264,7 @@ export function createSpellImporter(deps) {
     getActors,
     getTables,
     getJournals,
+    getUser,
     getTruesightCatalog,
     resolveActiveSnapshotContext: resolveActiveContext,
   });
@@ -312,21 +289,19 @@ export function createSpellImporter(deps) {
   /**
    * Load the visible group and probe only the edition of this base. Keep this read-only
    * input around if real dependency UUIDs subsequently require another conversion.
-   * @param {SnapshotEntryDescriptor} snapDesc
-   * @param {ReadonlySourceAliasLookup} sourceAliasMap
    * @param {ComposeBase["document"]} document
    * @param {ItemPreparationOptions & { nameMode?: SpellDisplayNameMode, skipExternalProbe?: boolean }} options
    * @returns {Promise<Omit<ComposeInput, "base">>}
    */
-  async function resolveDeliveryInputs(snapDesc, sourceAliasMap, document, options) {
-    const { snapshotId, rulesEdition } = document.flags.neptunium;
+  async function resolveDeliveryInputs(document, options) {
+    const { prop, key, snapshotId, rulesEdition } = document.flags.neptunium;
     const settings = getSettings();
     const preferences = {
       localMechanicsReuseMode: normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode),
       nameMode: options.nameMode ?? settings.defaultNameMode,
     };
-    const members = await entryCatalog.resolveComposeMembers(snapDesc, { snapshotId, sourceAliasMap });
-    if (getEntityDocumentName(snapDesc.prop) !== "Item" || options.skipExternalProbe || options.targetId?.startsWith("pack:")) {
+    const members = await entryCatalog.resolveComposeMembers({ prop, key }, { snapshotId, expectedType: "type" in document ? document.type : undefined });
+    if (getEntityDocumentName(prop) !== "Item" || options.skipExternalProbe || options.targetId?.startsWith("pack:")) {
       return { members, preferences };
     }
     const probe = await getCprMedkitBridge()?.probeExternalAutomations?.(document).catch(() => null);
@@ -528,6 +503,7 @@ export function createSpellImporter(deps) {
   }
 
   /**
+   * C8: remove this hint adapter with the legacy Medkit candidate lookup.
    * Inspect lightweight manifest & index-level recipe metadata for `recipes-only` short-circuiting without loading shards.
    * @param {{ prop?: EntityType | null, key?: string | null, snapshotId?: string | null }} [options]
    * @returns {Promise<{
@@ -659,9 +635,7 @@ export function createSpellImporter(deps) {
       useUpstreamSpellSideData: overrides.useUpstreamSpellSideData,
     });
 
-    const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
-    const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
-    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
+    const inputs = await resolveDeliveryInputs(converted.document, overrides);
     return {
       ...composeDelivery({ ...record.identity, ...converted, entityType: "spell", documentName: "Item" }, inputs),
       warnings: converted.warnings,
@@ -879,9 +853,7 @@ export function createSpellImporter(deps) {
       extraRecipes: overrides.extraRecipes,
     });
 
-    const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
-    const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
-    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
+    const inputs = await resolveDeliveryInputs(converted.document, overrides);
     return {
       ...composeDelivery({ ...record.identity, ...converted, entityType: "monster", documentName: "Actor" }, inputs),
       spellReferences: converted.spellReferences,
@@ -1036,47 +1008,35 @@ export function createSpellImporter(deps) {
     const makeSpellLookupKey = (/** @type {{ name: string, source?: string }} */ r) =>
       `${normalizeKeyPart(r.name)}|${normalizeKeyPart(r.source)}`;
 
+    /**
+     * A reference identifies a snapshot entry first. Only a visible, same-edition official
+     * member of that entry can supply a pack UUID; otherwise bind/materialize our own Item.
+     * @param {"classFeature" | "subclassFeature" | "feat" | "spell"} prop
+     * @param {GenericEntityIndexEntry | SpellIndexEntry} entry
+     * @param {RulesEdition} refEdition
+     */
+    async function existingDependencyUuid(prop, entry, refEdition) {
+      if (allowOfficialMechanics && refEdition !== "unknown" && entry.rulesEdition === refEdition) {
+        const members = await entryCatalog.resolveComposeMembers({ prop, key: entry.key }, {
+          snapshotId: ctx.snapshotId, expectedType: prop === "spell" ? "spell" : "feat",
+        });
+        const official = members.filter(m => m.document && m.rulesEdition === refEdition
+          && (m.role === "official-book" || m.role === "official-srd")).sort(compareComposeMembers);
+        if (official.length) return official[0].uuid;
+      }
+      return materializedByKey.get(`${prop}|${entry.key}`)
+        ?? entryCatalog.findExistingWorldDocument(prop, entry.key, ctx.snapshotId)?.uuid ?? null;
+    }
+
     // 1. Resolve feature dependencies
     let missingDependencies = false;
-    const parentIsOfficial = record.identity.library === "official";
     for (const fRef of featureRefs) {
       const fKey = makeFeatureLookupKey(fRef);
       if (featureUuidMap.has(fKey)) continue;
 
       /** @type {string | null} */
       let resolvedUuid = null;
-      const clsIdent = fRef.className ? resolveParentClassIdentifier(fRef.className, null, fRef.className) : null;
-      const allowFeatureSrd = fRef.prop === "feat"
-        ? (parentIsOfficial || isOfficialSourceRef(fRef.source))
-        : parentIsOfficial;
-
-      if (allowOfficialMechanics && allowFeatureSrd && fRef.rulesEdition !== "unknown") {
-        const tryOfficialFeature = async (/** @type {string} */ featName) => {
-          /** @type {SnapshotDependencyQuery} */
-          const q = {
-            prop: fRef.prop,
-            englishName: featName,
-            source: fRef.source,
-            rulesEdition: fRef.rulesEdition,
-            classIdentifier: clsIdent,
-            subclassShortName: fRef.subclassShortName ?? null,
-            level: fRef.level ?? null,
-          };
-          return entryCatalog.resolveDependencyTarget(q, {
-            expectedType: "feat",
-            allowOfficialMechanics: true,
-            allowHotPackMechanics: false,
-            sourceAliasMap: ctx.sourceAliasMap,
-          });
-        };
-        const srdHit = (await tryOfficialFeature(fRef.name))
-          ?? (fRef.baseName && fRef.baseName !== fRef.name ? await tryOfficialFeature(fRef.baseName) : null);
-        if (srdHit?.uuid) {
-          resolvedUuid = srdHit.uuid;
-        }
-      }
-
-      if (!resolvedUuid && typeof snapshotClient.fetchEntityIndex === "function") {
+      if (typeof snapshotClient.fetchEntityIndex === "function") {
         let pool = featurePoolCache.get(fRef.prop);
         if (!pool) {
           pool = await entryCatalog.getSnapshotCorrespondencePool(ctx.storePath, ctx.snapshotId, [fRef.prop], ctx.sourceAliasMap);
@@ -1088,9 +1048,7 @@ export function createSpellImporter(deps) {
             : null);
 
         if (matched) {
-          resolvedUuid = materializedByKey.get(`${fRef.prop}|${matched.key}`)
-            ?? entryCatalog.findExistingWorldDocument(fRef.prop, matched.key, null, { includeHidden: true })?.uuid
-            ?? null;
+          resolvedUuid = await existingDependencyUuid(fRef.prop, matched, fRef.rulesEdition);
           if (!resolvedUuid) missingDependencies = true;
           if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
             try {
@@ -1147,66 +1105,46 @@ export function createSpellImporter(deps) {
 
       /** @type {string | null} */
       let resolvedUuid = null;
-      const allowSpellSrd = !sRef.source || isOfficialSourceRef(sRef.source);
-      if (allowOfficialMechanics && allowSpellSrd && sRef.rulesEdition !== "unknown") {
-        const srdHit = await entryCatalog.resolveDependencyTarget(
-          { prop: "spell", englishName: sRef.name, source: sRef.source, rulesEdition: sRef.rulesEdition },
-          {
-            expectedType: "spell",
-            allowOfficialMechanics: true,
-            allowHotPackMechanics: false,
-            sourceAliasMap: ctx.sourceAliasMap,
-          },
-        );
-        if (srdHit?.uuid) {
-          resolvedUuid = srdHit.uuid;
-        }
+      if (!spellPoolCache) {
+        spellPoolCache = await entryCatalog.getSnapshotCorrespondencePool(ctx.storePath, ctx.snapshotId, ["spell"], ctx.sourceAliasMap);
       }
-
-      if (!resolvedUuid) {
-        if (!spellPoolCache) {
-          spellPoolCache = await entryCatalog.getSnapshotCorrespondencePool(ctx.storePath, ctx.snapshotId, ["spell"], ctx.sourceAliasMap);
-        }
-        const matched = matchSpellRefInSnapshotPool(
-          { englishName: sRef.name, source: sRef.source },
-          spellPoolCache,
-          sRef.rulesEdition,
-          ctx.sourceAliasMap,
-        );
-        if (matched) {
-          resolvedUuid = materializedByKey.get(`spell|${matched.key}`)
-            ?? entryCatalog.findExistingWorldDocument("spell", matched.key, null, { includeHidden: true })?.uuid
-            ?? null;
-          if (!resolvedUuid) missingDependencies = true;
-          if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
-            try {
-              const { record: spRecord } = await loadRecordForKey(matched.key, matched, { snapshotId: ctx.snapshotId });
-              const spPrepared = await prepareSpellDocument(spRecord, {
-                snapshotId: ctx.snapshotId,
-                nameMode: ctx.nameMode,
-                descriptionLanguage: ctx.descriptionLanguage,
-                skipExternalProbe: true,
-              });
-              const folderId = await ensureManagedDependencyFolder("spells");
-              const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(spPrepared.document)));
-              stripVirtualCompendiumSource(payload);
-              if (folderId) payload.folder = folderId;
-              const created = /** @type {{ id?: string, _id?: string, uuid?: string } | null} */ (
-                await runWithCreateSuppression(
-                  () => createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
-                  matched.key,
-                )
-              );
-              const createdUuid = typeof created?.uuid === "string" && created.uuid.trim()
-                ? created.uuid.trim()
-                : (created?.id || created?._id ? `Item.${created.id ?? created._id}` : null);
-              if (createdUuid && !createdUuid.startsWith("Compendium.neptunium.")) {
-                resolvedUuid = createdUuid;
-                materializedByKey.set(`spell|${matched.key}`, createdUuid);
-              }
-            } catch (spErr) {
-              console.warn(`neptunium | Failed to materialize dependency spell "${sRef.name}":`, spErr);
+      const matched = matchSpellRefInSnapshotPool(
+        { englishName: sRef.name, source: sRef.source },
+        spellPoolCache,
+        sRef.rulesEdition,
+        ctx.sourceAliasMap,
+      );
+      if (matched) {
+        resolvedUuid = await existingDependencyUuid("spell", matched, sRef.rulesEdition);
+        if (!resolvedUuid) missingDependencies = true;
+        if (!resolvedUuid && ctx.materializeDependencies && canCreateWorldItem()) {
+          try {
+            const { record: spRecord } = await loadRecordForKey(matched.key, matched, { snapshotId: ctx.snapshotId });
+            const spPrepared = await prepareSpellDocument(spRecord, {
+              snapshotId: ctx.snapshotId,
+              nameMode: ctx.nameMode,
+              descriptionLanguage: ctx.descriptionLanguage,
+              skipExternalProbe: true,
+            });
+            const folderId = await ensureManagedDependencyFolder("spells");
+            const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(spPrepared.document)));
+            stripVirtualCompendiumSource(payload);
+            if (folderId) payload.folder = folderId;
+            const created = /** @type {{ id?: string, _id?: string, uuid?: string } | null} */ (
+              await runWithCreateSuppression(
+                () => createItem(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
+                matched.key,
+              )
+            );
+            const createdUuid = typeof created?.uuid === "string" && created.uuid.trim()
+              ? created.uuid.trim()
+              : (created?.id || created?._id ? `Item.${created.id ?? created._id}` : null);
+            if (createdUuid && !createdUuid.startsWith("Compendium.neptunium.")) {
+              resolvedUuid = createdUuid;
+              materializedByKey.set(`spell|${matched.key}`, createdUuid);
             }
+          } catch (spErr) {
+            console.warn(`neptunium | Failed to materialize dependency spell "${sRef.name}":`, spErr);
           }
         }
       }
@@ -1298,8 +1236,8 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Convert a generic M5/M6 entity shard record, resolving dependencies (SRD-first + idempotent World materialization
-   * when requested). Only materialize missing grants when composition actually keeps base advancement.
+   * Convert an M5/M6 record and bind dependencies to visible official group members or existing World Items.
+   * Only materialize missing grants on request when composition actually keeps base advancement.
    * @param {EntityType} entityType
    * @param {GenericEntityShardRecord} record
    * @param {Partial<GenericItemConversionOptions> & ItemPreparationOptions & { materializeDependencies?: boolean }} [overrides]
@@ -1315,14 +1253,12 @@ export function createSpellImporter(deps) {
     const nameMode = overrides.nameMode ?? settings.defaultNameMode;
     const descriptionLanguage = overrides.descriptionLanguage ?? settings.defaultDescriptionLanguage;
 
-    const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
     if (entityType === "action" || entityType === "condition" || entityType === "table") {
-      const snapDesc = describeSnapshotEntry(record, { sourceAliasMap });
       const options = { snapshotId, nameMode, descriptionLanguage, defaultImg: overrides.defaultImg };
       const base = entityType === "table"
         ? { ...convertTableRecord(record, options), ...record.identity, entityType, documentName: /** @type {const} */ ("RollTable") }
         : { ...convertJournalRecord(record, options), ...record.identity, entityType, documentName: /** @type {const} */ ("JournalEntry") };
-      const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, base.document, overrides);
+      const inputs = await resolveDeliveryInputs(base.document, overrides);
       return {
         prop: entityType, documentName: base.documentName,
         ...composeDelivery(base, inputs),
@@ -1333,19 +1269,7 @@ export function createSpellImporter(deps) {
       throw new Error(localize("NEPTUNIUM.Error.UnsupportedEntityType", { type: entityType }));
     }
 
-    const parentClsIdent = entityType === "classFeature" || entityType === "subclassFeature" || entityType === "subclass"
-      ? resolveParentClassIdentifier(
-          (record.english ?? record.chinese)?.className,
-          record.identity.qualifier,
-          record.identity.key,
-        )
-      : null;
-
-    const snapDesc = describeSnapshotEntry(
-      parentClsIdent ? { ...record, classIdentifier: parentClsIdent } : record,
-      { sourceAliasMap },
-    );
-
+    const sourceAliasMap = await entryCatalog.getSnapshotSourceAliasMap(ctx.storePath, snapshotId);
     const parentRace = entityType === "race"
       ? (overrides.parentRace ?? await loadParentRaceIfNeeded(record, ctx.storePath, snapshotId, sourceAliasMap))
       : null;
@@ -1368,7 +1292,7 @@ export function createSpellImporter(deps) {
       resolveSpellUuid: overrides.resolveSpellUuid ?? refs?.resolveSpellUuid,
     });
     let converted = convert(bindings);
-    const inputs = await resolveDeliveryInputs(snapDesc, sourceAliasMap, converted.document, overrides);
+    const inputs = await resolveDeliveryInputs(converted.document, overrides);
     const assemble = () => composeDelivery({ ...record.identity, ...converted, entityType, documentName: "Item" }, inputs);
     let result = assemble();
     if (overrides.materializeDependencies && entityType !== "item" && bindings?.missingDependencies
@@ -1384,6 +1308,7 @@ export function createSpellImporter(deps) {
   }
 
   /**
+   * C7/C8: retire this legacy reverse-matching path when world refresh and Medkit migrate.
    * Deterministically claim or match a persisted World Document (either carrying `flags.neptunium` or a legacy
    * non-Neptunium `Item` / `Actor` / `RollTable` / `JournalEntry`) back to an entry in the active snapshot.
    * Defaults `allowVisualSibling` to `false` so only `"explicit"`, `"strict-identity"`, and `"same-edition-reprint"`
@@ -1651,42 +1576,8 @@ export function createSpellImporter(deps) {
     throw new Error(localize("NEPTUNIUM.Error.UnsupportedImportTarget", { target: targetId }));
   }
 
-  /**
-   * Resolve visual icons in a single O(N) pass across official and installed compendium pack indexes
-   * for virtual search registration (`Slow Insert` / `Quick Insert` / `Truesight`) without fetching full documents.
-   * Builds at most one `FoundryCorrespondenceIndex` per `(documentName, pool)` across the entire batch.
-   * @param {{
-   *   spells?: readonly SpellIndexEntry[],
-   *   monsters?: readonly MonsterIndexEntry[],
-   *   generics?: readonly GenericEntityIndexEntry[],
-   *   snapshotId: string | null,
-   *   storePath: string,
-   * }} params
-   * @returns {Promise<Map<string, string>>}
-   */
-  async function resolveBatchIndexIcons({
-    spells = [],
-    monsters = [],
-    generics = [],
-    snapshotId,
-    storePath,
-  }) {
-    const mode = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode);
-    if (mode === "off") return new Map();
-    return entryCatalog.resolveBatchVisuals({
-      spells,
-      monsters,
-      generics,
-      snapshotId,
-      storePath,
-      mode,
-    });
-  }
-
   return {
     resolveActiveContext,
-    resolveBatchIndexIcons,
-    findOfficialSrdEntityDocument: entryCatalog.findOfficialEntityDocument,
     findExistingWorldDocument: entryCatalog.findExistingWorldDocument,
     loadRecordForKey,
     prepareSpellDocument,

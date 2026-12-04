@@ -15,13 +15,11 @@ import {
 } from "../domain/ecosystem.mjs";
 import { BROWSABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
 import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/source-catalog.mjs";
-import { normalizeLocalMechanicsReuseMode } from "../domain/source-tier.mjs";
 import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
 import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
 import { createTruesightPackBridge } from "../shared/truesight-pack-bridge.mjs";
 import { findWorldNeptuniumDocument } from "./runtime-utils.mjs";
 
-/** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumEcosystemSyncSummary} NeptuniumEcosystemSyncSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
@@ -149,7 +147,6 @@ function buildKnownPublicationChecker(truesightApi) {
  *     snapshotStorePath: string,
  *     defaultNameMode: SpellDisplayNameMode,
  *     defaultDescriptionLanguage: SpellDescriptionLanguage,
- *     localMechanicsReuseMode?: LocalMechanicsReuseMode,
  *     allowPlayerBrowse: boolean,
  *     globalSearchEntities: NeptuniumGlobalSearchEntities,
  *     globalSearchLibraries: NeptuniumGlobalSearchLibraries,
@@ -276,11 +273,11 @@ export function createNeptuniumEcosystemBridge(deps) {
     if (!key) return null;
     if (typeof importer.findExistingWorldDocument === "function") {
       return /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */ (
-        importer.findExistingWorldDocument(prop, key, preferredSnapshotId, { includeHidden: false })
+        importer.findExistingWorldDocument(prop, key, preferredSnapshotId)
       );
     }
     return /** @type {{ uuid: string, id: string, document: WorldNeptuniumDocLike } | null} */ (
-      findWorldNeptuniumDocument(getWorldCollection, prop, key, preferredSnapshotId, { includeHidden: false })
+      findWorldNeptuniumDocument(getWorldCollection, prop, key, preferredSnapshotId)
     );
   }
 
@@ -666,8 +663,7 @@ export function createNeptuniumEcosystemBridge(deps) {
         const snapshotId = ctx.snapshotId;
         const storePath = ctx.storePath;
         const lang = getLang();
-        const mode = normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode);
-        const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}|${mode}`;
+        const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}`;
 
         if (preparedDatasetKey !== nextKey) {
           const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
@@ -698,17 +694,6 @@ export function createNeptuniumEcosystemBridge(deps) {
             }
           }
 
-          const batchIconMap = typeof importer.resolveBatchIndexIcons === "function"
-            ? await importer.resolveBatchIndexIcons({
-                spells: scopedSpells,
-                monsters: scopedMonsters,
-                generics: scopedGenerics,
-                snapshotId,
-                storePath,
-              })
-            : new Map();
-          if (seq !== syncSeq) return lastSummary;
-
           const sourceCatalog = createSourceCatalogLookup(sourceCatalogEntries);
           /** @type {Map<string, { prop: EntityType, key: string }>} */
           const uuidMap = new Map();
@@ -732,7 +717,6 @@ export function createNeptuniumEcosystemBridge(deps) {
           for (const entry of scopedSpells) {
             const shaped = reconstructSpellIndexShape(entry, {
               nameMode: settings.defaultNameMode,
-              defaultImg: batchIconMap.get(entry.key),
             });
             uuidMap.set(shaped.uuid, { prop: "spell", key: entry.key });
             spellById.set(shaped._id, entry);
@@ -746,7 +730,6 @@ export function createNeptuniumEcosystemBridge(deps) {
           for (const entry of scopedMonsters) {
             const shaped = reconstructMonsterIndexShape(entry, {
               nameMode: settings.defaultNameMode,
-              defaultImg: batchIconMap.get(entry.key),
             });
             uuidMap.set(shaped.uuid, { prop: "monster", key: entry.key });
             monsterById.set(shaped._id, entry);
@@ -762,7 +745,6 @@ export function createNeptuniumEcosystemBridge(deps) {
             if (!packMeta || packMeta.docType === "Actor") continue;
             const shaped = reconstructGenericEntityIndexShape(entry, {
               nameMode: settings.defaultNameMode,
-              defaultImg: batchIconMap.get(entry.key),
             });
             uuidMap.set(shaped.uuid, { prop: entry.prop, key: entry.key });
             genericById.set(shaped._id, entry);

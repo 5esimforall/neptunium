@@ -3,38 +3,20 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { buildVirtualCompendiumUuid, buildVirtualEntryId } from "../module/scripts/domain/ecosystem.mjs";
-import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosystem-bridge.mjs";
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
+import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { root } from "../tools/workspace.mjs";
 
-test("importer requests rich pack index fields and composes same-edition official mechanics and art without visual-sibling fallback", async () => {
-  /** @type {string[][]} */
-  const requestedFieldCalls = [];
+test("importer loads only grouped documents and composes same-edition official mechanics and art without visual-sibling fallback", async () => {
   let spells24GetDocumentCalls = 0;
+  let unrelatedItemLoads = 0;
 
   const packs = [
     {
       collection: "dnd-tashas-cauldron.tcoe-character-options",
       documentName: "Item",
       locked: true,
-      async getIndex(opts) {
-        requestedFieldCalls.push(opts?.fields ?? []);
-        return new Map([
-          [
-            "tcoeMindWhip0001",
-            {
-              _id: "tcoeMindWhip0001",
-              uuid: "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001",
-              name: "塔莎心灵鞭挞",
-              type: "spell",
-              img: "modules/dnd-tashas-cauldron/assets/spells/mind-whip.webp",
-              flags: { babele: { originalName: "Tasha's Mind Whip" } },
-              system: { level: 2, source: { book: "TCoE", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument(id) {
         if (id !== "tcoeMindWhip0001") return null;
         return {
@@ -54,22 +36,6 @@ test("importer requests rich pack index fields and composes same-edition officia
       collection: "dnd5e.spells24",
       documentName: "Item",
       locked: true,
-      async getIndex(opts) {
-        requestedFieldCalls.push(opts?.fields ?? []);
-        return new Map([
-          [
-            "phbsplCountersp0",
-            {
-              _id: "phbsplCountersp0",
-              uuid: "Compendium.dnd5e.spells24.Item.phbsplCountersp0",
-              name: "Counterspell",
-              type: "spell",
-              img: "icons/magic/defensive/shield-barrier-deflect-teal.webp",
-              system: { level: 3, source: { book: "XPHB", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         spells24GetDocumentCalls += 1;
         return {
@@ -88,44 +54,15 @@ test("importer requests rich pack index fields and composes same-edition officia
       collection: "dnd5e.items",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "srdLongsword0001",
-            {
-              _id: "srdLongsword0001",
-              uuid: "Compendium.dnd5e.items.Item.srdLongsword0001",
-              name: "Longsword",
-              type: "weapon",
-              img: "icons/weapons/swords/sword-broad-steel.webp",
-              system: { type: { value: "martialM", baseItem: "longsword" }, source: { book: "SRD 5.1", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
-        throw new Error("Should reuse index row img directly for non-monster visual-sibling hit");
+        unrelatedItemLoads++;
+        return null;
       },
     },
     {
       collection: "dnd-dungeon-masters-guide.bastions",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "dmgBastArcStudy0",
-            {
-              _id: "dmgBastArcStudy0",
-              uuid: "Compendium.dnd-dungeon-masters-guide.bastions.Item.dmgBastArcStudy0",
-              name: "Arcane Study",
-              type: "facility",
-              img: "modules/dnd-dungeon-masters-guide/assets/bastions/arcane-study.webp",
-              system: { source: { book: "XDMG", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
       async getDocument(id) {
         if (id !== "dmgBastArcStudy0") return null;
         return {
@@ -145,21 +82,6 @@ test("importer requests rich pack index fields and composes same-edition officia
       collection: "dnd5e.monsters",
       documentName: "Actor",
       locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "srdHellHound0001",
-            {
-              _id: "srdHellHound0001",
-              uuid: "Compendium.dnd5e.monsters.Actor.srdHellHound0001",
-              name: "Hell Hound",
-              type: "npc",
-              img: "tokens/fiend/hell-hound.webp",
-              system: { details: { cr: 3 }, source: { book: "MM", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd5e.monsters.Actor.srdHellHound0001",
@@ -191,9 +113,14 @@ test("importer requests rich pack index fields and composes same-edition officia
       localMechanicsReuseMode: "official-only",
     }),
     getPacks: () => packs,
+    getTruesightCatalog: () => catalogFixture([
+      ["spell|tce|tasha's mind whip", "2014", "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001"],
+      ["bastion|xdmg|arcane study", "2024", "Compendium.dnd-dungeon-masters-guide.bastions.Item.dmgBastArcStudy0"],
+      ["monster|mm|en:hell hound", "2014", "Compendium.dnd5e.monsters.Actor.srdHellHound0001"],
+    ]),
   });
 
-  // 1. 2014 TCE spell hits Stage 1 strict-identity in dnd-tashas-cauldron.tcoe-character-options
+  // 1. The 2014 spell has a grouped official-book document.
   const mindWhip = await importer.prepareSpellDocument({
     identity: {
       key: "spell|tce|tasha's mind whip",
@@ -228,26 +155,6 @@ test("importer requests rich pack index fields and composes same-edition officia
   assert.ok(Object.hasOwn(mindWhip.document.system.activities, "tcoeAct000000001"));
   assert.equal(mindWhip.document.flags.neptunium.automationSource, "official-book");
   assert.equal(mindWhip.document.flags.neptunium.sourcePackId, "dnd-tashas-cauldron.tcoe-character-options");
-
-  // Verify rich index fields were requested
-  assert.ok(requestedFieldCalls.length > 0);
-  for (const requiredField of [
-    "img",
-    "type",
-    "flags.babele.originalName",
-    "flags.neptunium.englishName",
-    "flags.neptunium.key",
-    "system.identifier",
-    "system.classIdentifier",
-    "system.requirements",
-    "system.prerequisites",
-    "system.source",
-    "system.type",
-    "system.level",
-    "system.details.cr",
-  ]) {
-    assert.ok(requestedFieldCalls[0].includes(requiredField), `Missing index field: ${requiredField}`);
-  }
 
   // 2. 2014 PHB Counterspell misses 2014 (no 2014 PHB pack installed) and does NOT borrow cross-edition 2024 art/mechanics
   const counterspell14 = await importer.prepareSpellDocument({
@@ -315,6 +222,7 @@ test("importer requests rich pack index fields and composes same-edition officia
   };
 
   const flameSwordPrepared = await importer.prepareEntityDocument("item", flameSwordRecord);
+  assert.equal(unrelatedItemLoads, 0, "an ungrouped pack is not inspected for art");
   assert.equal(flameSwordPrepared.provenance.visual.source, "base");
   assert.equal(flameSwordPrepared.srdSourceUuid, null);
   assert.notEqual(flameSwordPrepared.document.img, "icons/weapons/swords/sword-broad-steel.webp");
@@ -400,37 +308,16 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
       collection: "neptunium.spells",
       documentName: "Item",
       metadata: { packageName: "neptunium" },
-      async getIndex() {
-        throw new Error("Must never scan neptunium.* virtual packs");
-      },
     },
     {
       collection: "boss-loot-assets-premium.items",
       documentName: "Item",
       metadata: { packageName: "boss-loot-assets-premium" },
-      async getIndex() {
-        throw new Error("Must never scan DEFAULT_SKIP_ASSET_MODULES");
-      },
     },
     {
       collection: "grim-hollow.spells",
       documentName: "Item",
       metadata: { packageName: "grim-hollow" },
-      async getIndex() {
-        return new Map([
-          [
-            "ghBloodBolt00001",
-            {
-              _id: "ghBloodBolt00001",
-              uuid: "Compendium.grim-hollow.spells.Item.ghBloodBolt00001",
-              name: "鲜血箭 Blood Bolt",
-              type: "spell",
-              img: "modules/grim-hollow/assets/blood-bolt.webp",
-              system: { level: 1, source: { custom: "GHPG", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.grim-hollow.spells.Item.ghBloodBolt00001",
@@ -448,21 +335,6 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
       collection: "pugilist-pack.actors",
       documentName: "Actor",
       metadata: { packageName: "pugilist-pack" },
-      async getIndex() {
-        return new Map([
-          [
-            "pugBoss000000001",
-            {
-              _id: "pugBoss000000001",
-              uuid: "Compendium.pugilist-pack.actors.Actor.pugBoss000000001",
-              name: "Street Bruiser",
-              type: "npc",
-              img: "modules/pugilist-pack/assets/street-bruiser.webp",
-              system: { details: { cr: 4 }, source: { custom: "PUG", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.pugilist-pack.actors.Actor.pugBoss000000001",
@@ -492,6 +364,10 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
       localMechanicsReuseMode,
     }),
     getPacks: () => packs,
+    getTruesightCatalog: () => catalogFixture([
+      ["spell|ghpg|blood bolt", "2014", "Compendium.grim-hollow.spells.Item.ghBloodBolt00001"],
+      ["monster|pug|en:street bruiser", "2014", "Compendium.pugilist-pack.actors.Actor.pugBoss000000001"],
+    ]),
   });
 
   const bloodBoltRecord = {
@@ -695,46 +571,15 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
     ],
   };
 
-  const virtualXphbFireballUuid = buildVirtualCompendiumUuid("spell", "spell|xphb|fireball");
-
-  const truesightCatalog = {
-    getStatus: () => ({ status: "ready" }),
-    read: () => ({
-      status: "ready",
-      entries: new Map([
-        ["Item.tsReviewedWorldSp", { uuid: "Item.tsReviewedWorldSp", key: "grp-fireball-24", status: "member" }],
-        [virtualXphbFireballUuid, { uuid: virtualXphbFireballUuid, key: "grp-fireball-24", status: "member" }],
-        [
-          buildVirtualCompendiumUuid("spell", "spell|tce|tasha's mind whip"),
-          { uuid: buildVirtualCompendiumUuid("spell", "spell|tce|tasha's mind whip"), key: "grp-whip", status: "member" },
-        ],
-      ]),
-      groups: new Map([
-        ["grp-fireball-24", { key: "grp-fireball-24", members: ["Item.tsReviewedWorldSp", virtualXphbFireballUuid] }],
-        ["grp-whip", { key: "grp-whip", members: [buildVirtualCompendiumUuid("spell", "spell|tce|tasha's mind whip"), "Compendium.custom-trusted.spells.Item.customWhip000001"] }],
-      ]),
-    }),
-  };
+  const truesightCatalog = catalogFixture([
+    ["spell|xphb|fireball", "2024", "Item.tsReviewedWorldSp"],
+    ["spell|tce|tasha's mind whip", "2014", "Compendium.custom-trusted.spells.Item.customWhip000001"],
+  ]);
 
   const packs = [
     {
       collection: "custom-trusted.spells",
       documentName: "Item",
-      async getIndex() {
-        return new Map([
-          [
-            "customWhip000001",
-            {
-              _id: "customWhip000001",
-              uuid: "Compendium.custom-trusted.spells.Item.customWhip000001",
-              name: "纯中文心灵鞭",
-              rulesEdition: "2014",
-              type: "spell",
-              img: "icons/magic/control/energy-stream-link-purple.webp",
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.custom-trusted.spells.Item.customWhip000001",
@@ -909,7 +754,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
 
-test("main.mjs registers localMechanicsReuseMode world setting with ecosystem sync hooks and exposes matchWorldDocumentToSnapshot on module API", async () => {
+test("main.mjs registers localMechanicsReuseMode world setting and exposes matchWorldDocumentToSnapshot on module API", async () => {
   const registeredSettings = new Map();
   const hooks = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
@@ -970,21 +815,6 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     {
       collection: "dnd5e.spells",
       documentName: "Item",
-      async getIndex() {
-        return new Map([
-          [
-            "srd14SvgSpell001",
-            {
-              _id: "srd14SvgSpell001",
-              uuid: "Compendium.dnd5e.spells.Item.srd14SvgSpell001",
-              name: "Arcane Pulse",
-              type: "spell",
-              img: "systems/dnd5e/icons/svg/schools/evocation.svg",
-              system: { level: 2, source: { book: "PHB", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd5e.spells.Item.srd14SvgSpell001",
@@ -1001,21 +831,6 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     {
       collection: "dnd-players-handbook.spells",
       documentName: "Item",
-      async getIndex() {
-        return new Map([
-          [
-            "phb24WebpSpell01",
-            {
-              _id: "phb24WebpSpell01",
-              uuid: "Compendium.dnd-players-handbook.spells.Item.phb24WebpSpell01",
-              name: "Arcane Pulse",
-              type: "spell",
-              img: "icons/magic/sonic/explosion-shock-wave-teal.webp",
-              system: { level: 2, source: { book: "XPHB", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd-players-handbook.spells.Item.phb24WebpSpell01",
@@ -1043,6 +858,9 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
       localMechanicsReuseMode: "official-only",
     }),
     getPacks: () => packs,
+    getTruesightCatalog: () => catalogFixture([
+      ["spell|phb|arcane pulse", "2014", "Compendium.dnd5e.spells.Item.srd14SvgSpell001"],
+    ]),
   });
 
   // Reuses 2014 SRD activities; does NOT cross editions to 2024 .webp art!
@@ -1145,21 +963,6 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
         collection: "community-icons.spells",
         documentName: "Item",
         metadata: { packageName: "community-icons" },
-        async getIndex() {
-          return new Map([
-            [
-              "commSp0000000001",
-              {
-                _id: "commSp0000000001",
-                uuid: "Compendium.community-icons.spells.Item.commSp0000000001",
-                name: "Silvery Barbs",
-                type: "spell",
-                img: "icons/magic/light/projectiles-salvo-silver.webp",
-                system: { level: 1 },
-              },
-            ],
-          ]);
-        },
       },
     ],
   });
@@ -1208,393 +1011,23 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
   assert.notEqual(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
 });
 
-test("resolveBatchIndexIcons and ecosystem-bridge enrich virtual search packs from unified L3 pool", async () => {
-  /** @type {"all" | "official-only" | "off"} */
-  let localMechanicsReuseMode = "all";
-
-  const packs = [
-    {
-      collection: "dnd-players-handbook.spells",
-      documentName: "Item",
-      metadata: { packageName: "dnd-players-handbook" },
-      async getIndex() {
-        return new Map([
-          [
-            "phb24Fireball001",
-            {
-              _id: "phb24Fireball001",
-              uuid: "Compendium.dnd-players-handbook.spells.Item.phb24Fireball001",
-              name: "Fireball",
-              type: "spell",
-              img: "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
-              system: { level: 3, source: { book: "PHB", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
-    },
-    {
-      collection: "helianas-guide.spells",
-      documentName: "Item",
-      metadata: { packageName: "helianas-guide" },
-      async getIndex() {
-        return new Map([
-          [
-            "hgtmhUnshakable1",
-            {
-              _id: "hgtmhUnshakable1",
-              uuid: "Compendium.helianas-guide.spells.Item.hgtmhUnshakable1",
-              name: "绊不倒 Unshakeable",
-              type: "spell",
-              img: "modules/helianas-guide/assets/spells/unshakeable-full.png",
-              flags: { babele: { originalName: "Unshakeable" } },
-              system: { level: 0, source: { book: "HGtMH" } },
-            },
-          ],
-        ]);
-      },
-    },
-    {
-      collection: "flee-mortals.monsters",
-      documentName: "Actor",
-      metadata: { packageName: "flee-mortals" },
-      async getIndex() {
-        return new Map([
-          [
-            "fmGoblinBoss0001",
-            {
-              _id: "fmGoblinBoss0001",
-              uuid: "Compendium.flee-mortals.monsters.Actor.fmGoblinBoss0001",
-              name: "Goblin Monarch",
-              type: "npc",
-              img: "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
-              system: { details: { cr: 4 }, source: { book: "FM" } },
-            },
-          ],
-        ]);
-      },
-    },
-  ];
-
-  const spellIndex = [
-    {
-      key: "spell|xphb|fireball",
-      bucket: "01",
-      source: "XPHB",
-      rulesEdition: "2024",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      level: 3,
-      school: "V",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-    {
-      key: "spell|hgtmh|unshakeable",
-      bucket: "02",
-      source: "HGtMH",
-      rulesEdition: "2014",
-      library: "third-party",
-      pairingStatus: "bilingual",
-      englishName: "Unshakeable",
-      chineseName: "绊不倒",
-      level: 0,
-      school: "A",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-    {
-      key: "spell|kcc|ice arrow",
-      bucket: "03",
-      source: "KCC",
-      rulesEdition: "2014",
-      library: "third-party",
-      pairingStatus: "bilingual",
-      englishName: "Ice Arrow",
-      chineseName: "冰箭",
-      level: 1,
-      school: "V",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-  ];
-
-  const monsterIndex = [
-    {
-      key: "monster|fm|goblin monarch",
-      bucket: "01",
-      source: "FM",
-      rulesEdition: "2014",
-      library: "third-party",
-      pairingStatus: "bilingual",
-      englishName: "Goblin Monarch",
-      chineseName: "地精君王",
-      cr: "4",
-      crNumeric: 4,
-      type: "humanoid",
-      size: "S",
-      hasSpellcasting: false,
-      hasLegendary: false,
-      hasSideData: false,
-    },
-  ];
-
-  const snapshotClient = {
-    async fetchRegistry() {
-      return { ok: true, registry: { activeSnapshotId: "snap-icons", snapshots: [] } };
-    },
-    async fetchSourceCatalog() {
-      return [];
-    },
-    async fetchSpellIndex() {
-      return spellIndex;
-    },
-    async fetchMonsterIndex() {
-      return monsterIndex;
-    },
-    async fetchEntityIndex() {
-      return [];
-    },
+test("invalidating snapshot caches reloads publication aliases and entries used for snapshot reference binding", async () => {
+  let sourceReads = 0;
+  let spellReads = 0;
+  const catalog = createEntryCatalog({ snapshotClient: {
+    async fetchSourceCatalog() { sourceReads++; return []; },
+    async fetchSpellIndex() { spellReads++; return [{ key: `spell|phb|signal-${spellReads}`, prop: "spell", englishName: "Signal", source: "PHB" }]; },
+  } });
+  const keys = async () => {
+    const aliases = await catalog.getSnapshotSourceAliasMap("store", "snap");
+    const pool = await catalog.getSnapshotCorrespondencePool("store", "snap", ["spell"], aliases);
+    return pool.entries.map(entry => entry.key);
   };
-
-  const getSettings = () => ({
-    activeSnapshotId: "snap-icons",
-    snapshotStorePath: "neptunium-snapshots",
-    defaultNameMode: "zh",
-    defaultDescriptionLanguage: "zh",
-    localMechanicsReuseMode,
-    allowPlayerBrowse: true,
-    globalSearchEntities: "all",
-    globalSearchLibraries: "all",
-  });
-
-  const importer = createSpellImporter({
-    snapshotClient,
-    getSettings,
-    getPacks: () => packs,
-  });
-
-  /** @type {Map<string, any>} */
-  let registeredPacks = new Map();
-  const bridge = createNeptuniumEcosystemBridge({
-    snapshotClient,
-    importer,
-    getSettings,
-    canBrowse: () => true,
-    canCreateWorldActor: () => true,
-    openBrowser: async () => {},
-    getTruesightApi: () => ({
-      catalog: {
-        registerPackProvider(_id, packMap) {
-          registeredPacks = packMap;
-        },
-        unregisterPackProvider() {
-          registeredPacks = new Map();
-        },
-        registerPublications() {},
-        unregisterPublications() {},
-      },
-    }),
-  });
-
-  await bridge.syncEcosystem();
-  const spellPack = registeredPacks.get("neptunium.spells");
-  const monsterPack = registeredPacks.get("neptunium.monsters");
-  assert.ok(spellPack);
-  assert.ok(monsterPack);
-
-  // 1. Official XPHB Fireball gets official PHB 2024 pack icon in virtual index
-  assert.equal(
-    spellPack.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
-    "modules/dnd-players-handbook/assets/icons/spells/fireball.webp",
-  );
-  // 2. Installed 3rd-party HGtMH spell gets installed pack icon directly (no 512-zh-fix thumbMap)
-  assert.equal(
-    spellPack.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
-    "modules/helianas-guide/assets/spells/unshakeable-full.png",
-  );
-  // 3. Uninstalled homebrew KCC Ice Arrow gets element-accurate semantic ice arrow icon (never fire explosion!)
-  assert.equal(
-    spellPack.index.get(buildVirtualEntryId("spell|kcc|ice arrow"))?.img,
-    "icons/magic/water/projectile-arrow-ice-gray-blue.webp",
-  );
-  // 4. Installed 3rd-party monster gets real portrait instead of mystery-man.svg
-  assert.equal(
-    monsterPack.index.get(buildVirtualEntryId("monster|fm|goblin monarch"))?.img,
-    "modules/flee-mortals/assets/monsters/goblin-monarch.webp",
-  );
-
-  // 5. Turning localMechanicsReuseMode = "off" and re-syncing invalidates dataset cache and disables all local pack icons
-  localMechanicsReuseMode = "off";
-  await bridge.syncEcosystem();
-  const spellPackAfterOff = registeredPacks.get("neptunium.spells");
-  const monsterPackAfterOff = registeredPacks.get("neptunium.monsters");
-  assert.equal(
-    spellPackAfterOff.index.get(buildVirtualEntryId("spell|xphb|fireball"))?.img,
-    "icons/magic/fire/projectile-fireball-smoke-strong-orange.webp",
-  );
-  assert.equal(
-    spellPackAfterOff.index.get(buildVirtualEntryId("spell|hgtmh|unshakeable"))?.img,
-    "icons/magic/defensive/shield-barrier-glowing-triangle-blue.webp",
-  );
-  assert.equal(
-    monsterPackAfterOff.index.get(buildVirtualEntryId("monster|fm|goblin monarch"))?.img,
-    "icons/svg/mystery-man.svg",
-  );
-});
-
-test("importer.invalidateCache refreshes pack descriptors and snapshot source/entity caches on demand", async () => {
-  let packVersion = 1;
-  let snapshotSourceVersion = 1;
-  let packIndexCalls = 0;
-  let sourceCatalogCalls = 0;
-
-  const packV1 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v1.webp", system: { level: 3, source: { rules: "2014" }, activities: { v1Act: { _id: "v1Act", type: "save", name: "Save" } } } }];
-  const packV2 = [{ _id: "fb0001", name: "Fireball", type: "spell", img: "icons/v2.webp", system: { level: 3, source: { rules: "2014" }, activities: { v2Act: { _id: "v2Act", type: "save", name: "Save" } } } }];
-  const fakePack = {
-    collection: "world.custom-spells",
-    documentName: "Item",
-    metadata: { label: "Custom Spells", packageName: "world" },
-    async getIndex() {
-      packIndexCalls += 1;
-      const rows = packVersion === 1 ? packV1 : packV2;
-      return new Map(rows.map(r => [r._id, r]));
-    },
-    async getDocument(id) {
-      const rows = packVersion === 1 ? packV1 : packV2;
-      return rows.find(r => r._id === id) ?? null;
-    },
-  };
-
-  const spellRecord = {
-    identity: {
-      key: "spell|phb|fireball",
-      prop: "spell",
-      source: "PHB",
-      rulesEdition: "2014",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
-    english: {
-      name: "Fireball",
-      source: "PHB",
-      level: 3,
-      school: "V",
-      time: [{ number: 1, unit: "action" }],
-      range: { type: "point", distance: { type: "feet", amount: 150 } },
-      duration: [{ type: "instant" }],
-      entries: ["Deals {@damage 8d6} fire damage."],
-      savingThrow: ["dexterity"],
-    },
-    chinese: { name: "火球术", source: "PHB", level: 3, school: "V", entries: ["造成8d6火焰伤害。"] },
-  };
-
-  const importer = createSpellImporter({
-    snapshotClient: {
-      clearCache() {},
-      async fetchRegistry() { return { ok: true, registry: { activeSnapshotId: "snap-inv", snapshots: [] } }; },
-      async fetchManifest() {
-        return {
-          schemaVersion: 1,
-          id: "snap-inv",
-          createdAt: "2026-12-03T00:00:00.000Z",
-          entityTypes: ["spell"],
-          contentHash: "c".repeat(64),
-          sources: { english: { kind: "none" }, chinese: { kind: "local" } },
-          counts: { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
-          recipeIndexCount: 0,
-        };
-      },
-      async fetchSourceCatalog() {
-        sourceCatalogCalls += 1;
-        return snapshotSourceVersion === 1
-          ? [{ source: "PHB", abbreviation: "PHB", chineseName: "PHB", englishName: "Player's Handbook", library: "official" }]
-          : [{ source: "PHB", abbreviation: "PHB", chineseName: "玩家手册", englishName: "Player's Handbook", library: "official" }];
-      },
-      async fetchSpellIndex() {
-        return [{
-          key: spellRecord.identity.key,
-          bucket: "00",
-          source: "PHB",
-          rulesEdition: "2014",
-          library: "official",
-          pairingStatus: "bilingual",
-          englishName: "Fireball",
-          chineseName: "火球术",
-          level: 3,
-          school: "V",
-          ritual: false,
-          concentration: false,
-          hasSideData: false,
-        }];
-      },
-      async fetchSpellRecord() {
-        return spellRecord;
-      },
-      async fetchMonsterIndex() { return []; },
-    },
-    getSettings: () => ({
-      activeSnapshotId: "snap-inv",
-      snapshotStorePath: "neptunium-snapshots",
-      defaultNameMode: "zh",
-      defaultDescriptionLanguage: "zh",
-      localMechanicsReuseMode: "all",
-      allowPlayerBrowse: true,
-      globalSearchEntities: "all",
-      globalSearchLibraries: "all",
-    }),
-    getPacks: () => new Map([[fakePack.collection, fakePack]]),
-  });
-
-  const first = await importer.prepareSpellDocument(spellRecord);
-  assert.equal(first.document.img, "icons/v1.webp");
-  assert.equal(packIndexCalls, 1);
-  assert.equal(sourceCatalogCalls, 1);
-
-  // Cached hit keeps v1 index icon even after pack/snapshot source updates until invalidateCache runs
-  packVersion = 2;
-  snapshotSourceVersion = 2;
-  const cachedIcons = await importer.resolveBatchIndexIcons({
-    spells: [{
-      key: spellRecord.identity.key,
-      bucket: "00",
-      source: "PHB",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      level: 3,
-      school: "V",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    }],
-    snapshotId: "snap-inv",
-    storePath: "neptunium-snapshots",
-  });
-  assert.equal(cachedIcons.get(spellRecord.identity.key), "icons/v1.webp");
-  assert.equal(packIndexCalls, 1);
-  assert.equal(sourceCatalogCalls, 1);
-
-  // Targeted packId invalidation refreshes pack descriptors without clearing snapshot caches
-  importer.invalidateCache({ packId: "world.custom-spells" });
-  const afterPackInv = await importer.prepareSpellDocument(spellRecord);
-  assert.equal(afterPackInv.document.img, "icons/v2.webp");
-  assert.equal(packIndexCalls, 2);
-  assert.equal(sourceCatalogCalls, 1);
-
-  // Snapshot invalidation clears cached source catalog cleanly
-  importer.invalidateCache({ snapshots: true });
-  await importer.prepareSpellDocument(spellRecord);
-  assert.equal(sourceCatalogCalls, 2);
+  assert.deepEqual(await keys(), ["spell|phb|signal-1"]);
+  assert.deepEqual(await keys(), ["spell|phb|signal-1"]);
+  catalog.invalidateCache();
+  assert.deepEqual(await keys(), ["spell|phb|signal-2"]);
+  assert.deepEqual([sourceReads, spellReads], [2, 2]);
 });
 
 test("importer rejections carry localized Neptunium error messages", async () => {

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   BUILTIN_BOOK_SOURCE_ALIASES,
-  buildFoundryCorrespondenceIndex,
   buildSnapshotCorrespondenceIndex,
   buildSourceAliasLookup,
   canReuseMechanicsForTier,
@@ -13,7 +12,6 @@ import {
   getDocumentSubtypeBucket,
   matchEmbeddedFeatureByName,
   matchFoundryToSnapshotIndex,
-  matchSnapshotToFoundryIndex,
   normalizeBaseItemKey,
   normalizeEnglishKey,
   resolveDocumentCandidateEntityTypes,
@@ -237,7 +235,7 @@ test("describeSnapshotEntry and describeFoundryEntry produce aligned descriptors
   assert.equal(normalizeBaseItemKey("plate"), normalizeBaseItemKey("plate armor|phb"));
 });
 
-test("enforces 2014 vs 2024 mechanical isolation while permitting visual-sibling icon fallback", () => {
+test("reverse lookup tiers distinguish mechanics-safe hits from visual siblings", () => {
   assert.equal(canReuseMechanicsForTier("explicit"), true);
   assert.equal(canReuseMechanicsForTier("strict-identity"), true);
   assert.equal(canReuseMechanicsForTier("same-edition-reprint"), true);
@@ -247,201 +245,9 @@ test("enforces 2014 vs 2024 mechanical isolation while permitting visual-sibling
   assert.equal(canReuseVisualsForTier("strict-identity"), true);
   assert.equal(canReuseVisualsForTier("same-edition-reprint"), true);
   assert.equal(canReuseVisualsForTier("visual-sibling"), true);
-
-  const pool2014Only = buildFoundryCorrespondenceIndex([
-    {
-      _id: "fb14000000000001",
-      uuid: "Compendium.dnd5e.spells.Item.fb14000000000001",
-      name: "Fireball",
-      type: "spell",
-      img: "icons/magic/fire/projectile-fireball-orange-yellow.webp",
-      system: { level: 3, source: { book: "SRD 5.1", rules: "2014" } },
-    },
-  ]);
-
-  const snapFireball2024 = describeSnapshotEntry({
-    key: "spell|xphb|fireball",
-    bucket: "01",
-    source: "XPHB",
-    rulesEdition: "2024",
-    library: "official",
-    pairingStatus: "bilingual",
-    englishName: "Fireball",
-    chineseName: "火球术",
-    level: 3,
-    school: "V",
-    ritual: false,
-    concentration: false,
-    hasSideData: false,
-  });
-
-  // Default correspondence classifies cross-edition same-name spell as `visual-sibling` (mechanics forbidden, visuals allowed)
-  const siblingHit = matchSnapshotToFoundryIndex(snapFireball2024, pool2014Only);
-  assert.equal(siblingHit.matched, true);
-  if (siblingHit.matched) {
-    assert.equal(siblingHit.tier, "visual-sibling");
-    assert.equal(siblingHit.canReuseMechanics, false);
-    assert.equal(siblingHit.canReuseVisuals, true);
-    assert.equal(siblingHit.candidate.uuid, "Compendium.dnd5e.spells.Item.fb14000000000001");
-  }
-
-  // Strict callers (e.g. M6 dependency materializer) disabling visual-sibling receive unmatched
-  const strictMiss = matchSnapshotToFoundryIndex(snapFireball2024, pool2014Only, { allowVisualSibling: false });
-  assert.equal(strictMiss.matched, false);
-  if (!strictMiss.matched) {
-    assert.equal(strictMiss.reason, "unmatched");
-  }
-
-  // When both 2014 and 2024 exist in the pool, 2024 matches 2024 at `strict-identity` (`canReuseMechanics: true`)
-  const mixedPool = buildFoundryCorrespondenceIndex([
-    {
-      _id: "fb14000000000001",
-      uuid: "Compendium.dnd5e.spells.Item.fb14000000000001",
-      name: "Fireball",
-      type: "spell",
-      system: { level: 3, source: { book: "SRD 5.1", rules: "2014" } },
-    },
-    {
-      _id: "fb24000000000002",
-      uuid: "Compendium.dnd-players-handbook.spells.Item.fb24000000000002",
-      name: "Fireball",
-      type: "spell",
-      system: { level: 3, source: { book: "XPHB", rules: "2024" } },
-    },
-  ]);
-
-  const exact2024 = matchSnapshotToFoundryIndex(snapFireball2024, mixedPool);
-  assert.equal(exact2024.matched, true);
-  if (exact2024.matched) {
-    assert.equal(exact2024.tier, "strict-identity");
-    assert.equal(exact2024.canReuseMechanics, true);
-    assert.equal(exact2024.candidate.uuid, "Compendium.dnd-players-handbook.spells.Item.fb24000000000002");
-  }
-
-  // Same-edition reprint (e.g. SCAG 2014 -> TCE 2014) allows mechanics reuse
-  const reprintPool = buildFoundryCorrespondenceIndex([
-    {
-      _id: "bb14tce000000001",
-      uuid: "Compendium.dnd-tashas-cauldron.spells.Item.bb14tce000000001",
-      name: "Booming Blade",
-      type: "spell",
-      system: { level: 0, source: { book: "TCoE", rules: "2014" } },
-    },
-  ]);
-  const scagBoomingBlade = describeSnapshotEntry({
-    key: "spell|scag|booming blade",
-    bucket: "02",
-    source: "SCAG",
-    rulesEdition: "2014",
-    library: "official",
-    pairingStatus: "bilingual",
-    englishName: "Booming Blade",
-    chineseName: "轰雷剑",
-    level: 0,
-    school: "V",
-    ritual: false,
-    concentration: false,
-    hasSideData: false,
-  });
-  const reprintHit = matchSnapshotToFoundryIndex(scagBoomingBlade, reprintPool);
-  assert.equal(reprintHit.matched, true);
-  if (reprintHit.matched) {
-    assert.equal(reprintHit.tier, "same-edition-reprint");
-    assert.equal(reprintHit.canReuseMechanics, true);
-    assert.equal(reprintHit.canReuseVisuals, true);
-  }
 });
 
-test("resolves magic weapon '+1 Flame Tongue Longsword' to base 'Longsword' as visual-sibling without matching unrelated magic swords", () => {
-  const foundryEquipmentPool = buildFoundryCorrespondenceIndex([
-    {
-      _id: "baseLongsword001",
-      uuid: "Compendium.dnd5e.equipment24.Item.baseLongsword001",
-      name: "Longsword",
-      type: "weapon",
-      img: "icons/weapons/swords/sword-guard-steel.webp",
-      system: {
-        type: { value: "martialM", baseItem: "longsword" },
-        rarity: "",
-        properties: ["ver"],
-        source: { book: "XPHB", rules: "2024" },
-      },
-    },
-    {
-      _id: "vorpalLongsword1",
-      uuid: "Compendium.dnd5e.equipment24.Item.vorpalLongsword1",
-      name: "Vorpal Longsword",
-      type: "weapon",
-      img: "icons/weapons/swords/sword-runed-glowing.webp",
-      system: {
-        type: { value: "martialM", baseItem: "longsword" },
-        rarity: "legendary",
-        properties: ["ver", "mgc"],
-        source: { book: "XDMG", rules: "2024" },
-      },
-    },
-  ]);
-
-  // Works on both full shard records (with `english.baseItem`) and lightweight index entries
-  const magicSwordShard = {
-    identity: {
-      key: "item|xdmg|+1 flame tongue longsword",
-      prop: /** @type {const} */ ("item"),
-      source: "XDMG",
-      rulesEdition: /** @type {const} */ ("2024"),
-      englishName: "+1 Flame Tongue Longsword",
-      chineseName: "+1 焰舌长剑",
-      library: /** @type {const} */ ("official"),
-      subprop: "specificVariant",
-    },
-    subprop: "specificVariant",
-    pairingStatus: /** @type {const} */ ("bilingual"),
-    english: {
-      name: "+1 Flame Tongue Longsword",
-      source: "XDMG",
-      type: "M|XPHB",
-      rarity: "rare",
-      reqAttune: true,
-      baseItem: "longsword|xphb",
-      bonusWeapon: "+1",
-    },
-    chinese: {
-      name: "+1 焰舌长剑",
-      ENG_name: "+1 Flame Tongue Longsword",
-    },
-    auditNotes: [],
-  };
-
-  const magicSwordIndexEntry = {
-    key: "item|xdmg|+1 flame tongue longsword",
-    prop: /** @type {const} */ ("item"),
-    subprop: "specificVariant",
-    bucket: "0a",
-    source: "XDMG",
-    rulesEdition: /** @type {const} */ ("2024"),
-    library: /** @type {const} */ ("official"),
-    pairingStatus: /** @type {const} */ ("bilingual"),
-    englishName: "+1 Flame Tongue Longsword",
-    chineseName: "+1 焰舌长剑",
-    rarity: "rare",
-    itemType: "M|XPHB",
-  };
-
-  for (const input of [magicSwordShard, magicSwordIndexEntry]) {
-    const hit = matchSnapshotToFoundryIndex(input, foundryEquipmentPool);
-    assert.equal(hit.matched, true);
-    if (hit.matched) {
-      assert.equal(hit.tier, "visual-sibling");
-      assert.equal(hit.canReuseMechanics, false);
-      assert.equal(hit.canReuseVisuals, true);
-      assert.equal(hit.candidate.uuid, "Compendium.dnd5e.equipment24.Item.baseLongsword001");
-    }
-
-    const strictBlocked = matchSnapshotToFoundryIndex(input, foundryEquipmentPool, { allowVisualSibling: false });
-    assert.equal(strictBlocked.matched, false);
-  }
-
-  // Reverse direction: Foundry `+1 Plate Armor` falls back to Snapshot base `Plate Armor` via `baseItemNorm`
+test("legacy reverse lookup can find the base armor as a visual sibling", () => {
   const snapItemsPool = buildSnapshotCorrespondenceIndex({
     entitiesByType: {
       item: [
@@ -483,7 +289,7 @@ test("resolves magic weapon '+1 Flame Tongue Longsword' to base 'Longsword' as v
   }
 });
 
-test("strictly isolates 'Shield' spell against 'Shield' armor in both directions", () => {
+test("strictly isolates 'Shield' spell against 'Shield' armor during reverse lookup", () => {
   const snapSpellShield = {
     key: "spell|phb|shield",
     bucket: "01",
@@ -536,133 +342,15 @@ test("strictly isolates 'Shield' spell against 'Shield' armor in both directions
     },
   };
 
-  const armorOnlyFoundryPool = buildFoundryCorrespondenceIndex([foundryArmorShield]);
-  assert.equal(matchSnapshotToFoundryIndex(snapSpellShield, armorOnlyFoundryPool).matched, false);
-
   const spellOnlySnapshotPool = buildSnapshotCorrespondenceIndex({ spells: [snapSpellShield] });
   assert.equal(matchFoundryToSnapshotIndex(foundryArmorShield, spellOnlySnapshotPool).matched, false);
 
-  // When both exist in combined pools, each matches only its own category
-  const combinedFoundryPool = buildFoundryCorrespondenceIndex([foundryArmorShield, foundrySpellShield]);
-  const spellMatch = matchSnapshotToFoundryIndex(snapSpellShield, combinedFoundryPool);
-  const armorMatch = matchSnapshotToFoundryIndex(snapArmorShield, combinedFoundryPool);
-  assert.equal(spellMatch.matched && spellMatch.candidate.uuid, "Compendium.dnd5e.spells.Item.spellShield00001");
-  assert.equal(armorMatch.matched && armorMatch.candidate.uuid, "Compendium.dnd5e.items.Item.armorShield00001");
+  const combined = buildSnapshotCorrespondenceIndex({ spells: [snapSpellShield], entitiesByType: { item: [snapArmorShield] } });
+  assert.equal(matchFoundryToSnapshotIndex(foundrySpellShield, combined).candidate.key, snapSpellShield.key);
+  assert.equal(matchFoundryToSnapshotIndex(foundryArmorShield, combined).candidate.key, snapArmorShield.key);
 });
 
-test("disambiguates multi-class 'Extra Attack' and 'Channel Divinity' by ownerContext and reports ambiguity when unowned", () => {
-  const foundryClassFeaturesPool = buildFoundryCorrespondenceIndex([
-    {
-      _id: "featExAtkFighter",
-      uuid: "Compendium.dnd5e.classes24.Item.featExAtkFighter",
-      name: "Extra Attack",
-      type: "feat",
-      system: {
-        type: { value: "class" },
-        classIdentifier: "fighter",
-        prerequisites: { level: 5 },
-        source: { book: "XPHB", rules: "2024" },
-      },
-    },
-    {
-      _id: "featExAtkBarb001",
-      uuid: "Compendium.dnd5e.classes24.Item.featExAtkBarb001",
-      name: "Extra Attack",
-      type: "feat",
-      system: {
-        type: { value: "class" },
-        classIdentifier: "barbarian",
-        prerequisites: { level: 5 },
-        source: { book: "XPHB", rules: "2024" },
-      },
-    },
-    {
-      _id: "featCdCleric0001",
-      uuid: "Compendium.dnd5e.classfeatures.Item.featCdCleric0001",
-      name: "Channel Divinity",
-      type: "feat",
-      system: {
-        type: { value: "class" },
-        requirements: "Cleric 2",
-        source: { book: "PHB", rules: "2014" },
-      },
-    },
-    {
-      _id: "featCdPaladin001",
-      uuid: "Compendium.dnd5e.classfeatures.Item.featCdPaladin001",
-      name: "Channel Divinity",
-      type: "feat",
-      system: {
-        type: { value: "class" },
-        requirements: "Paladin 3",
-        source: { book: "PHB", rules: "2014" },
-      },
-    },
-  ]);
-
-  // Fighter vs Barbarian Extra Attack
-  const fighterQuery = {
-    prop: /** @type {const} */ ("classFeature"),
-    name: "Extra Attack",
-    source: "XPHB",
-    className: "Fighter",
-    level: 5,
-    rulesEdition: /** @type {const} */ ("2024"),
-  };
-  const barbQuery = {
-    prop: /** @type {const} */ ("classFeature"),
-    name: "Extra Attack",
-    source: "XPHB",
-    className: "Barbarian",
-    level: 5,
-    rulesEdition: /** @type {const} */ ("2024"),
-  };
-  const monkMissingQuery = {
-    prop: /** @type {const} */ ("classFeature"),
-    name: "Extra Attack",
-    source: "XPHB",
-    className: "Monk",
-    level: 5,
-    rulesEdition: /** @type {const} */ ("2024"),
-  };
-  const unownedQuery = {
-    prop: /** @type {const} */ ("classFeature"),
-    name: "Extra Attack",
-    source: "XPHB",
-    rulesEdition: /** @type {const} */ ("2024"),
-  };
-
-  const fighterHit = matchSnapshotToFoundryIndex(fighterQuery, foundryClassFeaturesPool);
-  assert.equal(fighterHit.matched && fighterHit.candidate.uuid, "Compendium.dnd5e.classes24.Item.featExAtkFighter");
-
-  const barbHit = matchSnapshotToFoundryIndex(barbQuery, foundryClassFeaturesPool);
-  assert.equal(barbHit.matched && barbHit.candidate.uuid, "Compendium.dnd5e.classes24.Item.featExAtkBarb001");
-
-  // Monk does not steal Fighter or Barbarian Extra Attack
-  const monkMiss = matchSnapshotToFoundryIndex(monkMissingQuery, foundryClassFeaturesPool);
-  assert.equal(monkMiss.matched, false);
-  if (!monkMiss.matched) assert.equal(monkMiss.reason, "unmatched");
-
-  // Unowned query reports explicit ambiguity
-  const unownedAmb = matchSnapshotToFoundryIndex(unownedQuery, foundryClassFeaturesPool);
-  assert.equal(unownedAmb.matched, false);
-  if (!unownedAmb.matched) {
-    assert.equal(unownedAmb.reason, "ambiguous");
-    assert.equal(unownedAmb.candidates.length, 2);
-  }
-
-  // Cleric vs Paladin Channel Divinity
-  const paladinHit = matchSnapshotToFoundryIndex({
-    prop: "classFeature",
-    name: "Channel Divinity",
-    source: "PHB",
-    className: "Paladin",
-    level: 3,
-    rulesEdition: "2014",
-  }, foundryClassFeaturesPool);
-  assert.equal(paladinHit.matched && paladinHit.candidate.uuid, "Compendium.dnd5e.classfeatures.Item.featCdPaladin001");
-
-  // Reverse direction: unowned World "Extra Attack" against Snapshot with Fighter classFeature + Valor Bard subclassFeature
+test("legacy reverse lookup distinguishes owned Extra Attack and reports ambiguity when unowned", () => {
   const snapFeaturesPool = buildSnapshotCorrespondenceIndex({
     entitiesByType: {
       classFeature: [
@@ -727,36 +415,7 @@ test("disambiguates multi-class 'Extra Attack' and 'Channel Divinity' by ownerCo
   }
 });
 
-test("prioritizes Truesight explicitPeerUuids, flags.neptunium.key, and packPriority deterministically", () => {
-  const pool = buildFoundryCorrespondenceIndex(
-    [
-      {
-        _id: "truesightPeer001",
-        uuid: "Compendium.trusted-zh.spells.Item.truesightPeer001",
-        name: "炽焰珠（审校版）",
-        type: "spell",
-        system: { level: 3, source: { rules: "2024" } },
-      },
-      {
-        _id: "srdFireball00001",
-        uuid: "Compendium.dnd5e.spells24.Item.srdFireball00001",
-        name: "Fireball",
-        type: "spell",
-        system: { level: 3, source: { book: "SRD 5.2", rules: "2024" } },
-      },
-      {
-        _id: "phbFireball00001",
-        uuid: "Compendium.dnd-players-handbook.spells.Item.phbFireball00001",
-        name: "Fireball",
-        type: "spell",
-        system: { level: 3, source: { book: "XPHB", rules: "2024" } },
-      },
-    ],
-    {
-      packPriority: ["dnd-players-handbook.spells", "dnd5e.spells24"],
-    },
-  );
-
+test("flags.neptunium.key identifies a world document independently of its display name", () => {
   const snapFireball = {
     key: "spell|xphb|fireball",
     bucket: "01",
@@ -773,27 +432,6 @@ test("prioritizes Truesight explicitPeerUuids, flags.neptunium.key, and packPrio
     hasSideData: false,
   };
 
-  // Truesight reviewed peer UUID takes top `explicit` priority even when its display name is pure Chinese
-  const explicitHit = matchSnapshotToFoundryIndex(snapFireball, pool, {
-    explicitPeerUuids: new Set(["Compendium.trusted-zh.spells.Item.truesightPeer001"]),
-  });
-  assert.equal(explicitHit.matched, true);
-  if (explicitHit.matched) {
-    assert.equal(explicitHit.tier, "explicit");
-    assert.equal(explicitHit.canReuseMechanics, true);
-    assert.equal(explicitHit.canReuseVisuals, true);
-    assert.equal(explicitHit.candidate.uuid, "Compendium.trusted-zh.spells.Item.truesightPeer001");
-  }
-
-  // Without explicitPeerUuids, `packPriority` picks `dnd-players-handbook.spells` over `dnd5e.spells24`
-  const rankedHit = matchSnapshotToFoundryIndex(snapFireball, pool);
-  assert.equal(rankedHit.matched, true);
-  if (rankedHit.matched) {
-    assert.equal(rankedHit.tier, "strict-identity");
-    assert.equal(rankedHit.candidate.uuid, "Compendium.dnd-players-handbook.spells.Item.phbFireball00001");
-  }
-
-  // Reverse direction: `flags.neptunium.key` resolves at `explicit` tier even on pure-Chinese World document
   const snapPool = buildSnapshotCorrespondenceIndex({ spells: [snapFireball] });
   const importedWorldSpell = {
     _id: "worldSpell000001",
@@ -1020,24 +658,9 @@ test("reports explicit ambiguity when edition or source cannot disambiguate comp
       ["spell|phb|counterspell", "spell|xphb|counterspell"],
     );
   }
-
-  // Same-pack collision in Foundry pool also reports explicit ambiguity
-  const duplicateWorldPool = buildFoundryCorrespondenceIndex([
-    { _id: "w1", uuid: "Item.w1", name: "Counterspell", type: "spell", system: { level: 3, source: { rules: "2014" } } },
-    { _id: "w2", uuid: "Item.w2", name: "Counterspell", type: "spell", system: { level: 3, source: { rules: "2014" } } },
-  ]);
-  const dupRes = matchSnapshotToFoundryIndex(
-    { prop: "spell", name: "Counterspell", source: "PHB", level: 3, rulesEdition: "2014" },
-    duplicateWorldPool,
-  );
-  assert.equal(dupRes.matched, false);
-  if (!dupRes.matched) {
-    assert.equal(dupRes.reason, "ambiguous");
-    assert.equal(dupRes.candidates.length, 2);
-  }
 });
 
-test("supports Bastion Item:feat correspondence, unknown-edition visual-sibling fallback, unique legacy claims, and 2024 supplement pack metadata", () => {
+test("supports Bastion Item:feat correspondence, unique legacy claims, and 2024 supplement pack metadata", () => {
   // 1. Bastion converted as `type: "feat"` matches both via `explicit` key and via `strict-identity` / `same-edition-reprint`
   const snapBastionEntry = {
     key: "bastion|xdmg|arcane study",
@@ -1090,73 +713,8 @@ test("supports Bastion Item:feat correspondence, unknown-edition visual-sibling 
   if (bastionStrict.matched) {
     assert.equal(bastionStrict.tier, "strict-identity");
   }
-  const foundryBastionFeatPool = buildFoundryCorrespondenceIndex([unflaggedBastionFeatDoc]);
-  const forwardBastionHit = matchSnapshotToFoundryIndex(snapBastionEntry, foundryBastionFeatPool);
-  assert.equal(forwardBastionHit.matched, true);
 
-  // 2. Tier 3 `visual-sibling` matches 2014/2024 and `unknown`-edition snapshot queries against `unknown`-edition community packs
-  const communityPool = buildFoundryCorrespondenceIndex(
-    [
-      {
-        _id: "commFireball0001",
-        uuid: "Compendium.community-art.spells.Item.commFireball0001",
-        name: "Fireball",
-        type: "spell",
-        img: "modules/community-art/icons/fireball.webp",
-        system: { level: 3 },
-      },
-      {
-        _id: "commFireball0002",
-        uuid: "Compendium.backup-art.spells.Item.commFireball0002",
-        name: "Fireball",
-        type: "spell",
-        img: "modules/backup-art/icons/fireball.webp",
-        system: { level: 3 },
-      },
-    ],
-    { packPriority: ["community-art.spells", "backup-art.spells"] },
-  );
-
-  const snap2024Query = {
-    prop: /** @type {const} */ ("spell"),
-    name: "Fireball",
-    source: "XPHB",
-    level: 3,
-    rulesEdition: /** @type {const} */ ("2024"),
-  };
-  assert.equal(
-    matchSnapshotToFoundryIndex(snap2024Query, communityPool, { allowVisualSibling: false }).matched,
-    false,
-  );
-  const commVisualHit = matchSnapshotToFoundryIndex(snap2024Query, communityPool, { allowVisualSibling: true });
-  assert.equal(commVisualHit.matched, true);
-  if (commVisualHit.matched) {
-    assert.equal(commVisualHit.tier, "visual-sibling");
-    assert.equal(commVisualHit.canReuseMechanics, false);
-    assert.equal(commVisualHit.canReuseVisuals, true);
-    assert.equal(commVisualHit.candidate.uuid, "Compendium.community-art.spells.Item.commFireball0001");
-  }
-
-  const snapUnknownHomebrewQuery = {
-    prop: /** @type {const} */ ("spell"),
-    name: "Fireball",
-    source: "Homebrew Tome",
-    level: 3,
-    rulesEdition: /** @type {const} */ ("unknown"),
-  };
-  assert.equal(
-    matchSnapshotToFoundryIndex(snapUnknownHomebrewQuery, communityPool, { allowVisualSibling: false }).matched,
-    false,
-  );
-  const hbVisualHit = matchSnapshotToFoundryIndex(snapUnknownHomebrewQuery, communityPool, { allowVisualSibling: true });
-  assert.equal(hbVisualHit.matched, true);
-  if (hbVisualHit.matched) {
-    assert.equal(hbVisualHit.tier, "visual-sibling");
-    assert.equal(hbVisualHit.canReuseMechanics, false);
-    assert.equal(hbVisualHit.candidate.uuid, "Compendium.community-art.spells.Item.commFireball0001");
-  }
-
-  // 3. Unambiguous single-entry claim when `foundryDesc.rulesEdition === "unknown"` (RollTable, JournalEntry, unique Spell)
+  // 2. Unambiguous single-entry claim when `foundryDesc.rulesEdition === "unknown"` (RollTable, JournalEntry, unique Spell)
   const uniqueSnapPool = buildSnapshotCorrespondenceIndex({
     spells: [
       {
@@ -1244,7 +802,7 @@ test("supports Bastion Item:feat correspondence, unknown-edition visual-sibling 
     false,
   );
 
-  // 4. `KNOWN_PACK_PACKAGE_METADATA` infers 2024 edition & sourceCode for RHW, AU, and Deadfall packs
+  // 3. `KNOWN_PACK_PACKAGE_METADATA` infers 2024 edition & sourceCode for RHW, AU, and Deadfall packs
   const rhwDesc = describeFoundryEntry({
     _id: "rhw0000000000001",
     uuid: "Compendium.dnd-ravenloft-horrors-within.options.Item.rhw0000000000001",
@@ -1271,7 +829,7 @@ test("supports Bastion Item:feat correspondence, unknown-edition visual-sibling 
   });
   assert.equal(deadfallDesc.rulesEdition, "2024");
 
-  // 5. Book source abbreviations propagate unified 2024 / 2014 editions cleanly
+  // 4. Book source abbreviations propagate unified 2024 / 2014 editions cleanly
   for (const book of ["RHW", "AUD", "DrDe-DaS", "HotB", "NF", "XScreenRHW"]) {
     const desc = describeFoundryEntry({
       _id: `bk${book}00000001`,

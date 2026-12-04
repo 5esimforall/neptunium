@@ -20,6 +20,11 @@ import {
 /** @satisfies {Record<ComposeMember["role"], number>} */
 const rank = { "official-book": 0, "official-srd": 1, "publisher-pack": 2, "community-pack": 3, world: 4 };
 
+/** @param {ComposeMember} a @param {ComposeMember} b */
+export function compareComposeMembers(a, b) {
+  return rank[a.role] - rank[b.role] || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0);
+}
+
 /** @param {ComposeBase["rulesEdition"]} base @param {ComposeMember["rulesEdition"]} candidate */
 function editionRejection(base, candidate) {
   if ((base !== "2014" && base !== "2024") || (candidate !== "2014" && candidate !== "2024")) return "edition-unknown";
@@ -34,13 +39,14 @@ function eligibleMembers(base, members) {
   const rejected = [];
   let existingWorldUuid = null;
   // A group's enumeration order (including pack registration order) is not a preference.
-  const ordered = [...members].sort((a, b) =>
-    rank[a.role] - rank[b.role] || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0),
-  );
+  const ordered = [...members].sort(compareComposeMembers);
   for (const member of ordered) {
     const reason = editionRejection(base.rulesEdition, member.rulesEdition);
-    // A visible world member can be known from the index even without a loaded payload.
-    if (!reason && member.role === "world") existingWorldUuid ??= member.uuid;
+    if (member.role === "world") {
+      // A provenance-identified copy exists even if it lacks an edition stamp.
+      if (member.existingCopyOnly || !reason) existingWorldUuid ??= member.uuid;
+      if (member.existingCopyOnly) continue;
+    }
     if (reason || !member.document) {
       rejected.push({ uuid: member.uuid, reason: reason ?? "missing-document" });
     } else {
@@ -103,9 +109,7 @@ function selectMechanics(base, members, preferences, rejected) {
     if (hot) {
       const check = validateHotPackMechanismCandidate({
         candidateDoc: { ...member.document }, convertedDoc: { system: base.document.system },
-        entityType: base.entityType, candidateEdition: member.rulesEdition,
-        snapshotEdition: base.rulesEdition, snapshotLibrary: base.library,
-        matchTier: "explicit", hasExplicitPeer: true,
+        entityType: base.entityType,
       });
       if (!check.eligible) {
         rejected.push({ uuid, reason: check.reason ?? "empty-mechanics", gate: "hot-pack-5.3" });

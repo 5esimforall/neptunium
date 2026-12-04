@@ -1,3 +1,4 @@
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -23,7 +24,6 @@ test("classifyCompendiumPack separates all 5 pack roles cleanly", () => {
     metadata: { label: "PHB Spells", packageName: "dnd-players-handbook" },
   });
   assert.equal(officialBook.role, "official-book");
-  assert.equal(officialBook.officialEdition, "2024");
 
   const inferredDndBook = classifyCompendiumPack({
     collection: "dnd-monster-manual.actors",
@@ -36,7 +36,6 @@ test("classifyCompendiumPack separates all 5 pack roles cleanly", () => {
     },
   });
   assert.equal(inferredDndBook.role, "official-book");
-  assert.equal(inferredDndBook.officialEdition, "2024");
 
   const officialSrd = classifyCompendiumPack({
     collection: "dnd5e.spells24",
@@ -44,7 +43,6 @@ test("classifyCompendiumPack separates all 5 pack roles cleanly", () => {
     metadata: { label: "SRD 2024 Spells", packageName: "dnd5e" },
   });
   assert.equal(officialSrd.role, "official-srd");
-  assert.equal(officialSrd.officialEdition, "2024");
 
   const publisherHot = classifyCompendiumPack({
     collection: "helianas-guide.spells",
@@ -107,10 +105,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       candidateDoc: spell24Valid,
       convertedDoc: { system: { activities: { conv01: { type: "attack" } } } },
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }),
     { eligible: true, reason: null },
   );
@@ -123,10 +117,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       },
       convertedDoc: null,
       entityType: "feat",
-      matchTier: "strict-identity",
-      candidateEdition: "2014",
-      snapshotEdition: "2014",
-      snapshotLibrary: "third-party",
     }),
     { eligible: true, reason: null },
   );
@@ -139,52 +129,8 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       },
       convertedDoc: null,
       entityType: "class",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "official",
     }),
     { eligible: true, reason: null },
-  );
-
-  assert.equal(
-    validateHotPackMechanismCandidate({
-      candidateDoc: spell24Valid,
-      convertedDoc: null,
-      entityType: "spell",
-      matchTier: "visual-sibling",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
-    }).reason,
-    "tier-visual-only",
-  );
-
-  assert.equal(
-    validateHotPackMechanismCandidate({
-      candidateDoc: spell24Valid,
-      convertedDoc: null,
-      entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2014",
-      snapshotLibrary: "third-party",
-    }).reason,
-    "edition-mismatch",
-  );
-
-  assert.equal(
-    validateHotPackMechanismCandidate({
-      candidateDoc: { system: { activities: { act001: { _id: "act001", type: "attack" } } }, effects: [] },
-      convertedDoc: null,
-      entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "unknown",
-      snapshotEdition: "2014",
-      snapshotLibrary: "official",
-      hasExplicitPeer: false,
-    }).reason,
-    "edition-unknown-for-official",
   );
 
   assert.equal(
@@ -195,10 +141,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       },
       convertedDoc: null,
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "foreign-automation-flags",
   );
@@ -211,10 +153,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       },
       convertedDoc: null,
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "foreign-automation-flags",
   );
@@ -224,10 +162,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       candidateDoc: { system: { actionType: "msak", save: { ability: "dex" } }, effects: [] },
       convertedDoc: null,
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "legacy-3x-shell",
   );
@@ -237,10 +171,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       candidateDoc: { system: { activities: [{ type: "" }] }, effects: [] },
       convertedDoc: null,
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "invalid-activities",
   );
@@ -250,10 +180,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       candidateDoc: { system: { activities: {} }, effects: [] },
       convertedDoc: { system: { activities: { conv01: { type: "attack" } } } },
       entityType: "spell",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "empty-mechanics",
   );
@@ -263,10 +189,6 @@ test("validateHotPackMechanismCandidate enforces dnd5e 5.3 structural safety gat
       candidateDoc: { system: { advancement: [] }, effects: [] },
       convertedDoc: null,
       entityType: "background",
-      matchTier: "strict-identity",
-      candidateEdition: "2024",
-      snapshotEdition: "2024",
-      snapshotLibrary: "third-party",
     }).reason,
     "empty-advancement",
   );
@@ -286,21 +208,6 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
       collection: "dnd-players-handbook.spells",
       documentName: "Item",
       metadata: { label: "Player's Handbook", packageName: "dnd-players-handbook" },
-      async getIndex() {
-        return new Map([
-          [
-            "xphbFireballBook0",
-            {
-              _id: "xphbFireballBook0",
-              uuid: "Compendium.dnd-players-handbook.spells.Item.xphbFireballBook0",
-              name: "Fireball",
-              type: "spell",
-              img: "modules/dnd-players-handbook/assets/fireball-book.webp",
-              system: { level: 3, source: { book: "XPHB", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd-players-handbook.spells.Item.xphbFireballBook0",
@@ -317,21 +224,6 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
       collection: "dnd5e.spells24",
       documentName: "Item",
       metadata: { label: "D&D 2024 SRD Spells", packageName: "dnd5e" },
-      async getIndex() {
-        return new Map([
-          [
-            "srd24Fireball001",
-            {
-              _id: "srd24Fireball001",
-              uuid: "Compendium.dnd5e.spells24.Item.srd24Fireball001",
-              name: "Fireball",
-              type: "spell",
-              img: "icons/magic/fire/explosion-fireball-large-red-orange.webp",
-              system: { level: 3, source: { book: "XPHB", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd5e.spells24.Item.srd24Fireball001",
@@ -348,40 +240,11 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
       collection: "chris-premades.CPRSpells2024",
       documentName: "Item",
       metadata: { label: "CPR Spells 2024", packageName: "chris-premades" },
-      async getIndex() {
-        throw new Error("External automation packs must never be indexed by EntryCatalog");
-      },
     },
     {
       collection: "grim-hollow.spells",
       documentName: "Item",
       metadata: { label: "Grim Hollow Spells", packageName: "grim-hollow" },
-      async getIndex() {
-        return new Map([
-          [
-            "ghValidBolt0001",
-            {
-              _id: "ghValidBolt0001",
-              uuid: "Compendium.grim-hollow.spells.Item.ghValidBolt0001",
-              name: "Crimson Bolt",
-              type: "spell",
-              img: "modules/grim-hollow/assets/crimson-bolt.webp",
-              system: { level: 1, source: { custom: "GHPG", rules: "2014" } },
-            },
-          ],
-          [
-            "ghLegacyRay0001",
-            {
-              _id: "ghLegacyRay0001",
-              uuid: "Compendium.grim-hollow.spells.Item.ghLegacyRay0001",
-              name: "Blighted Ray",
-              type: "spell",
-              img: "modules/grim-hollow/assets/blighted-ray.webp",
-              system: { level: 1, source: { custom: "GHPG", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument(id) {
         if (id === "ghValidBolt0001") {
           return {
@@ -412,21 +275,6 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
       collection: "dnd5e.monsters",
       documentName: "Actor",
       metadata: { label: "SRD 2014 Monsters", packageName: "dnd5e" },
-      async getIndex() {
-        return new Map([
-          [
-            "srdGoblin00001",
-            {
-              _id: "srdGoblin00001",
-              uuid: "Compendium.dnd5e.monsters.Actor.srdGoblin00001",
-              name: "Goblin",
-              type: "npc",
-              img: "tokens/humanoid/goblin-official.webp",
-              system: { details: { cr: 0.25 }, source: { book: "MM", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
       async getDocument() {
         return {
           uuid: "Compendium.dnd5e.monsters.Actor.srdGoblin00001",
@@ -444,6 +292,12 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
     snapshotClient: /** @type {any} */ ({ async fetchSourceCatalog() { return []; } }),
     getSettings: () => settings,
     getPacks: () => packs,
+    getTruesightCatalog: () => catalogFixture([
+      ["spell|xphb|fireball", "2024", "Compendium.dnd-players-handbook.spells.Item.xphbFireballBook0", "Compendium.dnd5e.spells24.Item.srd24Fireball001"],
+      ["spell|ghpg|crimson bolt", "2014", "Compendium.grim-hollow.spells.Item.ghValidBolt0001"],
+      ["spell|ghpg|blighted ray", "2014", "Compendium.grim-hollow.spells.Item.ghLegacyRay0001"],
+      ["monster|mm|en:goblin", "2014", "Compendium.dnd5e.monsters.Actor.srdGoblin00001"],
+    ]),
   });
 
   const fireball24 = {

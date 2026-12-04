@@ -7,7 +7,13 @@ import {
   convertSubclassRecord,
 } from "../module/scripts/domain/class-converter.mjs";
 import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
+
+function grantEntry(prop, source, englishName, rulesEdition) {
+  const key = `${prop}|${source.toLowerCase()}|${englishName.toLowerCase()}`;
+  return { prop, key, source, englishName, rulesEdition, bucket: "00", library: "official", pairingStatus: "en-only" };
+}
 
 test("M6 class & subclass converter generates complete 2014/2024 1-20 advancements, proficiencies, ScaleValues, and ItemChoices", () => {
   // 1. 2014 Cleric (Subclass Lv 1) & 2014 Wizard (Subclass Lv 2) & 2014 Sorcerer (specific weapons + Metamagic ItemChoice)
@@ -340,11 +346,6 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
       collection: "dnd5e.classes24",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          ["phbclsFighter000", { _id: "phbclsFighter000", uuid: "Compendium.dnd5e.classes24.Item.phbclsFighter000", name: "Fighter", type: "class", system: { identifier: "fighter" } }],
-        ]);
-      },
       async getDocument(id) {
         if (id !== "phbclsFighter000") return null;
         return {
@@ -371,23 +372,13 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
       collection: "dnd5e.spells24",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          ["phbsplFireball00", { _id: "phbsplFireball00", uuid: "Compendium.dnd5e.spells24.Item.phbsplFireball00", name: "火球术", type: "spell", flags: { babele: { originalName: "Fireball" } } }],
-        ]);
-      },
-      async getDocument() { return null; },
+      async getDocument(id) { return id === "phbsplFireball00" ? { name: "Fireball", type: "spell" } : null; },
     },
     {
       collection: "dnd5e.feats24",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          ["phbftAlert000000", { _id: "phbftAlert000000", uuid: "Compendium.dnd5e.feats24.Item.phbftAlert000000", name: "Alert", type: "feat" }],
-        ]);
-      },
-      async getDocument() { return null; },
+      async getDocument(id) { return id === "phbftAlert000000" ? { name: "Alert", type: "feat" } : null; },
     },
   ];
 
@@ -497,7 +488,7 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   const importer = createSpellImporter({
     snapshotClient: /** @type {any} */ ({
       async fetchEntityIndex(_store, _snap, prop) {
-        return Object.values(recordsByType[prop] ?? {}).map(r => ({
+        const entries = Object.values(recordsByType[prop] ?? {}).map(r => ({
           key: r.identity.key,
           prop: r.identity.prop,
           bucket: "00",
@@ -511,12 +502,14 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
           level: r.english?.level ?? null,
           hasSideData: false,
         }));
+        return prop === "feat" ? [...entries, grantEntry("feat", "XPHB", "Alert", "2024")] : entries;
       },
       async fetchEntityRecord(_store, _snap, prop, key) {
         return recordsByType[prop]?.[key] ?? null;
       },
       async fetchSpellIndex() {
         return [
+          grantEntry("spell", "XPHB", "Fireball", "2024"),
           {
             key: "spell|ours|chrono bolt",
             bucket: "00",
@@ -546,6 +539,11 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
       localMechanicsReuseMode: "all",
     }),
     getPacks: () => officialPacks,
+    getTruesightCatalog: () => catalogFixture([
+      ["class|xphb|fighter", "2024", "Compendium.dnd5e.classes24.Item.phbclsFighter000"],
+      ["spell|xphb|fireball", "2024", "Compendium.dnd5e.spells24.Item.phbsplFireball00"],
+      ["feat|xphb|alert", "2024", "Compendium.dnd5e.feats24.Item.phbftAlert000000"],
+    ]),
     getItems: () => worldItems,
     getFolders: () => worldFolders,
     getUser: () => ({ id: "gm1", isGM: true }),
@@ -730,11 +728,6 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
       collection: "dnd5e.classes",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          ["srdCleric0000001", { _id: "srdCleric0000001", uuid: "Compendium.dnd5e.classes.Item.srdCleric0000001", name: "Cleric", type: "class", system: { identifier: "cleric" } }],
-        ]);
-      },
       async getDocument(id) {
         if (id !== "srdCleric0000001") return null;
         return {
@@ -750,30 +743,6 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
       collection: "dnd5e.classfeatures",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "Ho7dVxBlOYFlfBHk",
-            {
-              _id: "Ho7dVxBlOYFlfBHk",
-              uuid: "Compendium.dnd5e.classfeatures.Item.Ho7dVxBlOYFlfBHk",
-              name: "Fighting Style",
-              type: "feat",
-              system: { identifier: "fighting-style", requirements: "Paladin 2" },
-            },
-          ],
-          [
-            "srdExtraAtkFtr01",
-            {
-              _id: "srdExtraAtkFtr01",
-              uuid: "Compendium.dnd5e.classfeatures.Item.srdExtraAtkFtr01",
-              name: "Extra Attack",
-              type: "feat",
-              system: { identifier: "extra-attack", requirements: "Fighter 5" },
-            },
-          ],
-        ]);
-      },
       async getDocument(id) {
         if (id === "Ho7dVxBlOYFlfBHk") {
           return {
@@ -790,11 +759,6 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
       collection: "dnd5e.items",
       documentName: "Item",
       locked: true,
-      async getIndex() {
-        return new Map([
-          ["srdLongsword0001", { _id: "srdLongsword0001", uuid: "Compendium.dnd5e.items.Item.srdLongsword0001", name: "Longsword", type: "weapon" }],
-        ]);
-      },
       async getDocument(id) {
         if (id !== "srdLongsword0001") return null;
         return {
@@ -903,6 +867,9 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
       localMechanicsReuseMode: "all",
     }),
     getPacks: () => officialPacks,
+    getTruesightCatalog: () => catalogFixture([
+      ["class|phb|cleric", "2014", "Compendium.dnd5e.classes.Item.srdCleric0000001"],
+    ]),
     getItems: () => worldItems,
     getFolders: () => worldFolders,
     getUser: () => ({ id: "gm1", isGM: true }),
@@ -957,19 +924,7 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
   assert.deepEqual(bhLv2Grant.configuration.items, [{ uuid: bhFs.uuid, optional: false }]);
   assert.deepEqual(bhLv5Grant.configuration.items, [{ uuid: bhEa.uuid, optional: false }]);
 
-  // C. Direct cross-class SRD check: single-match Paladin 2 Fighting Style must NOT match Fighter or Blood Hunter, only Paladin
-  const wrongClassHit = await importer.findOfficialSrdEntityDocument("classFeature", "2014", "Fighting Style", {
-    expectedType: "feat",
-    classIdentifier: "fighter",
-  });
-  assert.equal(wrongClassHit, null, "Cross-class SRD feature must be rejected even when matches.length === 1");
-  const rightClassHit = await importer.findOfficialSrdEntityDocument("classFeature", "2014", "Fighting Style", {
-    expectedType: "feat",
-    classIdentifier: "paladin",
-  });
-  assert.equal(rightClassHit?.uuid, "Compendium.dnd5e.classfeatures.Item.Ho7dVxBlOYFlfBHk");
-
-  // D. Third-party item sharing official SRD name is immune to official SRD overwrite
+  // C. Third-party item sharing official SRD name is immune to official SRD overwrite
   const customSword = await importer.prepareEntityDocument("item", recordsByType.item["item|hb|longsword"], {
     snapshotId: "snap-m6-reg",
   });
@@ -978,71 +933,18 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
   assert.equal(customSword.document.system.damage.base.number, 2);
 });
 
-test("M6 dependency resolver binds installed official 2024 & 2014 supplement Compendium UUIDs with strict edition isolation", async () => {
-  const supplementPacks = [
-    {
-      collection: "dnd-heroes-faerun.options",
-      documentName: "Item",
-      locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "frhofFeatSpellf0",
-            {
-              _id: "frhofFeatSpellf0",
-              uuid: "Compendium.dnd-heroes-faerun.options.Item.frhofFeatSpellf0",
-              name: "Spellfire Spark",
-              type: "feat",
-              system: { source: { book: "FRHoF", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
-      async getDocument() { return null; },
-    },
-    {
-      collection: "dnd-arcana-unleashed.spells",
-      documentName: "Item",
-      locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "auSpellArcSurge0",
-            {
-              _id: "auSpellArcSurge0",
-              uuid: "Compendium.dnd-arcana-unleashed.spells.Item.auSpellArcSurge0",
-              name: "奥术奔涌",
-              type: "spell",
-              flags: { babele: { originalName: "Arcane Surge" } },
-              system: { level: 2, source: { book: "AU", rules: "2024" } },
-            },
-          ],
-        ]);
-      },
-      async getDocument() { return null; },
-    },
-    {
-      collection: "dnd-tashas-cauldron.tcoe-character-options",
-      documentName: "Item",
-      locked: true,
-      async getIndex() {
-        return new Map([
-          [
-            "tcoeMindWhip0001",
-            {
-              _id: "tcoeMindWhip0001",
-              uuid: "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001",
-              name: "Tasha's Mind Whip",
-              type: "spell",
-              system: { level: 2, source: { book: "TCoE", rules: "2014" } },
-            },
-          ],
-        ]);
-      },
-      async getDocument() { return null; },
-    },
+test("M6 dependencies bind only visible same-edition official members of snapshot references", async () => {
+  const grants = [
+    [grantEntry("feat", "FRHoF", "Spellfire Spark", "2024"), "dnd-heroes-faerun.options", "frhofFeatSpellf0"],
+    [grantEntry("spell", "AU", "Arcane Surge", "2024"), "dnd-arcana-unleashed.spells", "auSpellArcSurge0"],
+    [grantEntry("spell", "TCE", "Tasha's Mind Whip", "2014"), "dnd-tashas-cauldron.tcoe-character-options", "tcoeMindWhip0001"],
   ];
-
+  const supplementPacks = grants.map(([entry, collection, memberId]) => ({
+    collection, documentName: "Item",
+    async getDocument(id) { return id === memberId ? { name: entry.englishName, type: entry.prop } : null; },
+  }));
+  let catalog = catalogFixture(grants.map(([{ key, rulesEdition }, collection, id]) =>
+    [key, rulesEdition, `Compendium.${collection}.Item.${id}`]));
   const records = {
     background: {
       "background|ours|spellfire-acolyte": {
@@ -1122,9 +1024,9 @@ test("M6 dependency resolver binds installed official 2024 & 2014 supplement Com
   const worldItems = [];
   const importer = createSpellImporter({
     snapshotClient: /** @type {any} */ ({
-      async fetchEntityIndex() { return []; },
+      async fetchEntityIndex(_store, _snapshot, prop) { return grants.map(([entry]) => entry).filter(e => e.prop === prop); },
       async fetchEntityRecord(_s, _id, prop, key) { return records[prop]?.[key] ?? null; },
-      async fetchSpellIndex() { return []; },
+      async fetchSpellIndex() { return grants.map(([entry]) => entry).filter(e => e.prop === "spell"); },
       async fetchSpellRecord() { return null; },
     }),
     getSettings: () => ({
@@ -1135,6 +1037,7 @@ test("M6 dependency resolver binds installed official 2024 & 2014 supplement Com
       localMechanicsReuseMode: "all",
     }),
     getPacks: () => supplementPacks,
+    getTruesightCatalog: () => catalog,
     getItems: () => worldItems,
     getFolders: () => [],
     getUser: () => ({ id: "gm1", isGM: true }),
@@ -1173,4 +1076,21 @@ test("M6 dependency resolver binds installed official 2024 & 2014 supplement Com
   });
   const sub24Spells = sub24.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
   assert.equal(sub24Spells, undefined, "2024 subclass must never bind 2014 TCE compendium spell UUID");
+
+  const spellGrantUuids = async () => {
+    const p = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:phb|mindbender14"]);
+    return p.document.system.advancement.find(a => a.title === "Spells")?.configuration.items.map(i => i.uuid) ?? [];
+  };
+  const tce = supplementPacks.find(p => p.collection === "dnd-tashas-cauldron.tcoe-character-options");
+  tce.visible = false;
+  assert.deepEqual(await spellGrantUuids(), [], "hidden official group members cannot be persisted as grant UUIDs");
+  tce.visible = true;
+  catalog = catalogFixture([]);
+  const copy = { uuid: "Item.tceMindWhipCopy1", visible: false, flags: { neptunium: {
+    prop: "spell", key: grants.find(([e]) => e.source === "TCE")[0].key, snapshotId: "snap-m6-supp",
+  } } };
+  worldItems.push(copy);
+  assert.deepEqual(await spellGrantUuids(), [], "do not bind an ungrouped namesake or a hidden world copy");
+  copy.visible = true;
+  assert.deepEqual(await spellGrantUuids(), [copy.uuid], "a visible managed copy remains a real fallback target");
 });

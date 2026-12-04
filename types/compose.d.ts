@@ -37,6 +37,8 @@ export type ComposeBase = ComposeHints & {
 export interface ComposeMember {
   readonly uuid: string;
   readonly role: ComposeMemberRole;
+  /** An own world copy outside the effective projection: report existence, keep the fresh base art. */
+  readonly existingCopyOnly?: true;
   readonly rulesEdition: RulesEdition;
   readonly document: SrdSpellLike | null;
   readonly packId?: string | null;

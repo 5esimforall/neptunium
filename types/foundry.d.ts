@@ -3,7 +3,7 @@
  * Core Foundry globals and types are provided by `fvtt-types`.
  */
 
-import type { LocalMechanicsReuseMode } from "./correspondence.d.ts";
+import type { LocalMechanicsReuseMode, TruesightCatalogReader } from "./correspondence.d.ts";
 import type {
   MedkitProviderScope,
   NeptuniumGlobalSearchEntities,
@@ -27,7 +27,7 @@ declare module "fvtt-types/configuration" {
     truesight: {
       api?: {
         apiVersion?: number;
-        catalog?: TruesightCatalogApiLike & {
+        catalog?: TruesightCatalogApiLike & TruesightCatalogReader & {
           sourceEnvironment?: () => Record<string, unknown>;
         };
         sources?: {

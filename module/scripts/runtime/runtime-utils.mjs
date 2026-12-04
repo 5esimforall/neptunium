@@ -131,12 +131,11 @@ export function createBusyControls(busy) {
 }
 
 /**
- * Locate an existing Neptunium-owned World document matching `(prop, key)`.
+ * Locate an existing visible Neptunium-owned World document matching `(prop, key)`.
  * @param {(docName: "Item" | "Actor" | "RollTable" | "JournalEntry") => unknown} getWorldCollection
  * @param {import('../../../types/fiveetools.d.ts').EntityType} prop
  * @param {string} key
  * @param {string | null} [preferredSnapshotId]
- * @param {{ includeHidden?: boolean }} [options]
  * @returns {{ uuid: string, id: string, document: Record<string, unknown> } | null}
  */
 export function findWorldNeptuniumDocument(
@@ -144,10 +143,8 @@ export function findWorldNeptuniumDocument(
   prop,
   key,
   preferredSnapshotId = null,
-  options = {},
 ) {
   if (typeof getWorldCollection !== "function" || !prop || !key) return null;
-  const includeHidden = Boolean(options.includeHidden);
   const docType = getEntityDocumentName(prop);
   const docs = collectionValues(getWorldCollection(docType));
   /** @type {{ uuid: string, id: string, document: Record<string, unknown> } | null} */
@@ -158,7 +155,7 @@ export function findWorldNeptuniumDocument(
     const doc = /** @type {Record<string, unknown> & { id?: string, _id?: string, uuid?: string, visible?: boolean, flags?: { neptunium?: { prop?: string, key?: string, snapshotId?: string } } }} */ (
       rawDoc
     );
-    if (!includeHidden && doc.visible === false) continue;
+    if (doc.visible === false) continue;
     const npFlags = doc.flags?.neptunium;
     if (!npFlags || npFlags.prop !== prop || npFlags.key !== key) continue;
     const id = String(doc.id ?? doc._id ?? "").trim();

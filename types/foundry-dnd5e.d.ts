@@ -1076,13 +1076,6 @@ export interface GenericEntityPreviewResult {
 
 export interface SpellImporter {
   resolveActiveContext(): Promise<{ snapshotId: string | null; storePath: string }>;
-  resolveBatchIndexIcons?(params: {
-    spells?: readonly SpellIndexEntry[];
-    monsters?: readonly MonsterIndexEntry[];
-    generics?: readonly GenericEntityIndexEntry[];
-    snapshotId: string | null;
-    storePath: string;
-  }): Promise<Map<string, string>>;
   loadRecordForKey(
     key: string,
     indexEntry?: SpellIndexEntry | null,
@@ -1118,12 +1111,6 @@ export interface SpellImporter {
     spellReferences?: readonly MonsterSpellReference[],
     options?: Partial<MonsterConversionOptions>,
   ): Promise<Dnd5eNpcDocumentData>;
-  findOfficialSrdEntityDocument?(
-    entityType: EntityType,
-    rulesEdition: RulesEdition,
-    englishName: string | null,
-    options?: { expectedType?: string | null; classIdentifier?: string | null },
-  ): Promise<SrdSpellLike | null>;
   loadEntityRecordForKey?(
     entityType: EntityType,
     key: string,
@@ -1165,14 +1152,8 @@ export interface SpellImporter {
     prop: EntityType,
     key: string,
     preferredSnapshotId?: string | null,
-    options?: { includeHidden?: boolean },
   ): { uuid: string; id: string; document: unknown } | null;
-  invalidateCache?(options?: {
-    snapshots?: boolean;
-    packs?: boolean;
-    packId?: string | null;
-    thumbs?: boolean;
-  }): void;
+  invalidateCache?(): void;
 }
 
 export interface NeptuniumStatus {
@@ -1668,6 +1649,7 @@ export interface FoundryPackLike {
     packageType?: string;
     type?: string;
     flags?: {
+      truesight?: { delivery?: string };
       dnd5e?: {
         sourceBook?: string;
         sourceBooks?: Record<string, string>;
@@ -1677,7 +1659,6 @@ export interface FoundryPackLike {
       [moduleId: string]: unknown;
     };
   };
-  getIndex?(options?: { fields?: string[] }): Promise<{ values(): Iterable<SrdSpellLike> } | Map<string, SrdSpellLike>>;
   getDocument?(id: string): Promise<(SrdSpellLike & { visible?: boolean; toObject?: () => SrdSpellLike }) | null>;
 }
 

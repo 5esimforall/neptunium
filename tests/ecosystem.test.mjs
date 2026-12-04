@@ -767,6 +767,27 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.equal(fakeTs.publications.has("neptunium"), false);
 });
 
+test("Quick Insert and virtual packs use the snapshot icon without consulting installed indexes or compose members", async () => {
+  const { spellEntries } = makeFixtureData();
+  const entry = spellEntries[0];
+  const pack = { collection: "dnd5e.spells", documentName: "Item", metadata: { type: "Item" }, getIndex: () => assert.fail("pack scan") };
+  const namesake = new CompendiumSearchItem(pack, { _id: "srdFireball", name: entry.englishName, type: "spell", img: "icons/other.webp" });
+  const qi = createFakeQuickInsert([namesake]);
+  const ts = createFakeTruesightApi();
+  const snapshotClient = { fetchSpellIndex: async () => [entry] };
+  const getSettings = () => ({ activeSnapshotId: "icons", snapshotStorePath: "store", defaultNameMode: "en",
+    globalSearchEntities: "spells", globalSearchLibraries: "all", localMechanicsReuseMode: "all" });
+  const importer = createSpellImporter({ snapshotClient, getSettings,
+    getPacks: () => assert.fail("no pack enumeration for search rows"), getTruesightCatalog: () => assert.fail("no circular catalog read") });
+  const bridge = createNeptuniumEcosystemBridge({ snapshotClient, importer, getSettings, canBrowse: () => true,
+    getQuickInsert: () => qi.api, getTruesightApi: () => ts.api });
+  assert.equal((await bridge.syncEcosystem()).quickInsertCount, 1);
+  const virtual = reconstructSpellIndexShape(entry);
+  assert.equal(qi.byUuid.get(virtual.uuid).img, virtual.img);
+  assert.equal(ts.packs.get("neptunium").get("neptunium.spells").index.get(virtual._id).img, virtual.img);
+  assert.notEqual(virtual.img, namesake.img);
+});
+
 test("createNeptuniumEcosystemBridge performs atomic in-place snapshot switch and tears down on fetch failure", async () => {
   const { spellEntries, monsterEntries, sourceCatalogEntries } = makeFixtureData();
   const fakeQi = createFakeQuickInsert();
