@@ -103,6 +103,18 @@ function buildOptionSelect(el, className, options, currentValue) {
 }
 
 /**
+ * Build an import-bar `<label>` whose caption stays on one line next to the control appended after it.
+ * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
+ * @param {string} caption
+ * @returns {HTMLElement}
+ */
+function buildControlLabel(el, caption) {
+  const label = el("label", null, "np-control-label");
+  label.append(el("span", caption, "np-control-label-text"));
+  return label;
+}
+
+/**
  * Keep the import button currently shown in one tab's detail pane in step with the shared busy flag,
  * so an action started anywhere in the browser disables every tab's import button. Each entity tab
  * owns one slot for its lifetime; re-rendered detail panes replace the mounted button instead of
@@ -129,6 +141,7 @@ export function createImportButtonSlot(busy) {
 
 /**
  * Build the shared NameMode / DescriptionLanguage / Target / Import control bar for entity detail panes.
+ * Tabs return it from `renderDocument`; the shell appends it last so it stays pinned to the pane bottom.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
@@ -177,7 +190,7 @@ export function buildEntityImportControls(options) {
 
   const controls = el("div", null, "np-import-controls");
 
-  const nameModeLabel = el("label", t("Controls.NameMode"), "np-control-label");
+  const nameModeLabel = buildControlLabel(el, t("Controls.NameMode"));
   const nameModeSel = buildOptionSelect(
     el,
     "np-select",
@@ -192,7 +205,7 @@ export function buildEntityImportControls(options) {
   };
   nameModeLabel.append(nameModeSel);
 
-  const descLangLabel = el("label", t("Controls.DescriptionLanguage"), "np-control-label");
+  const descLangLabel = buildControlLabel(el, t("Controls.DescriptionLanguage"));
   const descLangSel = buildOptionSelect(
     el,
     "np-select",
@@ -207,7 +220,7 @@ export function buildEntityImportControls(options) {
   };
   descLangLabel.append(descLangSel);
 
-  const targetLabel = el("label", t("Controls.Target"), "np-control-label");
+  const targetLabel = buildControlLabel(el, t("Controls.Target"));
   const targetSel = buildOptionSelect(
     el,
     "np-select np-target-select",
@@ -300,7 +313,6 @@ export function buildConversionWarningBox(el, t, formatNotice, previewResult, de
   return warnBox;
 }
 
-
 /**
  * Parse a non-negative integer facet value such as a spell or feature level.
  * @param {string} raw
@@ -335,6 +347,7 @@ function formatSelectFacetValue(value) {
 
 /**
  * Build the rules edition, source, library, and pairing facets that every entity tab shares, in filter-bar order.
+ * They narrow by provenance rather than by rules content, so they sit behind the More Filters disclosure.
  * @param {{
  *   t: (suffix: string) => string,
  *   editionLabel: (edition: string) => string,
@@ -349,6 +362,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
     {
       kind: "select",
       key: "rulesEdition",
+      group: "more",
       allLabel: t("Filter.EditionAll"),
       options: facets => facets.editions.map(edition => ({ value: edition, label: editionLabel(edition) })),
       parse: raw => (RULES_EDITIONS.has(raw) ? raw : null),
@@ -356,12 +370,14 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
     {
       kind: "select",
       key: "source",
+      group: "more",
       allLabel: t("Filter.SourceAll"),
       options: facets => buildSourceSelectItems(facets.sources),
     },
     {
       kind: "select",
       key: "library",
+      group: "more",
       allLabel: t("Filter.LibraryAll"),
       options: facets => facets.libraries.map(library => ({ value: library, label: libraryLabel(library) })),
       parse: raw => (LIBRARY_KINDS.has(raw) ? raw : null),
@@ -369,6 +385,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
     {
       kind: "select",
       key: "pairingStatus",
+      group: "more",
       allLabel: t("Filter.PairingAll"),
       options: facets => facets.pairingStatuses.map(status => ({ value: status, label: pairingLabel(status) })),
       parse: raw => (PAIRING_STATUSES.has(raw) ? raw : null),
@@ -391,6 +408,10 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * descriptors, a paginated rail, race-safe async preview loading, the detail state ladder
  * (no snapshot / index loading / empty snapshot / preview loading / preview error / nothing selected),
  * and cross-filter `focusKey` navigation. Tabs describe their facets and render a loaded document.
+ *
+ * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
+ * disclosure whose toggle counts the active ones, and Clear Filters resets search and every facet. The import
+ * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
  * @template {{ key: string }} TEntry
  * @template {{ document: { flags: { neptunium: { key: string } } } }} TPreview
@@ -418,7 +439,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   renderDocument: (detailPane: HTMLElement, previewResult: TPreview, state: {
  *     allEntries: TEntry[],
  *     loadPreview: (key: string) => Promise<void>,
- *   }) => void,
+ *   }) => HTMLElement | null,
  *   initialState?: {
  *     filters?: object | null,
  *     selectedKey?: string | null,
@@ -551,7 +572,31 @@ export function createEntityTabShell(config) {
   }
 
   const countSummary = el("span", "", "np-count-summary");
-  filterBar.append(searchInput, ...facetElements.map(control => control.element), sortControl, countSummary);
+  const moreFiltersId = `${viewClass}-more-filters`;
+  const moreToggle = /** @type {HTMLButtonElement} */ (
+    el("button", t("Filter.MoreFilters"), "np-btn np-btn-secondary np-filter-more-toggle")
+  );
+  moreToggle.type = "button";
+  moreToggle.setAttribute("aria-controls", moreFiltersId);
+  const clearButton = /** @type {HTMLButtonElement} */ (
+    el("button", t("Filter.Clear"), "np-btn np-btn-secondary np-filter-clear")
+  );
+  clearButton.type = "button";
+  const filterRow = el("div", null, "np-filter-row");
+  const moreRow = el("div", null, "np-filter-more");
+  moreRow.id = moreFiltersId;
+  const isMoreFacet = (/** @type {FacetDescriptor<TFacets>} */ facet) => facet.group === "more";
+  filterRow.append(
+    searchInput,
+    ...facetElements.filter(control => !isMoreFacet(control.facet)).map(control => control.element),
+    sortControl,
+    moreToggle,
+    clearButton,
+    countSummary,
+  );
+  moreRow.append(...facetElements.filter(control => isMoreFacet(control.facet)).map(control => control.element));
+  filterBar.append(filterRow, moreRow);
+  let moreFiltersOpen = false;
 
   const splitBody = el("div", null, "np-split");
   const rail = el("aside", null, "np-rail");
@@ -597,10 +642,33 @@ export function createEntityTabShell(config) {
     }
   };
 
+  /** @param {FacetDescriptor<TFacets>} facet */
+  const isFacetVisible = facet => (facet.isVisible ? facet.isVisible() : true);
+
+  /** @param {FacetDescriptor<TFacets>} facet */
+  const isFacetActive = facet => (facet.kind === "checkbox" ? filters[facet.key] === true : filters[facet.key] !== null);
+
   const syncFacetVisibility = () => {
     for (const { facet, element } of facetElements) {
-      element.hidden = facet.isVisible ? !facet.isVisible() : false;
+      element.hidden = !isFacetVisible(facet);
     }
+  };
+
+  /**
+   * Refresh the disclosure (hidden with no applicable "more" facet, labelled with the active count)
+   * and enable Clear Filters only while search or a visible facet narrows the list.
+   */
+  const syncFilterControls = () => {
+    const visibleFacets = facets.filter(isFacetVisible);
+    const visibleMore = visibleFacets.filter(isMoreFacet);
+    const activeMore = visibleMore.filter(isFacetActive).length;
+    moreToggle.hidden = visibleMore.length === 0;
+    moreToggle.textContent = activeMore > 0
+      ? tf("Filter.MoreFiltersActive", { count: activeMore })
+      : t("Filter.MoreFilters");
+    moreToggle.setAttribute("aria-expanded", String(moreFiltersOpen));
+    moreRow.hidden = !moreFiltersOpen || visibleMore.length === 0;
+    clearButton.disabled = !filters.text.trim() && !visibleFacets.some(isFacetActive);
   };
 
   /** Clear the search text and every facet without re-rendering. */
@@ -724,7 +792,8 @@ export function createEntityTabShell(config) {
     } else if (!previewResult) {
       detailPane.append(el("p", text.select, "np-muted"));
     } else {
-      renderDocument(detailPane, previewResult, { allEntries, loadPreview });
+      const importBar = renderDocument(detailPane, previewResult, { allEntries, loadPreview });
+      if (importBar) detailPane.append(importBar);
     }
   };
 
@@ -782,6 +851,7 @@ export function createEntityTabShell(config) {
    * @param {{ preserveScroll?: boolean, resetScroll?: boolean }} [options]
    */
   const renderList = (options = {}) => {
+    syncFilterControls();
     filteredEntries = filterEntries();
     const totalPages = Math.max(1, Math.ceil(filteredEntries.length / ENTITY_PAGE_SIZE));
     page = Math.max(0, Math.min(page, totalPages - 1));
@@ -863,6 +933,17 @@ export function createEntityTabShell(config) {
     applyFilterChange();
   };
 
+  moreToggle.onclick = () => {
+    moreFiltersOpen = !moreFiltersOpen;
+    syncFilterControls();
+  };
+
+  clearButton.onclick = () => {
+    resetFilters();
+    applyFilterChange();
+    searchInput.focus?.();
+  };
+
   prevBtn.onclick = () => {
     if (page > 0) {
       hasPendingInitialScroll = false;
@@ -885,6 +966,7 @@ export function createEntityTabShell(config) {
   };
 
   syncFacetVisibility();
+  syncFilterControls();
 
   return {
     element: view,

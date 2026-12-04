@@ -229,17 +229,40 @@
   display: none;
 }
 
+/*
+ * Filter bar: search, entity-specific facets, and sort share one row; provenance facets (edition, source,
+ * library, pairing) open below it from the More Filters toggle, keeping the detail pane tall.
+ */
 .neptunium-app .np-filter-bar {
   flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.neptunium-app .np-filter-row,
+.neptunium-app .np-filter-more {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
 }
 
+.neptunium-app .np-filter-more {
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--np-line);
+  border-radius: 4px;
+  background: var(--np-surface);
+}
+
+/* Facets outside the active category and the closed disclosure stay out of the layout. */
+.neptunium-app .np-filter-bar [hidden] {
+  display: none;
+}
+
 .neptunium-app .np-search {
-  flex: 1 1 180px;
-  min-width: 150px;
+  flex: 1 1 160px;
+  min-width: 120px;
 }
 
 .neptunium-app .np-select {
@@ -253,12 +276,14 @@
 .neptunium-app .np-count-summary {
   margin-left: auto;
   font-size: 0.8rem;
+  white-space: nowrap;
   opacity: 0.85;
 }
 
+/* The rail narrows with the window so the detail pane keeps a readable width at 640px. */
 .neptunium-app .np-split {
   display: grid;
-  grid-template-columns: 310px 1fr;
+  grid-template-columns: clamp(220px, 34%, 310px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0.6rem;
   flex: 1 1 auto;
@@ -423,11 +448,33 @@
   gap: 0.4rem;
 }
 
+/*
+ * The import bar is the last child of the detail pane and stays pinned to its bottom edge while the
+ * description scrolls; `margin-top: auto` also seats it at the bottom of short documents.
+ */
+.neptunium-app .np-import-controls {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  padding: 0.4rem 0 0.1rem;
+  border-top: 1px solid var(--np-line);
+  background: var(--background);
+}
+
+/* Captions never wrap per character; whole controls wrap onto the next line instead. */
 .neptunium-app .np-control-label {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  min-width: 0;
   font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.neptunium-app .np-control-label-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .neptunium-app .np-target-select {

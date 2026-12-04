@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 import { buildParentDisplayNames, lookupParentDisplayName } from "../module/scripts/domain/entity-index.mjs";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
@@ -30,10 +31,12 @@ const uniqueSorted = (list, pick) => [...new Set(list.map(pick))].sort();
 
 /**
  * Build a bare entity-tab shell over plain entries with a two-facet tab description plus the shared facets.
- * @param {{ initialFilters?: Record<string, unknown> }} [options]
+ * @param {{ initialFilters?: Record<string, unknown>, facets?: unknown[], withImportBar?: boolean }} [options]
  */
 function makeShell(options = {}) {
   const env = { snapshotId: "snap", loadError: null, indexLoading: false, gm: true, openSnapshots: 0, states: 0 };
+  const sortControl = el("select", null, "np-select np-sort-select");
+  sortControl.value = "name-desc";
   const shell = createEntityTabShell({
     el,
     t,
@@ -42,7 +45,7 @@ function makeShell(options = {}) {
     detailAriaLabel: "Detail",
     countSummaryKey: "Filter.CountSummary",
     searchPlaceholder: "Search",
-    facets: [
+    facets: options.facets ?? [
       {
         kind: "select",
         key: "level",
@@ -66,7 +69,7 @@ function makeShell(options = {}) {
       pairingStatuses: uniqueSorted(list, e => e.pairingStatus),
       levels: uniqueSorted(list, e => e.level),
     }),
-    sortControl: el("select", null, "np-select np-sort-select"),
+    sortControl,
     filterEntries: (list, filters) => list.filter(entry => (
       (filters.level === null || entry.level === filters.level)
       && (!filters.rulesEdition || entry.rulesEdition === filters.rulesEdition)
@@ -91,11 +94,12 @@ function makeShell(options = {}) {
     },
     renderDocument: (pane, previewResult) => {
       pane.append(el("p", `doc:${previewResult.document.flags.neptunium.key}`, "np-test-doc"));
+      return options.withImportBar ? el("div", "import", "np-import-controls") : null;
     },
     initialState: options.initialFilters ? { filters: options.initialFilters } : null,
     onStateChange: () => { env.states += 1; },
   });
-  return { shell, env };
+  return { shell, env, sortControl };
 }
 
 const facetControl = (root, key) => findAll(root, n => n.dataset.facet === key)[0];
@@ -511,4 +515,173 @@ test("compendium keeps raw parent names when parent indexes fail and does not ca
   } finally {
     restore();
   }
+});
+
+const filterRowOf = root => findAll(root, n => hasClass(n, "np-filter-row"))[0];
+const moreRowOf = root => findAll(root, n => hasClass(n, "np-filter-more"))[0];
+const moreToggleOf = root => findAll(root, n => hasClass(n, "np-filter-more-toggle"))[0];
+const clearButtonOf = root => findAll(root, n => hasClass(n, "np-filter-clear"))[0];
+
+test("the filter row keeps search, entity facets, and sort; provenance facets open from a counted disclosure", () => {
+  const { shell } = makeShell();
+  shell.setEntries(ENTRIES);
+  const root = shell.element;
+  const row = filterRowOf(root);
+  const more = moreRowOf(root);
+  const toggle = moreToggleOf(root);
+
+  assert.deepEqual(
+    row.children.map(child => child.dataset.facet ?? child.firstElementChild?.dataset?.facet ?? child.className),
+    ["np-search", "level", "tagged", "np-select np-sort-select", "np-btn np-btn-secondary np-filter-more-toggle", "np-btn np-btn-secondary np-filter-clear", "np-count-summary"],
+  );
+  assert.deepEqual(more.children.map(child => child.dataset.facet), ["rulesEdition", "source", "library", "pairingStatus"]);
+  assert.equal(toggle.getAttribute("aria-controls"), more.id);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(more.hidden, true, "the disclosure starts closed");
+  assert.equal(toggle.textContent, "NEPTUNIUM.Filter.MoreFilters");
+
+  toggle.onclick();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(more.hidden, false);
+
+  const edition = facetControl(root, "rulesEdition");
+  edition.value = "2024";
+  edition.onchange();
+  const library = facetControl(root, "library");
+  library.value = "ours";
+  library.onchange();
+  assert.equal(toggle.textContent, 'NEPTUNIUM.Filter.MoreFiltersActive:{"count":2}');
+
+  const level = facetControl(root, "level");
+  level.value = "3";
+  level.onchange();
+  assert.equal(toggle.textContent, 'NEPTUNIUM.Filter.MoreFiltersActive:{"count":2}', "primary facets are not counted");
+
+  toggle.onclick();
+  assert.equal(more.hidden, true);
+  assert.equal(toggle.textContent, 'NEPTUNIUM.Filter.MoreFiltersActive:{"count":2}', "the closed toggle still shows the count");
+});
+
+test("clear filters resets search and every facet, keeps the sort, and is disabled with nothing to clear", () => {
+  const { shell, env, sortControl } = makeShell();
+  shell.setEntries(ENTRIES);
+  const root = shell.element;
+  const clear = clearButtonOf(root);
+  const search = findAll(root, n => hasClass(n, "np-search"))[0];
+  assert.equal(clear.disabled, true);
+
+  search.value = "b";
+  search.oninput();
+  assert.equal(clear.disabled, false, "search text alone enables clearing");
+  const tagged = facetControl(root, "tagged");
+  tagged.checked = true;
+  tagged.onchange();
+  const edition = facetControl(root, "rulesEdition");
+  edition.value = "2024";
+  edition.onchange();
+  assert.deepEqual(rowKeys(root), []);
+
+  const statesBefore = env.states;
+  clear.onclick();
+  assert.deepEqual(shell.getFilters(), {
+    text: "",
+    level: null,
+    tagged: false,
+    rulesEdition: null,
+    source: null,
+    library: null,
+    pairingStatus: null,
+  });
+  assert.equal(search.value, "");
+  assert.equal(tagged.checked, false);
+  assert.equal(edition.value, "");
+  assert.deepEqual(rowKeys(root), ["a", "b"]);
+  assert.equal(clear.disabled, true);
+  assert.equal(moreToggleOf(root).textContent, "NEPTUNIUM.Filter.MoreFilters");
+  assert.equal(search.focusCount, 1, "focus moves to search because the clear button disables itself");
+  assert.equal(sortControl.value, "name-desc", "sort order is not a filter");
+  assert.equal(env.states, statesBefore + 1, "clearing reports the new tab state once");
+});
+
+test("restored filters show in the active count while rejected or hidden ones do not", () => {
+  const restored = makeShell({ initialFilters: { rulesEdition: "2024", pairingStatus: "both" } }).shell;
+  restored.setEntries(ENTRIES);
+  assert.equal(moreToggleOf(restored.element).textContent, 'NEPTUNIUM.Filter.MoreFiltersActive:{"count":1}');
+  assert.equal(clearButtonOf(restored.element).disabled, false);
+
+  const rejected = makeShell({ initialFilters: { rulesEdition: "3.5e", library: "homebrew" } }).shell;
+  rejected.setEntries(ENTRIES);
+  assert.equal(moreToggleOf(rejected.element).textContent, "NEPTUNIUM.Filter.MoreFilters");
+  assert.equal(clearButtonOf(rejected.element).disabled, true);
+
+  let levelVisible = false;
+  const primaryOnly = makeShell({
+    initialFilters: { level: 3 },
+    facets: [
+      {
+        kind: "select",
+        key: "level",
+        allLabel: "All levels",
+        options: values => values.levels.map(level => ({ value: String(level), label: String(level) })),
+        parse: parseIntegerFacet,
+        isVisible: () => levelVisible,
+      },
+    ],
+  }).shell;
+  primaryOnly.setEntries(ENTRIES);
+  assert.equal(moreToggleOf(primaryOnly.element).hidden, true, "no applicable more-facets hides the disclosure");
+  assert.equal(moreRowOf(primaryOnly.element).hidden, true);
+  assert.equal(facetControl(primaryOnly.element, "level").hidden, true);
+  assert.equal(clearButtonOf(primaryOnly.element).disabled, true, "hidden facets do not count as active");
+  levelVisible = true;
+  primaryOnly.render();
+  assert.equal(clearButtonOf(primaryOnly.element).disabled, false);
+});
+
+test("the shell appends the tab's import bar after the document so it can pin to the pane bottom", async () => {
+  const { shell } = makeShell({ withImportBar: true });
+  shell.setEntries(ENTRIES);
+  await shell.loadPreview("a");
+  const pane = detailOf(shell.element);
+  assert.deepEqual(pane.children.map(child => child.className), ["np-test-doc", "np-import-controls"]);
+});
+
+test("compendium documents end with the import bar and its captions sit in single-line spans", async () => {
+  const restore = installDomStubs();
+  try {
+    const BrowserCls = createBrowserHarness({
+      indexes: { subclassFeature: SUBCLASS_FEATURES, class: CLASSES },
+    });
+    const app = new BrowserCls({ initialTab: "subclassFeature" });
+    const root = await app._renderHTML();
+    const view = viewOf(root, "np-compendium-view");
+    const pane = () => findAll(view, n => hasClass(n, "np-detail"))[0];
+    const lastChild = () => pane().children.at(-1);
+
+    assert.ok(hasClass(lastChild(), "np-import-controls"), "journal previews end with the import bar");
+    assert.deepEqual(
+      findAll(lastChild(), n => hasClass(n, "np-control-label-text")).map(n => n.textContent),
+      ["NEPTUNIUM.Controls.NameMode", "NEPTUNIUM.Controls.DescriptionLanguage", "NEPTUNIUM.Controls.Target"],
+    );
+
+    await app.navigate({ tab: "class", key: "class|xphb|fighter" });
+    assert.ok(hasClass(lastChild(), "np-import-controls"), "item previews end with the import bar");
+    assert.ok(findAll(pane(), n => hasClass(n, "np-progression-list")).length === 1);
+  } finally {
+    restore();
+  }
+});
+
+test("stylesheet pins the import bar, keeps captions on one line, and collapses hidden filter controls", async () => {
+  const css = (await readFile(new URL("../module/styles/neptunium.css", import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+  /** Concatenate the declarations of every rule whose selector list ends with `selector`. */
+  const rule = selector => [...css.matchAll(new RegExp(`\\.neptunium-app ${selector.replace(/[.[\]()]/g, "\\$&")} \\{([^}]*)\\}`, "g"))]
+    .map(match => match[1])
+    .join("");
+  assert.match(rule(".np-import-controls"), /position: sticky;[\s\S]*bottom: 0;/);
+  assert.match(rule(".np-import-controls"), /background: var\(--background\);/);
+  assert.match(rule(".np-control-label"), /white-space: nowrap;/);
+  assert.match(rule(".np-control-label-text"), /white-space: nowrap;/);
+  assert.match(rule(".np-filter-bar [hidden]"), /display: none;/);
+  assert.match(rule(".np-split"), /grid-template-columns: clamp\(/);
 });

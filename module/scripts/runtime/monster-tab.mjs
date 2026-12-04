@@ -349,7 +349,7 @@ export function createMonsterTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills, controls);
+      detailPane.append(detailHeader, pills);
 
       const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
@@ -485,6 +485,7 @@ export function createMonsterTabController(ctx) {
         bioSection.innerHTML = doc.system.details.biography.value;
         detailPane.append(bioSection);
       }
+      return controls;
     },
   });
 

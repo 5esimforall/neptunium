@@ -606,6 +606,8 @@ interface FacetDescriptorBase {
   key: string;
   /** Whether the facet applies right now (e.g. to the active entity category). Defaults to always. */
   isVisible?: () => boolean;
+  /** `primary` facets sit in the always-visible filter row; `more` facets sit behind the More Filters disclosure. Defaults to `primary`. */
+  group?: "primary" | "more";
 }
 
 /** A facet shown as a `<select>` with an "all" option followed by options built from the loaded index. */

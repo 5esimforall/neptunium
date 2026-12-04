@@ -500,7 +500,7 @@ export function createGenericEntityTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills, controls);
+      detailPane.append(detailHeader, pills);
 
       const warnBox = buildConversionWarningBox(el, t, formatNotice, previewResult, npFlags.degradationReasons);
       if (warnBox) detailPane.append(warnBox);
@@ -535,7 +535,7 @@ export function createGenericEntityTabController(ctx) {
         }
         tableEl.append(thead, tbody);
         detailPane.append(tableEl);
-        return;
+        return controls;
       }
 
       if (docName === "JournalEntry") {
@@ -543,7 +543,7 @@ export function createGenericEntityTabController(ctx) {
         const body = el("div", null, "np-description");
         body.innerHTML = journal.pages.map(p => p.text.content).join("\n") || `<p class="np-muted">-</p>`;
         detailPane.append(body);
-        return;
+        return controls;
       }
 
       // Standard dnd5e Item preview
@@ -591,6 +591,7 @@ export function createGenericEntityTabController(ctx) {
       const descSection = el("div", null, "np-description");
       descSection.innerHTML = sys.description?.value || `<p class="np-muted">-</p>`;
       detailPane.append(descSection);
+      return controls;
     },
   });
 

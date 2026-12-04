@@ -389,7 +389,7 @@ export function createSpellsTabController(ctx) {
         },
       });
 
-      detailPane.append(detailHeader, pills, controls);
+      detailPane.append(detailHeader, pills);
 
       if (getReviewMode()) {
         const reviewBar = el("div", null, "np-review-bar");
@@ -491,6 +491,7 @@ export function createSpellsTabController(ctx) {
       // HTML returned by renderSpellDescription has all untrusted text escaped via escapeHtml().
       descSection.innerHTML = doc.system.description.value || `<p class="np-muted">-</p>`;
       detailPane.append(descSection);
+      return controls;
     },
   });
 
