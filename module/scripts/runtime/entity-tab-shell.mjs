@@ -14,6 +14,21 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 export const ENTITY_PAGE_SIZE = 50;
 
 /**
+ * Translate a source code through the Neptunium table `NEPTUNIUM.<group>.<code>`,
+ * keeping the raw code when the table has no entry (e.g. homebrew codes).
+ * @param {(suffix: string) => string} t
+ * @param {string} group
+ * @param {string | null | undefined} code
+ * @returns {string}
+ */
+export function translateCode(t, group, code) {
+  if (!code) return "";
+  const suffix = `${group}.${code}`;
+  const localized = t(suffix);
+  return localized && localized !== `NEPTUNIUM.${suffix}` ? localized : code;
+}
+
+/**
  * Bind Foundry drag-and-drop payload serialization onto a list row or detail portrait/icon.
  * @param {HTMLElement} node
  * @param {{

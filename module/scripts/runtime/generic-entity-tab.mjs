@@ -23,6 +23,7 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  translateCode,
 } from "./entity-tab-shell.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
@@ -30,6 +31,7 @@ import {
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -63,13 +65,29 @@ export const GENERIC_ENTITY_TAB_CONFIGS = Object.freeze({
 });
 
 /**
+ * Build `<select>` items for 5etools source codes translated through a `NEPTUNIUM.<group>.*` table,
+ * keeping the raw code as the option tooltip and as the label for untranslated (homebrew) codes.
+ * @param {(suffix: string) => string} t
+ * @param {string} group
+ * @param {readonly string[]} codes
+ * @returns {Array<{ value: string, label: string, title?: string }>}
+ */
+function buildCodeSelectItems(t, group, codes) {
+  return codes.map(code => {
+    const label = translateCode(t, group, code);
+    return label === code ? { value: code, label } : { value: code, label, title: code };
+  });
+}
+
+/**
  * Render a concise 1-20 progression summary block for `class` and `subclass` previews.
  * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
  * @param {(suffix: string) => string} t
+ * @param {(suffix: string, data: Record<string, unknown>) => string} tf
  * @param {Dnd5eGenericItemDocumentData} doc
  * @returns {HTMLElement | null}
  */
-function buildProgressionPreview(el, t, doc) {
+function buildProgressionPreview(el, t, tf, doc) {
   if (doc.type !== "class" && doc.type !== "subclass") return null;
   const advs = Array.isArray(doc.system?.advancement) ? doc.system.advancement : [];
   if (advs.length === 0) return null;
@@ -84,7 +102,7 @@ function buildProgressionPreview(el, t, doc) {
 
   for (const rawAdv of sorted) {
     const adv = /** @type {Record<string, any>} */ (rawAdv);
-    const lv = typeof adv.level === "number" && adv.level > 0 ? `Lv ${adv.level}` : "Lv 1";
+    const lv = tf("Entity.LevelN", { level: typeof adv.level === "number" && adv.level > 0 ? adv.level : 1 });
     const cfg = adv.configuration ?? {};
     let detail = adv.title || adv.type;
     if (adv.type === "ScaleValue") {
@@ -95,7 +113,7 @@ function buildProgressionPreview(el, t, doc) {
       detail = `${adv.title || "ItemGrant"} (${count})`;
     } else if (adv.type === "ItemChoice") {
       const levels = cfg.choices && typeof cfg.choices === "object" ? Object.keys(cfg.choices).join(", ") : "";
-      detail = `${adv.title || "ItemChoice"}${levels ? ` [Lv ${levels}]` : ""}`;
+      detail = `${adv.title || "ItemChoice"}${levels ? ` [${tf("Entity.LevelN", { level: levels })}]` : ""}`;
     } else if (adv.type === "Trait") {
       const grantsCount = Array.isArray(cfg.grants) ? cfg.grants.length : 0;
       const choicesCount = Array.isArray(cfg.choices) ? cfg.choices.length : 0;
@@ -117,6 +135,7 @@ function buildProgressionPreview(el, t, doc) {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   labels: Dnd5eLabelResolver,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
@@ -154,6 +173,7 @@ export function createGenericEntityTabController(ctx) {
     fillSelect,
     t,
     tf,
+    labels,
     editionLabel,
     libraryLabel,
     pairingLabel,
@@ -315,18 +335,18 @@ export function createGenericEntityTabController(ctx) {
     populateFacets: allEntries => {
       syncFacetVisibility();
       const facets = extractGenericEntityFacets(allEntries);
-      fillSelect(raritySelect, t("Filter.RarityAll"), facets.rarities.map(v => ({ value: v, label: v })), filterState.rarity ?? "");
-      fillSelect(itemTypeSelect, t("Filter.ItemTypeAll"), facets.itemTypes.map(v => ({ value: v, label: v })), filterState.itemType ?? "");
+      fillSelect(raritySelect, t("Filter.RarityAll"), facets.rarities.map(v => ({ value: v, label: labels.rarity(v) })), filterState.rarity ?? "");
+      fillSelect(itemTypeSelect, t("Filter.ItemTypeAll"), buildCodeSelectItems(t, "ItemTypeCode", facets.itemTypes), filterState.itemType ?? "");
       fillSelect(classSelect, t("Filter.ClassAll"), facets.classNames.map(v => ({ value: v, label: v })), filterState.className ?? "");
       fillSelect(subclassSelect, t("Filter.SubclassAll"), facets.subclassShortNames.map(v => ({ value: v, label: v })), filterState.subclassShortName ?? "");
       fillSelect(
         levelSelect,
         t("Filter.ClassLevelAll"),
-        facets.levels.map(lv => ({ value: String(lv), label: `Lv ${lv}` })),
+        facets.levels.map(lv => ({ value: String(lv), label: tf("Entity.LevelN", { level: lv }) })),
         filterState.level === null ? "" : String(filterState.level),
       );
-      fillSelect(featureTypeSelect, t("Filter.FeatureTypeAll"), facets.featureTypes.map(v => ({ value: v, label: v })), filterState.featureType ?? "");
-      fillSelect(subpropSelect, t("Filter.SubtypeAll"), facets.subprops.map(v => ({ value: v, label: v })), filterState.subprop ?? "");
+      fillSelect(featureTypeSelect, t("Filter.FeatureTypeAll"), buildCodeSelectItems(t, "OptionalFeatureType", facets.featureTypes), filterState.featureType ?? "");
+      fillSelect(subpropSelect, t("Filter.SubtypeAll"), buildCodeSelectItems(t, "Subprop", facets.subprops), filterState.subprop ?? "");
       fillSelect(editionSelect, t("Filter.EditionAll"), facets.editions.map(ed => ({ value: ed, label: editionLabel(ed) })), filterState.rulesEdition ?? "");
       fillSelect(sourceSelect, t("Filter.SourceAll"), buildSourceSelectItems(facets.sources), filterState.source ?? "");
       fillSelect(librarySelect, t("Filter.LibraryAll"), facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })), filterState.library ?? "");
@@ -385,9 +405,9 @@ export function createGenericEntityTabController(ctx) {
       const metaBits = [
         entry.className ?? "",
         entry.subclassShortName ?? "",
-        typeof entry.level === "number" ? `Lv ${entry.level}` : "",
-        entry.rarity && entry.rarity !== "none" ? entry.rarity : "",
-        entry.subprop && entry.subprop !== entry.prop ? entry.subprop : "",
+        typeof entry.level === "number" ? tf("Entity.LevelN", { level: entry.level }) : "",
+        entry.rarity && entry.rarity !== "none" ? labels.rarity(entry.rarity) : "",
+        entry.subprop && entry.subprop !== entry.prop ? translateCode(t, "Subprop", entry.subprop.toLowerCase()) : "",
         editionLabel(entry.rulesEdition),
       ].filter(Boolean);
       const meta = el("span", metaBits.join(" · "), "np-row-meta");
@@ -470,7 +490,7 @@ export function createGenericEntityTabController(ctx) {
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
         el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
         el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
-        el("span", docName, "np-pill"),
+        el("span", labels.documentName(docName), "np-pill"),
       );
       if (previewResult.externalAutomation?.available && previewResult.externalAutomation.sources.length > 0) {
         const externalLabels = previewResult.externalAutomation.sources.map(formatExternalSourceShortLabel).join(" / ");
@@ -583,16 +603,25 @@ export function createGenericEntityTabController(ctx) {
       const addProp = (/** @type {string} */ k, /** @type {string} */ v) => {
         if (v) propsGrid.append(el("dt", k), el("dd", v));
       };
-      addProp(t("Field.ItemType"), [itemDoc.type, sys.type?.value, sys.type?.subtype].filter(Boolean).join(" / "));
-      if (sys.rarity) addProp(t("Field.Rarity"), String(sys.rarity));
+      addProp(t("Field.ItemType"), [
+        labels.itemType(itemDoc.type),
+        labels.itemTypeValue(itemDoc.type, sys.type?.value),
+        labels.itemSubtype(itemDoc.type, sys.type?.value, sys.type?.subtype),
+      ].filter(Boolean).join(" / "));
+      if (sys.rarity) addProp(t("Field.Rarity"), labels.rarity(String(sys.rarity)));
       if (sys.hd?.denomination) addProp(t("Field.HitDice"), String(sys.hd.denomination));
       if (sys.classIdentifier) addProp(t("Field.ParentClass"), String(sys.classIdentifier));
       if (sys.requirements) addProp(t("Field.Requirements"), String(sys.requirements));
       if (sys.armor?.value) addProp(t("Field.ArmorClass"), String(sys.armor.value));
-      if (sys.price?.value) addProp(t("Field.Price"), `${sys.price.value} ${sys.price.denomination ?? "gp"}`);
-      if (sys.weight?.value) addProp(t("Field.Weight"), `${sys.weight.value} ${sys.weight.units ?? "lb"}`);
-      if (sys.movement?.walk) addProp(t("Field.Speed"), `${sys.movement.walk} ${sys.movement.units ?? "ft"}`);
-      if (sys.senses?.ranges?.darkvision) addProp(t("Field.Senses"), `Darkvision ${sys.senses.ranges.darkvision} ft`);
+      if (sys.price?.value) addProp(t("Field.Price"), `${sys.price.value} ${labels.currency(sys.price.denomination || "gp")}`);
+      if (sys.weight?.value) addProp(t("Field.Weight"), `${sys.weight.value} ${labels.weightUnit(sys.weight.units || "lb")}`);
+      if (sys.movement?.walk) addProp(t("Field.Speed"), `${sys.movement.walk} ${labels.distanceUnit(sys.movement.units || "ft")}`);
+      if (sys.senses?.ranges?.darkvision) {
+        addProp(
+          t("Field.Senses"),
+          `${labels.sense("darkvision")} ${sys.senses.ranges.darkvision} ${labels.distanceUnit(sys.senses.units || "ft")}`,
+        );
+      }
       const actCount = sys.activities && typeof sys.activities === "object" ? Object.keys(sys.activities).length : 0;
       const advCount = Array.isArray(sys.advancement) ? sys.advancement.length : 0;
       addProp(
@@ -606,7 +635,7 @@ export function createGenericEntityTabController(ctx) {
       );
       detailPane.append(propsGrid);
 
-      const progBlock = buildProgressionPreview(el, t, itemDoc);
+      const progBlock = buildProgressionPreview(el, t, tf, itemDoc);
       if (progBlock) detailPane.append(progBlock);
 
       const descSection = el("div", null, "np-description");

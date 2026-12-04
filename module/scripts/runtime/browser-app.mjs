@@ -17,6 +17,7 @@ import {
   serializeBrowserUiState,
   writeStoredBrowserUiState,
 } from "./browser-ui-state.mjs";
+import { createDnd5eLabelResolver } from "./dnd5e-labels.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 
@@ -123,6 +124,7 @@ function getApplicationV2Base() {
  *   getLang?: () => string,
  *   localize?: (key: string) => string,
  *   format?: (key: string, data?: Record<string, unknown>) => string,
+ *   getDnd5eConfig?: () => unknown,
  *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
  * }} deps
  */
@@ -149,11 +151,13 @@ export function createNeptuniumBrowserClass(deps) {
       }
       return localize(key);
     },
+    getDnd5eConfig = undefined,
     notify = (level, msg) => (typeof ui !== "undefined" ? ui.notifications?.[level]?.(msg) : undefined),
   } = deps;
 
   const t = (/** @type {string} */ suffix) => localize(`NEPTUNIUM.${suffix}`);
   const tf = (/** @type {string} */ suffix, /** @type {Record<string, unknown>} */ data) => format(`NEPTUNIUM.${suffix}`, data);
+  const labels = createDnd5eLabelResolver(getDnd5eConfig ? { getConfig: getDnd5eConfig, localize } : { localize });
 
   const BaseApp = getApplicationV2Base();
 
@@ -397,6 +401,7 @@ export function createNeptuniumBrowserClass(deps) {
         fillSelect,
         t,
         tf,
+        labels,
         editionLabel,
         libraryLabel,
         pairingLabel,

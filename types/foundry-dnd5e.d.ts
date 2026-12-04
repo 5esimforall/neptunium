@@ -457,6 +457,41 @@ export interface ImportTargetDescriptor {
   packId?: string;
 }
 
+/**
+ * Runtime display labels for `dnd5e` enumeration keys, resolved from `CONFIG.DND5E` and `game.i18n`.
+ * Every method returns the raw key when the system table, entry, or translation is missing.
+ */
+export interface Dnd5eLabelResolver {
+  /** `activityActivationTypes` (e.g. `action`, `bonus`, `minute`). */
+  activationType(type: string | null | undefined): string;
+  /** Movement unit abbreviation (`ft`) or range type label (`self`, `touch`, `spec`). */
+  distanceUnit(units: string | null | undefined): string;
+  /** `timePeriods` (e.g. `hour`, `inst`, `perm`). */
+  timeUnit(units: string | null | undefined): string;
+  /** `itemProperties` (spell components `vocal` / `somatic` / `material`, `concentration`, `ritual`, …). */
+  itemProperty(key: string | null | undefined): string;
+  movementType(key: string | null | undefined): string;
+  sense(key: string | null | undefined): string;
+  damageType(key: string | null | undefined): string;
+  condition(key: string | null | undefined): string;
+  /** Searches the nested `languages` category tree. */
+  language(key: string | null | undefined): string;
+  skill(key: string | null | undefined): string;
+  abilityAbbreviation(key: string | null | undefined): string;
+  /** Accepts both 5etools (`very rare`, `unknown (magic)`) and `dnd5e` (`veryRare`) rarity values. */
+  rarity(rarity: string | null | undefined): string;
+  weightUnit(units: string | null | undefined): string;
+  currency(denomination: string | null | undefined): string;
+  /** Foundry document class label (`Item`, `RollTable`, `JournalEntry`). */
+  documentName(name: string | null | undefined): string;
+  /** Foundry Item subtype label (`weapon`, `class`, `feat`, …). */
+  itemType(type: string | null | undefined): string;
+  /** `system.type.value` label for the given Item type (`weaponTypes`, `consumableTypes`, …). */
+  itemTypeValue(itemType: string | null | undefined, value: string | null | undefined): string;
+  /** `system.type.subtype` label nested under the given `system.type.value`. */
+  itemSubtype(itemType: string | null | undefined, value: string | null | undefined, subtype: string | null | undefined): string;
+}
+
 export interface ExternalAutomationProbeSummary {
   available: boolean;
   preferredSource: string | null;

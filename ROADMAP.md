@@ -138,7 +138,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 - **现象**：法术详情显示 `action`、`60 ft`、`24 hour`、`somatic`；怪物详情显示 `walk 30 ft.`、`darkvision 60 ft.`、`Immune: fire`、大写技能键与 `Legendary Actions`；物品稀有度显示 `uncommon`，文档类型药丸显示 `Item`；“物品类别”筛选列出 60 个 5etools 代码（`$`、`$A`、`ADVEQ` 等）。同一实例中 `CONFIG.DND5E` 已能给出“动作 / 尺 / 小时 / 姿势 / 非普通 / 药水 / 黑暗视觉”。
 - **方案**：新增运行壳层标签解析器，按 `CONFIG.DND5E` 解析激活类型、距离与时间单位、法术成分、移动与感官、伤害与状态、语言、技能、属性、稀有度及文档类型与子类型，经共享上下文注入三个详情渲染器；CR、等级、免疫 / 抗性 / 易伤、传奇动作、悬浮等 Neptunium 自有片段进入本地化资源。5etools 标准物品类别代码由 `NEPTUNIUM.ItemTypeCode.*` 中英表翻译，选项以 `title` 保留原代码，未收录的自制代码回落原码。
-- **状态**：待实施。
+- **状态**：已完成。解析器为 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs)；可选特性类别（`NEPTUNIUM.OptionalFeatureType.*`）与 5etools 子类型（`NEPTUNIUM.Subprop.*`）筛选沿用同一“译名 + 原码回落”规则。
 
 ### B2 转换说明结构化
 

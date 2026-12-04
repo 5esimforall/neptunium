@@ -18,6 +18,7 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  translateCode,
 } from "./entity-tab-shell.mjs";
 import {
   SPELL_REVIEW_SORT_MODES,
@@ -36,6 +37,7 @@ import {
 /** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
@@ -54,6 +56,7 @@ import {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   labels: Dnd5eLabelResolver,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
@@ -95,6 +98,7 @@ export function createSpellsTabController(ctx) {
     fillSelect,
     t,
     tf,
+    labels,
     editionLabel,
     libraryLabel,
     pairingLabel,
@@ -208,11 +212,8 @@ export function createSpellsTabController(ctx) {
 
   const schoolLabel = (/** @type {string} */ rawCode) => {
     const mapped = SPELL_SCHOOL_MAP[rawCode.trim().toUpperCase()];
-    if (mapped) {
-      const localized = t(`School.${mapped}`);
-      if (localized !== `NEPTUNIUM.School.${mapped}`) return localized;
-    }
-    return rawCode || "-";
+    const localized = mapped ? translateCode(t, "School", mapped) : "";
+    return localized && localized !== mapped ? localized : (rawCode || "-");
   };
 
   /** @type {ReturnType<typeof createEntityTabShell<SpellIndexEntry, SpellPreviewResult>>} */
@@ -572,21 +573,21 @@ export function createSpellsTabController(ctx) {
       };
       const actLabel = [
         doc.system.activation.value ?? "",
-        doc.system.activation.type,
+        labels.activationType(doc.system.activation.type),
         doc.system.activation.condition ? `(${doc.system.activation.condition})` : "",
       ].filter(Boolean).join(" ");
       addProp(t("Field.CastingTime"), actLabel);
 
       const rangeLabel = doc.system.range.special
-        || [doc.system.range.value, doc.system.range.units].filter(Boolean).join(" ");
+        || [doc.system.range.value, labels.distanceUnit(doc.system.range.units)].filter(Boolean).join(" ");
       addProp(t("Field.Range"), rangeLabel);
 
       const durLabel = doc.system.duration.special
-        || [doc.system.duration.value, doc.system.duration.units].filter(Boolean).join(" ");
+        || [doc.system.duration.value, labels.timeUnit(doc.system.duration.units)].filter(Boolean).join(" ");
       addProp(t("Field.Duration"), durLabel);
 
       const compText = [
-        doc.system.properties.join(", "),
+        doc.system.properties.map(prop => labels.itemProperty(prop)).join(", "),
         doc.system.materials.value ? `(${doc.system.materials.value})` : "",
       ].filter(Boolean).join(" ");
       addProp(t("Field.Components"), compText);

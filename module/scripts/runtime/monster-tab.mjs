@@ -13,10 +13,12 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  translateCode,
 } from "./entity-tab-shell.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSortMode} MonsterSortMode */
@@ -40,28 +42,42 @@ function formatMod(score) {
 }
 
 /**
- * Summarize embedded item's primary activity badge for preview cards.
- * @param {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedSystemData} system
+ * Display an ability abbreviation from `CONFIG.DND5E.abilities`, keeping the conventional uppercase key as fallback.
+ * @param {Dnd5eLabelResolver} labels
+ * @param {string} ability
  * @returns {string}
  */
-function summarizeItemActivity(system) {
+function abilityLabel(labels, ability) {
+  const label = labels.abilityAbbreviation(ability);
+  return label === ability ? ability.toUpperCase() : label;
+}
+
+/**
+ * Summarize embedded item's primary activity badge for preview cards.
+ * @param {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedSystemData} system
+ * @param {{ tf: (suffix: string, data: Record<string, unknown>) => string, labels: Dnd5eLabelResolver }} i18n
+ * @returns {string}
+ */
+function summarizeItemActivity(system, { tf, labels }) {
   const actMap = Object.values(system.activities ?? {});
   const parts = [];
 
   const uses = system.uses;
   const rech = uses?.recovery?.find(r => r.period === "recharge");
   if (rech) {
-    parts.push(`Recharge ${rech.formula === "6" || !rech.formula ? "6" : `${rech.formula}–6`}`);
+    parts.push(tf("Monster.Recharge", { range: rech.formula === "6" || !rech.formula ? "6" : `${rech.formula}–6` }));
   } else if (uses?.max) {
-    parts.push(`${uses.max} uses`);
+    parts.push(tf("Monster.Uses", { count: uses.max }));
   }
 
   for (const act of actMap) {
     if (act.type === "attack" && act.attack?.bonus) {
-      parts.push(act.attack.bonus.startsWith("-") ? `${act.attack.bonus} to hit` : `+${act.attack.bonus} to hit`);
+      parts.push(tf("Monster.ToHit", { bonus: act.attack.bonus.startsWith("-") ? act.attack.bonus : `+${act.attack.bonus}` }));
     } else if (act.type === "save" && act.save?.dc?.formula) {
-      const ab = act.save.ability?.[0] ? `${act.save.ability[0].toUpperCase()} ` : "";
-      parts.push(`${ab}DC ${act.save.dc.formula}`);
+      const ability = act.save.ability?.[0];
+      parts.push(ability
+        ? tf("Monster.SaveDc", { ability: abilityLabel(labels, ability), dc: act.save.dc.formula })
+        : tf("Monster.Dc", { dc: act.save.dc.formula }));
     }
   }
   return parts.join(" · ");
@@ -74,6 +90,7 @@ function summarizeItemActivity(system) {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
+ *   labels: Dnd5eLabelResolver,
  *   editionLabel: (edition: string) => string,
  *   libraryLabel: (library: string) => string,
  *   pairingLabel: (status: string) => string,
@@ -108,6 +125,7 @@ export function createMonsterTabController(ctx) {
     fillSelect,
     t,
     tf,
+    labels,
     editionLabel,
     libraryLabel,
     pairingLabel,
@@ -184,15 +202,17 @@ export function createMonsterTabController(ctx) {
 
   const typeLabel = (/** @type {string} */ rawType) => {
     const clean = rawType.trim().toLowerCase();
-    const localized = t(`CreatureType.${clean}`);
-    return localized !== `NEPTUNIUM.CreatureType.${clean}` ? localized : (rawType || "-");
+    const localized = translateCode(t, "CreatureType", clean);
+    return localized && localized !== clean ? localized : (rawType || "-");
   };
 
   const sizeLabel = (/** @type {string} */ rawSize) => {
     const code = rawSize.trim().toUpperCase();
-    const localized = t(`Size.${code}`);
-    return localized !== `NEPTUNIUM.Size.${code}` ? localized : (rawSize || "-");
+    const localized = translateCode(t, "Size", code);
+    return localized && localized !== code ? localized : (rawSize || "-");
   };
+
+  const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: cr ?? "—" });
 
   /** @type {ReturnType<typeof createEntityTabShell<MonsterIndexEntry, MonsterPreviewResult>>} */
   const shell = createEntityTabShell({
@@ -224,7 +244,7 @@ export function createMonsterTabController(ctx) {
       fillSelect(
         crSelect,
         t("Filter.CrAll"),
-        facets.crs.map(cr => ({ value: cr, label: `CR ${cr}` })),
+        facets.crs.map(cr => ({ value: cr, label: crLabel(cr) })),
         filterState.cr ?? "",
       );
       fillSelect(
@@ -335,7 +355,7 @@ export function createMonsterTabController(ctx) {
         el(
           "span",
           [
-            `CR ${entry.cr || "—"}`,
+            crLabel(entry.cr || null),
             typeLabel(entry.type),
             editionLabel(entry.rulesEdition),
           ].join(" · "),
@@ -421,7 +441,7 @@ export function createMonsterTabController(ctx) {
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
         el("span", pairingLabel(npFlags.pairingStatus), `np-pill np-pairing-${npFlags.pairingStatus}`),
         el("span", t(`Automation.${npFlags.automationSource}`), "np-pill np-pill-auto"),
-        el("span", `CR ${entryMeta?.cr ?? doc.system.details.cr ?? "—"}`, "np-pill"),
+        el("span", crLabel(entryMeta?.cr ?? doc.system.details.cr), "np-pill"),
       );
 
       const controls = buildEntityImportControls({
@@ -477,20 +497,23 @@ export function createMonsterTabController(ctx) {
       addStat(t("Field.HitPoints"), hpText);
 
       const pb = computeProficiencyBonus(doc.system.details.cr);
-      addStat(t("Field.Challenge"), `CR ${entryMeta?.cr ?? doc.system.details.cr ?? "—"} (PB +${pb})`);
+      addStat(t("Field.Challenge"), tf("Monster.ChallengeSummary", { cr: entryMeta?.cr ?? doc.system.details.cr ?? "—", pb }));
 
       const mv = doc.system.attributes.movement;
+      const moveUnit = labels.distanceUnit(typeof mv.units === "string" && mv.units ? mv.units : "ft");
       const speedParts = ["walk", "fly", "climb", "swim", "burrow"]
         .map(mode => {
           const val = mv[mode];
           if (typeof val !== "number" || val <= 0) return null;
-          return `${mode} ${val} ft.${mode === "fly" && mv.hover ? " (hover)" : ""}`;
+          const hover = mode === "fly" && mv.hover ? ` (${t("Monster.Hover")})` : "";
+          return `${labels.movementType(mode)} ${val} ${moveUnit}${hover}`;
         })
         .filter(Boolean);
       addStat(t("Field.Speed"), speedParts.join(", "));
 
+      const senseUnit = labels.distanceUnit(doc.system.attributes.senses.units || "ft");
       const senseParts = Object.entries(doc.system.attributes.senses.ranges)
-        .map(([k, v]) => `${k} ${v} ft.`);
+        .map(([k, v]) => `${labels.sense(k)} ${v} ${senseUnit}`);
       if (doc.system.attributes.senses.special) {
         senseParts.push(doc.system.attributes.senses.special);
       }
@@ -501,7 +524,7 @@ export function createMonsterTabController(ctx) {
           const abObj = doc.system.abilities[ab];
           if (!abObj || (!abObj.proficient && !abObj.bonuses.save)) return null;
           const base = Math.floor((abObj.value - 10) / 2) + (abObj.proficient * pb) + Number(abObj.bonuses.save || 0);
-          return `${ab.toUpperCase()} ${base >= 0 ? `+${base}` : base}`;
+          return `${abilityLabel(labels, ab)} ${base >= 0 ? `+${base}` : base}`;
         })
         .filter(Boolean);
       if (saveEntries.length > 0) {
@@ -509,31 +532,35 @@ export function createMonsterTabController(ctx) {
       }
       const skillKeys = Object.keys(doc.system.skills);
       if (skillKeys.length > 0) {
-        addStat(t("Field.Skills"), skillKeys.map(k => k.toUpperCase()).join(", "));
+        addStat(t("Field.Skills"), skillKeys.map(k => labels.skill(k)).join(", "));
       }
 
-      const damageSummary = [
-        ...doc.system.traits.di.value.map(v => `Immune: ${v}`),
-        doc.system.traits.di.custom ? `Immune: ${doc.system.traits.di.custom}` : "",
-        ...doc.system.traits.dr.value.map(v => `Resist: ${v}`),
-        doc.system.traits.dr.custom ? `Resist: ${doc.system.traits.dr.custom}` : "",
-        ...doc.system.traits.dv.value.map(v => `Vuln: ${v}`),
-        doc.system.traits.dv.custom ? `Vuln: ${doc.system.traits.dv.custom}` : "",
-      ].filter(Boolean);
+      const traits = doc.system.traits;
+      const damageSummary = /** @type {const} */ ([
+        ["di", "Monster.DamageImmune"],
+        ["dr", "Monster.DamageResist"],
+        ["dv", "Monster.DamageVulnerable"],
+      ])
+        .map(([traitKey, labelKey]) => {
+          const trait = traits[traitKey];
+          const types = [...trait.value.map(v => labels.damageType(v)), trait.custom].filter(Boolean);
+          return types.length > 0 ? tf(labelKey, { types: types.join(", ") }) : "";
+        })
+        .filter(Boolean);
       if (damageSummary.length > 0) {
         addStat(t("Field.DamageTraits"), damageSummary.join("; "));
       }
 
-      const ciSummary = [...doc.system.traits.ci.value, doc.system.traits.ci.custom].filter(Boolean).join(", ");
+      const ciSummary = [...traits.ci.value.map(v => labels.condition(v)), traits.ci.custom].filter(Boolean).join(", ");
       if (ciSummary) addStat(t("Field.ConditionImmunities"), ciSummary);
 
-      const langSummary = [...doc.system.traits.languages.value, doc.system.traits.languages.custom].filter(Boolean).join(", ");
+      const langSummary = [...traits.languages.value.map(v => labels.language(v)), traits.languages.custom].filter(Boolean).join(", ");
       addStat(t("Field.Languages"), langSummary);
 
       const resSummary = [
-        doc.system.resources.legact.max > 0 ? `Legendary Actions ${doc.system.resources.legact.max}` : null,
-        doc.system.resources.legres.max > 0 ? `Legendary Resistance ${doc.system.resources.legres.max}` : null,
-        doc.system.resources.lair.value ? `Lair Initiative ${doc.system.resources.lair.initiative ?? 20}` : null,
+        doc.system.resources.legact.max > 0 ? tf("Monster.LegendaryActions", { count: doc.system.resources.legact.max }) : null,
+        doc.system.resources.legres.max > 0 ? tf("Monster.LegendaryResistance", { count: doc.system.resources.legres.max }) : null,
+        doc.system.resources.lair.value ? tf("Monster.LairInitiative", { initiative: doc.system.resources.lair.initiative ?? 20 }) : null,
       ].filter(Boolean);
       if (resSummary.length > 0) {
         addStat(t("Field.LegendaryResources"), resSummary.join(" · "));
@@ -546,7 +573,7 @@ export function createMonsterTabController(ctx) {
         const score = doc.system.abilities[ab]?.value ?? 10;
         const cell = el("div", null, "np-ability-card");
         cell.append(
-          el("span", ab.toUpperCase(), "np-ability-label"),
+          el("span", abilityLabel(labels, ab), "np-ability-label"),
           el("strong", `${score} (${formatMod(score)})`, "np-ability-score"),
         );
         abGrid.append(cell);
@@ -559,7 +586,7 @@ export function createMonsterTabController(ctx) {
         const card = el("article", null, "np-monster-item");
         const head = el("div", null, "np-monster-item-head");
         const badge = el("span", item.type === "weapon" ? t("ItemKind.weapon") : t("ItemKind.feat"), "np-pill");
-        const actSummary = summarizeItemActivity(item.system);
+        const actSummary = summarizeItemActivity(item.system, { tf, labels });
         head.append(el("strong", item.name), badge);
         if (actSummary) {
           head.append(el("span", actSummary, "np-pill np-pill-auto"));

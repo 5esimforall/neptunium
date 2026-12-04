@@ -328,8 +328,8 @@ test("config-driven generic entity browser switches categories, focuses entries,
     assert.equal(findAll(compendiumView, n => hasClass(n, "np-detail-title"))[0]?.textContent, "战士");
     const progList = findAll(compendiumView, n => hasClass(n, "np-progression-list"))[0];
     assert.ok(progList, "Class detail preview should render 1-20 advancement progression list");
-    assert.match(progList.textContent, /Lv 3/);
-    assert.match(progList.textContent, /Lv 4/);
+    assert.match(progList.textContent, /NEPTUNIUM\.Entity\.LevelN:\{"level":3\}/);
+    assert.match(progList.textContent, /NEPTUNIUM\.Entity\.LevelN:\{"level":4\}/);
 
     // Verify classFeature level filter uses Filter.ClassLevelAll (not spell LevelAll)
     const levelAllOption = findAll(compendiumView, n => n.tagName === "OPTION" && n.textContent === "NEPTUNIUM.Filter.ClassLevelAll");
