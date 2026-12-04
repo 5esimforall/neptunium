@@ -33,6 +33,7 @@ import { createSourceCatalogLookup } from "./domain/source-catalog.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, filterSpellIndex, normalizeStoreBasePath } from "./domain/spell-index.mjs";
 import { convertJournalRecord, convertTableRecord } from "./domain/table-journal-converter.mjs";
 import { createNeptuniumBrowserClass } from "./runtime/browser-app.mjs";
+import { SETTING_BROWSER_UI_STATE_JSON } from "./runtime/browser-ui-state.mjs";
 import { createCprMedkitBridge } from "./runtime/cpr-medkit-bridge.mjs";
 import { createNeptuniumEcosystemBridge } from "./runtime/ecosystem-bridge.mjs";
 import { createSpellImporter } from "./runtime/importer.mjs";
@@ -73,7 +74,7 @@ export const SETTING_MEDKIT_PROVIDER_SCOPE = "medkitProviderScope";
 export const SETTING_MEDKIT_PRIORITY = "medkitPriority";
 export const SETTING_SPELL_REVIEW_RECORDS_JSON = "spellReviewRecordsJson";
 
-export { DEFAULT_SNAPSHOT_STORE_PATH };
+export { DEFAULT_SNAPSHOT_STORE_PATH, SETTING_BROWSER_UI_STATE_JSON };
 
 /**
  * @typedef {"spells" | "monsters" | "compendium" | "snapshots" | import('../../types/fiveetools.d.ts').EntityType} NeptuniumBrowserTabTarget
@@ -421,7 +422,7 @@ export async function openBrowser(options = {}) {
     });
     browserInstance = /** @type {NeptuniumBrowserHandle} */ (
       /** @type {unknown} */ (new BrowserCls({
-        initialTab: options.tab ?? "spells",
+        initialTab: options.tab,
         initialKey: options.key ?? null,
       }))
     );
@@ -988,6 +989,15 @@ Hooks.once("init", () => {
     name: "NEPTUNIUM.Review.SettingName",
     hint: "NEPTUNIUM.Review.SettingHint",
     scope: "world",
+    config: false,
+    type: String,
+    default: "",
+  });
+
+  game.settings?.register(MODULE_ID, SETTING_BROWSER_UI_STATE_JSON, {
+    name: "NEPTUNIUM.Browser.UiStateSettingName",
+    hint: "NEPTUNIUM.Browser.UiStateSettingHint",
+    scope: "client",
     config: false,
     type: String,
     default: "",

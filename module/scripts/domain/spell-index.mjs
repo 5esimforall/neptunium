@@ -1,6 +1,13 @@
 // @ts-check
 
 import { normalizeKeyPart } from "./identity.mjs";
+import {
+  compareCodePoints,
+  compareLocalizedText,
+  createSourceSortResolver,
+  editionSortRank,
+  getEntryDisplayName,
+} from "./index-sort.mjs";
 import { sourceSearchTokens } from "./source-catalog.mjs";
 import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
 
@@ -9,10 +16,35 @@ import { SPELL_SCHOOL_MAP } from "./spell-converter.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFacets} SpellIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellSortMode} SpellSortMode */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 export const DEFAULT_SNAPSHOT_STORE_PATH = "neptunium-snapshots";
+
+/** @type {readonly SpellSortMode[]} */
+export const SPELL_SORT_MODES = Object.freeze([
+  "default",
+  "level-asc",
+  "level-desc",
+  "name-asc",
+  "name-desc",
+  "school-asc",
+  "source-asc",
+  "edition-desc",
+]);
+
+/** @type {ReadonlySet<string>} */
+const SPELL_SORT_MODE_SET = new Set(SPELL_SORT_MODES);
+
+/**
+ * Type guard verifying whether `value` is a supported general `SpellSortMode`.
+ * @param {unknown} value
+ * @returns {value is SpellSortMode}
+ */
+export function isSpellSortMode(value) {
+  return typeof value === "string" && SPELL_SORT_MODE_SET.has(value);
+}
 
 /** @type {Map<string, string>} */
 const SCHOOL_CODE_NORMALIZATION = new Map();
@@ -152,4 +184,107 @@ export function extractSpellFacets(entries) {
     libraries: [...libraries].sort(),
     pairingStatuses: [...pairingStatuses].sort(),
   };
+}
+
+/**
+ * Sort spell index entries deterministically without mutating the input array.
+ * `"default"` preserves snapshot index order; other modes apply domain tie-breakers and canonical key order.
+ * @param {readonly SpellIndexEntry[]} entries
+ * @param {SpellSortMode | string | null | undefined} [sortMode]
+ * @param {{
+ *   lang?: string,
+ *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
+ *   schoolLabel?: ((code: string) => string) | null,
+ * }} [options]
+ * @returns {SpellIndexEntry[]}
+ */
+export function sortSpellIndex(entries, sortMode = "default", options = {}) {
+  if (!Array.isArray(entries) || entries.length <= 1 || !isSpellSortMode(sortMode) || sortMode === "default") {
+    return Array.isArray(entries) ? [...entries] : [];
+  }
+
+  const lang = options.lang ?? "en";
+  const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);
+  const schoolLabelFn = typeof options.schoolLabel === "function"
+    ? options.schoolLabel
+    : (/** @type {string} */ code) => code;
+
+  /** @type {(e: SpellIndexEntry) => string} */
+  const resolveSchool = entry => {
+    const raw = typeof entry.school === "string" ? entry.school : "";
+    return schoolLabelFn(raw) || raw;
+  };
+
+  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
+  const compareLevelAsc = (a, b) => (a.level ?? 0) - (b.level ?? 0);
+  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
+  const compareNameAsc = (a, b) => compareLocalizedText(getEntryDisplayName(a, lang), getEntryDisplayName(b, lang), lang);
+  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
+  const compareEditionDesc = (a, b) => editionSortRank(a.rulesEdition) - editionSortRank(b.rulesEdition);
+  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
+  const compareSourceAsc = (a, b) => compareLocalizedText(getSourceLabel(a.source), getSourceLabel(b.source), lang);
+
+  return [...entries].sort((a, b) => {
+    switch (sortMode) {
+      case "level-asc":
+        return (
+          compareLevelAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "level-desc":
+        return (
+          -compareLevelAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "name-asc":
+        return (
+          compareNameAsc(a, b)
+          || compareLevelAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "name-desc":
+        return (
+          -compareNameAsc(a, b)
+          || compareLevelAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "school-asc":
+        return (
+          compareLocalizedText(resolveSchool(a), resolveSchool(b), lang)
+          || compareLevelAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "source-asc":
+        return (
+          compareSourceAsc(a, b)
+          || compareLevelAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "edition-desc":
+        return (
+          compareEditionDesc(a, b)
+          || compareLevelAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      default:
+        return compareCodePoints(a.key, b.key);
+    }
+  });
 }

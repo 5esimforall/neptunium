@@ -6,7 +6,13 @@ import {
   getAppliedMedkitSource,
 } from "../domain/cpr-medkit.mjs";
 import { SPELL_SCHOOL_MAP } from "../domain/spell-converter.mjs";
-import { extractSpellFacets, filterSpellIndex } from "../domain/spell-index.mjs";
+import {
+  SPELL_SORT_MODES,
+  extractSpellFacets,
+  filterSpellIndex,
+  isSpellSortMode,
+  sortSpellIndex,
+} from "../domain/spell-index.mjs";
 import {
   attachEntityDragPayload,
   buildConversionWarningBox,
@@ -14,13 +20,17 @@ import {
   createEntityTabShell,
 } from "./entity-tab-shell.mjs";
 import {
+  SPELL_REVIEW_SORT_MODES,
   copyOrDownloadReviewReport,
   formatSpellReviewMarkdown,
   getCuratedReviewPreset,
+  isSpellReviewSortMode,
   sortSpellEntriesForReview,
   summarizeSpellReviewCounts,
 } from "./spell-review.mjs";
 
+/** @typedef {import('./browser-ui-state.mjs').BrowserSpellsTabState} BrowserSpellsTabState */
+/** @typedef {import('./spell-review.mjs').SpellReviewOnlySortMode} SpellReviewOnlySortMode */
 /** @typedef {import('./spell-review.mjs').SpellReviewRecordMap} SpellReviewRecordMap */
 /** @typedef {import('./spell-review.mjs').SpellReviewSortMode} SpellReviewSortMode */
 /** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
@@ -32,6 +42,7 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellIndexFilter} SpellIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellSortMode} SpellSortMode */
 /** @typedef {import('../../../types/snapshot.d.ts').ResolvedSourceDisplay} ResolvedSourceDisplay */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -74,6 +85,8 @@ import {
  *   setStatusBanner: (msg: string | null) => void,
  *   setGlobalError: (msg: string | null) => void,
  *   onMutationComplete: () => void,
+ *   initialState?: Partial<BrowserSpellsTabState> | null,
+ *   onStateChange?: ((state: BrowserSpellsTabState) => void) | null,
  * }} ctx
  */
 export function createSpellsTabController(ctx) {
@@ -98,28 +111,39 @@ export function createSpellsTabController(ctx) {
     getReviewRecords = () => /** @type {SpellReviewRecordMap} */ ({}),
     updateReviewRecord = null,
     notify,
+    initialState = null,
+    onStateChange = null,
   } = ctx;
 
   /** @type {SpellIndexEntry[]} */
   let currentEntries = [];
-  /** @type {SpellReviewSortMode} */
-  let reviewSortMode = "default";
+  /** @type {SpellSortMode} */
+  let generalSortMode = isSpellSortMode(initialState?.sortMode) ? initialState.sortMode : "default";
+  /** @type {SpellReviewOnlySortMode | SpellSortMode} */
+  let reviewSortMode = (
+    isSpellReviewSortMode(initialState?.reviewSortMode)
+    || isSpellSortMode(initialState?.reviewSortMode)
+  )
+    ? initialState.reviewSortMode
+    : "curated";
 
+  const initFilters = initialState?.filters ?? {};
   /** @type {SpellIndexFilter} */
   const filterState = {
-    text: "",
-    level: null,
-    school: null,
-    source: null,
-    rulesEdition: null,
-    library: null,
-    pairingStatus: null,
+    text: typeof initFilters.text === "string" ? initFilters.text : "",
+    level: typeof initFilters.level === "number" && Number.isInteger(initFilters.level) ? initFilters.level : null,
+    school: initFilters.school ?? null,
+    source: initFilters.source ?? null,
+    rulesEdition: initFilters.rulesEdition ?? null,
+    library: initFilters.library ?? null,
+    pairingStatus: initFilters.pairingStatus ?? null,
   };
 
   const searchInput = /** @type {HTMLInputElement} */ (el("input", null, "np-search"));
   searchInput.type = "search";
   searchInput.placeholder = t("Filter.SearchPlaceholder");
   searchInput.setAttribute("aria-label", t("Filter.SearchPlaceholder"));
+  searchInput.value = filterState.text ?? "";
 
   const levelSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   levelSelect.setAttribute("aria-label", t("Filter.LevelAll"));
@@ -134,15 +158,46 @@ export function createSpellsTabController(ctx) {
   const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   pairingSelect.setAttribute("aria-label", t("Filter.PairingAll"));
 
-  const reviewSortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-review-sort"));
-  reviewSortSelect.setAttribute("aria-label", t("Review.SortLabel"));
-  for (const mode of /** @type {const} */ (["curated", "pending-first", "fail-first", "default"])) {
-    const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Review.Sort.${mode}`)));
-    opt.value = mode;
-    reviewSortSelect.append(opt);
-  }
-  reviewSortSelect.value = "default";
-  reviewSortSelect.hidden = true;
+  const sortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-sort-select"));
+  sortSelect.setAttribute("aria-label", t("Filter.SortLabel"));
+
+  /**
+   * Populate sort dropdown options cleanly for normal browsing or Review Mode.
+   * @param {boolean} [reviewEnabled]
+   */
+  const rebuildSortOptions = (reviewEnabled = getReviewMode()) => {
+    sortSelect.replaceChildren();
+    if (reviewEnabled) {
+      const reviewGroup = /** @type {HTMLOptGroupElement} */ (el("optgroup"));
+      reviewGroup.label = t("Review.SortLabel");
+      reviewGroup.setAttribute("label", t("Review.SortLabel"));
+      for (const mode of SPELL_REVIEW_SORT_MODES) {
+        const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Review.Sort.${mode}`)));
+        opt.value = mode;
+        reviewGroup.append(opt);
+      }
+
+      const generalGroup = /** @type {HTMLOptGroupElement} */ (el("optgroup"));
+      generalGroup.label = t("Filter.SortGroupGeneral");
+      generalGroup.setAttribute("label", t("Filter.SortGroupGeneral"));
+      for (const mode of SPELL_SORT_MODES) {
+        const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Sort.Spell.${mode}`)));
+        opt.value = mode;
+        generalGroup.append(opt);
+      }
+
+      sortSelect.append(reviewGroup, generalGroup);
+      sortSelect.value = reviewSortMode;
+    } else {
+      for (const mode of SPELL_SORT_MODES) {
+        const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Sort.Spell.${mode}`)));
+        opt.value = mode;
+        sortSelect.append(opt);
+      }
+      sortSelect.value = generalSortMode;
+    }
+  };
+  rebuildSortOptions();
 
   const isZhUi = () => {
     const lang = getLang().toLowerCase();
@@ -176,8 +231,12 @@ export function createSpellsTabController(ctx) {
       sourceSelect,
       librarySelect,
       pairingSelect,
-      reviewSortSelect,
+      sortSelect,
     ],
+    initialState,
+    onStateChange: () => {
+      emitTabState();
+    },
     populateFacets: allEntries => {
       currentEntries = allEntries;
       const facets = extractSpellFacets(allEntries);
@@ -217,15 +276,31 @@ export function createSpellsTabController(ctx) {
         facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })),
         filterState.pairingStatus ?? "",
       );
+      if (allEntries.length > 0) {
+        filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
+        filterState.school = schoolSelect.value || null;
+        filterState.rulesEdition = /** @type {SpellIndexFilter["rulesEdition"]} */ (editionSelect.value || null);
+        filterState.source = sourceSelect.value || null;
+        filterState.library = /** @type {SpellIndexFilter["library"]} */ (librarySelect.value || null);
+        filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
+      }
     },
     filterEntries: allEntries => {
       const filtered = filterSpellIndex(allEntries, filterState, {
         sourceCatalog: getSourceCatalog(),
       });
-      if (getReviewMode() && reviewSortMode !== "default") {
-        return sortSpellEntriesForReview(filtered, getReviewRecords(), reviewSortMode);
+      const reviewActive = getReviewMode();
+      const activeSort = reviewActive ? reviewSortMode : generalSortMode;
+      const baseGeneralSort = isSpellReviewSortMode(activeSort) ? generalSortMode : activeSort;
+      const baseSorted = sortSpellIndex(filtered, baseGeneralSort, {
+        lang: getLang(),
+        sourceCatalog: getSourceCatalog(),
+        schoolLabel,
+      });
+      if (reviewActive && isSpellReviewSortMode(activeSort)) {
+        return sortSpellEntriesForReview(baseSorted, getReviewRecords(), activeSort);
       }
-      return filtered;
+      return baseSorted;
     },
     resetFilters: () => {
       filterState.text = "";
@@ -563,26 +638,47 @@ export function createSpellsTabController(ctx) {
     filterState.pairingStatus = /** @type {SpellIndexFilter["pairingStatus"]} */ (pairingSelect.value || null);
     shell.onFilterChange();
   };
-  reviewSortSelect.onchange = () => {
-    reviewSortMode = /** @type {SpellReviewSortMode} */ (reviewSortSelect.value || "curated");
+  sortSelect.onchange = () => {
+    const val = sortSelect.value;
+    if (getReviewMode()) {
+      reviewSortMode = isSpellReviewSortMode(val) || isSpellSortMode(val) ? val : "curated";
+    } else {
+      generalSortMode = isSpellSortMode(val) ? val : "default";
+    }
     shell.invalidateRows();
     shell.onFilterChange();
   };
 
+  /**
+   * Snapshot Spells tab filter, sort, selection, page, and scroll state.
+   * @returns {BrowserSpellsTabState}
+   */
+  const getState = () => ({
+    filters: { ...filterState },
+    sortMode: generalSortMode,
+    reviewSortMode,
+    ...shell.getViewState(),
+  });
+
+  const emitTabState = () => {
+    onStateChange?.(getState());
+  };
+
   return {
     ...shell,
+    getState,
     /**
-     * Enable or disable Spell Review Mode cleanly and refresh review sort controls + list order.
+     * Enable or disable Spell Review Mode cleanly and refresh sort controls + list order.
      * @param {boolean} enabled
      * @param {{ skipRender?: boolean }} [options]
      */
     setReviewMode(enabled, options = {}) {
-      reviewSortSelect.hidden = !enabled;
-      reviewSortMode = enabled ? "curated" : "default";
-      reviewSortSelect.value = reviewSortMode;
+      rebuildSortOptions(enabled);
       shell.invalidateRows();
       if (!options.skipRender) {
         shell.onFilterChange();
+      } else {
+        emitTabState();
       }
     },
     /**

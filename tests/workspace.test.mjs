@@ -173,9 +173,12 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.medkitProviderScope",
       "neptunium.medkitPriority",
       "neptunium.spellReviewRecordsJson",
+      "neptunium.browserUiStateJson",
     ]) {
       assert.ok(registeredSettings.has(expectedKey), `Missing setting ${expectedKey}`);
     }
+    assert.equal(registeredSettings.get("neptunium.browserUiStateJson").scope, "client");
+    assert.equal(registeredSettings.get("neptunium.browserUiStateJson").config, false);
     assert.ok(registeredMenus.has("neptunium.openBrowser"));
     assert.equal(typeof modRecord.api.getCprMedkitStatus, "function");
     assert.deepEqual(modRecord.api.getCprMedkitStatus(), {

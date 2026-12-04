@@ -1,6 +1,13 @@
 // @ts-check
 
 import { normalizeKeyPart } from "./identity.mjs";
+import {
+  compareCodePoints,
+  compareLocalizedText,
+  createSourceSortResolver,
+  editionSortRank,
+  getEntryDisplayName,
+} from "./index-sort.mjs";
 import { resolveSourceDisplay } from "./source-catalog.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -8,8 +15,30 @@ import { resolveSourceDisplay } from "./source-catalog.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntitySortMode} GenericEntitySortMode */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
+
+/** @type {readonly GenericEntitySortMode[]} */
+export const GENERIC_ENTITY_SORT_MODES = Object.freeze([
+  "default",
+  "name-asc",
+  "name-desc",
+  "source-asc",
+  "edition-desc",
+]);
+
+/** @type {ReadonlySet<string>} */
+const GENERIC_ENTITY_SORT_MODE_SET = new Set(GENERIC_ENTITY_SORT_MODES);
+
+/**
+ * Type guard verifying whether `value` is a supported `GenericEntitySortMode`.
+ * @param {unknown} value
+ * @returns {value is GenericEntitySortMode}
+ */
+export function isGenericEntitySortMode(value) {
+  return typeof value === "string" && GENERIC_ENTITY_SORT_MODE_SET.has(value);
+}
 
 /**
  * Ordered list of M5 & M6 generic entity types supported by the config-driven browser, importer, and ecosystem bridge.
@@ -214,4 +243,65 @@ export function extractGenericEntityFacets(entries) {
     featureTypes: [...featureTypes].sort((a, b) => a.localeCompare(b, "en")),
     subprops: [...subprops].sort((a, b) => a.localeCompare(b, "en")),
   };
+}
+
+/**
+ * Sort generic entity index entries deterministically without mutating the input array.
+ * @param {readonly GenericEntityIndexEntry[]} entries
+ * @param {GenericEntitySortMode | string | null | undefined} [sortMode]
+ * @param {{
+ *   lang?: string,
+ *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
+ * }} [options]
+ * @returns {GenericEntityIndexEntry[]}
+ */
+export function sortGenericEntityIndex(entries, sortMode = "default", options = {}) {
+  if (!Array.isArray(entries) || entries.length <= 1 || !isGenericEntitySortMode(sortMode) || sortMode === "default") {
+    return Array.isArray(entries) ? [...entries] : [];
+  }
+
+  const lang = options.lang ?? "en";
+  const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);
+
+  /** @param {GenericEntityIndexEntry} a @param {GenericEntityIndexEntry} b */
+  const compareNameAsc = (a, b) => compareLocalizedText(getEntryDisplayName(a, lang), getEntryDisplayName(b, lang), lang);
+  /** @param {GenericEntityIndexEntry} a @param {GenericEntityIndexEntry} b */
+  const compareEditionDesc = (a, b) => editionSortRank(a.rulesEdition) - editionSortRank(b.rulesEdition);
+  /** @param {GenericEntityIndexEntry} a @param {GenericEntityIndexEntry} b */
+  const compareSourceAsc = (a, b) => compareLocalizedText(getSourceLabel(a.source), getSourceLabel(b.source), lang);
+
+  return [...entries].sort((a, b) => {
+    switch (sortMode) {
+      case "name-asc":
+        return (
+          compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "name-desc":
+        return (
+          -compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "source-asc":
+        return (
+          compareSourceAsc(a, b)
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "edition-desc":
+        return (
+          compareEditionDesc(a, b)
+          || compareNameAsc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      default:
+        return compareCodePoints(a.key, b.key);
+    }
+  });
 }

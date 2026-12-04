@@ -12,8 +12,11 @@ import {
 } from "../domain/cpr-medkit.mjs";
 import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
+  GENERIC_ENTITY_SORT_MODES,
   extractGenericEntityFacets,
   filterGenericEntityIndex,
+  isGenericEntitySortMode,
+  sortGenericEntityIndex,
 } from "../domain/entity-index.mjs";
 import {
   attachEntityDragPayload,
@@ -22,6 +25,7 @@ import {
   createEntityTabShell,
 } from "./entity-tab-shell.mjs";
 
+/** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -30,6 +34,7 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntitySortMode} GenericEntitySortMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
@@ -125,17 +130,22 @@ function buildProgressionPreview(el, t, doc) {
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
+ *   getLang?: () => string,
  *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getSnapshotId: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
+ *   getTargetId?: (() => string | null) | null,
+ *   setTargetId?: ((targetId: string) => void) | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
  *   setStatusBanner: (msg: string | null) => void,
  *   setGlobalError: (msg: string | null) => void,
  *   onMutationComplete: () => void,
+ *   initialState?: Partial<BrowserCompendiumTabState> | null,
+ *   onStateChange?: ((state: BrowserCompendiumTabState) => void) | null,
  * }} ctx
  */
 export function createGenericEntityTabController(ctx) {
@@ -157,30 +167,38 @@ export function createGenericEntityTabController(ctx) {
     findExistingWorldDocument = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
+    getLang = () => "en",
     notify,
+    initialState = null,
+    onStateChange = null,
   } = ctx;
 
   /** @type {GenericEntityType} */
-  let activeEntityType = "item";
+  let activeEntityType = initialState?.entityType && GENERIC_ENTITY_TAB_CONFIGS[initialState.entityType]
+    ? initialState.entityType
+    : "item";
   let indexLoadSeq = 0;
   let indexLoading = false;
   /** @type {string | null} */
   let loadedSnapshotKey = null;
+  /** @type {GenericEntitySortMode} */
+  let sortMode = isGenericEntitySortMode(initialState?.sortMode) ? initialState.sortMode : "default";
 
+  const initFilters = initialState?.filters ?? {};
   /** @type {import('../domain/entity-index.mjs').GenericEntityIndexFilter} */
   const filterState = {
-    text: "",
-    rarity: null,
-    itemType: null,
-    className: null,
-    subclassShortName: null,
-    level: null,
-    featureType: null,
-    subprop: null,
-    source: null,
-    rulesEdition: null,
-    library: null,
-    pairingStatus: null,
+    text: typeof initFilters.text === "string" ? initFilters.text : "",
+    rarity: initFilters.rarity ?? null,
+    itemType: initFilters.itemType ?? null,
+    className: initFilters.className ?? null,
+    subclassShortName: initFilters.subclassShortName ?? null,
+    level: typeof initFilters.level === "number" && Number.isInteger(initFilters.level) ? initFilters.level : null,
+    featureType: initFilters.featureType ?? null,
+    subprop: initFilters.subprop ?? null,
+    source: initFilters.source ?? null,
+    rulesEdition: initFilters.rulesEdition ?? null,
+    library: initFilters.library ?? null,
+    pairingStatus: initFilters.pairingStatus ?? null,
   };
 
   // Top entity-category switcher bar
@@ -203,6 +221,7 @@ export function createGenericEntityTabController(ctx) {
   searchInput.type = "search";
   searchInput.placeholder = t("Filter.SearchPlaceholder");
   searchInput.setAttribute("aria-label", t("Filter.SearchPlaceholder"));
+  searchInput.value = filterState.text ?? "";
 
   const raritySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   const itemTypeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
@@ -215,6 +234,14 @@ export function createGenericEntityTabController(ctx) {
   const sourceSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   const librarySelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
   const pairingSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
+  const sortSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-sort-select"));
+  sortSelect.setAttribute("aria-label", t("Filter.SortLabel"));
+  for (const mode of GENERIC_ENTITY_SORT_MODES) {
+    const opt = /** @type {HTMLOptionElement} */ (el("option", t(`Sort.Entity.${mode}`)));
+    opt.value = mode;
+    sortSelect.append(opt);
+  }
+  sortSelect.value = sortMode;
 
   const facetSelectMap = {
     rarity: raritySelect,
@@ -279,7 +306,12 @@ export function createGenericEntityTabController(ctx) {
       sourceSelect,
       librarySelect,
       pairingSelect,
+      sortSelect,
     ],
+    initialState,
+    onStateChange: () => {
+      emitTabState();
+    },
     populateFacets: allEntries => {
       syncFacetVisibility();
       const facets = extractGenericEntityFacets(allEntries);
@@ -299,10 +331,28 @@ export function createGenericEntityTabController(ctx) {
       fillSelect(sourceSelect, t("Filter.SourceAll"), buildSourceSelectItems(facets.sources), filterState.source ?? "");
       fillSelect(librarySelect, t("Filter.LibraryAll"), facets.libraries.map(lib => ({ value: lib, label: libraryLabel(lib) })), filterState.library ?? "");
       fillSelect(pairingSelect, t("Filter.PairingAll"), facets.pairingStatuses.map(st => ({ value: st, label: pairingLabel(st) })), filterState.pairingStatus ?? "");
+      if (allEntries.length > 0) {
+        filterState.rarity = raritySelect.value || null;
+        filterState.itemType = itemTypeSelect.value || null;
+        filterState.className = classSelect.value || null;
+        filterState.subclassShortName = subclassSelect.value || null;
+        filterState.level = levelSelect.value === "" ? null : Number(levelSelect.value);
+        filterState.featureType = featureTypeSelect.value || null;
+        filterState.subprop = subpropSelect.value || null;
+        filterState.rulesEdition = /** @type {any} */ (editionSelect.value || null);
+        filterState.source = sourceSelect.value || null;
+        filterState.library = /** @type {any} */ (librarySelect.value || null);
+        filterState.pairingStatus = /** @type {any} */ (pairingSelect.value || null);
+      }
     },
-    filterEntries: allEntries => filterGenericEntityIndex(allEntries, filterState, {
-      sourceCatalog: getSourceCatalog(),
-    }),
+    filterEntries: allEntries => {
+      const sourceCatalog = getSourceCatalog();
+      const filtered = filterGenericEntityIndex(allEntries, filterState, { sourceCatalog });
+      return sortGenericEntityIndex(filtered, sortMode, {
+        lang: getLang(),
+        sourceCatalog,
+      });
+    },
     resetFilters,
     renderEmptyList: (listContainer, { allEntries }) => {
       const msg = !ctx.getSnapshotId()
@@ -443,6 +493,8 @@ export function createGenericEntityTabController(ctx) {
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,
         setDescLang: ctx.setDescLang,
+        getTargetId: ctx.getTargetId,
+        setTargetId: ctx.setTargetId,
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
         },
@@ -584,7 +636,7 @@ export function createGenericEntityTabController(ctx) {
     indexLoading = true;
     loadedSnapshotKey = null;
     syncFacetVisibility();
-    shell.setEntries([]);
+    shell.setEntries([], { preserveSelection: true });
 
     if (!snapId || typeof snapshotClient.fetchEntityIndex !== "function") {
       indexLoading = false;
@@ -619,6 +671,8 @@ export function createGenericEntityTabController(ctx) {
     if (nextType !== activeEntityType) {
       activeEntityType = nextType;
       resetFilters();
+      shell.resetViewState();
+      emitTabState();
     }
     await loadCurrentIndex(opts);
   }
@@ -636,16 +690,37 @@ export function createGenericEntityTabController(ctx) {
   sourceSelect.onchange = () => { filterState.source = sourceSelect.value || null; shell.onFilterChange(); };
   librarySelect.onchange = () => { filterState.library = /** @type {any} */ (librarySelect.value || null); shell.onFilterChange(); };
   pairingSelect.onchange = () => { filterState.pairingStatus = /** @type {any} */ (pairingSelect.value || null); shell.onFilterChange(); };
+  sortSelect.onchange = () => {
+    sortMode = isGenericEntitySortMode(sortSelect.value) ? sortSelect.value : "default";
+    shell.invalidateRows();
+    shell.onFilterChange();
+  };
+
+  /**
+   * Snapshot Compendium tab category, filter, sort, selection, page, and scroll state.
+   * @returns {BrowserCompendiumTabState}
+   */
+  const getState = () => ({
+    entityType: activeEntityType,
+    filters: { ...filterState },
+    sortMode,
+    ...shell.getViewState(),
+  });
+
+  const emitTabState = () => {
+    onStateChange?.(getState());
+  };
 
   syncFacetVisibility();
 
   return {
     element: viewWrapper,
     getEntityType: () => activeEntityType,
+    getState,
     setEntityType,
     invalidateSnapshot() {
       loadedSnapshotKey = null;
-      shell.setEntries([]);
+      shell.setEntries([], { preserveSelection: true });
     },
     async onActivate() {
       await loadCurrentIndex({ activate: true });

@@ -1,6 +1,13 @@
 // @ts-check
 
 import { normalizeKeyPart } from "./identity.mjs";
+import {
+  compareCodePoints,
+  compareLocalizedText,
+  createSourceSortResolver,
+  editionSortRank,
+  getEntryDisplayName,
+} from "./index-sort.mjs";
 import { sourceSearchTokens } from "./source-catalog.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
@@ -8,8 +15,32 @@ import { sourceSearchTokens } from "./source-catalog.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFacets} MonsterIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSortMode} MonsterSortMode */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
+
+/** @type {readonly MonsterSortMode[]} */
+export const MONSTER_SORT_MODES = Object.freeze([
+  "default",
+  "cr-asc",
+  "cr-desc",
+  "name-asc",
+  "name-desc",
+  "source-asc",
+  "edition-desc",
+]);
+
+/** @type {ReadonlySet<string>} */
+const MONSTER_SORT_MODE_SET = new Set(MONSTER_SORT_MODES);
+
+/**
+ * Type guard verifying whether `value` is a supported `MonsterSortMode`.
+ * @param {unknown} value
+ * @returns {value is MonsterSortMode}
+ */
+export function isMonsterSortMode(value) {
+  return typeof value === "string" && MONSTER_SORT_MODE_SET.has(value);
+}
 
 const CANONICAL_SIZE_ORDER = ["T", "S", "M", "L", "H", "G"];
 
@@ -148,4 +179,107 @@ export function extractMonsterFacets(entries) {
     libraries: [...libraries].sort(),
     pairingStatuses: [...pairingStatuses].sort(),
   };
+}
+
+/**
+ * Resolve numeric CR from precomputed `crNumeric` or string `cr`.
+ * @param {MonsterIndexEntry} entry
+ * @returns {number | null}
+ */
+function resolveMonsterCrNumeric(entry) {
+  if (typeof entry.crNumeric === "number" && Number.isFinite(entry.crNumeric)) {
+    return entry.crNumeric;
+  }
+  return parseCrNumericValue(entry.cr);
+}
+
+/**
+ * Sort monster index entries deterministically without mutating the input array.
+ * `"default"` preserves snapshot index order; null/missing CRs always sort last.
+ * @param {readonly MonsterIndexEntry[]} entries
+ * @param {MonsterSortMode | string | null | undefined} [sortMode]
+ * @param {{
+ *   lang?: string,
+ *   sourceCatalog?: ReadonlyMap<string, SourceCatalogEntry> | null,
+ * }} [options]
+ * @returns {MonsterIndexEntry[]}
+ */
+export function sortMonsterIndex(entries, sortMode = "default", options = {}) {
+  if (!Array.isArray(entries) || entries.length <= 1 || !isMonsterSortMode(sortMode) || sortMode === "default") {
+    return Array.isArray(entries) ? [...entries] : [];
+  }
+
+  const lang = options.lang ?? "en";
+  const getSourceLabel = createSourceSortResolver(options.sourceCatalog ?? null, lang);
+
+  /** @param {MonsterIndexEntry} a @param {MonsterIndexEntry} b @param {"asc" | "desc"} dir */
+  const compareCr = (a, b, dir) => {
+    const na = resolveMonsterCrNumeric(a);
+    const nb = resolveMonsterCrNumeric(b);
+    if (na === null && nb === null) return 0;
+    if (na === null) return 1;
+    if (nb === null) return -1;
+    return dir === "desc" ? nb - na : na - nb;
+  };
+  /** @param {MonsterIndexEntry} a @param {MonsterIndexEntry} b */
+  const compareNameAsc = (a, b) => compareLocalizedText(getEntryDisplayName(a, lang), getEntryDisplayName(b, lang), lang);
+  /** @param {MonsterIndexEntry} a @param {MonsterIndexEntry} b */
+  const compareEditionDesc = (a, b) => editionSortRank(a.rulesEdition) - editionSortRank(b.rulesEdition);
+  /** @param {MonsterIndexEntry} a @param {MonsterIndexEntry} b */
+  const compareSourceAsc = (a, b) => compareLocalizedText(getSourceLabel(a.source), getSourceLabel(b.source), lang);
+
+  return [...entries].sort((a, b) => {
+    switch (sortMode) {
+      case "cr-asc":
+        return (
+          compareCr(a, b, "asc")
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "cr-desc":
+        return (
+          compareCr(a, b, "desc")
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "name-asc":
+        return (
+          compareNameAsc(a, b)
+          || compareCr(a, b, "asc")
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "name-desc":
+        return (
+          -compareNameAsc(a, b)
+          || compareCr(a, b, "asc")
+          || compareEditionDesc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "source-asc":
+        return (
+          compareSourceAsc(a, b)
+          || compareCr(a, b, "asc")
+          || compareNameAsc(a, b)
+          || compareEditionDesc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      case "edition-desc":
+        return (
+          compareEditionDesc(a, b)
+          || compareCr(a, b, "asc")
+          || compareNameAsc(a, b)
+          || compareSourceAsc(a, b)
+          || compareCodePoints(a.key, b.key)
+        );
+      default:
+        return compareCodePoints(a.key, b.key);
+    }
+  });
 }

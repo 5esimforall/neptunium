@@ -350,6 +350,8 @@ export interface SpellConversionResult {
   overrideSrd?: boolean;
 }
 
+export type SpellSortMode = "default" | "level-asc" | "level-desc" | "name-asc" | "name-desc" | "school-asc" | "source-asc" | "edition-desc";
+
 export interface SpellIndexFilter {
   text?: string;
   level?: number | null;
@@ -769,6 +771,10 @@ export interface MonsterPreviewResult extends MonsterConversionResult {
   srdReused: boolean;
   srdSourceUuid: string | null;
 }
+
+export type MonsterSortMode = "default" | "cr-asc" | "cr-desc" | "name-asc" | "name-desc" | "source-asc" | "edition-desc";
+
+export type GenericEntitySortMode = "default" | "name-asc" | "name-desc" | "source-asc" | "edition-desc";
 
 export interface MonsterIndexFilter {
   text?: string;

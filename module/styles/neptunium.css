@@ -124,6 +124,10 @@
   max-width: 150px;
 }
 
+.neptunium-app .np-sort-select {
+  max-width: 185px;
+}
+
 .neptunium-app .np-count-summary {
   margin-left: auto;
   font-size: 0.8rem;

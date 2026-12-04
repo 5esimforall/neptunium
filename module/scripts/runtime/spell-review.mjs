@@ -4,7 +4,23 @@
 
 /** @typedef {"srd" | "external" | "recipe" | "synth"} SpellReviewGroup */
 /** @typedef {"pass" | "fail" | "skip"} SpellReviewVerdict */
-/** @typedef {"default" | "curated" | "pending-first" | "fail-first"} SpellReviewSortMode */
+/** @typedef {"curated" | "pending-first" | "fail-first"} SpellReviewOnlySortMode */
+/** @typedef {"default" | SpellReviewOnlySortMode} SpellReviewSortMode */
+
+/** @type {readonly SpellReviewOnlySortMode[]} */
+export const SPELL_REVIEW_SORT_MODES = Object.freeze(["curated", "pending-first", "fail-first"]);
+
+/** @type {ReadonlySet<string>} */
+const SPELL_REVIEW_SORT_MODE_SET = new Set(SPELL_REVIEW_SORT_MODES);
+
+/**
+ * Type guard verifying whether `value` is a review-specific sort mode (`curated`, `pending-first`, `fail-first`).
+ * @param {unknown} value
+ * @returns {value is SpellReviewOnlySortMode}
+ */
+export function isSpellReviewSortMode(value) {
+  return typeof value === "string" && SPELL_REVIEW_SORT_MODE_SET.has(value);
+}
 
 /**
  * @typedef {{

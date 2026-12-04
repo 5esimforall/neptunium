@@ -10,8 +10,17 @@ import {
 import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
+import {
+  createDefaultBrowserUiState,
+  normalizeBrowserUiState,
+  readStoredBrowserUiState,
+  serializeBrowserUiState,
+  writeStoredBrowserUiState,
+} from "./browser-ui-state.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
+
+/** @typedef {import('./browser-ui-state.mjs').BrowserUiState} BrowserUiState */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
@@ -168,11 +177,21 @@ export function createNeptuniumBrowserClass(deps) {
      */
     constructor(options = {}) {
       super(options);
-      const normalized = normalizeBrowserTabTarget(options.initialTab);
+      const stored = readStoredBrowserUiState();
+      /** @type {BrowserUiState} */
+      this._uiState = stored ?? createDefaultBrowserUiState();
+      /** @type {string} */
+      this._lastPersistedUiStateJson = stored ? serializeBrowserUiState(this._uiState) : "";
+      const hasExplicitInitialTab = options.initialTab !== undefined && options.initialTab !== null;
+      const normalized = hasExplicitInitialTab
+        ? normalizeBrowserTabTarget(options.initialTab)
+        : { topTab: this._uiState.activeTab, entityType: this._uiState.compendium.entityType };
       /** @type {BrowserTopTab} */
       this._activeTab = normalized.topTab;
       /** @type {GenericEntityType | null} */
-      this._initialEntityType = normalized.entityType;
+      this._initialEntityType = hasExplicitInitialTab
+        ? normalized.entityType
+        : (this._uiState.activeTab === "compendium" ? this._uiState.compendium.entityType : null);
       /** @type {{ tab: "spells" | "monsters" | "compendium", entityType: GenericEntityType | null, key: string } | null} */
       this._pendingFocus = typeof options.initialKey === "string" && options.initialKey.trim()
         && (this._activeTab === "spells" || this._activeTab === "monsters" || this._activeTab === "compendium")
@@ -180,6 +199,10 @@ export function createNeptuniumBrowserClass(deps) {
         : null;
       /** @type {number | null} */
       this._changeHookId = null;
+      /** @type {(() => void) | null} */
+      this._captureUiStateFn = null;
+      /** @type {(() => void) | null} */
+      this._afterMountFn = null;
       /** @type {(tab: BrowserTabTarget) => void} */
       this._setTabFn = tab => {
         const next = normalizeBrowserTabTarget(tab);
@@ -252,15 +275,18 @@ export function createNeptuniumBrowserClass(deps) {
       let statusBanner = null;
 
       const initSettings = getSettings();
+      let hydrating = true;
+      let hasCustomNameMode = this._uiState.nameMode !== null;
+      let hasCustomDescLang = this._uiState.descLang !== null;
       /** @type {SpellDisplayNameMode} */
-      let nameMode = initSettings.defaultNameMode;
+      let nameMode = this._uiState.nameMode ?? initSettings.defaultNameMode;
       /** @type {SpellDescriptionLanguage} */
-      let descLang = initSettings.defaultDescriptionLanguage;
-      let reviewMode = false;
+      let descLang = this._uiState.descLang ?? initSettings.defaultDescriptionLanguage;
+      let reviewMode = Boolean(getUser()?.isGM && this._uiState.reviewMode);
       /** @type {SpellReviewRecordMap} */
       let spellReviewRecords = readStoredSpellReviewRecords();
       /** @type {string | null} */
-      let selectedImportTargetId = null;
+      let selectedImportTargetId = this._uiState.targetId;
 
       const header = el("header", null, "np-header");
       const tabsNav = el("nav", null, "np-tabs");
@@ -277,12 +303,12 @@ export function createNeptuniumBrowserClass(deps) {
       const headerRight = el("div", null, "np-header-right");
       const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
       reviewToggleBtn.type = "button";
-      reviewToggleBtn.setAttribute("aria-pressed", "false");
+      reviewToggleBtn.setAttribute("aria-pressed", String(reviewMode));
       reviewToggleBtn.hidden = !Boolean(getUser()?.isGM);
 
       const copyReviewBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.CopyReport"), "np-btn np-btn-secondary np-review-copy-btn"));
       copyReviewBtn.type = "button";
-      copyReviewBtn.hidden = true;
+      copyReviewBtn.hidden = !(Boolean(getUser()?.isGM) && reviewMode);
 
       const activeBadge = el("span", t("Snapshot.None"), "np-snapshot-pill");
       const refreshBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Refresh"), "np-btn np-btn-secondary"));
@@ -413,6 +439,47 @@ export function createNeptuniumBrowserClass(deps) {
         },
       };
 
+      /** @param {{ persist?: boolean }} [options] */
+      const captureUiState = (options = {}) => {
+        const persist = options.persist !== false;
+        const nextState = normalizeBrowserUiState({
+          version: 1,
+          activeTab,
+          reviewMode: Boolean(getUser()?.isGM && reviewMode),
+          nameMode: hasCustomNameMode ? nameMode : null,
+          descLang: hasCustomDescLang ? descLang : null,
+          targetId: selectedImportTargetId,
+          spells: spellsTab.getState(),
+          monsters: monsterTab.getState(),
+          compendium: compendiumTab.getState(),
+        });
+        this._uiState = nextState;
+        if (persist && !hydrating) {
+          const nextJson = serializeBrowserUiState(nextState);
+          if (nextJson !== this._lastPersistedUiStateJson) {
+            const written = writeStoredBrowserUiState(nextState);
+            if (written !== null) {
+              this._lastPersistedUiStateJson = written;
+            }
+          }
+        }
+      };
+
+      sharedEntityCtx.setNameMode = (/** @type {SpellDisplayNameMode} */ mode) => {
+        hasCustomNameMode = true;
+        nameMode = mode;
+        captureUiState();
+      };
+      sharedEntityCtx.setDescLang = (/** @type {SpellDescriptionLanguage} */ lang) => {
+        hasCustomDescLang = true;
+        descLang = lang;
+        captureUiState();
+      };
+      sharedEntityCtx.setTargetId = (/** @type {string} */ targetId) => {
+        selectedImportTargetId = targetId || null;
+        captureUiState();
+      };
+
       /**
        * Persist a spell review verdict/note change in hidden world settings without re-fetching shards.
        * @param {string} key
@@ -460,17 +527,25 @@ export function createNeptuniumBrowserClass(deps) {
         updateReviewRecord: persistSpellReviewRecord,
         openSnapshotsTab: () => this._setTabFn("snapshots"),
         getGlobalError: () => globalError,
+        initialState: this._uiState.spells,
+        onStateChange: () => captureUiState(),
       });
 
       const monsterTab = createMonsterTabController({
         ...sharedEntityCtx,
+        getLang,
         getStorePath: () => getSettings().snapshotStorePath,
+        initialState: this._uiState.monsters,
+        onStateChange: () => captureUiState(),
       });
 
       const compendiumTab = createGenericEntityTabController({
         ...sharedEntityCtx,
+        getLang,
         snapshotClient,
         getStorePath: () => getSettings().snapshotStorePath,
+        initialState: this._uiState.compendium,
+        onStateChange: () => captureUiState(),
       });
 
       const snapshotsTab = createSnapshotsTabController({
@@ -629,9 +704,13 @@ export function createNeptuniumBrowserClass(deps) {
           } else if (next.topTab === "compendium") {
             await compendiumTab.focusEntity(next.entityType, key);
           }
+          captureUiState();
         };
 
         renderAll();
+
+        const requestedEntityType = this._initialEntityType;
+        this._initialEntityType = null;
 
         if (pendingFocus?.tab === "spells" && spellEntries.some(e => e.key === pendingFocus.key)) {
           activeTab = "spells";
@@ -653,8 +732,8 @@ export function createNeptuniumBrowserClass(deps) {
         } else if (activeTab === "monsters") {
           await monsterTab.onActivate();
         } else if (activeTab === "compendium") {
-          if (this._initialEntityType) {
-            await compendiumTab.setEntityType(this._initialEntityType, { activate: true });
+          if (requestedEntityType) {
+            await compendiumTab.setEntityType(requestedEntityType, { activate: true });
           } else {
             await compendiumTab.onActivate();
           }
@@ -677,6 +756,7 @@ export function createNeptuniumBrowserClass(deps) {
             void compendiumTab.onActivate();
           }
         }
+        captureUiState();
       };
 
       spellsTabBtn.onclick = () => this._setTabFn("spells");
@@ -692,10 +772,12 @@ export function createNeptuniumBrowserClass(deps) {
           spellsTab.setReviewMode(true);
           renderAll();
           void spellsTab.onActivate();
+          captureUiState();
           return;
         }
         spellsTab.setReviewMode(reviewMode);
         renderAll();
+        captureUiState();
       };
       copyReviewBtn.onclick = () => {
         void spellsTab.copyReviewReport();
@@ -706,6 +788,13 @@ export function createNeptuniumBrowserClass(deps) {
         void loadAll();
       };
 
+      this._captureUiStateFn = () => captureUiState({ persist: true });
+      this._afterMountFn = () => {
+        if (activeTab === "spells") spellsTab.restoreScroll();
+        else if (activeTab === "monsters") monsterTab.restoreScroll();
+        else if (activeTab === "compendium") compendiumTab.restoreScroll();
+      };
+
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
       }
@@ -714,6 +803,8 @@ export function createNeptuniumBrowserClass(deps) {
       });
 
       await loadAll();
+      hydrating = false;
+      captureUiState({ persist: false });
       return root;
     }
 
@@ -723,6 +814,7 @@ export function createNeptuniumBrowserClass(deps) {
      */
     _replaceHTML(result, host) {
       host.replaceChildren(result);
+      this._afterMountFn?.();
     }
 
     /**
@@ -730,6 +822,9 @@ export function createNeptuniumBrowserClass(deps) {
      * @returns {Promise<void>}
      */
     async _onClose(options = {}) {
+      this._captureUiStateFn?.();
+      this._captureUiStateFn = null;
+      this._afterMountFn = null;
       this._setTabFn = tab => {
         const next = normalizeBrowserTabTarget(tab);
         this._activeTab = next.topTab;

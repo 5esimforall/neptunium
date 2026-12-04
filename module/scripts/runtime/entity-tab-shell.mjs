@@ -251,6 +251,18 @@ export function buildConversionWarningBox(el, t, previewResult, fallbackReasons 
  *     previewLoading: boolean,
  *     loadPreview: (key: string) => Promise<void>,
  *   }) => void,
+ *   initialState?: {
+ *     selectedKey?: string | null,
+ *     page?: number,
+ *     listScrollTop?: number,
+ *     detailScrollTop?: number,
+ *   } | null,
+ *   onStateChange?: ((viewState: {
+ *     selectedKey: string | null,
+ *     page: number,
+ *     listScrollTop: number,
+ *     detailScrollTop: number,
+ *   }) => void) | null,
  * }} config
  */
 export function createEntityTabShell(config) {
@@ -270,6 +282,8 @@ export function createEntityTabShell(config) {
     renderRow,
     fetchPreview,
     renderDetail: renderDetailImpl,
+    initialState = null,
+    onStateChange = null,
   } = config;
 
   /** @type {TEntry[]} */
@@ -277,14 +291,18 @@ export function createEntityTabShell(config) {
   /** @type {TEntry[]} */
   let filteredEntries = [];
   /** @type {string | null} */
-  let selectedKey = null;
+  let selectedKey = typeof initialState?.selectedKey === "string" && initialState.selectedKey.trim()
+    ? initialState.selectedKey.trim()
+    : null;
   /** @type {TPreview | null} */
   let previewResult = null;
   /** @type {string | null} */
   let previewError = null;
   let previewLoading = false;
   let previewSeq = 0;
-  let page = 0;
+  let page = typeof initialState?.page === "number" && Number.isInteger(initialState.page) && initialState.page >= 0
+    ? initialState.page
+    : 0;
   /** @type {Map<string, HTMLElement>} */
   const renderedRowByKey = new Map();
   /** @type {TEntry[] | null} */
@@ -295,8 +313,18 @@ export function createEntityTabShell(config) {
   let renderedSliceKeys = null;
   /** @type {string | null} */
   let renderedDetailKey = null;
-  let savedListScrollTop = 0;
-  let savedDetailScrollTop = 0;
+  let savedListScrollTop = typeof initialState?.listScrollTop === "number"
+    && Number.isFinite(initialState.listScrollTop)
+    && initialState.listScrollTop >= 0
+    ? initialState.listScrollTop
+    : 0;
+  let savedDetailScrollTop = typeof initialState?.detailScrollTop === "number"
+    && Number.isFinite(initialState.detailScrollTop)
+    && initialState.detailScrollTop >= 0
+    ? initialState.detailScrollTop
+    : 0;
+  let hasPendingInitialScroll = savedListScrollTop > 0 || savedDetailScrollTop > 0;
+  let hasPendingInitialDetailScroll = savedDetailScrollTop > 0;
 
   const view = el("section", null, `np-view ${viewClass}`);
   const filterBar = el("div", null, "np-filter-bar");
@@ -331,18 +359,42 @@ export function createEntityTabShell(config) {
   };
 
   /**
+   * Snapshot the current selection, page, and scroll offsets cleanly whether active or hidden.
+   * @returns {{ selectedKey: string | null, page: number, listScrollTop: number, detailScrollTop: number }}
+   */
+  const getViewState = () => {
+    const liveList = readScrollTop(listContainer);
+    const liveDetail = readScrollTop(detailPane);
+    const detachedRealDom = typeof view.isConnected === "boolean" && !view.isConnected;
+    const useSavedScroll = view.hidden || (hasPendingInitialScroll && (detachedRealDom || (liveList === 0 && liveDetail === 0)));
+    return {
+      selectedKey,
+      page,
+      listScrollTop: useSavedScroll ? savedListScrollTop : liveList,
+      detailScrollTop: useSavedScroll ? savedDetailScrollTop : liveDetail,
+    };
+  };
+
+  const emitStateChange = () => {
+    onStateChange?.(getViewState());
+  };
+
+  /**
    * Fetch and render preview conversion for one selected entity key on demand.
    * @param {string} key
-   * @param {{ resetDetailScroll?: boolean }} [options]
+   * @param {{ resetDetailScroll?: boolean, targetDetailScroll?: number }} [options]
    */
   const loadPreview = async (key, options = {}) => {
-    const shouldReset = Boolean(options.resetDetailScroll) || renderedDetailKey !== key;
-    const targetDetailScroll = shouldReset ? 0 : readScrollTop(detailPane);
+    const hasExplicitScroll = typeof options.targetDetailScroll === "number" && Number.isFinite(options.targetDetailScroll);
+    const shouldReset = !hasExplicitScroll && (Boolean(options.resetDetailScroll) || renderedDetailKey !== key);
+    const targetDetailScroll = hasExplicitScroll
+      ? Math.max(0, /** @type {number} */ (options.targetDetailScroll))
+      : (shouldReset ? 0 : readScrollTop(detailPane));
     savedDetailScrollTop = targetDetailScroll;
     const currentSeq = ++previewSeq;
     previewLoading = true;
     previewError = null;
-    renderDetail({ scrollTop: shouldReset ? 0 : undefined });
+    renderDetail({ scrollTop: hasExplicitScroll || shouldReset ? 0 : undefined });
     try {
       const entry = allEntries.find(e => e.key === key) ?? null;
       const result = await fetchPreview(key, entry);
@@ -354,6 +406,7 @@ export function createEntityTabShell(config) {
       previewError = error instanceof Error ? error.message : String(error);
     } finally {
       if (currentSeq === previewSeq) {
+        hasPendingInitialDetailScroll = false;
         previewLoading = false;
         renderDetail({ scrollTop: targetDetailScroll });
         savedDetailScrollTop = targetDetailScroll;
@@ -387,6 +440,8 @@ export function createEntityTabShell(config) {
    * @param {string} key
    */
   const selectEntry = key => {
+    hasPendingInitialScroll = false;
+    hasPendingInitialDetailScroll = false;
     const changed = key !== selectedKey;
     selectedKey = key;
     if (renderedRowByKey.has(key)) {
@@ -400,6 +455,7 @@ export function createEntityTabShell(config) {
     ) {
       void loadPreview(key, { resetDetailScroll: changed });
     }
+    emitStateChange();
   };
 
   /**
@@ -436,6 +492,8 @@ export function createEntityTabShell(config) {
       if (options.resetScroll) {
         writeScrollTop(listContainer, 0);
         savedListScrollTop = 0;
+      } else if (hasPendingInitialScroll && savedListScrollTop > 0) {
+        writeScrollTop(listContainer, savedListScrollTop);
       }
       return;
     }
@@ -466,7 +524,9 @@ export function createEntityTabShell(config) {
       renderedSliceKeys = null;
       renderEmptyList(listContainer, { allEntries, filteredEntries });
       writeScrollTop(listContainer, 0);
-      savedListScrollTop = 0;
+      if (!hasPendingInitialScroll) {
+        savedListScrollTop = 0;
+      }
       return;
     }
 
@@ -482,6 +542,8 @@ export function createEntityTabShell(config) {
     if (options.resetScroll) {
       writeScrollTop(listContainer, 0);
       savedListScrollTop = 0;
+    } else if (hasPendingInitialScroll && savedListScrollTop > 0) {
+      writeScrollTop(listContainer, savedListScrollTop);
     } else if (options.preserveScroll) {
       writeScrollTop(listContainer, prevScrollTop);
     }
@@ -489,13 +551,17 @@ export function createEntityTabShell(config) {
 
   prevBtn.onclick = () => {
     if (page > 0) {
+      hasPendingInitialScroll = false;
       page -= 1;
       renderList({ resetScroll: true });
+      emitStateChange();
     }
   };
   nextBtn.onclick = () => {
+    hasPendingInitialScroll = false;
     page += 1;
     renderList({ resetScroll: true });
+    emitStateChange();
   };
 
   const render = () => {
@@ -508,11 +574,14 @@ export function createEntityTabShell(config) {
     /**
      * Replace snapshot index entries and refresh filter facets and list/detail views.
      * @param {TEntry[]} entries
+     * @param {{ preserveSelection?: boolean }} [options]
      */
-    setEntries(entries) {
+    setEntries(entries, options = {}) {
       allEntries = Array.isArray(entries) ? entries : [];
-      if (selectedKey && !allEntries.some(e => e.key === selectedKey)) {
-        selectedKey = null;
+      if (!options.preserveSelection) {
+        if (selectedKey && !allEntries.some(e => e.key === selectedKey)) {
+          selectedKey = null;
+        }
       }
       previewResult = null;
       previewError = null;
@@ -521,11 +590,24 @@ export function createEntityTabShell(config) {
       renderedSkipRows = null;
       renderedSliceKeys = null;
       renderedDetailKey = null;
+      if (!options.preserveSelection && !hasPendingInitialScroll && !hasPendingInitialDetailScroll) {
+        savedListScrollTop = 0;
+        savedDetailScrollTop = 0;
+      }
+      populateFacets(allEntries);
+      renderList({ resetScroll: !hasPendingInitialScroll });
+      renderDetail({ scrollTop: hasPendingInitialDetailScroll ? savedDetailScrollTop : 0 });
+    },
+    /**
+     * Clear selection, page, and scroll offsets when switching entity subcategories.
+     */
+    resetViewState() {
+      selectedKey = null;
+      page = 0;
       savedListScrollTop = 0;
       savedDetailScrollTop = 0;
-      populateFacets(allEntries);
-      renderList({ resetScroll: true });
-      renderDetail({ scrollTop: 0 });
+      hasPendingInitialScroll = false;
+      hasPendingInitialDetailScroll = false;
     },
     /**
      * Ensure the active tab has a valid preview loaded (either current selection or first row).
@@ -534,7 +616,13 @@ export function createEntityTabShell(config) {
     async onActivate() {
       if (selectedKey && allEntries.some(e => e.key === selectedKey)) {
         if (!previewResult || previewResult.document.flags.neptunium.key !== selectedKey) {
-          await loadPreview(selectedKey, { resetDetailScroll: true });
+          const targetScroll = hasPendingInitialDetailScroll && savedDetailScrollTop > 0
+            ? savedDetailScrollTop
+            : undefined;
+          await loadPreview(selectedKey, {
+            resetDetailScroll: targetScroll === undefined,
+            ...(targetScroll !== undefined ? { targetDetailScroll: targetScroll } : {}),
+          });
         }
         return;
       }
@@ -546,6 +634,7 @@ export function createEntityTabShell(config) {
           renderList({ preserveScroll: true });
         }
         await loadPreview(selectedKey, { resetDetailScroll: true });
+        emitStateChange();
       }
     },
     /**
@@ -555,6 +644,8 @@ export function createEntityTabShell(config) {
      */
     async focusKey(key) {
       if (!key || !allEntries.some(e => e.key === key)) return false;
+      hasPendingInitialScroll = false;
+      hasPendingInitialDetailScroll = false;
       let currentFiltered = filterEntries(allEntries);
       let filtersReset = false;
       if (!currentFiltered.some(e => e.key === key)) {
@@ -572,18 +663,22 @@ export function createEntityTabShell(config) {
       renderedRowByKey.get(key)?.scrollIntoView?.({ block: "nearest" });
       savedListScrollTop = readScrollTop(listContainer);
       await loadPreview(key, { resetDetailScroll: true });
+      emitStateChange();
       return true;
     },
     onFilterChange() {
+      hasPendingInitialScroll = false;
       page = 0;
       renderList({ resetScroll: true });
       renderDetail({ preserveScroll: true });
+      emitStateChange();
     },
     captureScroll() {
       savedListScrollTop = readScrollTop(listContainer);
       savedDetailScrollTop = readScrollTop(detailPane);
     },
     restoreScroll() {
+      hasPendingInitialScroll = false;
       writeScrollTop(listContainer, savedListScrollTop);
       writeScrollTop(detailPane, savedDetailScrollTop);
     },
@@ -594,6 +689,7 @@ export function createEntityTabShell(config) {
       renderedSliceKeys = null;
       renderList({ preserveScroll: true });
     },
+    getViewState,
     loadPreview,
     render,
   };

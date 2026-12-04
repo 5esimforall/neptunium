@@ -80,6 +80,7 @@ declare module "fvtt-types/configuration" {
     "neptunium.medkitProviderScope": MedkitProviderScope;
     "neptunium.medkitPriority": number;
     "neptunium.spellReviewRecordsJson": string;
+    "neptunium.browserUiStateJson": string;
   }
 
   namespace Hooks {
