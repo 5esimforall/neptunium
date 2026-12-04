@@ -37,6 +37,9 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 export const ENTITY_PAGE_SIZE = 50;
 
+/** Keys a focused listbox row swallows without acting, so Foundry keybindings (canvas pan, pause) stay idle. */
+const LISTBOX_INERT_KEYS = new Set(["ArrowLeft", "ArrowRight", " "]);
+
 /**
  * Translate a source code through the Neptunium table `NEPTUNIUM.<group>.<code>`,
  * keeping the raw code when the table has no entry (e.g. homebrew codes).
@@ -1101,7 +1104,8 @@ export function createEntityTabShell(config) {
   /**
    * Listbox keys: Up / Down step one row, PageUp / PageDown step one page, Home / End jump to the first or
    * last result; all of them cross page boundaries. Steps start from the focused row, or from the selection
-   * when focus is elsewhere. Handled keys stop here so Foundry's canvas keybindings do not also act on them.
+   * when focus is elsewhere. Handled keys stop here so Foundry's canvas keybindings do not also act on them;
+   * Left / Right and Space have no listbox action but stop as well, so they cannot pan the canvas or pause the game.
    * @param {KeyboardEvent} event
    */
   listContainer.onkeydown = event => {
@@ -1121,7 +1125,10 @@ export function createEntityTabShell(config) {
       End: () => last,
     };
     const target = Object.hasOwn(targets, event.key) ? targets[event.key] : null;
-    if (!target) return;
+    if (!target) {
+      if (LISTBOX_INERT_KEYS.has(event.key)) event.stopPropagation();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     moveSelectionTo(Math.max(0, Math.min(last, target())));

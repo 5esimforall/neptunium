@@ -116,6 +116,12 @@ test("arrow, page, and home/end keys move the selection across pages and focus t
     const down = h.press("ArrowDown");
     assert.equal(down.defaultPrevented, true);
     assert.equal(down.propagationStopped, true, "handled keys do not reach Foundry's canvas keybindings");
+    for (const key of ["ArrowLeft", "ArrowRight", " "]) {
+      const inert = h.press(key);
+      assert.equal(inert.propagationStopped, true, `${JSON.stringify(key)} stops before Foundry's pan and pause keybindings`);
+      assert.deepEqual(h.selectedKeys(), ["e001"], `${JSON.stringify(key)} leaves the selection unchanged`);
+    }
+    assert.equal(h.press("Escape").propagationStopped, false, "Escape still reaches Foundry to close the window");
     assert.deepEqual(h.selectedKeys(), ["e001"]);
     assert.equal(globalThis.document.activeElement, h.row("e001"));
     assert.deepEqual(h.tabStops(), ["e001"]);
