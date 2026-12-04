@@ -530,6 +530,16 @@ export interface BrowserFeedback {
   failure(message: string): void;
 }
 
+/** Shared busy flag for Neptunium browser actions; one action runs at a time across all tabs. */
+export interface BrowserBusyState {
+  /** Whether an action is running. */
+  readonly active: boolean;
+  /** Start (`true`) or finish (`false`) the running action; subscribers hear only real changes. */
+  set(active: boolean): void;
+  /** Call `listener` after every change and return the function that unsubscribes it. */
+  subscribe(listener: (active: boolean) => void): () => void;
+}
+
 /**
  * Runtime display labels for `dnd5e` enumeration keys, resolved from `CONFIG.DND5E` and `game.i18n`.
  * Every method returns the raw key when the system table, entry, or translation is missing.

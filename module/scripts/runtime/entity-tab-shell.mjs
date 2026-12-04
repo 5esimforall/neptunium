@@ -5,6 +5,7 @@ import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ec
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -12,6 +13,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
+/** @typedef {{ mount: (button: HTMLButtonElement, targetsAvailable: boolean) => void }} ImportButtonSlot */
 
 export const ENTITY_PAGE_SIZE = 50;
 
@@ -59,11 +61,62 @@ export function attachEntityDragPayload(node, options) {
   };
 }
 
+/** Name display modes offered by the import controls, in menu order. */
+const NAME_MODES = /** @type {const} */ (["zh", "bilingual", "en"]);
+/** Description languages offered by the import controls, in menu order. */
+const DESCRIPTION_LANGUAGES = /** @type {const} */ (["zh", "en", "bilingual"]);
+
+/**
+ * Build a `<select>` from a fixed option list. `currentValue` is selected when listed; otherwise the
+ * first option stays selected.
+ * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
+ * @param {string} className
+ * @param {ReadonlyArray<{ value: string, label: string }>} options
+ * @param {string | null | undefined} currentValue
+ * @returns {HTMLSelectElement}
+ */
+function buildOptionSelect(el, className, options, currentValue) {
+  const select = /** @type {HTMLSelectElement} */ (el("select", null, className));
+  for (const option of options) {
+    const optionEl = /** @type {HTMLOptionElement} */ (el("option", option.label));
+    optionEl.value = option.value;
+    select.append(optionEl);
+  }
+  if (currentValue && options.some(option => option.value === currentValue)) {
+    select.value = currentValue;
+  }
+  return select;
+}
+
+/**
+ * Keep the import button currently shown in one tab's detail pane in step with the shared busy flag,
+ * so an action started anywhere in the browser disables every tab's import button. Each entity tab
+ * owns one slot for its lifetime; re-rendered detail panes replace the mounted button instead of
+ * adding subscriptions.
+ * @param {BrowserBusyState} busy
+ * @returns {ImportButtonSlot}
+ */
+export function createImportButtonSlot(busy) {
+  /** @type {HTMLButtonElement | null} */
+  let button = null;
+  let hasTargets = false;
+  const sync = () => {
+    if (button) button.disabled = !hasTargets || busy.active;
+  };
+  busy.subscribe(sync);
+  return {
+    mount(nextButton, targetsAvailable) {
+      button = nextButton;
+      hasTargets = targetsAvailable;
+      sync();
+    },
+  };
+}
+
 /**
  * Build the shared NameMode / DescriptionLanguage / Target / Import control bar for entity detail panes.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
- *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf?: (suffix: string, data: Record<string, unknown>) => string,
  *   targets: ImportTargetDescriptor[],
@@ -77,8 +130,8 @@ export function attachEntityDragPayload(node, options) {
  *   getTargetId?: (() => string | null) | null,
  *   setTargetId?: ((targetId: string) => void) | null,
  *   onPreviewOptionChange: () => void,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
+ *   importButtonSlot: ImportButtonSlot,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   runImport: (targetId: string, importOptions?: ItemImportOptions) => Promise<string>,
@@ -88,7 +141,6 @@ export function attachEntityDragPayload(node, options) {
 export function buildEntityImportControls(options) {
   const {
     el,
-    fillSelect,
     t,
     tf,
     targets,
@@ -102,8 +154,8 @@ export function buildEntityImportControls(options) {
     getTargetId = null,
     setTargetId = null,
     onPreviewOptionChange,
-    getBusy,
-    setBusy,
+    busy,
+    importButtonSlot,
     feedback,
     onMutationComplete,
     runImport,
@@ -112,46 +164,42 @@ export function buildEntityImportControls(options) {
   const controls = el("div", null, "np-import-controls");
 
   const nameModeLabel = el("label", t("Controls.NameMode"), "np-control-label");
-  const nameModeSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const currentNameMode = getNameMode();
-  fillSelect(nameModeSel, t("NameMode.zh"), [
-    { value: "bilingual", label: t("NameMode.bilingual") },
-    { value: "en", label: t("NameMode.en") },
-  ], currentNameMode === "zh" ? "" : currentNameMode);
-  nameModeSel.firstElementChild?.setAttribute("value", "zh");
-  nameModeSel.value = currentNameMode;
+  const nameModeSel = buildOptionSelect(
+    el,
+    "np-select",
+    NAME_MODES.map(mode => ({ value: mode, label: t(`NameMode.${mode}`) })),
+    getNameMode(),
+  );
   nameModeSel.onchange = () => {
-    setNameMode(/** @type {SpellDisplayNameMode} */ (nameModeSel.value || "zh"));
+    const mode = NAME_MODES.find(candidate => candidate === nameModeSel.value);
+    if (!mode) return;
+    setNameMode(mode);
     onPreviewOptionChange();
   };
   nameModeLabel.append(nameModeSel);
 
   const descLangLabel = el("label", t("Controls.DescriptionLanguage"), "np-control-label");
-  const descLangSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select"));
-  const currentDescLang = getDescLang();
-  fillSelect(descLangSel, t("DescLang.zh"), [
-    { value: "en", label: t("DescLang.en") },
-    { value: "bilingual", label: t("DescLang.bilingual") },
-  ], currentDescLang === "zh" ? "" : currentDescLang);
-  descLangSel.firstElementChild?.setAttribute("value", "zh");
-  descLangSel.value = currentDescLang;
+  const descLangSel = buildOptionSelect(
+    el,
+    "np-select",
+    DESCRIPTION_LANGUAGES.map(lang => ({ value: lang, label: t(`DescLang.${lang}`) })),
+    getDescLang(),
+  );
   descLangSel.onchange = () => {
-    setDescLang(/** @type {SpellDescriptionLanguage} */ (descLangSel.value || "zh"));
+    const lang = DESCRIPTION_LANGUAGES.find(candidate => candidate === descLangSel.value);
+    if (!lang) return;
+    setDescLang(lang);
     onPreviewOptionChange();
   };
   descLangLabel.append(descLangSel);
 
   const targetLabel = el("label", t("Controls.Target"), "np-control-label");
-  const targetSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-target-select"));
-  for (const tgt of targets) {
-    const opt = /** @type {HTMLOptionElement} */ (el("option", tgt.label));
-    opt.value = tgt.id;
-    targetSel.append(opt);
-  }
-  const preferredTargetId = getTargetId?.();
-  if (preferredTargetId && targets.some(tgt => tgt.id === preferredTargetId)) {
-    targetSel.value = preferredTargetId;
-  }
+  const targetSel = buildOptionSelect(
+    el,
+    "np-select np-target-select",
+    targets.map(target => ({ value: target.id, label: target.label })),
+    getTargetId?.(),
+  );
   targetSel.onchange = () => {
     setTargetId?.(targetSel.value);
   };
@@ -183,11 +231,10 @@ export function buildEntityImportControls(options) {
 
   const importBtn = /** @type {HTMLButtonElement} */ (el("button", importButtonLabel, "np-btn np-btn-primary"));
   importBtn.type = "button";
-  importBtn.disabled = targets.length === 0 || getBusy();
+  importButtonSlot.mount(importBtn, targets.length > 0);
   importBtn.onclick = async () => {
-    if (getBusy()) return;
-    setBusy(true);
-    importBtn.disabled = true;
+    if (busy.active || targets.length === 0) return;
+    busy.set(true);
     feedback.clear();
     try {
       const preferExternalAutomation = readPreferExternalOverride();
@@ -199,7 +246,7 @@ export function buildEntityImportControls(options) {
     } catch (error) {
       feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
-      setBusy(false);
+      busy.set(false);
       onMutationComplete();
     }
   };

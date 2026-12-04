@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createWorldRefreshPanel } from "../module/scripts/runtime/world-refresh-panel.mjs";
+import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -419,8 +420,7 @@ test("world refresh panel reports scan and apply outcomes through the shared fee
           return { mode: "text", updated: [], skipped: [], failed: [{ uuid: "Item.1", name: "火球术", error: "locked" }] };
         },
       },
-      getBusy: () => false,
-      setBusy: () => {},
+      busy: createBusyState(),
       feedback,
       onMutationComplete: () => {},
     });

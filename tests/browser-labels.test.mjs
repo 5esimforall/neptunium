@@ -310,7 +310,7 @@ test("browser detail panes and filters show dnd5e labels and Neptunium fragments
     assert.equal(spellProps["持续时间"], "24 小时");
     assert.equal(spellProps["法术成分"], "言语, 姿势, 材料 (一小撮硫磺)");
 
-    await app.focusEntry({ tab: "monsters", key: "monster|xmm|red dragon" });
+    await app.navigate({ tab: "monsters", key: "monster|xmm|red dragon" });
     const monsterView = findAll(root, n => hasClass(n, "np-monsters-view"))[0];
     const monsterProps = readPropsGrid(monsterView);
     assert.equal(monsterProps["挑战等级"], "17（熟练加值 +6）");
@@ -329,7 +329,7 @@ test("browser detail panes and filters show dnd5e labels and Neptunium fragments
     const attackSummary = findAll(monsterView, n => hasClass(n, "np-monster-item-head"))[0];
     assert.match(attackSummary.textContent, /充能 5–6 · 命中 \+14 · 敏豁免 DC 21/);
 
-    await app.focusEntry({ tab: "item", key: "item|xdmg|potion of healing" });
+    await app.navigate({ tab: "item", key: "item|xdmg|potion of healing" });
     const compendiumView = findAll(root, n => hasClass(n, "np-compendium-view"))[0];
     const itemProps = readPropsGrid(compendiumView);
     assert.equal(itemProps["类别"], "消耗品 / 药水");

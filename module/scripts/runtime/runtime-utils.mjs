@@ -54,3 +54,31 @@ export function writeScrollTop(node, value) {
   if (!node || typeof node.scrollTop !== "number") return;
   node.scrollTop = Number.isFinite(value) && value > 0 ? value : 0;
 }
+
+/**
+ * Create the shared busy flag for browser actions. Only one action runs at a time across all tabs;
+ * subscribers (such as each tab's import button) hear every change.
+ * @returns {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState}
+ */
+export function createBusyState() {
+  let active = false;
+  /** @type {Set<(active: boolean) => void>} */
+  const listeners = new Set();
+  return {
+    get active() {
+      return active;
+    },
+    set(next) {
+      const value = Boolean(next);
+      if (value === active) return;
+      active = value;
+      for (const listener of [...listeners]) listener(active);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

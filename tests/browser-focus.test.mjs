@@ -230,7 +230,7 @@ function createHarness() {
   });
 }
 
-test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render and live focusEntry across tabs and filters", async () => {
+test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render and live navigate across tabs and filters", async () => {
   const restore = installDomStubs();
   try {
     const BrowserCls = createHarness();
@@ -255,13 +255,13 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     const monsterTitle = findAll(monsterViewFirst, n => hasClass(n, "np-detail-title"))[0];
     assert.equal(monsterTitle?.textContent, "怪物63");
 
-    // 2. Apply conflicting filters on Monsters, then jump via focusEntry to a Spell on page 2, then back to a filtered-out Monster
+    // 2. Apply conflicting filters on Monsters, then jump via navigate to a Spell on page 2, then back to a filtered-out Monster
     const monsterSearch = findAll(monsterViewFirst, n => hasClass(n, "np-search"))[0];
     monsterSearch.value = "Monster 00";
     monsterSearch.oninput();
     assert.equal(findAll(monsterViewFirst, n => hasClass(n, "np-row")).length, 1);
 
-    await appFromMonster.focusEntry({ tab: "spells", key: "spell|phb|spell-62" });
+    await appFromMonster.navigate({ tab: "spells", key: "spell|phb|spell-62" });
     assert.equal(appFromMonster.tab, "spells");
     assert.equal(spellViewFirst.hidden, false);
     assert.equal(monsterViewFirst.hidden, true);
@@ -278,7 +278,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     spellSearch.oninput();
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-row")).length, 0);
 
-    await appFromMonster.focusEntry({ tab: "spells", key: "spell|phb|spell-55" });
+    await appFromMonster.navigate({ tab: "spells", key: "spell|phb|spell-55" });
     assert.equal(spellSearch.value, "");
     assert.equal(
       findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-pressed") === "true")[0]?.dataset.spellKey,
@@ -287,7 +287,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术55");
 
     // Focus monster-63 while monsterSearch still held "Monster 00" -> resets conflicting monster filter & selects monster-63
-    await appFromMonster.focusEntry({ tab: "monsters", key: "monster|mm|monster-63" });
+    await appFromMonster.navigate({ tab: "monsters", key: "monster|mm|monster-63" });
     assert.equal(monsterSearch.value, "");
     assert.equal(appFromMonster.tab, "monsters");
     assert.equal(monsterViewFirst.hidden, false);
@@ -413,7 +413,7 @@ test("NeptuniumBrowserApp emits drag payloads for spells & monsters (with existi
     assert.equal(spellDrag.key, "spell|phb|fireball");
     assert.equal(spellDrag.snapshotId, "snap-drag");
 
-    await app.focusEntry({ tab: "monsters", key: "monster|mm|goblin" });
+    await app.navigate({ tab: "monsters", key: "monster|mm|goblin" });
     const monsterView = findAll(root, n => hasClass(n, "np-monsters-view"))[0];
     const monsterRow = findAll(monsterView, n => hasClass(n, "np-row"))[0];
     assert.equal(monsterRow.draggable, true);

@@ -317,14 +317,14 @@ test("config-driven generic entity browser switches categories, focuses entries,
     assert.equal(JSON.parse(dragStr).type, "RollTable");
 
     // Jump to Action (JournalEntry)
-    await app.focusEntry({ tab: "action", key: "action|xphb|dash" });
+    await app.navigate({ tab: "action", key: "action|xphb|dash" });
     assert.equal(findAll(compendiumView, n => hasClass(n, "np-detail-title"))[0]?.textContent, "疾走");
     const actionRow = findAll(compendiumView, n => hasClass(n, "np-row"))[0];
     actionRow.ondragstart({ dataTransfer: { setData(_m, v) { dragStr = v; } } });
     assert.equal(JSON.parse(dragStr).type, "JournalEntry");
 
     // Jump to Class (1-20 progression preview rendered)
-    await app.focusEntry({ tab: "class", key: "class|xphb|fighter" });
+    await app.navigate({ tab: "class", key: "class|xphb|fighter" });
     assert.equal(findAll(compendiumView, n => hasClass(n, "np-detail-title"))[0]?.textContent, "战士");
     const progList = findAll(compendiumView, n => hasClass(n, "np-progression-list"))[0];
     assert.ok(progList, "Class detail preview should render 1-20 advancement progression list");

@@ -2,6 +2,7 @@
 
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshApplySummary} WorldRefreshApplySummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDiffStatus} WorldRefreshDiffStatus */
@@ -35,8 +36,7 @@ function isEntryApplicableForMode(entry, mode) {
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   worldRefreshService?: WorldRefreshService | null,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  * }} ctx
@@ -49,8 +49,7 @@ export function createWorldRefreshPanel(ctx) {
     tf,
     getUser,
     worldRefreshService = null,
-    getBusy,
-    setBusy,
+    busy,
     feedback,
     onMutationComplete,
   } = ctx;
@@ -204,7 +203,7 @@ export function createWorldRefreshPanel(ctx) {
   }
 
   function syncSelectionControls() {
-    const busy = getBusy() || scanning || applying;
+    const actionRunning = busy.active || scanning || applying;
     const applicableUuids = new Set(
       (scanResult?.entries ?? []).filter(e => isEntryApplicableForMode(e, selectedMode)).map(e => e.uuid),
     );
@@ -214,13 +213,13 @@ export function createWorldRefreshPanel(ctx) {
 
     for (const [uuid, cb] of rowCheckboxes.entries()) {
       const applicable = applicableUuids.has(uuid);
-      cb.disabled = busy || !applicable;
+      cb.disabled = actionRunning || !applicable;
       cb.checked = applicable && selectedUuids.has(uuid);
     }
 
-    selectAllBtn.disabled = busy || applicableUuids.size === 0;
-    clearSelBtn.disabled = busy || selectedUuids.size === 0;
-    applyBtn.disabled = busy || selectedUuids.size === 0;
+    selectAllBtn.disabled = actionRunning || applicableUuids.size === 0;
+    clearSelBtn.disabled = actionRunning || selectedUuids.size === 0;
+    applyBtn.disabled = actionRunning || selectedUuids.size === 0;
     applyBtn.textContent = applying
       ? t("WorldRefresh.Applying")
       : tf("WorldRefresh.ApplyButtonCount", { count: selectedUuids.size });
@@ -232,11 +231,11 @@ export function createWorldRefreshPanel(ctx) {
     card.hidden = !available;
     if (!available) return;
 
-    const busy = getBusy() || scanning || applying;
+    const actionRunning = busy.active || scanning || applying;
     const hasSnapshot = Boolean(activeSnapshotId);
-    actorItemsCheckbox.disabled = busy;
-    unclaimedCheckbox.disabled = busy;
-    scanBtn.disabled = busy || !hasSnapshot;
+    actorItemsCheckbox.disabled = actionRunning;
+    unclaimedCheckbox.disabled = actionRunning;
+    scanBtn.disabled = actionRunning || !hasSnapshot;
     scanBtn.textContent = scanning ? t("WorldRefresh.Scanning") : t("WorldRefresh.ScanButton");
 
     if (!scanResult) {
@@ -299,8 +298,8 @@ export function createWorldRefreshPanel(ctx) {
     }
 
     modeSelect.value = selectedMode;
-    statusFilterSel.disabled = busy;
-    modeSelect.disabled = busy;
+    statusFilterSel.disabled = actionRunning;
+    modeSelect.disabled = actionRunning;
 
     renderApplyReport();
 
@@ -412,9 +411,9 @@ export function createWorldRefreshPanel(ctx) {
    * Run a read-only World update scan against the active snapshot.
    */
   async function runScan() {
-    if (!worldRefreshService || !activeSnapshotId || getBusy() || scanning || applying) return;
+    if (!worldRefreshService || !activeSnapshotId || busy.active || scanning || applying) return;
     scanning = true;
-    setBusy(true);
+    busy.set(true);
     feedback.clear();
     render();
 
@@ -441,7 +440,7 @@ export function createWorldRefreshPanel(ctx) {
       feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       scanning = false;
-      setBusy(false);
+      busy.set(false);
       onMutationComplete();
     }
   }
@@ -450,9 +449,9 @@ export function createWorldRefreshPanel(ctx) {
    * Apply selective refresh in the currently chosen mode to all checked rows, then re-scan cleanly.
    */
   async function runApply() {
-    if (!worldRefreshService || !activeSnapshotId || getBusy() || scanning || applying || selectedUuids.size === 0) return;
+    if (!worldRefreshService || !activeSnapshotId || busy.active || scanning || applying || selectedUuids.size === 0) return;
     applying = true;
-    setBusy(true);
+    busy.set(true);
     feedback.clear();
     render();
 
@@ -493,7 +492,7 @@ export function createWorldRefreshPanel(ctx) {
       feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       applying = false;
-      setBusy(false);
+      busy.set(false);
       onMutationComplete();
     }
   }

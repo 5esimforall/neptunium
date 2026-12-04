@@ -13,11 +13,13 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  createImportButtonSlot,
   translateCode,
 } from "./entity-tab-shell.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
@@ -111,8 +113,7 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
  *   getTargetId?: (() => string | null) | null,
  *   setTargetId?: ((targetId: string) => void) | null,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserMonstersTabState> | null,
@@ -213,6 +214,8 @@ export function createMonsterTabController(ctx) {
   };
 
   const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: cr ?? "—" });
+
+  const importButtonSlot = createImportButtonSlot(ctx.busy);
 
   /** @type {ReturnType<typeof createEntityTabShell<MonsterIndexEntry, MonsterPreviewResult>>} */
   const shell = createEntityTabShell({
@@ -446,7 +449,6 @@ export function createMonsterTabController(ctx) {
 
       const controls = buildEntityImportControls({
         el,
-        fillSelect,
         t,
         targets: importer.listMonsterImportTargets(),
         importButtonLabel: t("Actions.ImportMonster"),
@@ -459,8 +461,8 @@ export function createMonsterTabController(ctx) {
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
         },
-        getBusy: ctx.getBusy,
-        setBusy: ctx.setBusy,
+        busy: ctx.busy,
+        importButtonSlot,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async targetId => {

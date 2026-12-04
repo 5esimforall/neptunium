@@ -85,8 +85,7 @@ export { DEFAULT_SNAPSHOT_STORE_PATH, SETTING_BROWSER_UI_STATE_JSON };
  *   tab?: NeptuniumBrowserTabTarget,
  *   rendered?: boolean,
  *   minimized?: boolean,
- *   setTab?: (t: NeptuniumBrowserTabTarget) => void,
- *   focusEntry?: (options: { tab: NeptuniumBrowserTabTarget, key: string }) => Promise<void>,
+ *   navigate: (target: { tab: NeptuniumBrowserTabTarget, key?: string | null }) => Promise<void>,
  *   render: (options?: boolean | { force?: boolean }) => Promise<unknown>,
  *   maximize?: () => Promise<unknown>,
  *   bringToFront?: () => void,
@@ -430,14 +429,10 @@ export async function openBrowser(options = {}) {
     return browserInstance;
   }
 
-  if (options.key && typeof browserInstance.focusEntry === "function") {
-    await browserInstance.focusEntry({
-      tab: options.tab ?? browserInstance.tab ?? "spells",
-      key: options.key,
-    });
-  } else if (options.tab && typeof browserInstance.setTab === "function") {
-    browserInstance.setTab(options.tab);
-  }
+  // The tab switches synchronously; bring the window forward while the entry preview loads.
+  const navigation = options.tab || options.key
+    ? browserInstance.navigate({ tab: options.tab ?? browserInstance.tab ?? "spells", key: options.key ?? null })
+    : null;
 
   if (browserInstance.rendered) {
     if (browserInstance.minimized && typeof browserInstance.maximize === "function") {
@@ -448,6 +443,7 @@ export async function openBrowser(options = {}) {
     await browserInstance.render({ force: true });
   }
 
+  await navigation;
   return browserInstance;
 }
 

@@ -23,6 +23,7 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  createImportButtonSlot,
   translateCode,
 } from "./entity-tab-shell.mjs";
 
@@ -31,6 +32,7 @@ import {
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
@@ -159,8 +161,7 @@ function buildProgressionPreview(el, t, tf, doc) {
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
  *   getTargetId?: (() => string | null) | null,
  *   setTargetId?: ((targetId: string) => void) | null,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserCompendiumTabState> | null,
@@ -305,6 +306,8 @@ export function createGenericEntityTabController(ctx) {
       sel.value = "";
     }
   };
+
+  const importButtonSlot = createImportButtonSlot(ctx.busy);
 
   /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult>>} */
   const shell = createEntityTabShell({
@@ -503,7 +506,6 @@ export function createGenericEntityTabController(ctx) {
         : [];
       const controls = buildEntityImportControls({
         el,
-        fillSelect,
         t,
         tf,
         targets,
@@ -519,8 +521,8 @@ export function createGenericEntityTabController(ctx) {
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
         },
-        getBusy: ctx.getBusy,
-        setBusy: ctx.setBusy,
+        busy: ctx.busy,
+        importButtonSlot,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {

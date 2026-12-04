@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createWorldRefreshPanel } from "../module/scripts/runtime/world-refresh-panel.mjs";
+import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
 import { findAll, hasClass, installDomStubs, StubDomElement } from "./helpers/dom-stub.mjs";
 
 function makeDocEnvelope(prop, entry, extra = {}) {
@@ -357,7 +358,7 @@ test("entity tabs preserve list scroll and row DOM nodes on row clicks, re-click
   }
 });
 
-test("Monsters and Compendium tabs preserve scroll & row DOM on click, tab switches restore scroll, and focusEntry scrolls row into view", async () => {
+test("Monsters and Compendium tabs preserve scroll & row DOM on click, tab switches restore scroll, and navigate scrolls row into view", async () => {
   const restore = installDomStubs();
   try {
     const { BrowserCls } = createBrowserHarness();
@@ -417,8 +418,8 @@ test("Monsters and Compendium tabs preserve scroll & row DOM on click, tab switc
     assert.equal(spellList.scrollTop, 420);
     assert.equal(spellDetail.scrollTop, 195);
 
-    // focusEntry calls scrollIntoView({ block: "nearest" }) on focused row
-    await app.focusEntry({ tab: "spells", key: "spell|phb|spell-55" });
+    // navigate calls scrollIntoView({ block: "nearest" }) on focused row
+    await app.navigate({ tab: "spells", key: "spell|phb|spell-55" });
     const focusedRow = findAll(spellList, n => hasClass(n, "np-row") && n.dataset.spellKey === "spell|phb|spell-55")[0];
     assert.deepEqual(focusedRow.scrollIntoViewCalls, [{ block: "nearest" }]);
   } finally {
@@ -514,8 +515,7 @@ test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across 
           return { mode: "text", updated: [], skipped: [], failed: [] };
         },
       },
-      getBusy: () => false,
-      setBusy: () => {},
+      busy: createBusyState(),
       feedback: { clear() {}, success() {}, warning() {}, failure() {} },
       onMutationComplete: () => {},
     });

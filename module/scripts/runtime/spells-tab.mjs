@@ -18,6 +18,7 @@ import {
   buildConversionWarningBox,
   buildEntityImportControls,
   createEntityTabShell,
+  createImportButtonSlot,
   translateCode,
 } from "./entity-tab-shell.mjs";
 import {
@@ -37,6 +38,7 @@ import {
 /** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -84,8 +86,7 @@ import {
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
  *   getTargetId?: (() => string | null) | null,
  *   setTargetId?: ((targetId: string) => void) | null,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserSpellsTabState> | null,
@@ -215,6 +216,8 @@ export function createSpellsTabController(ctx) {
     const localized = mapped ? translateCode(t, "School", mapped) : "";
     return localized && localized !== mapped ? localized : (rawCode || "-");
   };
+
+  const importButtonSlot = createImportButtonSlot(ctx.busy);
 
   /** @type {ReturnType<typeof createEntityTabShell<SpellIndexEntry, SpellPreviewResult>>} */
   const shell = createEntityTabShell({
@@ -471,7 +474,6 @@ export function createSpellsTabController(ctx) {
 
       const controls = buildEntityImportControls({
         el,
-        fillSelect,
         t,
         tf,
         targets: importer.listImportTargets(),
@@ -487,8 +489,8 @@ export function createSpellsTabController(ctx) {
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
         },
-        getBusy: ctx.getBusy,
-        setBusy: ctx.setBusy,
+        busy: ctx.busy,
+        importButtonSlot,
         feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {

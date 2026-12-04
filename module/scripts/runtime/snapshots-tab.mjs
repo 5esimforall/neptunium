@@ -9,6 +9,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 import { createWorldRefreshPanel } from "./world-refresh-panel.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFileLike} BrowserFileLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ChineseSourceSelectionSummary} ChineseSourceSelectionSummary */
@@ -59,8 +60,7 @@ function defaultDownloadText(filename, text, mimeType) {
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   snapshotManager?: SnapshotManager | null,
  *   worldRefreshService?: WorldRefreshService | null,
- *   getBusy: () => boolean,
- *   setBusy: (busy: boolean) => void,
+ *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   reloadAll: () => Promise<void>,
  *   onMutationComplete: () => void,
@@ -78,8 +78,7 @@ export function createSnapshotsTabController(ctx) {
     activateSnapshot,
     snapshotManager = null,
     worldRefreshService = null,
-    getBusy,
-    setBusy,
+    busy,
     feedback,
     reloadAll,
     onMutationComplete,
@@ -292,8 +291,7 @@ export function createSnapshotsTabController(ctx) {
     tf,
     getUser,
     worldRefreshService,
-    getBusy,
-    setBusy,
+    busy,
     feedback,
     onMutationComplete,
   });
@@ -379,20 +377,20 @@ export function createSnapshotsTabController(ctx) {
       enZipStatus.textContent = t("Snapshot.Builder.EnglishZipUnselected");
     }
 
-    const busy = getBusy() || building;
-    idInput.disabled = busy;
-    scopeSelect.disabled = busy;
-    zhPickBtn.disabled = busy;
-    enModeSelect.disabled = busy;
-    enZipBtn.disabled = busy;
-    repoInput.disabled = busy;
-    revInput.disabled = busy;
-    activateCheckbox.disabled = busy;
+    const actionRunning = busy.active || building;
+    idInput.disabled = actionRunning;
+    scopeSelect.disabled = actionRunning;
+    zhPickBtn.disabled = actionRunning;
+    enModeSelect.disabled = actionRunning;
+    enZipBtn.disabled = actionRunning;
+    repoInput.disabled = actionRunning;
+    revInput.disabled = actionRunning;
+    activateCheckbox.disabled = actionRunning;
 
     const validId = isValidSnapshotId(idInput.value.trim());
     const chineseReady = Boolean(pickedChineseSummary?.valid);
     const englishReady = englishMode !== "local-zip" || Boolean(pickedEnglishZip);
-    buildBtn.disabled = busy || !validId || !chineseReady || !englishReady;
+    buildBtn.disabled = actionRunning || !validId || !chineseReady || !englishReady;
     buildBtn.textContent = building
       ? t("Snapshot.Builder.BuildingButton")
       : t("Snapshot.Builder.BuildButton");
@@ -523,7 +521,7 @@ export function createSnapshotsTabController(ctx) {
       return;
     }
 
-    const busy = getBusy() || building;
+    const actionRunning = busy.active || building;
 
     for (const item of visible) {
       const isActive = item.id === resolvedSnapshotId;
@@ -541,10 +539,10 @@ export function createSnapshotsTabController(ctx) {
         if (isGM && snapshotManager) {
           const restoreBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.RestoreButton"), "np-btn np-btn-secondary np-restore-btn"));
           restoreBtn.type = "button";
-          restoreBtn.disabled = busy;
+          restoreBtn.disabled = actionRunning;
           restoreBtn.onclick = async () => {
-            if (getBusy() || building || !snapshotManager) return;
-            setBusy(true);
+            if (busy.active || building || !snapshotManager) return;
+            busy.set(true);
             restoreBtn.disabled = true;
             feedback.clear();
             try {
@@ -554,7 +552,7 @@ export function createSnapshotsTabController(ctx) {
             } catch (error) {
               feedback.failure(error instanceof Error ? error.message : String(error));
             } finally {
-              setBusy(false);
+              busy.set(false);
               await reloadAll();
             }
           };
@@ -563,10 +561,10 @@ export function createSnapshotsTabController(ctx) {
       } else if (isGM) {
         const switchBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ActivateButton"), "np-btn np-btn-primary np-activate-btn"));
         switchBtn.type = "button";
-        switchBtn.disabled = busy;
+        switchBtn.disabled = actionRunning;
         switchBtn.onclick = async () => {
-          if (getBusy() || building) return;
-          setBusy(true);
+          if (busy.active || building) return;
+          busy.set(true);
           switchBtn.disabled = true;
           feedback.clear();
           try {
@@ -576,7 +574,7 @@ export function createSnapshotsTabController(ctx) {
           } catch (error) {
             feedback.failure(error instanceof Error ? error.message : String(error));
           } finally {
-            setBusy(false);
+            busy.set(false);
             await reloadAll();
           }
         };
@@ -585,10 +583,10 @@ export function createSnapshotsTabController(ctx) {
         if (snapshotManager) {
           const archiveBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.ArchiveButton"), "np-btn np-btn-secondary np-archive-btn"));
           archiveBtn.type = "button";
-          archiveBtn.disabled = busy;
+          archiveBtn.disabled = actionRunning;
           archiveBtn.onclick = async () => {
-            if (getBusy() || building || !snapshotManager) return;
-            setBusy(true);
+            if (busy.active || building || !snapshotManager) return;
+            busy.set(true);
             archiveBtn.disabled = true;
             feedback.clear();
             try {
@@ -598,7 +596,7 @@ export function createSnapshotsTabController(ctx) {
             } catch (error) {
               feedback.failure(error instanceof Error ? error.message : String(error));
             } finally {
-              setBusy(false);
+              busy.set(false);
               await reloadAll();
             }
           };
@@ -609,7 +607,7 @@ export function createSnapshotsTabController(ctx) {
       if (snapshotManager) {
         const auditBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.InspectAuditButton"), "np-btn np-btn-secondary np-inspect-audit-btn"));
         auditBtn.type = "button";
-        auditBtn.disabled = busy || auditLoading;
+        auditBtn.disabled = actionRunning || auditLoading;
         auditBtn.onclick = () => openAuditInspector(item.id);
         actions.append(auditBtn);
       }
@@ -924,12 +922,12 @@ export function createSnapshotsTabController(ctx) {
   };
 
   buildBtn.onclick = async () => {
-    if (!snapshotManager || getBusy() || building || !pickedChineseFiles || !pickedChineseSummary?.valid) return;
+    if (!snapshotManager || busy.active || building || !pickedChineseFiles || !pickedChineseSummary?.valid) return;
     const targetId = idInput.value.trim();
     if (!isValidSnapshotId(targetId)) return;
 
     building = true;
-    setBusy(true);
+    busy.set(true);
     feedback.clear();
     buildWarnings = [];
     buildProgress = { stage: "prepare", current: 0, total: 1, message: targetId };
@@ -968,7 +966,7 @@ export function createSnapshotsTabController(ctx) {
     } finally {
       building = false;
       buildProgress = null;
-      setBusy(false);
+      busy.set(false);
       onMutationComplete();
     }
   };

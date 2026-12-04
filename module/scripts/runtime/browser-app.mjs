@@ -19,6 +19,7 @@ import {
   writeStoredBrowserUiState,
 } from "./browser-ui-state.mjs";
 import { createDnd5eLabelResolver } from "./dnd5e-labels.mjs";
+import { createBusyState } from "./runtime-utils.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 
@@ -57,6 +58,32 @@ function normalizeBrowserTabTarget(rawTab) {
     return { topTab: "compendium", entityType: /** @type {GenericEntityType} */ (rawTab) };
   }
   return { topTab: "spells", entityType: null };
+}
+
+/**
+ * Where the browser should go: a top tab, an optional M5/M6 category, and an optional entry key to focus.
+ * @typedef {{ topTab: BrowserTopTab, entityType: GenericEntityType | null, key: string | null }} BrowserNavigationIntent
+ */
+
+/**
+ * Live handle of the rendered browser view. `_renderHTML` installs it and `_onClose` removes it.
+ * @typedef {{
+ *   applyPendingNavigation: () => Promise<void>,
+ *   persistUiState: () => void,
+ *   restoreScroll: () => void,
+ * }} BrowserMountedView
+ */
+
+/**
+ * Build a navigation intent from a tab target and an optional entry key. Snapshots have no entries to focus.
+ * @param {unknown} tab
+ * @param {unknown} [key]
+ * @returns {BrowserNavigationIntent}
+ */
+function createNavigationIntent(tab, key = null) {
+  const { topTab, entityType } = normalizeBrowserTabTarget(tab);
+  const trimmedKey = typeof key === "string" ? key.trim() : "";
+  return { topTab, entityType, key: trimmedKey && topTab !== "snapshots" ? trimmedKey : null };
 }
 
 /**
@@ -191,42 +218,21 @@ export function createNeptuniumBrowserClass(deps) {
       this._uiState = stored ?? createDefaultBrowserUiState();
       /** @type {string} */
       this._lastPersistedUiStateJson = stored ? serializeBrowserUiState(this._uiState) : "";
-      const hasExplicitInitialTab = options.initialTab !== undefined && options.initialTab !== null;
-      const normalized = hasExplicitInitialTab
-        ? normalizeBrowserTabTarget(options.initialTab)
-        : { topTab: this._uiState.activeTab, entityType: this._uiState.compendium.entityType };
-      /** @type {BrowserTopTab} */
-      this._activeTab = normalized.topTab;
-      /** @type {GenericEntityType | null} */
-      this._initialEntityType = hasExplicitInitialTab
-        ? normalized.entityType
-        : (this._uiState.activeTab === "compendium" ? this._uiState.compendium.entityType : null);
-      /** @type {{ tab: "spells" | "monsters" | "compendium", entityType: GenericEntityType | null, key: string } | null} */
-      this._pendingFocus = typeof options.initialKey === "string" && options.initialKey.trim()
-        && (this._activeTab === "spells" || this._activeTab === "monsters" || this._activeTab === "compendium")
-        ? { tab: this._activeTab, entityType: normalized.entityType, key: options.initialKey.trim() }
+      const requestsTab = options.initialTab !== undefined && options.initialTab !== null;
+      const requestsKey = typeof options.initialKey === "string" && options.initialKey.trim() !== "";
+      /**
+       * Navigation requested before the view could apply it; the next completed snapshot load applies it.
+       * @type {BrowserNavigationIntent | null}
+       */
+      this._pendingNavigation = requestsTab || requestsKey
+        ? createNavigationIntent(requestsTab ? options.initialTab : this._uiState.activeTab, options.initialKey)
         : null;
+      /** @type {BrowserTopTab} */
+      this._activeTab = this._pendingNavigation?.topTab ?? this._uiState.activeTab;
       /** @type {number | null} */
       this._changeHookId = null;
-      /** @type {(() => void) | null} */
-      this._captureUiStateFn = null;
-      /** @type {(() => void) | null} */
-      this._afterMountFn = null;
-      /** @type {(tab: BrowserTabTarget) => void} */
-      this._setTabFn = tab => {
-        const next = normalizeBrowserTabTarget(tab);
-        this._activeTab = next.topTab;
-        if (next.entityType) this._initialEntityType = next.entityType;
-      };
-      /** @type {(tab: BrowserTabTarget, key: string) => Promise<void>} */
-      this._focusEntryFn = async (tab, key) => {
-        const next = normalizeBrowserTabTarget(tab);
-        this._activeTab = next.topTab;
-        if (next.entityType) this._initialEntityType = next.entityType;
-        if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
-          this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key };
-        }
-      };
+      /** @type {BrowserMountedView | null} */
+      this._mountedView = null;
     }
 
     /**
@@ -238,28 +244,18 @@ export function createNeptuniumBrowserClass(deps) {
     }
 
     /**
-     * Switch active tab cleanly without rebuilding the whole Application instance.
-     * @param {BrowserTabTarget} tab
-     */
-    setTab(tab) {
-      this._setTabFn(tab);
-    }
-
-    /**
-     * Switch to the requested tab (or M5/M6 entity type) and focus/preview a canonical key.
-     * @param {{ tab: BrowserTabTarget, key: string }} options
+     * Show a tab (or an M5/M6 entity category) and optionally focus one entry by canonical key.
+     * While the window is closed or loading its snapshot, the request waits and the next completed load applies it.
+     * @param {{ tab: BrowserTabTarget, key?: string | null }} target
      * @returns {Promise<void>}
      */
-    async focusEntry({ tab, key }) {
-      const normalizedKey = typeof key === "string" ? key.trim() : "";
-      if (!normalizedKey) return;
-      const next = normalizeBrowserTabTarget(tab);
-      this._activeTab = next.topTab;
-      if (next.entityType) this._initialEntityType = next.entityType;
-      if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
-        this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key: normalizedKey };
+    async navigate({ tab, key = null }) {
+      this._pendingNavigation = createNavigationIntent(tab, key);
+      if (this._mountedView) {
+        await this._mountedView.applyPendingNavigation();
+      } else {
+        this._activeTab = this._pendingNavigation.topTab;
       }
-      await this._focusEntryFn(tab, normalizedKey);
     }
 
     /**
@@ -268,8 +264,6 @@ export function createNeptuniumBrowserClass(deps) {
     async _renderHTML() {
       const root = el("div", null, "np-root");
 
-      /** @type {BrowserTopTab} */
-      let activeTab = this._activeTab;
       /** @type {RegistryFetchResult | null} */
       let registryState = null;
       /** @type {string | null} */
@@ -277,7 +271,9 @@ export function createNeptuniumBrowserClass(deps) {
       /** @type {Map<string, SourceCatalogEntry>} */
       let sourceCatalog = createSourceCatalogLookup([]);
       let loadSeq = 0;
-      let busy = false;
+      /** Sequence number of the latest snapshot load that has finished; it trails `loadSeq` while a load runs. */
+      let settledLoadSeq = 0;
+      const busy = createBusyState();
       /** @type {BrowserFailure | null} */
       let shownFailure = null;
       /**
@@ -442,6 +438,32 @@ export function createNeptuniumBrowserClass(deps) {
         selectEl.value = items.some(i => i.value === currentValue) ? currentValue : "";
       };
 
+      /** @param {{ persist?: boolean }} [options] */
+      const captureUiState = (options = {}) => {
+        const persist = options.persist !== false;
+        const nextState = normalizeBrowserUiState({
+          version: 1,
+          activeTab: this._activeTab,
+          reviewMode: Boolean(getUser()?.isGM && reviewMode),
+          nameMode: hasCustomNameMode ? nameMode : null,
+          descLang: hasCustomDescLang ? descLang : null,
+          targetId: selectedImportTargetId,
+          spells: spellsTab.getState(),
+          monsters: monsterTab.getState(),
+          compendium: compendiumTab.getState(),
+        });
+        this._uiState = nextState;
+        if (persist && !hydrating) {
+          const nextJson = serializeBrowserUiState(nextState);
+          if (nextJson !== this._lastPersistedUiStateJson) {
+            const written = writeStoredBrowserUiState(nextState);
+            if (written !== null) {
+              this._lastPersistedUiStateJson = written;
+            }
+          }
+        }
+      };
+
       const sharedEntityCtx = {
         el,
         fillSelect,
@@ -468,64 +490,25 @@ export function createNeptuniumBrowserClass(deps) {
         getSnapshotId: () => resolvedSnapshotId,
         getNameMode: () => nameMode,
         setNameMode: (/** @type {SpellDisplayNameMode} */ mode) => {
+          hasCustomNameMode = true;
           nameMode = mode;
+          captureUiState();
         },
         getDescLang: () => descLang,
         setDescLang: (/** @type {SpellDescriptionLanguage} */ lang) => {
+          hasCustomDescLang = true;
           descLang = lang;
+          captureUiState();
         },
         getTargetId: () => selectedImportTargetId,
         setTargetId: (/** @type {string} */ targetId) => {
           selectedImportTargetId = targetId || null;
+          captureUiState();
         },
-        getBusy: () => busy,
-        setBusy: (/** @type {boolean} */ value) => {
-          busy = value;
-        },
+        busy,
         onMutationComplete: () => {
           renderAll();
         },
-      };
-
-      /** @param {{ persist?: boolean }} [options] */
-      const captureUiState = (options = {}) => {
-        const persist = options.persist !== false;
-        const nextState = normalizeBrowserUiState({
-          version: 1,
-          activeTab,
-          reviewMode: Boolean(getUser()?.isGM && reviewMode),
-          nameMode: hasCustomNameMode ? nameMode : null,
-          descLang: hasCustomDescLang ? descLang : null,
-          targetId: selectedImportTargetId,
-          spells: spellsTab.getState(),
-          monsters: monsterTab.getState(),
-          compendium: compendiumTab.getState(),
-        });
-        this._uiState = nextState;
-        if (persist && !hydrating) {
-          const nextJson = serializeBrowserUiState(nextState);
-          if (nextJson !== this._lastPersistedUiStateJson) {
-            const written = writeStoredBrowserUiState(nextState);
-            if (written !== null) {
-              this._lastPersistedUiStateJson = written;
-            }
-          }
-        }
-      };
-
-      sharedEntityCtx.setNameMode = (/** @type {SpellDisplayNameMode} */ mode) => {
-        hasCustomNameMode = true;
-        nameMode = mode;
-        captureUiState();
-      };
-      sharedEntityCtx.setDescLang = (/** @type {SpellDescriptionLanguage} */ lang) => {
-        hasCustomDescLang = true;
-        descLang = lang;
-        captureUiState();
-      };
-      sharedEntityCtx.setTargetId = (/** @type {string} */ targetId) => {
-        selectedImportTargetId = targetId || null;
-        captureUiState();
       };
 
       /**
@@ -573,7 +556,9 @@ export function createNeptuniumBrowserClass(deps) {
         getReviewMode: () => reviewMode,
         getReviewRecords: () => spellReviewRecords,
         updateReviewRecord: persistSpellReviewRecord,
-        openSnapshotsTab: () => this._setTabFn("snapshots"),
+        openSnapshotsTab: () => {
+          void this.navigate({ tab: "snapshots" });
+        },
         getSnapshotLoadError: () => snapshotLoadFailure?.message ?? null,
         initialState: this._uiState.spells,
         onStateChange: () => captureUiState(),
@@ -607,10 +592,7 @@ export function createNeptuniumBrowserClass(deps) {
         activateSnapshot,
         snapshotManager,
         worldRefreshService,
-        getBusy: () => busy,
-        setBusy: value => {
-          busy = value;
-        },
+        busy,
         reloadAll: () => loadAll(),
         onMutationComplete: () => {
           renderAll();
@@ -627,6 +609,7 @@ export function createNeptuniumBrowserClass(deps) {
       );
 
       const renderAll = () => {
+        const activeTab = this._activeTab;
         const isGm = Boolean(getUser()?.isGM);
         if (!isGm && reviewMode) {
           reviewMode = false;
@@ -681,137 +664,109 @@ export function createNeptuniumBrowserClass(deps) {
        * @param {BrowserTopTab} next
        */
       const showTopTab = next => {
-        if (next !== activeTab) feedback.clear();
-        activeTab = next;
+        if (next !== this._activeTab) feedback.clear();
         this._activeTab = next;
         renderAll();
       };
 
-      const loadAll = async () => {
-        const currentLoadSeq = ++loadSeq;
-        const settings = getSettings();
-        const nextRegistry = await snapshotClient.fetchRegistry(settings.snapshotStorePath);
-        const ctx = await importer.resolveActiveContext();
-        if (currentLoadSeq !== loadSeq) return;
-
-        if (snapshotLoadFailure && shownFailure === snapshotLoadFailure) feedback.clear();
-        snapshotLoadFailure = null;
-
-        registryState = nextRegistry;
-        resolvedSnapshotId = ctx.snapshotId;
-        sourceCatalog = createSourceCatalogLookup([]);
-        /** @type {SpellIndexEntry[]} */
-        let spellEntries = [];
-        /** @type {MonsterIndexEntry[]} */
-        let monsterEntries = [];
-
-        if (resolvedSnapshotId) {
-          try {
-            const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
-            const targetId = manifest.id ?? resolvedSnapshotId;
-            const [entries, mEntries, sourceEntries] = await Promise.all([
-              snapshotClient.fetchSpellIndex(ctx.storePath, targetId),
-              snapshotClient.fetchMonsterIndex(ctx.storePath, targetId),
-              typeof snapshotClient.fetchSourceCatalog === "function"
-                ? snapshotClient.fetchSourceCatalog(ctx.storePath, targetId)
-                : Promise.resolve([]),
-            ]);
-            if (currentLoadSeq !== loadSeq) return;
-            spellEntries = entries;
-            monsterEntries = mEntries;
-            sourceCatalog = createSourceCatalogLookup(sourceEntries);
-          } catch (error) {
-            if (currentLoadSeq !== loadSeq) return;
-            snapshotLoadFailure = showFailure(error instanceof Error ? error.message : String(error));
-          }
-        }
-
-        const pendingFocus = this._pendingFocus;
-        this._pendingFocus = null;
-
-        spellsTab.setEntries(spellEntries);
-        monsterTab.setEntries(monsterEntries);
-        compendiumTab.invalidateSnapshot();
-
-        this._focusEntryFn = async (tab, key) => {
-          const next = normalizeBrowserTabTarget(tab);
-          this._pendingFocus = null;
-          showTopTab(next.topTab);
-          if (next.topTab === "spells") {
-            await spellsTab.focusKey(key);
-          } else if (next.topTab === "monsters") {
-            await monsterTab.focusKey(key);
-          } else if (next.topTab === "compendium") {
-            await compendiumTab.focusEntity(next.entityType, key);
-          }
-          captureUiState();
-        };
-
-        renderAll();
-
-        const requestedEntityType = this._initialEntityType;
-        this._initialEntityType = null;
-
-        if (pendingFocus?.tab === "spells" && spellEntries.some(e => e.key === pendingFocus.key)) {
-          activeTab = "spells";
-          this._activeTab = "spells";
-          renderAll();
-          await spellsTab.focusKey(pendingFocus.key);
-        } else if (pendingFocus?.tab === "monsters" && monsterEntries.some(e => e.key === pendingFocus.key)) {
-          activeTab = "monsters";
-          this._activeTab = "monsters";
-          renderAll();
-          await monsterTab.focusKey(pendingFocus.key);
-        } else if (pendingFocus?.tab === "compendium") {
-          activeTab = "compendium";
-          this._activeTab = "compendium";
-          renderAll();
-          await compendiumTab.focusEntity(pendingFocus.entityType, pendingFocus.key);
-        } else if (activeTab === "spells") {
-          await spellsTab.onActivate();
-        } else if (activeTab === "monsters") {
-          await monsterTab.onActivate();
-        } else if (activeTab === "compendium") {
-          if (requestedEntityType) {
-            await compendiumTab.setEntityType(requestedEntityType, { activate: true });
-          } else {
-            await compendiumTab.onActivate();
-          }
-        }
-      };
-
-      this._setTabFn = tab => {
-        const next = normalizeBrowserTabTarget(tab);
-        showTopTab(next.topTab);
-        if (next.topTab === "spells") {
-          void spellsTab.onActivate();
-        } else if (next.topTab === "monsters") {
-          void monsterTab.onActivate();
-        } else if (next.topTab === "compendium") {
-          if (next.entityType) {
-            void compendiumTab.setEntityType(next.entityType, { activate: true });
-          } else {
-            void compendiumTab.onActivate();
+      /**
+       * Finish a navigation on loaded entries: focus the requested entry, or activate the tab when
+       * no entry was requested or the key is not in the snapshot.
+       * @param {BrowserNavigationIntent} intent
+       */
+      const settleNavigation = async ({ topTab, entityType, key }) => {
+        if (topTab === "spells") {
+          if (!key || !(await spellsTab.focusKey(key))) await spellsTab.onActivate();
+        } else if (topTab === "monsters") {
+          if (!key || !(await monsterTab.focusKey(key))) await monsterTab.onActivate();
+        } else if (topTab === "compendium") {
+          const focused = key ? await compendiumTab.focusEntity(entityType, key) : false;
+          if (!focused) {
+            if (entityType) await compendiumTab.setEntityType(entityType, { activate: true });
+            else await compendiumTab.onActivate();
           }
         }
         captureUiState();
       };
 
-      spellsTabBtn.onclick = () => this._setTabFn("spells");
-      monstersTabBtn.onclick = () => this._setTabFn("monsters");
-      compendiumTabBtn.onclick = () => this._setTabFn("compendium");
-      snapshotsTabBtn.onclick = () => this._setTabFn("snapshots");
+      /**
+       * Show the pending navigation's tab at once; focus or activate it now, or leave that to the
+       * snapshot load that is still running.
+       */
+      const applyPendingNavigation = async () => {
+        const intent = this._pendingNavigation;
+        if (!intent) return;
+        showTopTab(intent.topTab);
+        if (settledLoadSeq !== loadSeq) return;
+        this._pendingNavigation = null;
+        await settleNavigation(intent);
+      };
+
+      const loadAll = async () => {
+        const currentLoadSeq = ++loadSeq;
+        try {
+          const settings = getSettings();
+          const nextRegistry = await snapshotClient.fetchRegistry(settings.snapshotStorePath);
+          const ctx = await importer.resolveActiveContext();
+          if (currentLoadSeq !== loadSeq) return;
+
+          if (snapshotLoadFailure && shownFailure === snapshotLoadFailure) feedback.clear();
+          snapshotLoadFailure = null;
+
+          registryState = nextRegistry;
+          resolvedSnapshotId = ctx.snapshotId;
+          sourceCatalog = createSourceCatalogLookup([]);
+          /** @type {SpellIndexEntry[]} */
+          let spellEntries = [];
+          /** @type {MonsterIndexEntry[]} */
+          let monsterEntries = [];
+
+          if (resolvedSnapshotId) {
+            try {
+              const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
+              const targetId = manifest.id ?? resolvedSnapshotId;
+              const [entries, mEntries, sourceEntries] = await Promise.all([
+                snapshotClient.fetchSpellIndex(ctx.storePath, targetId),
+                snapshotClient.fetchMonsterIndex(ctx.storePath, targetId),
+                typeof snapshotClient.fetchSourceCatalog === "function"
+                  ? snapshotClient.fetchSourceCatalog(ctx.storePath, targetId)
+                  : Promise.resolve([]),
+              ]);
+              if (currentLoadSeq !== loadSeq) return;
+              spellEntries = entries;
+              monsterEntries = mEntries;
+              sourceCatalog = createSourceCatalogLookup(sourceEntries);
+            } catch (error) {
+              if (currentLoadSeq !== loadSeq) return;
+              snapshotLoadFailure = showFailure(error instanceof Error ? error.message : String(error));
+            }
+          }
+
+          spellsTab.setEntries(spellEntries);
+          monsterTab.setEntries(monsterEntries);
+          compendiumTab.invalidateSnapshot();
+        } finally {
+          if (currentLoadSeq === loadSeq) settledLoadSeq = currentLoadSeq;
+        }
+
+        const intent = this._pendingNavigation ?? { topTab: this._activeTab, entityType: null, key: null };
+        this._pendingNavigation = null;
+        showTopTab(intent.topTab);
+        await settleNavigation(intent);
+      };
+
+      spellsTabBtn.onclick = () => void this.navigate({ tab: "spells" });
+      monstersTabBtn.onclick = () => void this.navigate({ tab: "monsters" });
+      compendiumTabBtn.onclick = () => void this.navigate({ tab: "compendium" });
+      snapshotsTabBtn.onclick = () => void this.navigate({ tab: "snapshots" });
       reviewToggleBtn.onclick = () => {
         if (!getUser()?.isGM) return;
         reviewMode = !reviewMode;
-        if (reviewMode && activeTab !== "spells") {
-          spellsTab.setReviewMode(true);
-          showTopTab("spells");
-          void spellsTab.onActivate();
-          captureUiState();
+        spellsTab.setReviewMode(reviewMode);
+        if (reviewMode && this._activeTab !== "spells") {
+          void this.navigate({ tab: "spells" });
           return;
         }
-        spellsTab.setReviewMode(reviewMode);
         renderAll();
         captureUiState();
       };
@@ -825,24 +780,39 @@ export function createNeptuniumBrowserClass(deps) {
       };
       dismissErrorBtn.onclick = () => {
         feedback.clear();
-        tabButtons[activeTab].focus?.();
-      };
-
-      this._captureUiStateFn = () => captureUiState({ persist: true });
-      this._afterMountFn = () => {
-        if (activeTab === "spells") spellsTab.restoreScroll();
-        else if (activeTab === "monsters") monsterTab.restoreScroll();
-        else if (activeTab === "compendium") compendiumTab.restoreScroll();
+        tabButtons[this._activeTab].focus?.();
       };
 
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
       }
-      this._changeHookId = Hooks.on("neptuniumSnapshotChanged", () => {
+      const changeHookId = Hooks.on("neptuniumSnapshotChanged", () => {
         void loadAll();
       });
+      this._changeHookId = changeHookId;
 
-      await loadAll();
+      /** @type {BrowserMountedView} */
+      const mountedView = {
+        applyPendingNavigation,
+        persistUiState: () => captureUiState({ persist: true }),
+        restoreScroll: () => {
+          if (this._activeTab === "spells") spellsTab.restoreScroll();
+          else if (this._activeTab === "monsters") monsterTab.restoreScroll();
+          else if (this._activeTab === "compendium") compendiumTab.restoreScroll();
+        },
+      };
+      this._mountedView = mountedView;
+      try {
+        await loadAll();
+      } catch (error) {
+        // A view that failed its first load never mounts; leave pending navigation for the next render.
+        if (this._mountedView === mountedView) this._mountedView = null;
+        if (this._changeHookId === changeHookId) {
+          Hooks.off("neptuniumSnapshotChanged", changeHookId);
+          this._changeHookId = null;
+        }
+        throw error;
+      }
       hydrating = false;
       captureUiState({ persist: false });
       return root;
@@ -854,7 +824,7 @@ export function createNeptuniumBrowserClass(deps) {
      */
     _replaceHTML(result, host) {
       host.replaceChildren(result);
-      this._afterMountFn?.();
+      this._mountedView?.restoreScroll();
     }
 
     /**
@@ -862,22 +832,8 @@ export function createNeptuniumBrowserClass(deps) {
      * @returns {Promise<void>}
      */
     async _onClose(options = {}) {
-      this._captureUiStateFn?.();
-      this._captureUiStateFn = null;
-      this._afterMountFn = null;
-      this._setTabFn = tab => {
-        const next = normalizeBrowserTabTarget(tab);
-        this._activeTab = next.topTab;
-        if (next.entityType) this._initialEntityType = next.entityType;
-      };
-      this._focusEntryFn = async (tab, key) => {
-        const next = normalizeBrowserTabTarget(tab);
-        this._activeTab = next.topTab;
-        if (next.entityType) this._initialEntityType = next.entityType;
-        if (next.topTab === "spells" || next.topTab === "monsters" || next.topTab === "compendium") {
-          this._pendingFocus = { tab: next.topTab, entityType: next.entityType, key };
-        }
-      };
+      this._mountedView?.persistUiState();
+      this._mountedView = null;
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);
         this._changeHookId = null;
