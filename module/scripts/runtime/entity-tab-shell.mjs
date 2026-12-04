@@ -11,6 +11,8 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyControls} BrowserBusyControls */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').RichHtmlSetter} RichHtmlSetter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CheckboxFacetDescriptor} CheckboxFacetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CommonIndexFacets} CommonIndexFacets */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').EntityRowDescription} EntityRowDescription */
@@ -432,10 +434,12 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   describeRow: (entry: TEntry) => EntityRowDescription,
  *   createSourceBadge: (rawSource: string, options?: { library?: string, variant?: "row" | "pill" }) => HTMLElement,
  *   findExistingWorldDocument?: FindExistingWorldDocument | null,
+ *   enrichHtml?: HtmlEnricher | null,
  *   fetchPreview: (key: string, entry: TEntry | null) => Promise<TPreview>,
  *   renderDocument: (detailPane: HTMLElement, previewResult: TPreview, state: {
  *     allEntries: TEntry[],
  *     loadPreview: (key: string) => Promise<void>,
+ *     setRichHtml: RichHtmlSetter,
  *   }) => HTMLElement | null,
  *   initialState?: {
  *     filters?: object | null,
@@ -478,6 +482,7 @@ export function createEntityTabShell(config) {
     describeRow,
     createSourceBadge,
     findExistingWorldDocument = null,
+    enrichHtml = null,
     fetchPreview,
     renderDocument,
     initialState = null,
@@ -507,6 +512,47 @@ export function createEntityTabShell(config) {
   let previewError = null;
   let previewLoading = false;
   let previewSeq = 0;
+  /**
+   * Enriched HTML of the loaded preview keyed by its converted HTML, so detail re-renders stay synchronous.
+   * Replaced with each newly loaded preview.
+   * @type {Map<string, Promise<string>>}
+   */
+  let richHtmlCache = new Map();
+  /** @type {Map<string, string>} */
+  let richHtmlResolved = new Map();
+  /**
+   * Converted HTML each node was last asked to show; the browser normalizes `innerHTML`, so it cannot be compared.
+   * @type {WeakMap<HTMLElement, string>}
+   */
+  const richHtmlSource = new WeakMap();
+
+  /** @type {RichHtmlSetter} */
+  const setRichHtml = (node, html) => {
+    const resolved = richHtmlResolved.get(html);
+    richHtmlSource.set(node, html);
+    node.innerHTML = resolved ?? html;
+    if (resolved !== undefined || !enrichHtml || !html) return;
+    const resolvedMap = richHtmlResolved;
+    let pending = richHtmlCache.get(html);
+    if (!pending) {
+      pending = enrichHtml(html).then(
+        enriched => {
+          resolvedMap.set(html, enriched);
+          return enriched;
+        },
+        error => {
+          console.warn("neptunium | Failed to enrich preview HTML:", error);
+          resolvedMap.set(html, html);
+          return html;
+        },
+      );
+      richHtmlCache.set(html, pending);
+    }
+    void pending.then(enriched => {
+      // Skip nodes a later render or preview has already replaced.
+      if (resolvedMap === richHtmlResolved && richHtmlSource.get(node) === html) node.innerHTML = enriched;
+    });
+  };
   let page = typeof initialState?.page === "number" && Number.isInteger(initialState.page) && initialState.page >= 0
     ? initialState.page
     : 0;
@@ -755,6 +801,8 @@ export function createEntityTabShell(config) {
       const result = await fetchPreview(key, entry);
       if (currentSeq !== previewSeq) return;
       previewResult = result;
+      richHtmlCache = new Map();
+      richHtmlResolved = new Map();
     } catch (error) {
       if (currentSeq !== previewSeq) return;
       previewResult = null;
@@ -811,7 +859,7 @@ export function createEntityTabShell(config) {
     } else if (!previewResult) {
       detailPane.append(el("p", text.select, "np-muted"));
     } else {
-      const importBar = renderDocument(detailPane, previewResult, { allEntries, loadPreview });
+      const importBar = renderDocument(detailPane, previewResult, { allEntries, loadPreview, setRichHtml });
       if (importBar) detailPane.append(importBar);
     }
   };

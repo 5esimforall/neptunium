@@ -43,6 +43,7 @@ import {
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /**
  * @template TFacets
@@ -78,6 +79,7 @@ import {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   enrichHtml?: HtmlEnricher | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
@@ -117,6 +119,7 @@ export function createSpellsTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
+    enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
     getLang = () => "en",
@@ -278,6 +281,7 @@ export function createSpellsTabController(ctx) {
     },
     createSourceBadge,
     findExistingWorldDocument,
+    enrichHtml,
     describeRow: entry => {
       /** @type {HTMLElement[]} */
       const badges = [];
@@ -323,7 +327,7 @@ export function createSpellsTabController(ctx) {
         : null;
       return { ...prepared, externalAutomation };
     },
-    renderDocument: (detailPane, previewResult, { allEntries, loadPreview }) => {
+    renderDocument: (detailPane, previewResult, { allEntries, loadPreview, setRichHtml }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
 
@@ -498,7 +502,7 @@ export function createSpellsTabController(ctx) {
 
       const descSection = el("div", null, "np-description");
       // HTML returned by renderSpellDescription has all untrusted text escaped via escapeHtml().
-      descSection.innerHTML = doc.system.description.value || `<p class="np-muted">-</p>`;
+      setRichHtml(descSection, doc.system.description.value || `<p class="np-muted">-</p>`);
       detailPane.append(descSection);
       return controls;
     },

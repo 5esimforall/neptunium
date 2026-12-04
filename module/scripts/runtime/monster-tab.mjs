@@ -26,6 +26,7 @@ import { createBusyControls } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 /**
  * @template TFacets
  * @typedef {import('../../../types/foundry-dnd5e.d.ts').FacetDescriptor<TFacets>} FacetDescriptor
@@ -132,6 +133,7 @@ function summarizeItemActivity(system, { tf, tp, labels }) {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   enrichHtml?: HtmlEnricher | null,
  *   getLang?: () => string,
  *   getPreferredEdition?: () => RulesEdition | null,
  *   getUser: () => { isGM?: boolean } | null | undefined,
@@ -165,6 +167,7 @@ export function createMonsterTabController(ctx) {
     createSourceBadge,
     importer,
     findExistingWorldDocument = null,
+    enrichHtml = null,
     getLang = () => "en",
     getPreferredEdition = () => null,
     initialState = null,
@@ -263,6 +266,7 @@ export function createMonsterTabController(ctx) {
     },
     createSourceBadge,
     findExistingWorldDocument,
+    enrichHtml,
     describeRow: entry => ({
       prop: "monster",
       meta: [crLabel(entry.cr || null), typeLabel(entry.type), editionLabel(entry.rulesEdition)].join(" · "),
@@ -283,7 +287,7 @@ export function createMonsterTabController(ctx) {
         : [];
       return { ...prepared, spellReferenceNames };
     },
-    renderDocument: (detailPane, previewResult, { allEntries, loadPreview }) => {
+    renderDocument: (detailPane, previewResult, { allEntries, loadPreview, setRichHtml }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
       const entryMeta = allEntries.find(e => e.key === npFlags.key);
@@ -470,7 +474,7 @@ export function createMonsterTabController(ctx) {
         card.append(head);
         const desc = el("div", null, "np-monster-item-desc");
         // Content produced exclusively via text-renderer.mjs escapeHtml().
-        desc.innerHTML = item.system.description?.value ?? "";
+        setRichHtml(desc, item.system.description?.value ?? "");
         card.append(desc);
         itemsSection.append(card);
       }
@@ -492,7 +496,7 @@ export function createMonsterTabController(ctx) {
 
       if (doc.system.details.biography.value) {
         const bioSection = el("div", null, "np-description");
-        bioSection.innerHTML = doc.system.details.biography.value;
+        setRichHtml(bioSection, doc.system.details.biography.value);
         detailPane.append(bioSection);
       }
       return controls;

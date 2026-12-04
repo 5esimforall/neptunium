@@ -598,6 +598,12 @@ export interface Dnd5eLabelResolver {
   advancementType(type: string | null | undefined): string;
 }
 
+/** Render Foundry enrichers (inline rolls, content links, `dnd5e` roll enrichers) in converted HTML for display. */
+export type HtmlEnricher = (html: string) => Promise<string>;
+
+/** Show converted HTML in a preview node, rendering enrichers once per loaded preview. */
+export type RichHtmlSetter = (node: HTMLElement, html: string) => void;
+
 /**
  * Format a count phrase from `NEPTUNIUM.<suffix>.<category>` using the UI language's CLDR plural category,
  * falling back to `.other`; `count` is also passed as the `{count}` placeholder.

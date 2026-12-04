@@ -32,6 +32,7 @@ import { createWorldRefreshTabController } from "./world-refresh-tab.mjs";
 /** @typedef {import('./browser-ui-state.mjs').BrowserUiState} BrowserUiState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
@@ -139,6 +140,17 @@ function readStoredSpellReviewRecords() {
 }
 
 /**
+ * Foundry's `TextEditor.enrichHTML`, bound for preview display, or `null` outside Foundry (tests).
+ * Secrets stay hidden because previews are shared with players.
+ * @returns {HtmlEnricher | null}
+ */
+function readFoundryEnricher() {
+  const textEditor = typeof foundry !== "undefined" ? foundry.applications?.ux?.TextEditor?.implementation : undefined;
+  if (typeof textEditor?.enrichHTML !== "function") return null;
+  return html => textEditor.enrichHTML(html, { secrets: false });
+}
+
+/**
  * Read the rules edition the world plays from the `dnd5e` `rulesVersion` setting; search ranking prefers it.
  * Returns `null` when the system or setting is unavailable (tests, other systems).
  * @returns {RulesEdition | null}
@@ -190,6 +202,7 @@ function getApplicationV2Base() {
  *   localize?: (key: string) => string,
  *   format?: (key: string, data?: Record<string, unknown>) => string,
  *   getDnd5eConfig?: () => unknown,
+ *   enrichHtml?: HtmlEnricher | null,
  *   notify?: (level: "info" | "warn", msg: string) => void,
  * }} deps
  */
@@ -218,6 +231,7 @@ export function createNeptuniumBrowserClass(deps) {
       return localize(key);
     },
     getDnd5eConfig = undefined,
+    enrichHtml = readFoundryEnricher(),
     notify = (level, msg) => (typeof ui !== "undefined" ? ui.notifications?.[level]?.(msg) : undefined),
   } = deps;
 
@@ -540,6 +554,7 @@ export function createNeptuniumBrowserClass(deps) {
         buildSourceSelectItems,
         importer,
         findExistingWorldDocument,
+        enrichHtml,
         probeExternalAutomations: (/** @type {unknown} */ docData) =>
           cprMedkitBridge?.probeExternalAutomations
             ? cprMedkitBridge.probeExternalAutomations(docData)

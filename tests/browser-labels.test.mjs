@@ -140,7 +140,7 @@ function makeFlags(key, prop) {
   };
 }
 
-function makeHarness({ lang = "cn", spellActivities = {} } = {}) {
+function makeHarness({ lang = "cn", spellActivities = {}, spellDescription = "<p>火焰爆发。</p>", enrichHtml = null } = {}) {
   const spellEntry = {
     key: "spell|xphb|fireball", bucket: "00", source: "XPHB", rulesEdition: "2024", library: "official",
     pairingStatus: "bilingual", englishName: "Fireball", chineseName: "火球术", level: 3, school: "V",
@@ -162,7 +162,7 @@ function makeHarness({ lang = "cn", spellActivities = {} } = {}) {
     img: "icons/fireball.webp",
     system: {
       identifier: "fireball",
-      description: { value: "<p>火焰爆发。</p>", chat: "" },
+      description: { value: spellDescription, chat: "" },
       source: { book: "XPHB", page: "241", rules: "2024" },
       level: 3,
       school: "evo",
@@ -307,6 +307,7 @@ function makeHarness({ lang = "cn", spellActivities = {} } = {}) {
     localize: lang === "cn" ? localizeCn : key => EN[key] ?? key,
     format: lang === "cn" ? formatCn : formatEn,
     getDnd5eConfig: makeDnd5eConfig,
+    enrichHtml,
     notify: () => {},
   });
 }
@@ -397,6 +398,32 @@ test("count phrases follow the UI language's plural rules", async () => {
     const cnApp = new (makeHarness({ spellActivities: { a1: activity } }))({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
     const cnProps = readPropsGrid(findAll(await cnApp._renderHTML(), n => hasClass(n, "np-spells-view"))[0]);
     assert.match(cnProps["自动化层级"], / · 1 个动作 · 0 个效果$/, "Chinese uses the shared .other phrase");
+  } finally {
+    restore();
+  }
+});
+
+test("preview descriptions render Foundry enrichers once per loaded preview", async () => {
+  const restore = installDomStubs();
+  try {
+    const calls = [];
+    const enrichHtml = async html => {
+      calls.push(html);
+      return html.replace(/\[\[\/r ([^\]]+)\]\]/g, '<a class="inline-roll">$1</a>');
+    };
+    const BrowserCls = makeHarness({ spellDescription: "<p>造成 [[/r 8d6]] 点火焰伤害。</p>", enrichHtml });
+    const app = new BrowserCls({ initialTab: "spells", initialKey: "spell|xphb|fireball" });
+    const root = await app._renderHTML();
+    const description = () => findAll(root, n => hasClass(n, "np-description"))[0];
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(description().innerHTML, '<p>造成 <a class="inline-roll">8d6</a> 点火焰伤害。</p>');
+
+    await app.navigate({ tab: "monsters" });
+    await app.navigate({ tab: "spells" });
+    assert.equal(description().innerHTML, '<p>造成 <a class="inline-roll">8d6</a> 点火焰伤害。</p>',
+      "re-rendering the same preview reuses the enriched HTML synchronously");
+    assert.equal(calls.length, 1);
   } finally {
     restore();
   }

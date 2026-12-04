@@ -40,6 +40,7 @@ import { createBusyControls } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
@@ -184,6 +185,7 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   importer: SpellImporter,
  *   getStorePath: () => string,
  *   findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
+ *   enrichHtml?: HtmlEnricher | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getLang?: () => string,
@@ -222,6 +224,7 @@ export function createGenericEntityTabController(ctx) {
     importer,
     getStorePath,
     findExistingWorldDocument = null,
+    enrichHtml = null,
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
     getLang = () => "en",
@@ -369,6 +372,7 @@ export function createGenericEntityTabController(ctx) {
     },
     createSourceBadge,
     findExistingWorldDocument,
+    enrichHtml,
     describeRow: entry => ({
       prop: entry.prop,
       meta: [
@@ -396,7 +400,7 @@ export function createGenericEntityTabController(ctx) {
         : null;
       return { ...prepared, externalAutomation };
     },
-    renderDocument: (detailPane, previewResult, { loadPreview }) => {
+    renderDocument: (detailPane, previewResult, { loadPreview, setRichHtml }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
       const docName = previewResult.documentName;
@@ -506,7 +510,7 @@ export function createGenericEntityTabController(ctx) {
 
         if (tbl.description) {
           const intro = el("div", null, "np-description");
-          intro.innerHTML = tbl.description;
+          setRichHtml(intro, tbl.description);
           detailPane.append(intro);
         }
 
@@ -520,7 +524,7 @@ export function createGenericEntityTabController(ctx) {
           const tr = el("tr");
           const rangeText = r.range[0] === r.range[1] ? String(r.range[0]) : `${r.range[0]}–${r.range[1]}`;
           const cell = el("td");
-          cell.innerHTML = r.description || r.name;
+          setRichHtml(cell, r.description || r.name);
           tr.append(el("td", rangeText), cell);
           tbody.append(tr);
         }
@@ -532,7 +536,7 @@ export function createGenericEntityTabController(ctx) {
       if (docName === "JournalEntry") {
         const journal = /** @type {Dnd5eJournalDocumentData} */ (doc);
         const body = el("div", null, "np-description");
-        body.innerHTML = journal.pages.map(p => p.text.content).join("\n") || `<p class="np-muted">-</p>`;
+        setRichHtml(body, journal.pages.map(p => p.text.content).join("\n") || `<p class="np-muted">-</p>`);
         detailPane.append(body);
         return controls;
       }
@@ -580,7 +584,7 @@ export function createGenericEntityTabController(ctx) {
       if (progBlock) detailPane.append(progBlock);
 
       const descSection = el("div", null, "np-description");
-      descSection.innerHTML = sys.description?.value || `<p class="np-muted">-</p>`;
+      setRichHtml(descSection, sys.description?.value || `<p class="np-muted">-</p>`);
       detailPane.append(descSection);
       return controls;
     },
