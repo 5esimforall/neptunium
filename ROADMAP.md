@@ -26,15 +26,44 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **已完成** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
+| **架构收敛：收集、认定与组装** | **规划中**（设计已确定） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
+
+### 架构收敛：收集、认定与组装
+
+[DESIGN.md](DESIGN.md) 已改为“Truesight 收集与认定 → Neptunium 按维度组装 → 同一结果交付”的结构，其中确定性对应免 GM 审核。当前实现与新设计的差距如下：
+
+| 现状 | 目标 |
+| --- | --- |
+| [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 直接扫描已安装合集与世界文档，[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs) 自行完成书目别名、英文名归一、代际判断与外部条目匹配；L3 先查 Truesight 同组，再以自身规则兜底 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
+| Truesight 只发布 GM 审核过的分组 | 确定性对应（出版来源、英文原名、规则代际、类型与类型专属上下文一致，且身份在两侧唯一）随索引免审核生效；GM 的分开决定可以覆盖 |
+| L1–L4、六级配方阶梯与 [srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs) 分别裁决，视觉随机制胜出者借用；结果由 `automationSource` 枚举与 `DeliverySummary` 分别描述 | 纯领域组装函数按文本、规则机制、视觉三个维度独立挑选，输出文档与逐维度出处表；配方是规则机制维度的候选，交付摘要只渲染出处表 |
+| 世界刷新经 `matchWorldDocumentToSnapshot`（底层为 `matchFoundryToSnapshotIndex`）自行对齐未标记文档 | 刷新即对 Truesight 认定的成员重新组装，再逐维度比较 |
+| Medkit 候选靠 `skipExternalProbe` 阻止递归探测外部自动化 | Medkit 候选是“规则机制维度固定为 Neptunium”的一次组装，结构上不再回调 Medkit |
+
+迁移按以下顺序进行，每一步在同一变更中更新 [IMPLEMENTATION.md](IMPLEMENTATION.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)：
+
+1. **Truesight 确定性对应层**：成员关系加入免审核层，处理身份在任一侧不唯一、GM 分开决定与证据变化；Slow Insert 与 fvtt-zh-aliases 消费同一份有效投影并回归验证。
+2. **补齐身份证据**：经 Bifrost 注册的按需条目携带出版来源、英文原名、规则代际与类型专属上下文，足以形成确定性对应。
+3. **组装函数**：在 `module/scripts/domain/` 实现逐维度组装与出处表，取代 L1–L4 与 `srd-reuse` 的裁决；浏览器交付摘要改为渲染出处表。
+4. **移除自有对应**：删除 `entry-catalog` 与 `entry-correspondence` 中匹配外部合集和世界文档的部分，组装与刷新改读 Truesight 成员关系；未启用 Truesight 时只交付自身转换。
+5. **统一交付**：导入、拖放、存量刷新与 Medkit 候选改走同一组装入口，移除 `skipExternalProbe`。
+
+验收覆盖：
+
+- **确定性对应**：完整一致的身份直接成组；身份在一侧不唯一、GM 已记录分开或证据变化时不成组或自动解除。
+- **组装**：各维度独立挑选（如机制取自官方合集、立绘取自第三方合集）；跨代际与结构不合格的候选被拒；出处表与落盘结果一致。
+- **降级与权限**：停用 Truesight 时只交付自身转换；玩家与 GM 各按自身可见成员组装。
+- **刷新**：Neptunium 导入的文档与 Truesight 认定的外部文档都能逐维度比较，主持人改过的维度保持不变；需核实 Quick Insert 未索引的角色内嵌物品能否被 Truesight 认定。
+
+待定：Slow Insert 的默认成员是否直接采用组装结果。目前它按首选、自动化能力、完整度与语言自行挑选。
 
 ### 核心职责与减负（待决）
 
-建议核心负责从双语快照按需生成带有来源标记的原生 `dnd5e` 文档，并由 GM 显式刷新 Neptunium 已导入的文档。其中“Babele 静态补译”（迁移至 [tools/babele-gap-pack.mjs](tools/babele-gap-pack.mjs)）与“DOM 测试夹具”（抽取至 [tests/helpers/dom-stub.mjs](tests/helpers/dom-stub.mjs)）已完成收敛；优先继续讨论世界刷新的范围，因为它决定每新增一种实体时，还要为哪些既有文档维护识别和更新逻辑。
+“Babele 静态补译”（迁移至 [tools/babele-gap-pack.mjs](tools/babele-gap-pack.mjs)）与“DOM 测试夹具”（抽取至 [tests/helpers/dom-stub.mjs](tests/helpers/dom-stub.mjs)）已完成收敛。
+原先待决的“世界刷新范围”与“全局搜索图标”随架构收敛解决：未标记世界文档的识别与检索列表的跨合集匹配都改由 Truesight 成员关系提供，Neptunium 删除对应的维护责任，用户保留这两项能力。剩余待决事项如下：
 
 | 待决事项 | 建议归属 | 可删除的维护责任 | 采纳后用户失去的能力 |
 | --- | --- | --- | --- |
-| 世界刷新 | 核心通过 `flags.neptunium` 识别自己导入的文档，支持 GM 刷新译文和规则机制。 | 移除世界刷新中对未标记文档的反向匹配、歧义处理和批量认领选项。 | GM 将无法通过世界刷新批量比对和更新其他工具导入或手工创建的未标记条目。 |
-| 全局搜索图标 | 检索列表使用默认图标，预览和导入时按条目解析视觉素材。 | 删除专供检索列表使用的跨合集批量匹配和图标映射。 | 搜索缩略图可能与导入成品不同，用户需打开详情才能看到匹配的合集图标。 |
 | CPR / GPS 与 Medkit | 导入时向 CPR / GPS 单向移交的能力归核心。若保留在 Medkit 中选用 Neptunium 配方的能力，由 CPR 适配层维护。 | 若撤掉 Neptunium 的 Medkit 提供方，可删除为它包装的候选枚举、首选来源和版本检查逻辑，以及相应的 CPR 版本适配测试。 | 若撤掉提供方，用户将失去在 Medkit 中切回 Neptunium 配方和查看该配方更新提示的能力。 |
 
 ---
