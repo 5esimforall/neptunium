@@ -2,6 +2,7 @@
 
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshApplySummary} WorldRefreshApplySummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDiffStatus} WorldRefreshDiffStatus */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMode} WorldRefreshMode */
@@ -32,13 +33,11 @@ function isEntryApplicableForMode(entry, mode) {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   worldRefreshService?: WorldRefreshService | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   setGlobalError: (msg: string | null) => void,
+ *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  * }} ctx
  */
@@ -48,13 +47,11 @@ export function createWorldRefreshPanel(ctx) {
     fillSelect,
     t,
     tf,
-    notify,
     getUser,
     worldRefreshService = null,
     getBusy,
     setBusy,
-    setStatusBanner,
-    setGlobalError,
+    feedback,
     onMutationComplete,
   } = ctx;
 
@@ -418,7 +415,7 @@ export function createWorldRefreshPanel(ctx) {
     if (!worldRefreshService || !activeSnapshotId || getBusy() || scanning || applying) return;
     scanning = true;
     setBusy(true);
-    setGlobalError(null);
+    feedback.clear();
     render();
 
     try {
@@ -439,12 +436,9 @@ export function createWorldRefreshPanel(ctx) {
         scanned: res.scannedCount,
         changed: res.counts["text-changed"] + res.counts["mechanics-changed"] + res.counts["both-changed"],
       });
-      setStatusBanner(msg);
-      notify("info", msg);
+      feedback.success(msg);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setGlobalError(msg);
-      notify("error", msg);
+      feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       scanning = false;
       setBusy(false);
@@ -459,7 +453,7 @@ export function createWorldRefreshPanel(ctx) {
     if (!worldRefreshService || !activeSnapshotId || getBusy() || scanning || applying || selectedUuids.size === 0) return;
     applying = true;
     setBusy(true);
-    setGlobalError(null);
+    feedback.clear();
     render();
 
     try {
@@ -477,8 +471,11 @@ export function createWorldRefreshPanel(ctx) {
         failed: summaryRes.failed.length,
         mode: t(`WorldRefresh.ModeShort.${summaryRes.mode}`),
       });
-      setStatusBanner(msg);
-      notify(summaryRes.failed.length > 0 ? "warn" : "info", msg);
+      if (summaryRes.failed.length > 0) {
+        feedback.warning(msg);
+      } else {
+        feedback.success(msg);
+      }
 
       // Re-scan automatically so the table reflects the refreshed state
       scanResult = await worldRefreshService.scanWorldUpdates({
@@ -493,9 +490,7 @@ export function createWorldRefreshPanel(ctx) {
         }
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setGlobalError(msg);
-      notify("error", msg);
+      feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       applying = false;
       setBusy(false);

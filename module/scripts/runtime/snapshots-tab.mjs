@@ -9,6 +9,7 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 import { createWorldRefreshPanel } from "./world-refresh-panel.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFileLike} BrowserFileLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ChineseSourceSelectionSummary} ChineseSourceSelectionSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
@@ -53,7 +54,6 @@ function defaultDownloadText(filename, text, mimeType) {
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
  *   t: (suffix: string) => string,
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   getSettings: () => { snapshotStorePath: string, activeSnapshotId: string | null },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
@@ -61,8 +61,7 @@ function defaultDownloadText(filename, text, mimeType) {
  *   worldRefreshService?: WorldRefreshService | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   setGlobalError: (msg: string | null) => void,
+ *   feedback: BrowserFeedback,
  *   reloadAll: () => Promise<void>,
  *   onMutationComplete: () => void,
  *   downloadText?: (filename: string, text: string, mimeType: string) => void,
@@ -74,7 +73,6 @@ export function createSnapshotsTabController(ctx) {
     fillSelect,
     t,
     tf,
-    notify,
     getUser,
     getSettings,
     activateSnapshot,
@@ -82,8 +80,7 @@ export function createSnapshotsTabController(ctx) {
     worldRefreshService = null,
     getBusy,
     setBusy,
-    setStatusBanner,
-    setGlobalError,
+    feedback,
     reloadAll,
     onMutationComplete,
     downloadText = defaultDownloadText,
@@ -293,13 +290,11 @@ export function createSnapshotsTabController(ctx) {
     fillSelect,
     t,
     tf,
-    notify,
     getUser,
     worldRefreshService,
     getBusy,
     setBusy,
-    setStatusBanner,
-    setGlobalError,
+    feedback,
     onMutationComplete,
   });
 
@@ -551,16 +546,13 @@ export function createSnapshotsTabController(ctx) {
             if (getBusy() || building || !snapshotManager) return;
             setBusy(true);
             restoreBtn.disabled = true;
-            setGlobalError(null);
+            feedback.clear();
             try {
               await snapshotManager.unarchiveSnapshot(item.id);
               const okMsg = tf("Notice.SnapshotUnarchived", { id: item.id });
-              setStatusBanner(okMsg);
-              notify("info", okMsg);
+              feedback.success(okMsg);
             } catch (error) {
-              const msg = error instanceof Error ? error.message : String(error);
-              setGlobalError(msg);
-              notify("error", msg);
+              feedback.failure(error instanceof Error ? error.message : String(error));
             } finally {
               setBusy(false);
               await reloadAll();
@@ -576,16 +568,13 @@ export function createSnapshotsTabController(ctx) {
           if (getBusy() || building) return;
           setBusy(true);
           switchBtn.disabled = true;
-          setGlobalError(null);
+          feedback.clear();
           try {
             await activateSnapshot(item.id);
             const okMsg = tf("Notice.SnapshotActivated", { id: item.id });
-            setStatusBanner(okMsg);
-            notify("info", okMsg);
+            feedback.success(okMsg);
           } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            setGlobalError(msg);
-            notify("error", msg);
+            feedback.failure(error instanceof Error ? error.message : String(error));
           } finally {
             setBusy(false);
             await reloadAll();
@@ -601,16 +590,13 @@ export function createSnapshotsTabController(ctx) {
             if (getBusy() || building || !snapshotManager) return;
             setBusy(true);
             archiveBtn.disabled = true;
-            setGlobalError(null);
+            feedback.clear();
             try {
               await snapshotManager.archiveSnapshot(item.id);
               const okMsg = tf("Notice.SnapshotArchived", { id: item.id });
-              setStatusBanner(okMsg);
-              notify("info", okMsg);
+              feedback.success(okMsg);
             } catch (error) {
-              const msg = error instanceof Error ? error.message : String(error);
-              setGlobalError(msg);
-              notify("error", msg);
+              feedback.failure(error instanceof Error ? error.message : String(error));
             } finally {
               setBusy(false);
               await reloadAll();
@@ -875,6 +861,7 @@ export function createSnapshotsTabController(ctx) {
   /** @param {string} snapshotId */
   async function openAuditInspector(snapshotId) {
     if (!snapshotManager) return;
+    feedback.clear();
     auditTargetId = snapshotId;
     auditSummary = null;
     auditLoading = true;
@@ -891,9 +878,7 @@ export function createSnapshotsTabController(ctx) {
       auditSummary = summary;
     } catch (error) {
       if (auditTargetId !== snapshotId) return;
-      const msg = error instanceof Error ? error.message : String(error);
-      setGlobalError(msg);
-      notify("error", msg);
+      feedback.failure(error instanceof Error ? error.message : String(error));
       auditTargetId = null;
     } finally {
       if (auditTargetId === snapshotId || auditTargetId === null) {
@@ -945,7 +930,7 @@ export function createSnapshotsTabController(ctx) {
 
     building = true;
     setBusy(true);
-    setGlobalError(null);
+    feedback.clear();
     buildWarnings = [];
     buildProgress = { stage: "prepare", current: 0, total: 1, message: targetId };
     updateBuilderState();
@@ -976,13 +961,10 @@ export function createSnapshotsTabController(ctx) {
         total: result.manifest.counts.total,
         files: result.totalFiles,
       });
-      setStatusBanner(okMsg);
-      notify("info", okMsg);
+      feedback.success(okMsg);
       await reloadAll();
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setGlobalError(msg);
-      notify("error", msg);
+      feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       building = false;
       buildProgress = null;

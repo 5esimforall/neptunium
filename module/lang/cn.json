@@ -77,6 +77,7 @@
   "NEPTUNIUM.Actions.Import": "导入法术",
   "NEPTUNIUM.Actions.ImportMonster": "导入怪物",
   "NEPTUNIUM.Actions.ImportEntity": "导入条目",
+  "NEPTUNIUM.Actions.DismissError": "关闭错误提示",
   "NEPTUNIUM.Pagination.Prev": "上一页",
   "NEPTUNIUM.Pagination.Next": "下一页",
   "NEPTUNIUM.Filter.SearchPlaceholder": "搜索中英文名称或来源代号…",

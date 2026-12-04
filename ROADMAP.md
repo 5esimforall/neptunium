@@ -150,7 +150,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 - **现象**：导入成功后的状态横幅只有“刷新”按钮会清除，切换标签与后续操作后仍停留，并与同一条 toast 重复；`np-btn`、`np-btn-primary`、`np-btn-secondary`、`np-empty-state` 没有样式，主操作“导入法术”与“上一页”外观相同；状态色硬编码为暗色调色板（`#e06c75`、`#61afef` 等）。
 - **方案**：成功反馈只走 Foundry toast；失败保留 `role="alert"` 横幅，提供关闭按钮，并在切换标签或下一次操作时清除。补齐按钮层级与空状态样式，状态色改用 Foundry V13 的 `--color-level-*` 主题变量，并在亮、暗主题下校对对比度。
-- **状态**：待实施。
+- **状态**：已完成。浏览窗口经共享的 `BrowserFeedback` 汇报操作结果：成功与部分成功（如世界刷新有失败条目）走 toast，失败只进入一条横幅。横幅在点击关闭、切换标签页或合集类别，以及开始下一次操作（导入、快照构建 / 切换 / 归档 / 恢复、审计检查、世界刷新扫描 / 应用、复制审核报告、页眉刷新）时清除；选择条目、筛选与翻页不清除。后台重载只撤回自己先前报告的加载失败，操作失败保留到用户处理。颜色令牌集中在 [neptunium.css](module/styles/neptunium.css) 顶部，由 `--color-level-*`、`--color-text-primary`、`--color-warm-*` 混合得出：状态文字取等级色 45% 混入主题文字色，在羊皮纸与暗色窗口背景上均保持 4.5:1 以上对比度。
 
 ### B4 浏览器壳层去重
 
@@ -204,7 +204,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 - **现象**：每次 GM 载入都弹出 libWrapper 冲突警告，称 Neptunium 与 Moulinette 修改了同一函数。实机确认 `CONFIG.Item.documentClass.fromDropData` 为共享拦截器直接赋值的 `bifrostFromDropData`，其上另有 libWrapper 包装。
 - **方案**：在 [Bifrost](../bifrost/README.md) 的 `src/drop-interceptor.mjs` 中，世界启用 libWrapper 时改以 libWrapper 注册包装并保留幂等与多提供方链式透传，未启用时沿用直接赋值；同步到 Neptunium 与 Cold Fish 的共享副本。
-- **状态**：待实施。
+- **状态**：已完成。世界启用 libWrapper 时按各提供方 `packageId` 注册 `MIXED` 包装，未启用时回落直接赋值。
 
 ---
 

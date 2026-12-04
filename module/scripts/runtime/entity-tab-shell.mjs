@@ -5,6 +5,7 @@ import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ec
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
@@ -78,9 +79,7 @@ export function attachEntityDragPayload(node, options) {
  *   onPreviewOptionChange: () => void,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setGlobalError: (msg: string | null) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
+ *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   runImport: (targetId: string, importOptions?: ItemImportOptions) => Promise<string>,
  * }} options
@@ -105,9 +104,7 @@ export function buildEntityImportControls(options) {
     onPreviewOptionChange,
     getBusy,
     setBusy,
-    setGlobalError,
-    setStatusBanner,
-    notify,
+    feedback,
     onMutationComplete,
     runImport,
   } = options;
@@ -191,19 +188,16 @@ export function buildEntityImportControls(options) {
     if (getBusy()) return;
     setBusy(true);
     importBtn.disabled = true;
-    setGlobalError(null);
+    feedback.clear();
     try {
       const preferExternalAutomation = readPreferExternalOverride();
       const okMsg = await runImport(
         targetSel.value,
         preferExternalAutomation === undefined ? {} : { preferExternalAutomation },
       );
-      setStatusBanner(okMsg);
-      notify("info", okMsg);
+      feedback.success(okMsg);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setGlobalError(msg);
-      notify("error", msg);
+      feedback.failure(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
       onMutationComplete();

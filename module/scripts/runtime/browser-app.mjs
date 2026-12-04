@@ -23,6 +23,7 @@ import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-re
 import { createSpellsTabController } from "./spells-tab.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserUiState} BrowserUiState */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
@@ -40,6 +41,7 @@ import { createSpellsTabController } from "./spells-tab.mjs";
 
 /** @typedef {"spells" | "monsters" | "compendium" | "snapshots"} BrowserTopTab */
 /** @typedef {BrowserTopTab | EntityType} BrowserTabTarget */
+/** @typedef {{ message: string }} BrowserFailure */
 
 /**
  * Normalize an incoming tab target (`"spells"`, `"monsters"`, `"compendium"`, `"snapshots"`,
@@ -126,7 +128,7 @@ function getApplicationV2Base() {
  *   localize?: (key: string) => string,
  *   format?: (key: string, data?: Record<string, unknown>) => string,
  *   getDnd5eConfig?: () => unknown,
- *   notify?: (level: "info" | "warn" | "error", msg: string) => void,
+ *   notify?: (level: "info" | "warn", msg: string) => void,
  * }} deps
  */
 export function createNeptuniumBrowserClass(deps) {
@@ -276,10 +278,14 @@ export function createNeptuniumBrowserClass(deps) {
       let sourceCatalog = createSourceCatalogLookup([]);
       let loadSeq = 0;
       let busy = false;
-      /** @type {string | null} */
-      let globalError = null;
-      /** @type {string | null} */
-      let statusBanner = null;
+      /** @type {BrowserFailure | null} */
+      let shownFailure = null;
+      /**
+       * Failure posted by the latest snapshot index load. The next committed load retracts it,
+       * and the spells tab reads it to tell a failed load apart from an empty snapshot.
+       * @type {BrowserFailure | null}
+       */
+      let snapshotLoadFailure = null;
 
       const initSettings = getSettings();
       let hydrating = true;
@@ -306,6 +312,13 @@ export function createNeptuniumBrowserClass(deps) {
       const snapshotsTabBtn = /** @type {HTMLButtonElement} */ (el("button", t("Tabs.Snapshots"), "np-tab-btn"));
       snapshotsTabBtn.type = "button";
       tabsNav.append(spellsTabBtn, monstersTabBtn, compendiumTabBtn, snapshotsTabBtn);
+      /** @type {Record<BrowserTopTab, HTMLButtonElement>} */
+      const tabButtons = {
+        spells: spellsTabBtn,
+        monsters: monstersTabBtn,
+        compendium: compendiumTabBtn,
+        snapshots: snapshotsTabBtn,
+      };
 
       const headerRight = el("div", null, "np-header-right");
       const reviewToggleBtn = /** @type {HTMLButtonElement} */ (el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn"));
@@ -323,17 +336,47 @@ export function createNeptuniumBrowserClass(deps) {
       headerRight.append(reviewToggleBtn, copyReviewBtn, activeBadge, refreshBtn);
       header.append(tabsNav, headerRight);
 
-      const statusLine = el("p", null, "np-status-banner");
-      statusLine.setAttribute("role", "status");
-      statusLine.hidden = true;
+      const errorBanner = el("div", null, "np-error-banner");
+      errorBanner.setAttribute("role", "alert");
+      errorBanner.hidden = true;
+      const errorText = el("p", null, "np-error-banner-text");
+      const dismissErrorBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-error-banner-dismiss"));
+      dismissErrorBtn.type = "button";
+      dismissErrorBtn.setAttribute("aria-label", t("Actions.DismissError"));
+      dismissErrorBtn.dataset.tooltip = t("Actions.DismissError");
+      const dismissIcon = el("i", null, "fa-solid fa-xmark");
+      dismissIcon.setAttribute("aria-hidden", "true");
+      dismissErrorBtn.append(dismissIcon);
+      errorBanner.append(errorText, dismissErrorBtn);
 
-      const errorLine = el("p", null, "np-error-banner");
-      errorLine.setAttribute("role", "alert");
-      errorLine.hidden = true;
+      const syncErrorBanner = () => {
+        errorText.textContent = shownFailure?.message ?? "";
+        errorBanner.hidden = shownFailure === null;
+      };
 
-      const setGlobalError = (/** @type {string | null} */ msg) => {
-        globalError = msg;
-        if (!msg) errorLine.hidden = true;
+      /**
+       * Show `message` in the failure banner, replacing the previous failure.
+       * @param {string} message
+       * @returns {BrowserFailure}
+       */
+      const showFailure = message => {
+        shownFailure = { message };
+        syncErrorBanner();
+        return shownFailure;
+      };
+
+      /** @type {BrowserFeedback} */
+      const feedback = {
+        clear() {
+          if (!shownFailure) return;
+          shownFailure = null;
+          syncErrorBanner();
+        },
+        success: message => notify("info", message),
+        warning: message => notify("warn", message),
+        failure: message => {
+          showFailure(message);
+        },
       };
 
       const editionLabel = (/** @type {string} */ edition) => t(`Edition.${edition}`);
@@ -421,7 +464,7 @@ export function createNeptuniumBrowserClass(deps) {
             : Promise.resolve(null),
         getPreferExternalAutomation: () =>
           normalizePreferExternalMode(getSettings().preferExternalAutomationOnImport) !== "off",
-        notify,
+        feedback,
         getSnapshotId: () => resolvedSnapshotId,
         getNameMode: () => nameMode,
         setNameMode: (/** @type {SpellDisplayNameMode} */ mode) => {
@@ -439,10 +482,6 @@ export function createNeptuniumBrowserClass(deps) {
         setBusy: (/** @type {boolean} */ value) => {
           busy = value;
         },
-        setStatusBanner: (/** @type {string | null} */ msg) => {
-          statusBanner = msg;
-        },
-        setGlobalError,
         onMutationComplete: () => {
           renderAll();
         },
@@ -535,7 +574,7 @@ export function createNeptuniumBrowserClass(deps) {
         getReviewRecords: () => spellReviewRecords,
         updateReviewRecord: persistSpellReviewRecord,
         openSnapshotsTab: () => this._setTabFn("snapshots"),
-        getGlobalError: () => globalError,
+        getSnapshotLoadError: () => snapshotLoadFailure?.message ?? null,
         initialState: this._uiState.spells,
         onStateChange: () => captureUiState(),
       });
@@ -562,7 +601,7 @@ export function createNeptuniumBrowserClass(deps) {
         fillSelect,
         t,
         tf,
-        notify,
+        feedback,
         getUser,
         getSettings,
         activateSnapshot,
@@ -572,10 +611,6 @@ export function createNeptuniumBrowserClass(deps) {
         setBusy: value => {
           busy = value;
         },
-        setStatusBanner: msg => {
-          statusBanner = msg;
-        },
-        setGlobalError,
         reloadAll: () => loadAll(),
         onMutationComplete: () => {
           renderAll();
@@ -584,8 +619,7 @@ export function createNeptuniumBrowserClass(deps) {
 
       root.append(
         header,
-        statusLine,
-        errorLine,
+        errorBanner,
         spellsTab.element,
         monsterTab.element,
         compendiumTab.element,
@@ -629,20 +663,6 @@ export function createNeptuniumBrowserClass(deps) {
           ? tf("Snapshot.ActiveLabel", { id: resolvedSnapshotId })
           : t("Snapshot.None");
 
-        if (statusBanner) {
-          statusLine.textContent = statusBanner;
-          statusLine.hidden = false;
-        } else {
-          statusLine.hidden = true;
-        }
-
-        if (globalError) {
-          errorLine.textContent = globalError;
-          errorLine.hidden = false;
-        } else {
-          errorLine.hidden = true;
-        }
-
         spellsTab.render();
         monsterTab.render();
         if (activeTab === "compendium") {
@@ -656,13 +676,26 @@ export function createNeptuniumBrowserClass(deps) {
         }
       };
 
+      /**
+       * Make `next` the visible top tab. Leaving a tab clears the failure banner.
+       * @param {BrowserTopTab} next
+       */
+      const showTopTab = next => {
+        if (next !== activeTab) feedback.clear();
+        activeTab = next;
+        this._activeTab = next;
+        renderAll();
+      };
+
       const loadAll = async () => {
         const currentLoadSeq = ++loadSeq;
-        globalError = null;
         const settings = getSettings();
         const nextRegistry = await snapshotClient.fetchRegistry(settings.snapshotStorePath);
         const ctx = await importer.resolveActiveContext();
         if (currentLoadSeq !== loadSeq) return;
+
+        if (snapshotLoadFailure && shownFailure === snapshotLoadFailure) feedback.clear();
+        snapshotLoadFailure = null;
 
         registryState = nextRegistry;
         resolvedSnapshotId = ctx.snapshotId;
@@ -689,7 +722,7 @@ export function createNeptuniumBrowserClass(deps) {
             sourceCatalog = createSourceCatalogLookup(sourceEntries);
           } catch (error) {
             if (currentLoadSeq !== loadSeq) return;
-            globalError = error instanceof Error ? error.message : String(error);
+            snapshotLoadFailure = showFailure(error instanceof Error ? error.message : String(error));
           }
         }
 
@@ -702,10 +735,8 @@ export function createNeptuniumBrowserClass(deps) {
 
         this._focusEntryFn = async (tab, key) => {
           const next = normalizeBrowserTabTarget(tab);
-          activeTab = next.topTab;
-          this._activeTab = next.topTab;
           this._pendingFocus = null;
-          renderAll();
+          showTopTab(next.topTab);
           if (next.topTab === "spells") {
             await spellsTab.focusKey(key);
           } else if (next.topTab === "monsters") {
@@ -751,9 +782,7 @@ export function createNeptuniumBrowserClass(deps) {
 
       this._setTabFn = tab => {
         const next = normalizeBrowserTabTarget(tab);
-        activeTab = next.topTab;
-        this._activeTab = next.topTab;
-        renderAll();
+        showTopTab(next.topTab);
         if (next.topTab === "spells") {
           void spellsTab.onActivate();
         } else if (next.topTab === "monsters") {
@@ -776,10 +805,8 @@ export function createNeptuniumBrowserClass(deps) {
         if (!getUser()?.isGM) return;
         reviewMode = !reviewMode;
         if (reviewMode && activeTab !== "spells") {
-          activeTab = "spells";
-          this._activeTab = "spells";
           spellsTab.setReviewMode(true);
-          renderAll();
+          showTopTab("spells");
           void spellsTab.onActivate();
           captureUiState();
           return;
@@ -792,9 +819,13 @@ export function createNeptuniumBrowserClass(deps) {
         void spellsTab.copyReviewReport();
       };
       refreshBtn.onclick = () => {
+        feedback.clear();
         snapshotClient.clearCache();
-        statusBanner = null;
         void loadAll();
+      };
+      dismissErrorBtn.onclick = () => {
+        feedback.clear();
+        tabButtons[activeTab].focus?.();
       };
 
       this._captureUiStateFn = () => captureUiState({ persist: true });

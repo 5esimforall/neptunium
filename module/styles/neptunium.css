@@ -1,3 +1,42 @@
+/*
+ * Theme tokens. Every colour derives from Foundry V13 theme variables so the browser reads correctly
+ * under both the light and the dark interface theme:
+ * - neutral lines and surfaces mix the theme text colour toward transparent;
+ * - status text mixes the notification level colour 45% into the theme text colour, keeping at least
+ *   4.5:1 contrast on the light parchment and on the dark window background;
+ * - status tints lay the level colour at low opacity under the theme text colour;
+ * - accent and status fills carry `--color-light-1` text.
+ */
+.neptunium-app {
+  --np-line: color-mix(in srgb, var(--color-text-primary) 22%, transparent);
+  --np-surface: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  --np-accent-fill: color-mix(in oklab, var(--color-warm-2) 75%, var(--color-warm-3));
+  --np-accent-tint: color-mix(in srgb, var(--color-warm-2) 18%, transparent);
+  --np-on-fill: var(--color-light-1);
+
+  --np-error-text: color-mix(in oklab, var(--color-level-error) 45%, var(--color-text-primary));
+  --np-error-tint: color-mix(in srgb, var(--color-level-error) 14%, transparent);
+  --np-error-line: color-mix(in srgb, var(--color-level-error) 60%, transparent);
+  --np-error-fill: var(--color-level-error-border);
+
+  --np-warning-text: color-mix(in oklab, var(--color-level-warning) 45%, var(--color-text-primary));
+  --np-warning-tint: color-mix(in srgb, var(--color-level-warning) 16%, transparent);
+  --np-warning-line: color-mix(in srgb, var(--color-level-warning) 60%, transparent);
+
+  --np-success-text: color-mix(in oklab, var(--color-level-success) 45%, var(--color-text-primary));
+  --np-success-tint: color-mix(in srgb, var(--color-level-success) 16%, transparent);
+  --np-success-line: color-mix(in srgb, var(--color-level-success) 60%, transparent);
+  --np-success-fill: color-mix(in oklab, var(--color-level-success-border) 70%, var(--color-dark-1));
+
+  --np-info-text: color-mix(in oklab, var(--color-level-info) 45%, var(--color-text-primary));
+  --np-info-tint: color-mix(in srgb, var(--color-level-info) 16%, transparent);
+  --np-info-line: color-mix(in srgb, var(--color-level-info) 60%, transparent);
+
+  /* Foundry has no fifth notification level; the cool accent marks combined text + mechanics changes. */
+  --np-mixed-text: color-mix(in oklab, var(--color-cool-3) 45%, var(--color-text-primary));
+  --np-neutral-fill: var(--color-dark-5);
+}
+
 .neptunium-app .window-content {
   padding: 0.5rem;
   overflow: hidden;
@@ -22,7 +61,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  border-bottom: 1px solid var(--color-border-light-primary, #7a7971);
+  border-bottom: 1px solid var(--color-tabs-border);
   padding-bottom: 0.4rem;
 }
 
@@ -33,10 +72,32 @@
   gap: 0.4rem;
 }
 
-.neptunium-app .np-tab-btn[aria-selected="true"] {
-  background: var(--color-warm-2, #b53d21);
-  color: #fff;
+.neptunium-app .np-tab-btn[aria-selected="true"],
+.neptunium-app .np-cat-btn[aria-pressed="true"],
+.neptunium-app .np-review-toggle-btn[aria-pressed="true"] {
+  background: var(--np-accent-fill);
+  color: var(--np-on-fill);
   border-color: transparent;
+}
+
+/*
+ * Button hierarchy: `.np-btn-primary` marks the main action of a view or card (import, activate, build,
+ * scan, apply); `.np-btn-secondary` keeps Foundry's default button colours. Disabled primary buttons fall
+ * back to Foundry's disabled look.
+ */
+.neptunium-app .np-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.neptunium-app .np-btn-primary:not(:disabled) {
+  --button-background-color: var(--np-accent-fill);
+  --button-border-color: var(--color-warm-2);
+  --button-text-color: var(--np-on-fill);
+  --button-hover-background-color: var(--color-warm-3);
+  --button-hover-border-color: var(--color-warm-1);
+  --button-hover-text-color: var(--np-on-fill);
+  font-weight: 600;
 }
 
 .neptunium-app .np-snapshot-pill,
@@ -46,18 +107,24 @@
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
   font-size: 0.78rem;
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
 }
 
 .neptunium-app .np-pill-active {
-  background: rgba(34, 139, 84, 0.2);
-  border-color: rgba(34, 139, 84, 0.65);
+  background: var(--np-success-tint);
+  border-color: var(--np-success-line);
   font-weight: 600;
 }
 
 .neptunium-app .np-pill-external {
-  background: rgba(58, 128, 210, 0.16);
-  border-color: rgba(58, 128, 210, 0.55);
+  background: var(--np-info-tint);
+  border-color: var(--np-info-line);
+  font-weight: 600;
+}
+
+.neptunium-app .np-pill-warn {
+  background: var(--np-warning-tint);
+  border-color: var(--np-warning-line);
   font-weight: 600;
 }
 
@@ -65,8 +132,44 @@
   cursor: pointer;
 }
 
-.neptunium-app .np-status-banner,
-.neptunium-app .np-error-banner,
+/* The failure banner mirrors Foundry's error notification so it reads the same in both themes. */
+.neptunium-app .np-error-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.3rem 0.3rem 0.3rem 0.6rem;
+  border: 1px solid var(--color-level-error-border);
+  border-radius: 4px;
+  background: var(--color-level-error-bg);
+  color: var(--np-on-fill);
+  font-size: 0.85rem;
+}
+
+.neptunium-app .np-error-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0.15rem 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.neptunium-app .np-error-banner-dismiss {
+  --button-size: 1.6rem;
+  --button-background-color: transparent;
+  --button-border-color: transparent;
+  --button-text-color: var(--np-on-fill);
+  --button-hover-background-color: var(--color-level-error-border);
+  --button-hover-border-color: var(--np-on-fill);
+  --button-hover-text-color: var(--np-on-fill);
+  --button-focus-outline-color: var(--np-on-fill);
+  flex: 0 0 auto;
+  width: var(--button-size);
+  padding: 0;
+}
+
+.neptunium-app .np-error-inline,
 .neptunium-app .np-warning-box {
   margin: 0;
   padding: 0.4rem 0.6rem;
@@ -74,25 +177,44 @@
   font-size: 0.85rem;
 }
 
-.neptunium-app .np-status-banner,
-.neptunium-app .np-error-banner {
-  flex: 0 0 auto;
-}
-
-.neptunium-app .np-status-banner {
-  background: rgba(45, 130, 89, 0.15);
-  border: 1px solid rgba(45, 130, 89, 0.45);
-}
-
-.neptunium-app .np-error-banner,
 .neptunium-app .np-error-inline {
-  background: rgba(180, 40, 40, 0.16);
-  border: 1px solid rgba(180, 40, 40, 0.5);
+  background: var(--np-error-tint);
+  border: 1px solid var(--np-error-line);
 }
 
 .neptunium-app .np-warning-box {
-  background: rgba(196, 136, 28, 0.16);
-  border: 1px solid rgba(196, 136, 28, 0.5);
+  background: var(--np-warning-tint);
+  border: 1px solid var(--np-warning-line);
+}
+
+/* Empty and missing-snapshot states inside list, detail, and snapshot panes. */
+.neptunium-app .np-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  max-width: 40rem;
+  padding: 1rem 1.25rem;
+  border: 1px dashed var(--np-line);
+  border-radius: 6px;
+  background: var(--np-surface);
+}
+
+.neptunium-app .np-empty-state h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.neptunium-app .np-empty-state p {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.neptunium-app .np-empty-state code {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .neptunium-app .np-view {
@@ -150,7 +272,7 @@
   gap: 0.35rem;
   min-height: 0;
   overflow: hidden;
-  border-right: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border-right: 1px solid var(--np-line);
   padding-right: 0.5rem;
 }
 
@@ -182,8 +304,8 @@
 }
 
 .neptunium-app .np-row[aria-pressed="true"] {
-  background: rgba(181, 61, 33, 0.2);
-  border-color: var(--color-warm-2, #b53d21);
+  background: var(--np-accent-tint);
+  border-color: var(--color-warm-2);
 }
 
 .neptunium-app .np-row-head {
@@ -206,7 +328,7 @@
   max-width: 7.5rem;
   padding: 0.06rem 0.36rem;
   border-radius: 999px;
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.4));
+  border: 1px solid var(--np-line);
   font-size: 0.72rem;
   font-weight: 500;
   line-height: 1.25;
@@ -219,14 +341,14 @@
 
 .neptunium-app .np-pill-source {
   cursor: help;
-  text-decoration: underline dotted rgba(128, 128, 128, 0.55);
+  text-decoration: underline dotted var(--np-line);
   text-underline-offset: 2px;
 }
 
 .neptunium-app .np-source-badge:hover,
 .neptunium-app .np-pill-source:hover {
   opacity: 1;
-  border-color: var(--color-warm-2, #b53d21);
+  border-color: var(--color-warm-2);
 }
 
 .neptunium-app .np-source-third-party {
@@ -234,7 +356,7 @@
 }
 
 .neptunium-app .np-source-ours {
-  border-color: rgba(108, 142, 191, 0.65);
+  border-color: var(--np-info-line);
 }
 
 .neptunium-app .np-row-meta {
@@ -276,9 +398,15 @@
   cursor: grab;
 }
 
+.neptunium-app .np-detail-title-block {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .neptunium-app .np-detail-title {
   margin: 0;
   font-size: 1.2rem;
+  overflow-wrap: anywhere;
 }
 
 .neptunium-app .np-detail-subtitle {
@@ -324,7 +452,7 @@
 }
 
 .neptunium-app .np-description {
-  border-top: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border-top: 1px solid var(--np-line);
   padding-top: 0.5rem;
   line-height: 1.45;
 }
@@ -338,13 +466,13 @@
 }
 
 .neptunium-app .np-snapshot-card {
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
   border-radius: 5px;
   padding: 0.6rem 0.75rem;
 }
 
 .neptunium-app .np-snapshot-card.is-active {
-  border-color: rgba(34, 139, 84, 0.65);
+  border-color: var(--np-success-line);
 }
 
 .neptunium-app .np-snapshot-card-head {
@@ -386,7 +514,7 @@
   flex-direction: column;
   align-items: center;
   padding: 0.35rem 0.25rem;
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border: 1px solid var(--np-line);
   border-radius: 4px;
   font-size: 0.82rem;
 }
@@ -399,7 +527,7 @@
 .neptunium-app .np-section-heading {
   margin: 0.35rem 0 0.25rem;
   font-size: 0.96rem;
-  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border-bottom: 1px solid var(--np-line);
   padding-bottom: 0.2rem;
 }
 
@@ -410,7 +538,7 @@
 }
 
 .neptunium-app .np-monster-item {
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.28));
+  border: 1px solid var(--np-line);
   border-radius: 4px;
   padding: 0.45rem 0.6rem;
 }
@@ -446,7 +574,7 @@
 }
 
 .neptunium-app .np-builder-card {
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
   border-radius: 5px;
   padding: 0.55rem 0.75rem;
 }
@@ -528,7 +656,7 @@
   gap: 0.25rem;
   padding: 0.45rem 0.6rem;
   border-radius: 4px;
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
 }
 
 .neptunium-app .np-progress-text {
@@ -547,7 +675,7 @@
 }
 
 .neptunium-app .np-pill-archived {
-  background: rgba(128, 128, 128, 0.2);
+  background: var(--np-surface);
 }
 
 .neptunium-app .np-entity-breakdown {
@@ -573,13 +701,13 @@
 .neptunium-app .np-audit-table th,
 .neptunium-app .np-audit-table td {
   padding: 0.25rem 0.4rem;
-  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.25));
+  border-bottom: 1px solid var(--np-line);
   text-align: left;
   vertical-align: top;
 }
 
 .neptunium-app .np-audit-panel {
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
   border-radius: 5px;
   padding: 0.6rem 0.75rem;
   display: flex;
@@ -593,12 +721,12 @@
 }
 
 .neptunium-app .np-audit-status-conflict {
-  color: #e06c75;
+  color: var(--np-error-text);
   font-weight: 600;
 }
 
 .neptunium-app .np-audit-status-skipped {
-  color: #d19a66;
+  color: var(--np-warning-text);
 }
 
 .neptunium-app .np-entity-switcher {
@@ -608,7 +736,7 @@
   align-items: center;
   gap: 0.3rem;
   padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.3));
+  border-bottom: 1px solid var(--np-line);
 }
 
 .neptunium-app .np-cat-btn {
@@ -618,14 +746,8 @@
   cursor: pointer;
 }
 
-.neptunium-app .np-cat-btn[aria-pressed="true"] {
-  background: var(--color-warm-2, #b53d21);
-  color: #fff;
-  border-color: transparent;
-}
-
 .neptunium-app .np-progression-preview {
-  border-top: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.25));
+  border-top: 1px solid var(--np-line);
   padding-top: 0.3rem;
 }
 
@@ -637,7 +759,7 @@
 }
 
 .neptunium-app .np-refresh-card {
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
   border-radius: 5px;
   padding: 0.55rem 0.75rem;
 }
@@ -676,40 +798,34 @@
 }
 
 .neptunium-app .np-refresh-status-text-changed {
-  color: #61afef;
+  color: var(--np-info-text);
 }
 
 .neptunium-app .np-refresh-status-mechanics-changed {
-  color: #e5c07b;
+  color: var(--np-warning-text);
 }
 
 .neptunium-app .np-refresh-status-both-changed {
-  color: #c678dd;
+  color: var(--np-mixed-text);
   font-weight: 600;
 }
 
 .neptunium-app .np-refresh-status-missing-in-snapshot,
 .neptunium-app .np-refresh-status-ambiguous {
-  color: #e06c75;
+  color: var(--np-error-text);
 }
 
 .neptunium-app .np-refresh-report {
   padding: 0.35rem 0.55rem;
   border-radius: 4px;
-  background: rgba(128, 128, 128, 0.1);
+  background: var(--np-surface);
   font-size: 0.82rem;
 }
 
 .neptunium-app .np-refresh-failed-list {
   margin: 0.25rem 0 0;
   padding-left: 1.2rem;
-  color: #e06c75;
-}
-
-.neptunium-app .np-review-toggle-btn[aria-pressed="true"] {
-  background: var(--color-warm-2, #b53d21);
-  color: #fff;
-  border-color: transparent;
+  color: var(--np-error-text);
 }
 
 .neptunium-app .np-review-badge {
@@ -721,29 +837,29 @@
   font-size: 0.72rem;
   line-height: 1.3;
   font-weight: 600;
-  border: 1px solid var(--color-border-light-tertiary, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--np-line);
 }
 
 .neptunium-app .np-review-pass {
-  background: rgba(34, 139, 84, 0.2);
-  border-color: rgba(34, 139, 84, 0.6);
-  color: #55b884;
+  background: var(--np-success-tint);
+  border-color: var(--np-success-line);
+  color: var(--np-success-text);
 }
 
 .neptunium-app .np-review-fail {
-  background: rgba(204, 68, 68, 0.22);
-  border-color: rgba(204, 68, 68, 0.65);
-  color: #e06c75;
+  background: var(--np-error-tint);
+  border-color: var(--np-error-line);
+  color: var(--np-error-text);
 }
 
 .neptunium-app .np-review-skip {
-  background: rgba(128, 128, 128, 0.18);
+  background: var(--np-surface);
   opacity: 0.85;
 }
 
 .neptunium-app .np-review-curated {
-  background: rgba(196, 136, 28, 0.18);
-  border-color: rgba(196, 136, 28, 0.55);
+  background: var(--np-warning-tint);
+  border-color: var(--np-warning-line);
 }
 
 .neptunium-app .np-review-bar {
@@ -752,8 +868,8 @@
   gap: 0.35rem;
   padding: 0.45rem 0.6rem;
   border-radius: 4px;
-  border: 1px dashed var(--color-border-light-tertiary, rgba(128, 128, 128, 0.45));
-  background: rgba(128, 128, 128, 0.08);
+  border: 1px dashed var(--np-line);
+  background: var(--np-surface);
 }
 
 .neptunium-app .np-review-hint {
@@ -774,22 +890,23 @@
   font-size: 0.78rem;
 }
 
-.neptunium-app .np-review-btn-pass[aria-pressed="true"] {
-  background: rgba(34, 139, 84, 0.85);
-  color: #fff;
+.neptunium-app .np-review-btn-pass[aria-pressed="true"],
+.neptunium-app .np-review-btn-fail[aria-pressed="true"],
+.neptunium-app .np-review-btn-skip[aria-pressed="true"] {
+  color: var(--np-on-fill);
   border-color: transparent;
+}
+
+.neptunium-app .np-review-btn-pass[aria-pressed="true"] {
+  background: var(--np-success-fill);
 }
 
 .neptunium-app .np-review-btn-fail[aria-pressed="true"] {
-  background: rgba(190, 52, 52, 0.9);
-  color: #fff;
-  border-color: transparent;
+  background: var(--np-error-fill);
 }
 
 .neptunium-app .np-review-btn-skip[aria-pressed="true"] {
-  background: rgba(110, 110, 110, 0.85);
-  color: #fff;
-  border-color: transparent;
+  background: var(--np-neutral-fill);
 }
 
 .neptunium-app .np-review-note {

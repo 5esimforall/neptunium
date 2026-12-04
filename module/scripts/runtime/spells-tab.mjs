@@ -37,6 +37,7 @@ import {
 /** @typedef {import('./spell-review.mjs').SpellReviewVerdict} SpellReviewVerdict */
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
@@ -69,7 +70,6 @@ import {
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getUser: () => { isGM?: boolean } | null | undefined,
  *   getLang?: () => string,
  *   getReviewMode?: () => boolean,
@@ -77,7 +77,7 @@ import {
  *   updateReviewRecord?: (key: string, patch: { verdict?: SpellReviewVerdict | null, note?: string }, options?: { rowsOnly?: boolean }) => void,
  *   openSnapshotsTab: () => void,
  *   getSnapshotId: () => string | null,
- *   getGlobalError: () => string | null,
+ *   getSnapshotLoadError: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
@@ -86,8 +86,7 @@ import {
  *   setTargetId?: ((targetId: string) => void) | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   setGlobalError: (msg: string | null) => void,
+ *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserSpellsTabState> | null,
  *   onStateChange?: ((state: BrowserSpellsTabState) => void) | null,
@@ -116,7 +115,6 @@ export function createSpellsTabController(ctx) {
     getReviewMode = () => false,
     getReviewRecords = () => /** @type {SpellReviewRecordMap} */ ({}),
     updateReviewRecord = null,
-    notify,
     initialState = null,
     onStateChange = null,
   } = ctx;
@@ -324,7 +322,7 @@ export function createSpellsTabController(ctx) {
     renderEmptyList: (listContainer, { allEntries }) => {
       const emptyMsg = !ctx.getSnapshotId()
         ? t("Snapshot.None")
-        : allEntries.length === 0 && !ctx.getGlobalError()
+        : allEntries.length === 0 && !ctx.getSnapshotLoadError()
           ? t("Browser.NoSpellsInSnapshot")
           : t("Browser.NoMatches");
       listContainer.append(el("p", emptyMsg, "np-muted np-list-empty"));
@@ -411,7 +409,7 @@ export function createSpellsTabController(ctx) {
         return;
       }
 
-      if (allEntries.length === 0 && !ctx.getGlobalError()) {
+      if (allEntries.length === 0 && !ctx.getSnapshotLoadError()) {
         detailPane.append(el("p", t("Browser.NoSpellsInSnapshot"), "np-muted"));
         return;
       }
@@ -491,9 +489,7 @@ export function createSpellsTabController(ctx) {
         },
         getBusy: ctx.getBusy,
         setBusy: ctx.setBusy,
-        setGlobalError: ctx.setGlobalError,
-        setStatusBanner: ctx.setStatusBanner,
-        notify,
+        feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {
           const imported = await importer.importSpellData(previewResult.document, targetId, importOptions);
@@ -700,6 +696,7 @@ export function createSpellsTabController(ctx) {
      * Copy the Markdown review report to clipboard (or download fallback) and announce result.
      */
     async copyReviewReport() {
+      ctx.feedback.clear();
       const markdown = formatSpellReviewMarkdown({
         entries: currentEntries,
         records: getReviewRecords(),
@@ -714,14 +711,10 @@ export function createSpellsTabController(ctx) {
           ? t("Review.Notice.Copied")
           : t("Review.Notice.CopyFailed");
       if (method === "none") {
-        ctx.setGlobalError(msg);
-        notify("warn", msg);
+        ctx.feedback.failure(msg);
       } else {
-        ctx.setGlobalError(null);
-        ctx.setStatusBanner(msg);
-        notify("info", msg);
+        ctx.feedback.success(msg);
       }
-      ctx.onMutationComplete();
     },
   };
 }

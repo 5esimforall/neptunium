@@ -493,7 +493,6 @@ test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across 
       },
       t: k => k,
       tf: (k, d) => `${k}:${JSON.stringify(d)}`,
-      notify: () => {},
       getUser: () => ({ isGM: true }),
       worldRefreshService: {
         async scanWorldUpdates() {
@@ -517,8 +516,7 @@ test("WorldRefreshPanel preserves table scrollTop and checkbox DOM nodes across 
       },
       getBusy: () => false,
       setBusy: () => {},
-      setStatusBanner: () => {},
-      setGlobalError: () => {},
+      feedback: { clear() {}, success() {}, warning() {}, failure() {} },
       onMutationComplete: () => {},
     });
 

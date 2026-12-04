@@ -18,6 +18,7 @@ import {
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterIndexFilter} MonsterIndexFilter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
@@ -101,7 +102,6 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   buildSourceSelectItems: (sources: readonly string[]) => Array<{ value: string, label: string, title?: string }>,
  *   importer: SpellImporter,
  *   findExistingWorldDocument?: ((prop: import('../../../types/fiveetools.d.ts').EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getLang?: () => string,
  *   getSnapshotId: () => string | null,
  *   getStorePath: () => string,
@@ -113,8 +113,7 @@ function summarizeItemActivity(system, { tf, labels }) {
  *   setTargetId?: ((targetId: string) => void) | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   setGlobalError: (msg: string | null) => void,
+ *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserMonstersTabState> | null,
  *   onStateChange?: ((state: BrowserMonstersTabState) => void) | null,
@@ -137,7 +136,6 @@ export function createMonsterTabController(ctx) {
     importer,
     findExistingWorldDocument = null,
     getLang = () => "en",
-    notify,
     initialState = null,
     onStateChange = null,
   } = ctx;
@@ -463,9 +461,7 @@ export function createMonsterTabController(ctx) {
         },
         getBusy: ctx.getBusy,
         setBusy: ctx.setBusy,
-        setGlobalError: ctx.setGlobalError,
-        setStatusBanner: ctx.setStatusBanner,
-        notify,
+        feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async targetId => {
           await importer.importMonsterData(

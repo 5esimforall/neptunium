@@ -515,6 +515,22 @@ export interface ImportTargetDescriptor {
 }
 
 /**
+ * Outcome feedback for user actions in the Neptunium browser.
+ * Completed actions announce through Foundry toasts; failures stay in one dismissible `role="alert"` banner
+ * until the user dismisses it, switches tab or compendium category, or starts the next action.
+ */
+export interface BrowserFeedback {
+  /** Remove the failure banner because a new action starts or the user moved on. */
+  clear(): void;
+  /** Announce a completed action through a Foundry info toast. */
+  success(message: string): void;
+  /** Announce a completed action with partial problems through a Foundry warning toast. */
+  warning(message: string): void;
+  /** Show a failed action or load in the failure banner, replacing the previous failure. */
+  failure(message: string): void;
+}
+
+/**
  * Runtime display labels for `dnd5e` enumeration keys, resolved from `CONFIG.DND5E` and `game.i18n`.
  * Every method returns the raw key when the system table, entry, or translation is missing.
  */

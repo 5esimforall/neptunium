@@ -31,6 +31,7 @@ import {
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
@@ -151,7 +152,6 @@ function buildProgressionPreview(el, t, tf, doc) {
  *   probeExternalAutomations?: ((docData: unknown) => Promise<ExternalAutomationProbeSummary | null>) | null,
  *   getPreferExternalAutomation?: (() => boolean) | null,
  *   getLang?: () => string,
- *   notify: (level: "info" | "warn" | "error", msg: string) => void,
  *   getSnapshotId: () => string | null,
  *   getNameMode: () => SpellDisplayNameMode,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
@@ -161,8 +161,7 @@ function buildProgressionPreview(el, t, tf, doc) {
  *   setTargetId?: ((targetId: string) => void) | null,
  *   getBusy: () => boolean,
  *   setBusy: (busy: boolean) => void,
- *   setStatusBanner: (msg: string | null) => void,
- *   setGlobalError: (msg: string | null) => void,
+ *   feedback: BrowserFeedback,
  *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserCompendiumTabState> | null,
  *   onStateChange?: ((state: BrowserCompendiumTabState) => void) | null,
@@ -190,7 +189,6 @@ export function createGenericEntityTabController(ctx) {
     probeExternalAutomations = null,
     getPreferExternalAutomation = null,
     getLang = () => "en",
-    notify,
     initialState = null,
     onStateChange = null,
   } = ctx;
@@ -232,6 +230,7 @@ export function createGenericEntityTabController(ctx) {
     btn.type = "button";
     btn.dataset.entityType = prop;
     btn.onclick = () => {
+      ctx.feedback.clear();
       void setEntityType(prop, { activate: true });
     };
     categoryButtons.set(prop, btn);
@@ -522,9 +521,7 @@ export function createGenericEntityTabController(ctx) {
         },
         getBusy: ctx.getBusy,
         setBusy: ctx.setBusy,
-        setGlobalError: ctx.setGlobalError,
-        setStatusBanner: ctx.setStatusBanner,
-        notify,
+        feedback: ctx.feedback,
         onMutationComplete: ctx.onMutationComplete,
         runImport: async (targetId, importOptions) => {
           /** @type {unknown} */
@@ -687,7 +684,7 @@ export function createGenericEntityTabController(ctx) {
     } catch (error) {
       if (seq !== indexLoadSeq) return;
       indexLoading = false;
-      ctx.setGlobalError(error instanceof Error ? error.message : String(error));
+      ctx.feedback.failure(error instanceof Error ? error.message : String(error));
       shell.setEntries([]);
     }
   }

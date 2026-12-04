@@ -37,6 +37,7 @@ export class StubDomElement {
     /** @type {Array<unknown>} */
     this.scrollIntoViewCalls = [];
     this.clicked = false;
+    this.focusCount = 0;
     this._textContent = "";
     /** @type {((event?: unknown) => unknown) | null} */
     this.onclick = null;
@@ -131,6 +132,10 @@ export class StubDomElement {
 
   click() {
     this.clicked = true;
+  }
+
+  focus() {
+    this.focusCount += 1;
   }
 
   remove() {}

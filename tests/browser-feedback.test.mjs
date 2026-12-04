@@ -1,0 +1,477 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
+import { createWorldRefreshPanel } from "../module/scripts/runtime/world-refresh-panel.mjs";
+import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+const SPELL = {
+  key: "spell|phb|fireball",
+  bucket: "00",
+  source: "PHB",
+  rulesEdition: "2014",
+  library: "official",
+  pairingStatus: "bilingual",
+  englishName: "Fireball",
+  chineseName: "火球术",
+  level: 3,
+  school: "V",
+  ritual: false,
+  concentration: false,
+  hasSideData: false,
+};
+
+function makeSpellPreview() {
+  return {
+    document: {
+      name: SPELL.chineseName,
+      type: "spell",
+      img: "icons/spell.png",
+      system: {
+        identifier: "fireball",
+        description: { value: "<p>火球。</p>", chat: "" },
+        source: { book: "PHB", page: "241", custom: "", license: "", rules: "2014", revision: 1 },
+        level: 3,
+        school: "evo",
+        activation: { type: "action", value: 1, condition: "" },
+        duration: { value: "", units: "inst", special: "" },
+        range: { value: "150", units: "ft", special: "" },
+        target: {
+          template: { count: "", contiguous: false, type: "sphere", size: "20", width: "", height: "", units: "ft" },
+          affects: { count: "", type: "", choice: false, special: "" },
+        },
+        properties: ["vocal", "somatic"],
+        materials: { value: "", consumed: false, cost: 0, supply: 0 },
+        method: "spell",
+        prepared: 0,
+        ability: "",
+        activities: {},
+        uses: { spent: 0, max: "", recovery: [] },
+        advancement: [],
+      },
+      effects: [],
+      flags: {
+        neptunium: {
+          schemaVersion: 1,
+          snapshotId: "snap-a",
+          key: SPELL.key,
+          prop: "spell",
+          source: "PHB",
+          rulesEdition: "2014",
+          library: "official",
+          pairingStatus: "bilingual",
+          englishName: SPELL.englishName,
+          chineseName: SPELL.chineseName,
+          conversionHash: "abc",
+          textLanguage: "zh",
+          automationSource: "english-structured",
+          degraded: false,
+          degradationReasons: [],
+        },
+      },
+    },
+    warnings: [],
+    degraded: false,
+    srdReused: false,
+    srdSourceUuid: null,
+  };
+}
+
+const SNAPSHOT_COUNTS = { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 };
+
+/**
+ * Browser harness whose snapshot, import, and activation outcomes are switched through `failures`.
+ */
+function createFeedbackHarness() {
+  /** @type {Array<{ level: string, msg: string }>} */
+  const toasts = [];
+  /** @type {{ manifest: string | null, spellImport: string | null, activation: string | null, tableIndex: string | null }} */
+  const failures = { manifest: null, spellImport: null, activation: null, tableIndex: null };
+
+  const BrowserCls = createNeptuniumBrowserClass({
+    snapshotClient: {
+      clearCache() {},
+      async fetchRegistry() {
+        return {
+          ok: true,
+          storePath: "neptunium-snapshots",
+          registry: {
+            schemaVersion: 1,
+            activeSnapshotId: "snap-a",
+            snapshots: [
+              { id: "snap-a", createdAt: "2026-12-01T00:00:00Z", contentHash: "a".repeat(64), counts: SNAPSHOT_COUNTS },
+              { id: "snap-b", createdAt: "2026-11-01T00:00:00Z", contentHash: "b".repeat(64), counts: SNAPSHOT_COUNTS },
+            ],
+          },
+        };
+      },
+      async fetchManifest() {
+        if (failures.manifest) throw new Error(failures.manifest);
+        return {
+          schemaVersion: 1,
+          id: "snap-a",
+          createdAt: "2026-12-01T00:00:00Z",
+          entityTypes: ["spell", "monster", "item", "table"],
+          contentHash: "a".repeat(64),
+          sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
+          counts: SNAPSHOT_COUNTS,
+        };
+      },
+      async fetchSourceCatalog() { return []; },
+      async fetchSpellIndex() { return [SPELL]; },
+      async fetchSpellRecord() { return null; },
+      async fetchMonsterIndex() { return []; },
+      async fetchMonsterRecord() { return null; },
+      async fetchEntityIndex(_store, _snap, prop) {
+        if (prop === "table" && failures.tableIndex) throw new Error(failures.tableIndex);
+        return [];
+      },
+      async fetchEntityRecord() { return null; },
+    },
+    importer: {
+      async resolveActiveContext() { return { snapshotId: "snap-a", storePath: "neptunium-snapshots" }; },
+      async loadRecordForKey(key) { return { record: { key }, snapshotId: "snap-a" }; },
+      async prepareSpellDocument() { return makeSpellPreview(); },
+      listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
+      async importSpellData() {
+        if (failures.spellImport) throw new Error(failures.spellImport);
+        return { flags: {} };
+      },
+      async loadMonsterRecordForKey() { throw new Error("unused"); },
+      async prepareMonsterDocument() { throw new Error("unused"); },
+      listMonsterImportTargets() { return []; },
+      async importMonsterData() { return null; },
+      listEntityImportTargets() { return []; },
+    },
+    getUser: () => ({ isGM: true }),
+    getSettings: () => ({
+      activeSnapshotId: "snap-a",
+      snapshotStorePath: "neptunium-snapshots",
+      defaultNameMode: "zh",
+      defaultDescriptionLanguage: "zh",
+      reuseOfficialSrd: true,
+      allowPlayerBrowse: true,
+    }),
+    activateSnapshot: async () => {
+      if (failures.activation) throw new Error(failures.activation);
+    },
+    localize: key => key,
+    format: (key, data = {}) => `${key}:${JSON.stringify(data)}`,
+    notify: (level, msg) => toasts.push({ level, msg }),
+  });
+
+  return { BrowserCls, toasts, failures };
+}
+
+/** @param {unknown} root */
+function getErrorBanner(root) {
+  return findAll(root, n => hasClass(n, "np-error-banner"))[0];
+}
+
+/** @param {unknown} banner */
+function bannerMessage(banner) {
+  return findAll(banner, n => hasClass(n, "np-error-banner-text"))[0].textContent;
+}
+
+test("browser announces success through toasts only and keeps one dismissible alert banner for failures", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls, toasts, failures } = createFeedbackHarness();
+    const app = new BrowserCls({ initialTab: "spells", initialKey: SPELL.key });
+    const root = await app._renderHTML();
+
+    const banner = getErrorBanner(root);
+    assert.equal(banner.getAttribute("role"), "alert");
+    assert.equal(banner.hidden, true);
+    assert.equal(findAll(root, n => hasClass(n, "np-status-banner")).length, 0, "success has no status banner");
+
+    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+    const importButton = () => findAll(spellView, n => hasClass(n, "np-btn-primary"))[0];
+    const tabButtons = findAll(root, n => hasClass(n, "np-tab-btn"));
+
+    // Success: one info toast, no banner
+    await importButton().onclick();
+    assert.deepEqual(toasts, [{ level: "info", msg: 'NEPTUNIUM.Notice.Imported:{"name":"火球术"}' }]);
+    assert.equal(banner.hidden, true);
+
+    // Failure: banner only, no duplicate error toast
+    failures.spellImport = "Compendium is locked";
+    await importButton().onclick();
+    assert.equal(banner.hidden, false);
+    assert.equal(bannerMessage(banner), "Compendium is locked");
+    assert.equal(toasts.length, 1, "failures stay in the banner without a toast");
+
+    // Browsing without starting an action keeps the failure visible
+    tabButtons[0].onclick();
+    await flush();
+    findAll(spellView, n => hasClass(n, "np-row"))[0].onclick();
+    await flush();
+    assert.equal(banner.hidden, false, "re-selecting the current tab or a row is not an action");
+
+    // Dismiss hides the banner and returns focus to the active tab button
+    const dismissButton = findAll(banner, n => hasClass(n, "np-error-banner-dismiss"))[0];
+    assert.equal(dismissButton.getAttribute("aria-label"), "NEPTUNIUM.Actions.DismissError");
+    const focusBefore = tabButtons[0].focusCount;
+    dismissButton.onclick();
+    assert.equal(banner.hidden, true);
+    assert.equal(bannerMessage(banner), "");
+    assert.equal(tabButtons[0].focusCount, focusBefore + 1);
+
+    // Switching tab clears the failure
+    await importButton().onclick();
+    assert.equal(banner.hidden, false);
+    tabButtons[1].onclick();
+    await flush();
+    assert.equal(banner.hidden, true);
+
+    // The next action clears the failure as it starts, then reports its own outcome
+    tabButtons[0].onclick();
+    await flush();
+    await importButton().onclick();
+    assert.equal(banner.hidden, false);
+    failures.spellImport = null;
+    const pendingImport = importButton().onclick();
+    assert.equal(banner.hidden, true, "failure clears when the next action starts");
+    await pendingImport;
+    assert.equal(banner.hidden, true);
+    assert.deepEqual(toasts.map(toast => toast.level), ["info", "info"]);
+
+    // A new failure replaces the previous message instead of stacking banners
+    failures.spellImport = "first";
+    await importButton().onclick();
+    failures.spellImport = "second";
+    await importButton().onclick();
+    assert.equal(findAll(root, n => hasClass(n, "np-error-banner")).length, 1);
+    assert.equal(bannerMessage(banner), "second");
+  } finally {
+    restore();
+  }
+});
+
+test("snapshot load failures retract on the next committed load while action failures survive background reloads", async () => {
+  /** @type {Map<string, () => void>} */
+  const hookHandlers = new Map();
+  const restore = installDomStubs({
+    hooks: {
+      on(name, handler) {
+        hookHandlers.set(name, handler);
+        return 1;
+      },
+      off() {},
+      callAll() { return true; },
+    },
+  });
+  try {
+    const { BrowserCls, toasts, failures } = createFeedbackHarness();
+    failures.manifest = "manifest.json is unreadable";
+    const app = new BrowserCls({ initialTab: "spells" });
+    const root = await app._renderHTML();
+    const banner = getErrorBanner(root);
+    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+
+    assert.equal(banner.hidden, false);
+    assert.equal(bannerMessage(banner), "manifest.json is unreadable");
+    assert.equal(
+      findAll(spellView, n => n.textContent === "NEPTUNIUM.Browser.NoSpellsInSnapshot").length,
+      0,
+      "a failed load is not reported as an empty snapshot",
+    );
+
+    // Background reload after the snapshot store recovers retracts the load failure
+    failures.manifest = null;
+    hookHandlers.get("neptuniumSnapshotChanged")?.();
+    await flush();
+    await flush();
+    assert.equal(banner.hidden, true);
+    assert.equal(findAll(spellView, n => hasClass(n, "np-row")).length, 1);
+
+    // An activation failure stays visible through the registry reload that follows it
+    const tabButtons = findAll(root, n => hasClass(n, "np-tab-btn"));
+    tabButtons[3].onclick();
+    await flush();
+    failures.activation = "Snapshot snap-b is missing its manifest";
+    const activateButton = findAll(root, n => hasClass(n, "np-activate-btn"))[0];
+    assert.ok(activateButton, "GM sees an activate button for the inactive snapshot");
+    await activateButton.onclick();
+    assert.equal(banner.hidden, false);
+    assert.equal(bannerMessage(banner), "Snapshot snap-b is missing its manifest");
+
+    // A later successful background reload leaves the action failure alone
+    hookHandlers.get("neptuniumSnapshotChanged")?.();
+    await flush();
+    await flush();
+    assert.equal(bannerMessage(banner), "Snapshot snap-b is missing its manifest");
+    assert.equal(toasts.length, 0);
+
+    // Header refresh is an action: it clears the failure before reloading
+    const refreshButton = findAll(root, n => n.tagName === "BUTTON" && n.textContent === "NEPTUNIUM.Actions.Refresh")[0];
+    refreshButton.onclick();
+    assert.equal(banner.hidden, true);
+    await flush();
+  } finally {
+    restore();
+  }
+});
+
+test("compendium index failures show immediately and a category switch clears them", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls, failures } = createFeedbackHarness();
+    failures.tableIndex = "index/table.json is missing";
+    const app = new BrowserCls({ initialTab: "item" });
+    const root = await app._renderHTML();
+    const banner = getErrorBanner(root);
+    const compendiumView = findAll(root, n => hasClass(n, "np-compendium-view"))[0];
+    const categoryButton = (/** @type {string} */ prop) =>
+      findAll(compendiumView, n => hasClass(n, "np-cat-btn") && n.dataset.entityType === prop)[0];
+
+    assert.equal(banner.hidden, true);
+    categoryButton("table").onclick();
+    await flush();
+    assert.equal(banner.hidden, false, "index failure reaches the banner without waiting for a full render");
+    assert.equal(bannerMessage(banner), "index/table.json is missing");
+
+    categoryButton("item").onclick();
+    assert.equal(banner.hidden, true);
+    await flush();
+    assert.equal(banner.hidden, true);
+  } finally {
+    restore();
+  }
+});
+
+test("world refresh panel reports scan and apply outcomes through the shared feedback contract", async () => {
+  const restore = installDomStubs();
+  try {
+    /** @type {Array<[string, string?]>} */
+    const calls = [];
+    const feedback = {
+      clear() { calls.push(["clear"]); },
+      success(message) { calls.push(["success", message]); },
+      warning(message) { calls.push(["warning", message]); },
+      failure(message) { calls.push(["failure", message]); },
+    };
+    const entry = {
+      uuid: "Item.1",
+      name: "火球术",
+      documentName: "Item",
+      parentActorName: null,
+      source: "PHB",
+      existingSnapshotId: "snap-old",
+      claimed: true,
+      matchTier: "exact",
+      status: "text-changed",
+      textChanged: true,
+      mechanicsChanged: false,
+      visualChanged: false,
+      changes: [{ field: "description", label: "描述" }],
+      preservedCustomizations: [],
+      skippedReasons: [],
+      ambiguousCandidates: [],
+      error: null,
+    };
+    let scanError = null;
+    const panel = createWorldRefreshPanel({
+      el: (tag, text = null, cls = null) => {
+        const node = document.createElement(tag);
+        if (text !== null && text !== undefined) node.textContent = text;
+        if (cls) node.className = cls;
+        return node;
+      },
+      fillSelect: (selectEl, allLabel, items, currentValue) => {
+        selectEl.replaceChildren();
+        const allOpt = document.createElement("option");
+        allOpt.textContent = allLabel;
+        allOpt.value = "";
+        selectEl.append(allOpt);
+        for (const item of items) {
+          const opt = document.createElement("option");
+          opt.textContent = item.label;
+          opt.value = item.value;
+          selectEl.append(opt);
+        }
+        selectEl.value = items.some(i => i.value === currentValue) ? currentValue : "";
+      },
+      t: key => key,
+      tf: (key, data) => `${key}:${JSON.stringify(data)}`,
+      getUser: () => ({ isGM: true }),
+      worldRefreshService: {
+        async scanWorldUpdates() {
+          if (scanError) throw new Error(scanError);
+          return {
+            snapshotId: "snap-a",
+            scannedCount: 1,
+            counts: {
+              "text-changed": 1,
+              "mechanics-changed": 0,
+              "both-changed": 0,
+              "up-to-date": 0,
+              "missing-in-snapshot": 0,
+              ambiguous: 0,
+            },
+            entries: [entry],
+          };
+        },
+        async applyWorldUpdates() {
+          return { mode: "text", updated: [], skipped: [], failed: [{ uuid: "Item.1", name: "火球术", error: "locked" }] };
+        },
+      },
+      getBusy: () => false,
+      setBusy: () => {},
+      feedback,
+      onMutationComplete: () => {},
+    });
+    panel.setSnapshotId("snap-a");
+    panel.render();
+
+    const scanButton = findAll(panel.element, n => hasClass(n, "np-refresh-scan-btn"))[0];
+    scanButton.onclick();
+    await flush();
+    assert.deepEqual(calls.map(([kind]) => kind), ["clear", "success"]);
+
+    calls.length = 0;
+    panel.render();
+    const applyButton = findAll(panel.element, n => hasClass(n, "np-refresh-apply-btn"))[0];
+    applyButton.onclick();
+    await flush();
+    assert.deepEqual(calls.map(([kind]) => kind), ["clear", "warning"], "partial failures complete with a warning toast");
+
+    calls.length = 0;
+    scanError = "World scan denied";
+    scanButton.onclick();
+    await flush();
+    assert.deepEqual(calls, [["clear"], ["failure", "World scan denied"]]);
+  } finally {
+    restore();
+  }
+});
+
+test("browser stylesheet derives every colour from Foundry theme variables and styles the shared UI classes", async () => {
+  const css = await readFile(new URL("../module/styles/neptunium.css", import.meta.url), "utf8");
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+  assert.doesNotMatch(withoutComments, /#[0-9a-f]{3,8}\b/i, "no hard-coded hex colours");
+  assert.doesNotMatch(withoutComments, /\brgba?\(|\bhsla?\(/i, "no hard-coded rgb/hsl colours");
+
+  const definedTokens = new Set([...withoutComments.matchAll(/(--np-[a-z-]+)\s*:/g)].map(match => match[1]));
+  const usedTokens = new Set([...withoutComments.matchAll(/var\((--np-[a-z-]+)\)/g)].map(match => match[1]));
+  for (const token of usedTokens) {
+    assert.ok(definedTokens.has(token), `${token} is used but never defined`);
+  }
+
+  for (const selector of [
+    ".np-btn",
+    ".np-btn-primary",
+    ".np-empty-state",
+    ".np-pill-warn",
+    ".np-detail-title-block",
+    ".np-error-banner",
+    ".np-error-banner-dismiss",
+  ]) {
+    assert.ok(withoutComments.includes(`.neptunium-app ${selector}`), `${selector} has a rule`);
+  }
+  assert.doesNotMatch(withoutComments, /np-status-banner/, "the removed status banner has no leftover rule");
+});
