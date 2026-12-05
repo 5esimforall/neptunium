@@ -995,6 +995,8 @@ export function createNeptuniumEcosystemBridge(deps) {
     invalidateCache,
     clearState,
     findExistingWorldDocument,
+    /** @param {string} uuid */
+    lookupVirtualEntry: uuid => preparedUuidMap.get(uuid) ?? null,
     getStatusSummary: () => ({ ...lastSummary }),
   };
 }

@@ -364,10 +364,10 @@ test("world refresh controls follow the shared busy flag and their own precondit
           return {
             snapshotId: "snap-a",
             scannedCount: 2,
-            counts: { "text-changed": 1, "mechanics-changed": 0, "both-changed": 0, "up-to-date": 0, "missing-in-snapshot": 1, ambiguous: 0 },
+            counts: { "text-changed": 1, "mechanics-changed": 0, "multiple-changed": 0, "up-to-date": 0, "missing-in-snapshot": 1, unidentified: 0, error: 0, "visual-changed": 0 },
             entries: [
-              { uuid: "Item.1", name: "A", documentName: "Item", status: "text-changed", textChanged: true, mechanicsChanged: false, visualChanged: false, changes: [], preservedCustomizations: [], skippedReasons: [], ambiguousCandidates: [], error: null, claimed: true },
-              { uuid: "Item.2", name: "B", documentName: "Item", status: "missing-in-snapshot", textChanged: false, mechanicsChanged: false, visualChanged: false, changes: [], preservedCustomizations: [], skippedReasons: [], ambiguousCandidates: [], error: null, claimed: true },
+              { uuid: "Item.1", name: "A", documentName: "Item", status: "text-changed", textChanged: true, mechanicsChanged: false, visualChanged: false, changes: [], preservedCustomizations: [], skippedReasons: [], error: null, claimed: true },
+              { uuid: "Item.2", name: "B", documentName: "Item", status: "missing-in-snapshot", textChanged: false, mechanicsChanged: false, visualChanged: false, changes: [], preservedCustomizations: [], skippedReasons: ["missing-in-snapshot"], error: null, claimed: true },
             ],
           };
         },

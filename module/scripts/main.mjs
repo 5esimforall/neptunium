@@ -240,6 +240,7 @@ const importer = createSpellImporter({
   snapshotClient,
   getSettings: getRuntimeSettings,
   getCprMedkitBridge: () => cprMedkitBridge,
+  lookupVirtualEntry: uuid => ecosystemBridge.lookupVirtualEntry(uuid),
 });
 
 cprMedkitBridge = createCprMedkitBridge({
@@ -270,6 +271,7 @@ function canCreateWorldActor() {
   );
 }
 
+/** @type {ReturnType<typeof createNeptuniumEcosystemBridge>} */
 const ecosystemBridge = createNeptuniumEcosystemBridge({
   snapshotClient,
   importer,
@@ -288,7 +290,6 @@ const snapshotManager = createSnapshotManager({
 });
 
 const worldRefreshService = createWorldRefreshService({
-  snapshotClient,
   importer,
   getSettings: getRuntimeSettings,
   localize: (key, data) => localizeKey(key, data),
@@ -621,7 +622,11 @@ export async function importEntity(entityType, key, targetId = "world", options 
   return importer.importEntityByKey(entityType, key, targetId, options);
 }
 
+/** @type {import('../../types/foundry-dnd5e.d.ts').ResolveSnapshotEntryForDocument} */
+export const resolveSnapshotEntryForDocument = importer.resolveSnapshotEntryForDocument;
+
 /**
+ * Legacy Medkit compatibility, 由 C8 移除。
  * Deterministically resolve a World Document (`flags.neptunium` or legacy non-Neptunium Item/Actor/RollTable/Journal)
  * back to its canonical entry in the active snapshot.
  * @param {unknown} worldDoc
@@ -643,7 +648,7 @@ export function scanWorldUpdates(options = {}) {
 }
 
 /**
- * Apply selective controlled refreshes (`text` / `mechanics` / `full`) to selected World documents (GM only).
+ * Apply selective controlled refreshes (`text` / `mechanics` / `visual` / `full`) to selected World documents (GM only).
  * @param {import('../../types/foundry-dnd5e.d.ts').WorldRefreshApplyOptions} options
  * @returns {Promise<import('../../types/foundry-dnd5e.d.ts').WorldRefreshApplySummary>}
  */
@@ -742,6 +747,7 @@ export const api = {
   searchEntities,
   previewEntity,
   importEntity,
+  resolveSnapshotEntryForDocument,
   matchWorldDocumentToSnapshot,
   scanWorldUpdates,
   applyWorldUpdates,

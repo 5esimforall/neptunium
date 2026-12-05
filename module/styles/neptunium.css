@@ -962,6 +962,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   font-size: 0.75rem;
 }
 
+.neptunium-app .np-refresh-status-visual-changed,
 .neptunium-app .np-refresh-status-text-changed {
   color: var(--np-info-text);
 }
@@ -970,13 +971,14 @@ body.theme-light .neptunium-app:not(.theme-dark),
   color: var(--np-warning-text);
 }
 
-.neptunium-app .np-refresh-status-both-changed {
+.neptunium-app .np-refresh-status-multiple-changed {
   color: var(--np-mixed-text);
   font-weight: 600;
 }
 
 .neptunium-app .np-refresh-status-missing-in-snapshot,
-.neptunium-app .np-refresh-status-ambiguous {
+.neptunium-app .np-refresh-status-unidentified,
+.neptunium-app .np-refresh-status-error {
   color: var(--np-error-text);
 }
 

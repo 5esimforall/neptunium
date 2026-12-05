@@ -2138,7 +2138,7 @@ function selectUniqueSnapshotCandidate(pool, preferredEdition, agreementKeyFn) {
 /**
  * Match a Foundry document, compendium index row, or `BabeleSourceDocument` back to a Neptunium
  * `SnapshotCorrespondenceIndex` across tiers (`explicit` > `strict-identity` > `same-edition-reprint` > `visual-sibling`).
- * C7/C8 retire the world/Medkit callers, not snapshot-reference lookup or the offline Babele gap matcher.
+ * World refresh no longer calls this matcher. C8 retires the Medkit caller, not snapshot-reference or offline Babele lookup.
  * @param {FoundryEntryInput | FoundryEntryDescriptor} foundryDescOrInput
  * @param {SnapshotCorrespondenceIndex} snapshotPool
  * @param {MatchFoundryToSnapshotOptions} [options]

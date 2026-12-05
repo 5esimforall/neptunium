@@ -439,15 +439,14 @@ test("World refresh tab preserves table scrollTop and checkbox DOM nodes across 
         source: "PHB",
         existingSnapshotId: "snap-old",
         claimed: true,
-        matchTier: "exact",
+        identifiedBy: "provenance",
         status: "text-changed",
         textChanged: true,
         mechanicsChanged: false,
         visualChanged: false,
-        changes: [{ field: "description", label: "描述" }],
+        changes: [{ path: "system.description.value", category: "text", label: "description" }],
         preservedCustomizations: [],
         skippedReasons: [],
-        ambiguousCandidates: [],
         error: null,
       },
       {
@@ -458,15 +457,14 @@ test("World refresh tab preserves table scrollTop and checkbox DOM nodes across 
         source: "PHB",
         existingSnapshotId: "snap-old",
         claimed: true,
-        matchTier: "exact",
-        status: "both-changed",
+        identifiedBy: "provenance",
+        status: "multiple-changed",
         textChanged: true,
         mechanicsChanged: true,
         visualChanged: false,
-        changes: [{ field: "damage", label: "伤害" }],
+        changes: [{ path: "system.activities", category: "mechanics", label: "activities" }],
         preservedCustomizations: [],
         skippedReasons: [],
-        ambiguousCandidates: [],
         error: null,
       },
     ];
@@ -503,10 +501,10 @@ test("World refresh tab preserves table scrollTop and checkbox DOM nodes across 
             counts: {
               "text-changed": 1,
               "mechanics-changed": 0,
-              "both-changed": 1,
+              "multiple-changed": 1,
               "up-to-date": 0,
               "missing-in-snapshot": 0,
-              ambiguous: 0,
+              unidentified: 0, error: 0, "visual-changed": 0,
             },
             entries,
           };
@@ -572,7 +570,7 @@ test("World refresh tab preserves table scrollTop and checkbox DOM nodes across 
 
     // Changing status filter rebuilds table and resets scrollTop to 0
     const statusSel = findAll(panel.element, n => hasClass(n, "np-refresh-status-filter"))[0];
-    statusSel.value = "both-changed";
+    statusSel.value = "multiple-changed";
     statusSel.onchange();
     assert.equal(tableWrap.scrollTop, 0);
     assert.ok(tableWrap.replaceChildrenCount > replaceBefore);

@@ -689,6 +689,7 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.equal(readySummary.publicationCount, 1);
 
   const fireballQiUuid = buildVirtualCompendiumUuid("spell", "spell|phb|fireball");
+  assert.deepEqual(bridge.lookupVirtualEntry(fireballQiUuid), { prop: "spell", key: "spell|phb|fireball" });
   const fireballQiItem = fakeQi.byUuid.get(fireballQiUuid);
   assert.ok(fireballQiItem);
   assert.equal(fireballQiItem instanceof CompendiumSearchItem, true);
@@ -755,6 +756,7 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   librariesMode = "official";
   const narrowed = await bridge.syncEcosystem();
   assert.equal(narrowed.quickInsertCount, 1);
+  assert.equal(bridge.lookupVirtualEntry(goblinQiUuid), null);
   assert.equal(fakeTs.packs.get("neptunium").size, 1);
   assert.equal(narrowed.publicationCount, 0);
 
@@ -1320,7 +1322,7 @@ test(
     const { buildPublicationCatalog } = await import(pathToFileURL(SIBLING_TRUESIGHT_PUBLICATIONS).href);
     const { buildGroupingCatalog, calculateGrouping } = await import(pathToFileURL(SIBLING_TRUESIGHT_IDENTITY).href);
     const { filterItemData } = await import(pathToFileURL(SIBLING_SLOW_INSERT_FILTERS).href);
-    const { groupSearchResults, normalizeGrouping } = await import(pathToFileURL(SIBLING_SLOW_INSERT_GROUPING).href);
+    const { groupSearchResults, matchingMembers, groupMembers, normalizeGrouping } = await import(pathToFileURL(SIBLING_SLOW_INSERT_GROUPING).href);
 
     const { fireballEntry, customSpellEntry, goblinEntry, dragonEntry, sourceCatalogEntries } = makeFixtureData();
     const xphbFireballEntry = {
@@ -1440,6 +1442,8 @@ test(
       packs,
       publicationProviders: new Map([["neptunium", neptuniumPubs]]),
       sourceCatalog: fullCatalog,
+      // Current Slow Insert consumes spell-list membership by exact UUID, not a reference-name join.
+      spellClasses: uuid => uuid === fireballVirt.uuid ? ["wizard"] : [],
     };
 
     const spellData = filterItemData({
@@ -1463,7 +1467,8 @@ test(
       subType: "spell",
       package: NEPTUNIUM_SPELL_PACK_ID,
     }, slowEnv);
-    assert.equal(fireballSlowData.referenceMatched, true);
+    if ("referenceMatched" in fireballSlowData) assert.equal(fireballSlowData.referenceMatched, true);
+    else assert.deepEqual(spellData.values.classes, ["unknown"]);
     assert.ok(fireballSlowData.values.classes.includes("wizard"));
     assert.ok(fireballSlowData.values.mundane.includes("concentration"));
     assert.ok(fireballSlowData.values.mundane.includes("costly"));
@@ -1549,7 +1554,11 @@ test(
     assert.deepEqual(rankedCat.entries.get("Compendium.cold-fish.phb-spells.Item.aaaColdFireball")?.tags, ["cold"]);
     assert.deepEqual(rankedCat.entries.get("Compendium.dnd5e.spells.Item.zzzHotSrdFireball")?.tags, []);
 
-    const grouped = groupSearchResults(rankedRows, rankedCat);
+    // Exercise the same group/pin boundary on either side of Slow Insert's query/group split.
+    const group = (preferences = normalizeGrouping()) => groupMembers
+      ? groupMembers(matchingMembers(rankedRows, rankedCat, ""), preferences)
+      : groupSearchResults(rankedRows, rankedCat, { preferences });
+    const grouped = group();
     const fbGroup = grouped.groups.find(g => g.members.length === 3);
     assert.ok(fbGroup);
     assert.deepEqual(fbGroup.members.map(m => m.uuid), [
@@ -1564,9 +1573,7 @@ test(
     assert.ok(kcccGroup);
 
     // Explicit pin promotes Neptunium fallback to representative cleanly
-    const pinnedGrouped = groupSearchResults(rankedRows, rankedCat, {
-      preferences: normalizeGrouping({ version: 2, pins: { [fbGroup.key]: fireballVirt.uuid } }),
-    });
+    const pinnedGrouped = group(normalizeGrouping({ version: 2, pins: { [fbGroup.key]: fireballVirt.uuid } }));
     const pinnedFb = pinnedGrouped.groups.find(g => g.key === fbGroup.key);
     assert.equal(pinnedFb?.representative.uuid, fireballVirt.uuid);
     assert.equal(pinnedFb?.pinned, true);

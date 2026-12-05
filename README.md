@@ -49,7 +49,7 @@ node tools/babele-gap-pack.mjs --packs "<exported-packs.json|dir>" --store "<Dat
 
 - **按维度组装**：预览和导入从同代际可见成员中分别选择机制与视觉，摘要分别列出两个来源。世界设置 `localMechanicsReuseMode` 控制机制范围：`all` 接受官方规则书、SRD 与通过 5.3 安全校验的热合集，`official-only` 只接受官方书与 SRD，`off` 保留 Neptunium 机制。显式覆写配方可保留自己的机制。
 - **图标与立绘**：机制设置不拦截组装时借图；优先保留显式图标，不借另一规则代际的同名条目。怪物只借立绘、Token 和对应内嵌条目图标，不修改转换出的数值与动作。全局检索显示条目自身的索引图标，不加载同组文档或冷库。
-- **存量世界文档认领与可控刷新**：`api.matchWorldDocumentToSnapshot(worldDoc, options)` 同时支持凭 `flags.neptunium` 显式回溯及将既有非 Neptunium 文档无歧义对齐至当前快照；配合 `api.scanWorldUpdates(options)`、`api.applyWorldUpdates(options)` 与 GM 专属的 **世界刷新** 标签页，GM 可在切换快照后只读比对差异并按“仅文本 / 仅机制 / 完整刷新”显式更新，同时保留自定义立绘、Token、GM 笔记、外部自动化接管状态与角色已选进度。
+- **存量世界文档刷新**：GM 在 **世界刷新** 页只读扫描，查看文本、规则机制与视觉的差异（包括机制来源变化），选择文档后应用“仅文本 / 仅机制 / 仅视觉 / 完整刷新”。已标记文档凭自身出处定位；勾选“包含由 Truesight 识别的未标记文档”后，只有同组恰有一个 Neptunium 虚拟条目的文档可刷新。单维度不认领，完整刷新才写入身份（外部接管除外）。自定义立绘、Token、GM 笔记及角色已选进度保留；已被外部自动化接管的文档只允许更新文本。脚本入口为 `api.resolveSnapshotEntryForDocument`、`api.scanWorldUpdates` 与 `api.applyWorldUpdates`，见[生态契约](ECOSYSTEM_CONTRACT.md)。
 - **跨模组只读协作契约**：面向 Truesight、Slow Insert、Cold Fish、`fvtt-zh-aliases` 与重度自动化模组的 `flags.neptunium` 写保护、虚拟合集 `delivery: "fallback"` 分层、公开 `api`（`apiVersion: 1`）及 `neptuniumSnapshotChanged` Hook 约定见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
 
 ## 规则质量防线与隔离实机验收

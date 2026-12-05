@@ -1,6 +1,8 @@
 // @ts-check
 
 import { buildVirtualCompendiumUuid, parseVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
+import { ALL_ENTITY_TYPES } from "../domain/identity.mjs";
+import { isTopLevelNeptuniumFlags } from "../domain/metadata-guard.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import {
   buildSnapshotCorrespondenceIndex,
@@ -67,6 +69,7 @@ function setBoundedMapEntry(map, key, value, maxSize = 4) {
  *   getTables?: () => unknown,
  *   getJournals?: () => unknown,
  *   getUser?: () => unknown,
+ *   lookupVirtualEntry?: (uuid: string) => { prop: EntityType, key: string } | null,
  *   getTruesightCatalog?: () => TruesightCatalogReader | null | undefined,
  *   resolveActiveSnapshotContext?: () => Promise<{ snapshotId: string | null, storePath: string }>,
  * }} deps
@@ -80,6 +83,7 @@ export function createEntryCatalog(deps) {
     getTables = () => (typeof game !== "undefined" ? game.tables : undefined),
     getJournals = () => (typeof game !== "undefined" ? game.journal : undefined),
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
+    lookupVirtualEntry = () => null,
     getTruesightCatalog = () => {
       if (typeof game === "undefined") return null;
       const mod = game.modules?.get?.("truesight");
@@ -151,29 +155,36 @@ export function createEntryCatalog(deps) {
    * in groups.members, not necessarily in entries. Never expand by name or source.
    * @param {TruesightCatalogReader | null | undefined} catalog
    * @param {string[]} seeds
-   * @param {boolean} [readyOnly] Keep the reverse lookup's ready-only behavior until C7/C8.
-   * @returns {Map<string, string>} Member UUID → effective group key.
+   * @param {boolean} [readyOnly] Preserve the C8 legacy matcher's ready-only behavior.
    */
   function readGroupMembers(catalog, seeds, readyOnly = false) {
-    /** @param {string} status */
-    const readable = status => status === "ready" || (!readyOnly && status === "unreviewed");
+    /** @type {Map<string, string>} */
+    const members = new Map();
+    /** @param {string} status @returns {"truesight-failed" | "truesight-unavailable" | "truesight-not-ready" | null} */
+    function failure(status) {
+      if (status === "ready" || (!readyOnly && status === "unreviewed")) return null;
+      if (status === "failed") return "truesight-failed";
+      return status === "unavailable" ? "truesight-unavailable" : "truesight-not-ready";
+    }
     try {
-      if (!catalog || !seeds.length || !readable(catalog.getStatus().status)) return new Map();
+      if (!catalog) return { members, reason: /** @type {const} */ ("truesight-unavailable") };
+      const reason = failure(catalog.getStatus().status);
+      if (reason) return { members, reason };
       const view = catalog.read(seeds);
-      if (!readable(view.status)) return new Map();
-      /** @type {Set<string>} */
+      const readFailure = failure(view.status);
+      if (readFailure) return { members, reason: readFailure };
       const keys = new Set();
       for (const seed of seeds) {
         const entry = view.entries.get(seed);
         if (entry?.status === "member" && entry.key) keys.add(entry.key);
       }
-      const members = new Map();
       for (const key of keys) {
         for (const uuid of view.groups.get(key)?.members ?? []) members.set(uuid, key);
       }
-      return members;
+      return { members, entries: view.entries, reason: null };
     } catch {
-      return new Map(); // Optional catalog unavailable; never fall back to a pack scan.
+      members.clear();
+      return { members, reason: /** @type {const} */ ("truesight-failed") };
     }
   }
 
@@ -200,7 +211,7 @@ export function createEntryCatalog(deps) {
   }
 
   /**
-   * C8: remove this Medkit-only recipe hint lookup with its legacy candidate path.
+   * Shared by exact provenance lookup and the Medkit recipe hint.
    * Build and cache a `(key -> indexEntry)` lookup Map for `(storePath, snapshotId, prop)` without loading shards.
    * @param {string} storePath
    * @param {string} snapshotId
@@ -238,7 +249,10 @@ export function createEntryCatalog(deps) {
           for (const entry of entries) if (entry?.key) map.set(entry.key, entry);
           return map;
         })
-        .catch(() => new Map());
+        .catch(error => {
+          byProp.delete(prop);
+          throw error;
+        });
       byProp.set(prop, pending);
     }
     return pending;
@@ -321,10 +335,10 @@ export function createEntryCatalog(deps) {
    * also seed the query (including actor-owned Items); a copy outside the projection
    * reports existence without donating previously imported artwork.
    * @param {{ prop: EntityType, key: string }} identity
-   * @param {{ snapshotId: string, expectedType?: string }} options
+   * @param {{ snapshotId: string, expectedType?: string, excludeDocumentUuid?: string }} options
    * @returns {Promise<ComposeMember[]>}
    */
-  async function resolveComposeMembers({ prop, key }, { snapshotId, expectedType }) {
+  async function resolveComposeMembers({ prop, key }, { snapshotId, expectedType, excludeDocumentUuid }) {
     const documentName = getEntityDocumentName(prop);
     /** @type {Map<string, MemberDocument>} */
     const worldDocs = new Map();
@@ -354,7 +368,7 @@ export function createEntryCatalog(deps) {
       }
     }
     const catalog = getTruesightCatalog();
-    const groups = readGroupMembers(catalog, [buildVirtualCompendiumUuid(prop, key), ...copies]);
+    const { members: groups } = readGroupMembers(catalog, [buildVirtualCompendiumUuid(prop, key), ...copies]);
     /** @param {string} uuid @param {SrdSpellLike | null} document @returns {RulesEdition} */
     function memberEdition(uuid, document) {
       const declared = readDeclaredRulesEdition(document);
@@ -372,6 +386,7 @@ export function createEntryCatalog(deps) {
     /** @type {ComposeMember[]} */
     const members = [];
     for (const uuid of new Set([...copies, ...groups.keys()])) {
+      if (uuid === excludeDocumentUuid || (excludeDocumentUuid && uuid.startsWith(excludeDocumentUuid + "."))) continue;
       const world = worldDocs.get(uuid);
       if (!world || (expectedType && world.type && world.type !== expectedType)) continue;
       const document = world.toObject?.() ?? world;
@@ -407,8 +422,51 @@ export function createEntryCatalog(deps) {
     return members.concat((await Promise.all(compendiumUuids.map(load))).filter(member => member !== null));
   }
 
+  /** Resolve a live document using its own origin or exactly one *effective* fallback peer.
+   * A scoped read is keyed by the live UUID (not the output of toObject(), which loses it).
+   * @type {import('../../../types/foundry-dnd5e.d.ts').ResolveSnapshotEntryForDocument}
+   */
+  const resolveSnapshotEntryForDocument = async (doc, options = {}) => {
+    const ctx = await resolveActiveSnapshotContext();
+    const snapshotId = options.snapshotId?.trim() || ctx.snapshotId;
+    if (!snapshotId) return { resolved: false, reason: "no-active-snapshot" };
+    const live = /** @type {{ uuid?: string, documentName?: string, flags?: { neptunium?: Record<string, unknown> } } | null} */ (doc);
+    const origin = live?.flags?.neptunium;
+    const own = isTopLevelNeptuniumFlags(origin);
+    let identity;
+    if (own) {
+      if (!ALL_ENTITY_TYPES.includes(origin.prop)) return { resolved: false, reason: "invalid-identity" };
+      identity = origin;
+    } else {
+      // A broken top-level claim cannot be reassigned; lightweight NPC section flags are not a claim.
+      if (origin && (typeof origin !== "object" || "schemaVersion" in origin || "key" in origin)) return { resolved: false, reason: "invalid-identity" };
+      if (options.includeUnclaimed === false) return { resolved: false, reason: "unclaimed-disabled" };
+      const uuid = live?.uuid;
+      if (!uuid) return { resolved: false, reason: "missing-document-uuid" };
+      const projection = readGroupMembers(getTruesightCatalog(), [uuid]);
+      if (projection.reason) return { resolved: false, reason: projection.reason };
+      const memberStatus = projection.entries?.get(uuid)?.status ?? "not-indexed";
+      if (memberStatus !== "member" || !projection.members.has(uuid)) return { resolved: false, reason: "not-grouped", memberStatus };
+      const peers = [...projection.members.keys()].filter(peer => parseVirtualCompendiumUuid(peer));
+      if (!peers.length) return { resolved: false, reason: "no-neptunium-member" };
+      if (peers.length !== 1) return { resolved: false, reason: "multiple-neptunium-members" };
+      // Use the provider's actual UUID map, not the pack's default prop (several packs contain multiple props).
+      identity = lookupVirtualEntry(peers[0]);
+      if (!identity) return { resolved: false, reason: "missing-in-snapshot" };
+    }
+    const { prop, key } = identity;
+    if (live?.documentName && live.documentName !== getEntityDocumentName(prop)) return { resolved: false, reason: "document-type-mismatch" };
+    try {
+      const entry = (await getSnapshotIndexLookup(ctx.storePath, snapshotId, prop)).get(key);
+      return entry ? { resolved: true, via: own ? "provenance" : "truesight", snapshotId, prop, key, entry: structuredClone(entry) }
+        : { resolved: false, reason: "missing-in-snapshot" };
+    } catch {
+      return { resolved: false, reason: "snapshot-index-failed" };
+    }
+  };
+
   /**
-   * Legacy C7/C8 path: remove the local world/Medkit matcher after both callers migrate.
+   * Legacy Medkit matcher only; 由 C8 移除。
    * Deterministically claim or match a persisted World Document back to an entry in the active snapshot.
    * @param {unknown} worldDoc
    * @param {WorldDocumentSnapshotMatchOptions} [options]
@@ -468,7 +526,7 @@ export function createEntryCatalog(deps) {
       }
     }
     if (foundryDescriptor.uuid) {
-      const peers = readGroupMembers(getTruesightCatalog(), [foundryDescriptor.uuid], true);
+      const { members: peers } = readGroupMembers(getTruesightCatalog(), [foundryDescriptor.uuid], true);
       if (peers.size) {
         const virtualPeerIds = new Set();
         for (const pUuid of peers.keys()) {
@@ -514,6 +572,7 @@ export function createEntryCatalog(deps) {
     getSnapshotDescriptorsForProp,
     getSnapshotCorrespondencePool,
     resolveComposeMembers,
+    resolveSnapshotEntryForDocument,
     matchWorldDocumentToSnapshot,
   };
 }

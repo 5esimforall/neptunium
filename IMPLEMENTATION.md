@@ -42,7 +42,7 @@ flowchart TD
         P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
         P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
         P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
-        P_CORR["entry-correspondence：快照侧引用、刷新 / Medkit 与离线补译反查"]
+        P_CORR["entry-correspondence：快照侧引用、Medkit 临时反查与离线补译"]
         P_ID["ecosystem：从索引重建原名、书目与原生类型上下文"]
         P_QA["离线质量防线: corpus linter · spell auditor"]
     end
@@ -90,7 +90,8 @@ flowchart TD
     P_IMP -->|"Item 创建后，按出处与单次选择移交"| P_MED
     P_WORLD <-->|"Medkit 双向切换与写保护"| P_MED
     P_MED <--> P_ECO_AUTO
-    P_CORR -->|"C7 历史文档反查"| P_REF
+    P_CAT -->|"自身出处或同组唯一 fallback 条目"| P_REF
+    P_COMPOSE -->|"重转并组装，排除刷新目标本身"| P_REF
     P_CORR -->|"C8 Medkit 候选反查"| P_MED
     P_WORLD <-->|"差异扫描与受控更新"| P_REF
     P_CORR --> P_BAB
@@ -190,7 +191,7 @@ flowchart TD
 | `side-data` | `"side-data"` | — |
 | `english-structured` / `chinese-structured` | 同名枚举值 | 英文结构 / 无英文上游的中文结构 |
 
-Item 仅借图不写合集机制字段。Actor / RollTable 仍可用既有 `srdSourceUuid` 指向实际提供美术的一个真实合集文档，不写世界 UUID。完整的 `visual.assets`、拒绝明细、`existingWorldUuid` 和待执行的外部移交仅在出处/摘要中流转，不冒充已持久化的机制来源。
+Item 仅借图不写合集机制字段。Actor / RollTable 仍可用既有 `srdSourceUuid` 指向实际提供美术的一个真实合集文档，不写世界 UUID。交付时另按素材槽记录 `appliedVisuals`（见子系统四）；完整拒绝明细、`existingWorldUuid` 与待执行的外部移交只在出处/摘要中流转。
 
 ---
 
@@ -230,7 +231,7 @@ flowchart TD
 
 ### 子系统四：生态发现、存量可控刷新与离线 Babele 补缺 CLI
 
-桌边检索只发布快照轻索引与身份证据。存量刷新与 Medkit 的世界文档反查留待 C7/C8 迁移；快照侧索引也继续服务快照内引用及离线 Babele 补译。
+桌边检索只发布快照轻索引与身份证据。世界刷新以自身出处或 Truesight 的有效成员关系识别条目；本地世界文档反查仅留给 C8 的 Medkit 候选。快照侧索引继续服务快照内引用及离线 Babele 补译。
 
 ```mermaid
 flowchart TD
@@ -245,10 +246,15 @@ flowchart TD
     end
 
     subgraph SG_REF["B. 存量世界文档可控刷新 (world-refresh-service + world-refresh)"]
-        S4_WDOC[("世界目录 / 角色内嵌文档 (含历史无标记条目)")] --> S4_SCAN["只读 scanWorldUpdates 对齐激活快照并分类 6 类差异状态"]
-        S4_SCAN --> S4_PLAN["buildWorldDocumentRefreshPlan: 检测外部接管、定制立绘与角色已选进度"]
-        S4_PLAN --> S4_APPLY["GM 执行 applyWorldUpdates (text / mechanics / full)"]
-        S4_APPLY --> S4_PROT["真实 CPR/GPS/MISC 接管全量保护机械字段仅放行 text · Neptunium Medkit 条目同步指纹"]
+        S4_WDOC[("世界目录 / 角色内嵌物品")] --> S4_IDENTITY{"有自身出处？"}
+        S4_IDENTITY -->|"有：prop + key"| S4_ENTRY["目标快照索引条目"]
+        S4_IDENTITY -->|"无：GM 勾选包含未标记文档"| S4_GROUP["以世界 UUID 读取有效组"]
+        S4_GROUP -->|"恰好一个 Neptunium 虚拟 UUID"| S4_ENTRY
+        S4_GROUP -->|"目录不可读 / 未成组 / 零或多个虚拟条目"| S4_SKIP["报告原因，不更新"]
+        S4_ENTRY --> S4_TARGET["同一导入管线：重转 base + 可见成员（自身不供材）→ document + provenance"]
+        S4_TARGET --> S4_PLAN["只读比较：文本 / 机制 / 视觉的可更新字段、出处变化与保护项"]
+        S4_PLAN --> S4_APPLY["GM 选择文档与模式：text / mechanics / visual / full"]
+        S4_APPLY --> S4_PROT["重新识别和组装，按实况应用补丁；保护 GM 美术、角色进度与外部接管"]
     end
 
     subgraph SG_BAB["C. 离线静态 Babele 补缺 CLI (tools/babele-gap-pack.mjs + tools/lib/babele/)"]
@@ -259,7 +265,7 @@ flowchart TD
         S4_SAN["name-sanitizer 静态净化译名"] --> S4_GEN
     end
 
-    S4_PROOF -.->|"C7 迁移前：就绪目录的同组 UUID 辅助反查"| S4_SCAN
+    S4_PROOF -->|"catalog.read：确定性或已审核的有效成员"| S4_GROUP
     S4_MAT --> S4_WDOC
 ```
 
@@ -270,6 +276,17 @@ flowchart TD
 | 构建轻量索引 | [spell-pairing.mjs](module/scripts/domain/builder/spell-pairing.mjs) 区分缺失环阶与戏法；[entity-pairing.mjs](module/scripts/domain/builder/entity-pairing.mjs) 通过母项与来源解析子职全名，并调用 [virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs) 从结构轨提取物品分类、基础物品及加值、种族类型、专长类别与前置条件。字段定义见 [snapshot.d.ts](types/snapshot.d.ts)；不改双语配对键。 |
 | 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`。旧快照不加载正文补证、不自动迁移。 |
 | 注册与验证 | [ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs) 以同一行构造 Quick Insert 检索项和 Bifrost `pack.index`，先注册有效补充书目，再注册 `delivery: "fallback"` 合集。[消费者回归测试](tests/truesight-identity.test.mjs) 让同级 Truesight 直接描述并投影这些索引，验证免审成员与拒绝原因；[契约第三节](ECOSYSTEM_CONTRACT.md#三虚拟合集与-bifrost-桥接契约) 列出逐类型字段。 |
+
+**世界刷新怎样使用同一份组装结果**：
+
+| 阶段 | 源码与职责 |
+| --- | --- |
+| 识别 | [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的 `resolveSnapshotEntryForDocument` 优先按文档身份查目标快照。未标记文档使用实时 UUID（包括 `Actor.<id>.Item.<id>`）读 Truesight v1；只从唯一同组虚拟 UUID 经[已发布索引的 UUID 映射](module/scripts/runtime/ecosystem-bridge.mjs)取 `prop/key`。缺少证据不查名称、来源或候选相似度。 |
+| 重新组装 | [world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) 调用[导入准备入口](module/scripts/runtime/importer.mjs)重转底座并调用 [composeDocument](module/scripts/domain/compose.mjs)。成员可证明身份，但目标及其内嵌条目不能为自己提供素材。扫描只绑定已有依赖；仅应用允许的机制时可物化缺少的依赖。刷新不探测或执行 Medkit 移交。 |
+| 比较与应用 | [world-refresh.mjs](module/scripts/domain/world-refresh.mjs) 从同一目标计算分类字段差异和选定维度的 Foundry 补丁。[世界刷新页](module/scripts/runtime/world-refresh-tab.mjs) 按维度展示差异、机制来源变化及保护项。应用不重放扫描时的补丁，组装后复核身份、读取最新文档再写入。 |
+| 安全边界 | 新导入的立绘、Token 与内嵌图标在自身 `flags.neptunium.appliedVisuals` 记录上次交付的路径与来源。当前槽与该记录不同即保留；旧文档无记录时只替换占位图。成长选项、消耗与笔记沿用字段级保护；CPR/GPS/MISC 接管时只放行文本并保护英文原名，单独选择接管 NPC 的内嵌物品也不能绕过此保护。Neptunium 管理的 Medkit 物品仅随机制更新指纹。 |
+
+`text` 只更新文本，`mechanics` 只更新规则与机制出处，`visual` 只更新可替换的美术槽，`full` 是三者之和，均受上述保护。未标记文档可单独刷新一维；GM 选择完整刷新才认领其身份（外部接管除外），避免把未采用的机制记作 Neptunium 出处。扫描、快照切换和成员变化均不自动认领。
 
 ---
 

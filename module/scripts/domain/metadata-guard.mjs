@@ -33,7 +33,7 @@ const EMBEDDED_FEATURE_IDENTITY_KEYS = Object.freeze([
  * @param {unknown} value
  * @returns {value is NeptuniumFlags}
  */
-function isTopLevelNeptuniumFlags(value) {
+export function isTopLevelNeptuniumFlags(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const obj = /** @type {Record<string, unknown>} */ (value);
   return obj.schemaVersion === 1 && typeof obj.key === "string" && obj.key.length > 0;

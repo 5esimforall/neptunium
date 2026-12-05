@@ -382,15 +382,14 @@ test("world refresh tab reports scan and apply outcomes through the shared feedb
       source: "PHB",
       existingSnapshotId: "snap-old",
       claimed: true,
-      matchTier: "exact",
+      identifiedBy: "provenance",
       status: "text-changed",
       textChanged: true,
       mechanicsChanged: false,
       visualChanged: false,
-      changes: [{ field: "description", label: "描述" }],
+      changes: [{ path: "system.description.value", category: "text", label: "description" }],
       preservedCustomizations: [],
       skippedReasons: [],
-      ambiguousCandidates: [],
       error: null,
     };
     let scanError = null;
@@ -427,10 +426,10 @@ test("world refresh tab reports scan and apply outcomes through the shared feedb
             counts: {
               "text-changed": 1,
               "mechanics-changed": 0,
-              "both-changed": 0,
+              "multiple-changed": 0,
               "up-to-date": 0,
               "missing-in-snapshot": 0,
-              ambiguous: 0,
+              unidentified: 0, error: 0, "visual-changed": 0,
             },
             entries: [entry],
           };

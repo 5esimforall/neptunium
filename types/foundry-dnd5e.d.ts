@@ -1,7 +1,6 @@
-import type { ComposeHints, CompositionProvenance } from "./compose.d.ts";
+import type { ComposeHints, CompositionProvenance, VisualSource } from "./compose.d.ts";
 import type {
   CorrespondenceMatchResult,
-  CorrespondenceTier,
   DeliverySummary,
   FoundryEntryDescriptor,
   LocalMechanicsReuseMode,
@@ -312,7 +311,17 @@ export interface Dnd5eSpellSystemData {
   advancement: unknown[];
 }
 
+/** Last asset actually delivered to a slot; absent on documents predating dimensional refresh. */
+export interface AppliedArtwork {
+  path: string;
+  source: VisualSource;
+  uuid: string | null;
+  recipeId: string | null;
+}
+export type AppliedVisuals = Partial<Record<"img" | "token", AppliedArtwork>>;
+
 export interface NeptuniumFlags {
+  appliedVisuals?: AppliedVisuals;
   schemaVersion: 1;
   snapshotId: string;
   key: string;
@@ -473,6 +482,25 @@ export interface SrdSpellLike {
     [moduleId: string]: unknown;
   };
 }
+
+export interface ResolveSnapshotEntryOptions {
+  snapshotId?: string | null;
+  /** Defaults to true for recognition. World refresh opts in explicitly. */
+  includeUnclaimed?: boolean;
+}
+
+export type SnapshotEntryResolutionReason =
+  | "no-active-snapshot" | "snapshot-index-failed" | "invalid-identity" | "document-type-mismatch" | "missing-in-snapshot"
+  | "unclaimed-disabled" | "missing-document-uuid" | "truesight-unavailable" | "truesight-not-ready"
+  | "truesight-failed" | "not-grouped" | "no-neptunium-member" | "multiple-neptunium-members";
+
+export type SnapshotEntryResolution =
+  | { resolved: true; via: "provenance" | "truesight"; snapshotId: string; prop: EntityType; key: string;
+      entry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry }
+  | { resolved: false; reason: SnapshotEntryResolutionReason; memberStatus?: string };
+
+export type ResolveSnapshotEntryForDocument =
+  (doc: unknown, options?: ResolveSnapshotEntryOptions) => Promise<SnapshotEntryResolution>;
 
 export interface WorldDocumentSnapshotMatchOptions {
   snapshotId?: string | null;
@@ -697,7 +725,12 @@ export interface ItemImportOptions {
 }
 
 /** Transient preparation/creation context; never persisted on an Item. */
-export interface ItemPreparationOptions extends ItemImportOptions {
+export interface ComposeMemberScope {
+  /** The refresh target (and its children) may establish membership but must not donate to itself. */
+  excludeDocumentUuid?: string;
+}
+
+export interface ItemPreparationOptions extends ItemImportOptions, ComposeMemberScope {
   targetId?: string;
 }
 export interface ItemDeliveryOptions extends ItemImportOptions {
@@ -795,6 +828,7 @@ export interface Dnd5eNpcEmbeddedItemFlags {
     | NeptuniumFlags
     | {
         section: NpcFeatureSection;
+        appliedVisuals?: AppliedVisuals;
         englishName: string | null;
         rawEnglishName?: string;
         chineseName: string | null;
@@ -1093,7 +1127,7 @@ export interface SpellImporter {
     indexEntry?: MonsterIndexEntry | null,
     options?: { snapshotId?: string | null },
   ): Promise<{ record: MonsterShardRecord; snapshotId: string }>;
-  prepareMonsterDocument(record: MonsterShardRecord, overrides?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
+  prepareMonsterDocument(record: MonsterShardRecord, overrides?: Partial<MonsterConversionOptions> & ComposeMemberScope): Promise<MonsterPreviewResult>;
   /** Match monster spell references to snapshot spell index names for browser display; unmatched references yield `null`. */
   describeMonsterSpellReferences(
     spellReferences: readonly MonsterSpellReference[],
@@ -1109,7 +1143,7 @@ export interface SpellImporter {
   resolveMonsterSpellItems?(
     documentData: Dnd5eNpcDocumentData,
     spellReferences?: readonly MonsterSpellReference[],
-    options?: Partial<MonsterConversionOptions>,
+    options?: Partial<MonsterConversionOptions> & ComposeMemberScope,
   ): Promise<Dnd5eNpcDocumentData>;
   loadEntityRecordForKey?(
     entityType: EntityType,
@@ -1135,6 +1169,8 @@ export interface SpellImporter {
     targetId?: string,
     overrides?: Partial<GenericItemConversionOptions> & ItemImportOptions,
   ): Promise<unknown>;
+  resolveSnapshotEntryForDocument: ResolveSnapshotEntryForDocument;
+  /** Medkit compatibility only; remove in C8. */
   matchWorldDocumentToSnapshot?(
     worldDoc: unknown,
     options?: WorldDocumentSnapshotMatchOptions,
@@ -1440,7 +1476,8 @@ export interface LiveVerificationSummary {
   advancement: LiveAdvancementBundleResult[] | null;
 }
 
-export type WorldRefreshMode = "text" | "mechanics" | "full";
+export type WorldRefreshDimension = "text" | "mechanics" | "visual";
+export type WorldRefreshMode = WorldRefreshDimension | "full";
 
 export type WorldRefreshDocumentName = "Item" | "Actor" | "RollTable" | "JournalEntry";
 
@@ -1448,9 +1485,11 @@ export type WorldRefreshDiffStatus =
   | "up-to-date"
   | "text-changed"
   | "mechanics-changed"
-  | "both-changed"
+  | "visual-changed"
+  | "multiple-changed"
   | "missing-in-snapshot"
-  | "ambiguous";
+  | "unidentified"
+  | "error";
 
 export interface WorldRefreshExternalTakeoverInfo {
   detected: boolean;
@@ -1461,9 +1500,14 @@ export interface WorldRefreshExternalTakeoverInfo {
 
 export interface WorldRefreshFieldChange {
   path: string;
-  category: "text" | "mechanics" | "visual";
+  category: WorldRefreshDimension;
   label: string;
-  summary?: string;
+  sourceChange?: { from: WorldRefreshMechanicsCredit; to: WorldRefreshMechanicsCredit };
+}
+
+export interface WorldRefreshMechanicsCredit {
+  source: string | null;
+  detail: string | null;
 }
 
 export interface WorldRefreshEmbeddedOps {
@@ -1511,7 +1555,7 @@ export interface WorldRefreshScanOptions {
   onlyChanged?: boolean;
 }
 
-export interface WorldRefreshScanEntry {
+export interface WorldRefreshScanEntry extends WorldRefreshComparison {
   uuid: string;
   id: string;
   documentName: WorldRefreshDocumentName;
@@ -1526,25 +1570,9 @@ export interface WorldRefreshScanEntry {
   existingSnapshotId: string | null;
   targetSnapshotId: string;
   claimed: boolean;
-  matchTier: CorrespondenceTier | null;
-  status: WorldRefreshDiffStatus;
-  textChanged: boolean;
-  mechanicsChanged: boolean;
-  visualChanged: boolean;
-  snapshotMismatch: boolean;
-  conversionHashMismatch: boolean;
-  changes: WorldRefreshFieldChange[];
-  preservedCustomizations: string[];
-  skippedReasons: string[];
-  externalTakeover: WorldRefreshExternalTakeoverInfo;
-  ambiguousCandidates: Array<{
-    key: string;
-    prop: EntityType;
-    source: string | null;
-    rulesEdition: RulesEdition;
-    englishName: string | null;
-    chineseName: string | null;
-  }>;
+  identifiedBy: "provenance" | "truesight" | null;
+  memberStatus?: string;
+  provenance: CompositionProvenance | null;
   error: string | null;
 }
 
@@ -1624,6 +1652,8 @@ export interface NeptuniumModuleApi {
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
   previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions> & ItemPreparationOptions): Promise<GenericEntityPreviewResult>;
   importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions> & ItemImportOptions): Promise<unknown>;
+  resolveSnapshotEntryForDocument: ResolveSnapshotEntryForDocument;
+  /** Medkit compatibility only; remove in C8. */
   matchWorldDocumentToSnapshot?(
     worldDoc: unknown,
     options?: WorldDocumentSnapshotMatchOptions,

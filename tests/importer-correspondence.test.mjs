@@ -803,6 +803,7 @@ test("main.mjs registers localMechanicsReuseMode world setting and exposes match
     assert.equal(typeof mechDef.onChange, "function");
     assert.equal(registeredSettings.has("neptunium.reuseLocalVisuals"), false);
     assert.equal(registeredSettings.has("neptunium.reuseSettingsMigratedV2"), false);
+    assert.equal(typeof mod.api.resolveSnapshotEntryForDocument, "function");
     assert.equal(typeof mod.api.matchWorldDocumentToSnapshot, "function");
   } finally {
     globalThis.Hooks = prevHooks;

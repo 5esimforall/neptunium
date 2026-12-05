@@ -9,7 +9,7 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 | 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
 | --- | --- | --- |
 | **Neptunium** | 5etools 离线双语快照、按需转换与按维度组装、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供携带确定性对应证据的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
-| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；组装的外部成员只来自当前客户端 [catalog API v1](../truesight/module/README.md#目录与状态) 的有效成员投影（确定性对应 + 已审核关系）；不发布审核、不改组。存量刷新和 Medkit 仍沿用已有的世界文档反查路径。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
+| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；组装的外部成员只来自当前客户端 [catalog API v1](../truesight/module/README.md#目录与状态) 的有效成员投影（确定性对应 + 已审核关系）；不发布审核、不改组。未标记世界文档仅凭有效组中的唯一 Neptunium 虚拟条目参与刷新；旧世界文档反查仅供 Medkit 过渡使用。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 通过 Bifrost `delivery: "fallback"` 让位给冷库与热合集，并通过 `libWrapper` 声明互跳各自拖放载荷，绝不直接调用 Cold Fish API、索引或读取冷库分片正文。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
@@ -30,7 +30,7 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | 字段 | 类型 | 语义说明 |
 | --- | --- | --- |
 | `schemaVersion` | `1` | 元数据结构主版本；外部消费方在读取前应校验 `schemaVersion === 1`。 |
-| `snapshotId` | `string` | 来源本地不可变快照标识（如 `2026-04`）。 |
+| `snapshotId` | `string` | 最近导入或完整刷新采用的不可变快照标识（如 `2026-04`）；单维度刷新只更新实际采用维度的出处。 |
 | `key` | `string` | 规范复合身份键，格式为 `<prop>\|<source>\|<name>` 或 `<prop>\|<source>\|<qualifier>\|<name>`（如 `spell\|phb\|fireball`、`classFeature\|phb\|fighter:phb:2\|action surge`；仅中文条目以 `zh:` 为名称前缀，不含 `library` 段）。 |
 | `prop` | `EntityType` | 5etools 源实体类别（`spell`、`monster`、`item`、`feat`、`class`、`subclass`、`classFeature`、`subclassFeature`、`race`、`background`、`optionalfeature`、`action`、`condition`、`table` 等）。 |
 | `source` | `string` | 出版物或自家扩充来源代号（如 `PHB`、`XPHB`、`MM`、`XMM`）。 |
@@ -39,7 +39,7 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `pairingStatus` | `"bilingual" \| "en-only" \| "zh-only"` | 离线双语配对三态。 |
 | `englishName` | `string \| null` | 规范英文原名；供 Truesight、`fvtt-zh-aliases` 与外部自动化工具在纯中文展示名下准确溯源。 |
 | `chineseName` | `string \| null` | 规范中文译名（仅英文条目为 `null`）。 |
-| `conversionHash` | `string` | 转换产物结构指纹，用于快速识别版本变更。 |
+| `conversionHash` | `string` | 最近导入或完整刷新的目标结构指纹；单维度刷新不据此断言其余维度已同步。 |
 | `textLanguage` | `"zh" \| "en" \| "bilingual"` | 文档生成或文本刷新时选用的说明语言策略。 |
 | `automationSource` | `"official-book" \| "srd-reuse" \| "installed-pack" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 组装文档实际采用的本地规则机制来源，不含单次外部移交意向或图标来源。标明是否复用已安装官方规则书、官方 SRD、通过 5.3 安全校验的本地热合集、声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
 | `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被更高或已让位复用取代时自动清理。 |
@@ -49,8 +49,9 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `srdSourceUuid` | `string \| null \| undefined` | Item 记录实际提供同代际机制的真实合集 UUID，仅借图时不填；Actor / RollTable 保留兼容语义，记录实际提供美术的一份合集文档。不写入世界副本或虚拟合集 UUID。 |
 | `sourcePackId` | `string \| null \| undefined` | 当继承本地合集机制（`official-book` / `srd-reuse` / `installed-pack`）时记录来源合集的 `collection` ID。 |
 | `sourcePackLabel` | `string \| null \| undefined` | 提供机制的合集可读名称，不随独立挑选的图标改变。 |
+| `appliedVisuals` | `{ img?, token? }` | 逐槽记录实际交付的 `{path, source, uuid, recipeId}`；后两项无对应来源时为 `null`。美术与机制来源互不替代。旧文档可无此字段；未认领文档的视觉刷新也可单独写入该字段，它不是身份证据。 |
 
-怪物 NPC 的内嵌特性／动作（`Dnd5eNpcEmbeddedItemFlags.neptunium`）采用轻量的节段身份结构（不带 `schemaVersion` 与 `key`）：`{ section: NpcFeatureSection, englishName: string | null, rawEnglishName?: string, chineseName: string | null }`，同样作为纯中文显示下的英文原名溯源依据。
+怪物 NPC 的内嵌特性／动作（`Dnd5eNpcEmbeddedItemFlags.neptunium`）采用轻量的节段身份结构（不带 `schemaVersion` 与 `key`）：`{ section: NpcFeatureSection, englishName: string | null, rawEnglishName?: string, chineseName: string | null, appliedVisuals? }`，同样作为纯中文显示下的英文原名溯源依据。
 
 ### 2. `preUpdate*` 写保护保证
 
@@ -126,14 +127,17 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量 `index/*.json` 离线检索，不加载正文分片。 |
 | `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 只读组装单条原生文档，同时返回逐维度出处 `provenance`（文本、机制、视觉、外部移交及拒绝原因）与投影 `delivery`（含 `visualSources`）；原单一候选诊断 `correspondence` 不再返回。完整出处不写入 flags，预览不创建文档或移交。 |
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
-| `matchWorldDocumentToSnapshot(worldDoc, options?)` | 只读 | 统一将带 `flags.neptunium` 或无标记的历史世界文档无歧义对齐至目标快照；默认 `allowVisualSibling: false`，歧义时显式返回候选列表。 |
-| `scanWorldUpdates(options?)` | 只读 | 只读扫描世界文档（可选含角色卡内嵌物品与无标记旧版文档）相对激活快照的差异状态（`up-to-date` / `text-changed` / `mechanics-changed` / `both-changed` / `missing-in-snapshot` / `ambiguous`），绝不触发世界写入或依赖物化。 |
+| `resolveSnapshotEntryForDocument(doc, {snapshotId?, includeUnclaimed?}?)` | 只读 | 用自身 `flags.neptunium` 或 Truesight 有效组内唯一的 Neptunium 虚拟 UUID 查快照。成功返回 `{resolved:true, via:"provenance"或"truesight", snapshotId, prop, key, entry}`；失败返回 `{resolved:false, reason, memberStatus?}`。未标记文档需传实时文档或含真实 `uuid` 的对象；此入口默认允许识别它们。 |
+| `matchWorldDocumentToSnapshot(worldDoc, options?)` | 只读，过渡 | 保持旧 Medkit 候选接口及其返回值，由 C8 移除。刷新不再调用。 |
+| `scanWorldUpdates(options?)` | 只读 | 默认只扫已标记文档，可选 `includeActorItems`、`includeUnclaimed`。每项返回 `identifiedBy`、目标 `provenance`、三个维度的变更标记与 `changes[].category`；机制出处变化附 `sourceChange: {from,to}`。状态为 `up-to-date`、`text-changed`、`mechanics-changed`、`visual-changed`、`multiple-changed`、`missing-in-snapshot`、`unidentified` 或 `error`，各文档只计一次。无法识别时由 `skippedReasons` 解释，目录的非成员状态可见于 `memberStatus`，不再列本地候选。 |
 | `openBrowser(options?)` / `syncEcosystem()` | 客户端交互 | 打开并聚焦指定标签页/条目，或显式刷新检索生态同步状态。 |
-| `applyWorldUpdates(options)` | GM 显式写入 | 按 `text` / `mechanics` / `full` 三维度对选定 UUID 执行受控刷新，保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
+| `applyWorldUpdates(options)` | GM 显式写入 | 对选定世界 UUID 重新认定、组装，并按 `text` / `mechanics` / `visual` / `full` 更新。未标记文档须显式启用 `includeUnclaimed`；单维度不认领，未被外部接管的文档可经完整刷新认领。保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
 | `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
 | `importSpell` / `importMonster` / `importEntity` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡。 |
 | `validateRecipe` / `compileRecipe` / `listRecipes` | 只读 / 纯函数 | 校验单条声明式规则配方（`RuleRecipe`）、将其编译为原生 `sideData` 载荷或列举当前已加载配方（`builtin` / `world` / `api`）。 |
 | `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合世界可控刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
+
+`resolveSnapshotEntryForDocument` 拒绝时不会退回名称匹配。快照或出处问题分别返回 `no-active-snapshot`、`snapshot-index-failed`、`missing-in-snapshot`、`invalid-identity` 或 `document-type-mismatch`。未标记文档可能返回 `unclaimed-disabled`、`missing-document-uuid`、`truesight-unavailable`、`truesight-not-ready`、`truesight-failed`、`not-grouped`（可附 `memberStatus`）、`no-neptunium-member` 或 `multiple-neptunium-members`。
 
 ### 2. 生命周期 Hook
 

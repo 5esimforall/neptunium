@@ -64,8 +64,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellPreviewResult} SpellPreviewResult */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} WorldDocumentSnapshotMatchOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult} WorldDocumentSnapshotMatchResult */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
@@ -119,6 +117,27 @@ function extractSideDataSpellTagRefs(sideData, rulesEdition) {
   return out;
 }
 
+/** Record only what was delivered, never the candidate pool. The path lets refresh distinguish a
+ * previous selection from a GM edit, even when both are non-placeholder images.
+ * @param {ComposeBase["document"]} doc
+ * @param {import('../../../types/compose.d.ts').CompositionProvenance["visual"]} visual
+ */
+function stampAppliedVisuals(doc, visual) {
+  /** @param {string} path @param {import('../../../types/compose.d.ts').DimensionSource<import('../../../types/compose.d.ts').VisualSource>} credit */
+  const asset = (path, { source, uuid, recipeId }) => ({ path, source, uuid: uuid ?? null, recipeId: recipeId ?? null });
+  if (!("img" in doc)) return;
+  const img = asset(doc.img, visual.assets?.portrait ?? visual);
+  doc.flags.neptunium.appliedVisuals = { img };
+  if ("prototypeToken" in doc && visual.assets) {
+    doc.flags.neptunium.appliedVisuals.token = asset(doc.prototypeToken.texture.src, visual.assets.token);
+    for (const item of doc.items) {
+      if (item.flags?.neptunium) {
+        item.flags.neptunium.appliedVisuals = { img: asset(item.img, visual.assets.itemIcons[item._id] ?? { source: "base" }) };
+      }
+    }
+  }
+}
+
 /**
  * Create an on-demand entity loader, document assembler, M6 dependency materializer, and Foundry Document importer.
  * @param {{
@@ -144,6 +163,7 @@ function extractSideDataSpellTagRefs(sideData, rulesEdition) {
  *   getJournals?: () => unknown,
  *   getFolders?: () => unknown,
  *   getUser?: () => { id?: string, isGM?: boolean } | null | undefined,
+ *   lookupVirtualEntry?: (uuid: string) => { prop: EntityType, key: string } | null,
  *   getTruesightCatalog?: () => import('../../../types/correspondence.d.ts').TruesightCatalogReader | null | undefined,
  *   canCreateWorldItem?: () => boolean,
  *   createItem?: (data: Record<string, unknown>, context?: Record<string, unknown>) => Promise<unknown>,
@@ -169,6 +189,7 @@ export function createSpellImporter(deps) {
     getJournals = () => (typeof game !== "undefined" ? game.journal : undefined),
     getFolders = () => (typeof game !== "undefined" ? game.folders : undefined),
     getUser = () => (typeof game !== "undefined" ? game.user : undefined),
+    lookupVirtualEntry,
     getTruesightCatalog,
     canCreateWorldItem = () => {
       const user = getUser();
@@ -265,6 +286,7 @@ export function createSpellImporter(deps) {
     getTables,
     getJournals,
     getUser,
+    lookupVirtualEntry,
     getTruesightCatalog,
     resolveActiveSnapshotContext: resolveActiveContext,
   });
@@ -300,7 +322,9 @@ export function createSpellImporter(deps) {
       localMechanicsReuseMode: normalizeLocalMechanicsReuseMode(settings.localMechanicsReuseMode),
       nameMode: options.nameMode ?? settings.defaultNameMode,
     };
-    const members = await entryCatalog.resolveComposeMembers({ prop, key }, { snapshotId, expectedType: "type" in document ? document.type : undefined });
+    const members = await entryCatalog.resolveComposeMembers({ prop, key }, {
+      snapshotId, expectedType: "type" in document ? document.type : undefined, excludeDocumentUuid: options.excludeDocumentUuid,
+    });
     if (getEntityDocumentName(prop) !== "Item" || options.skipExternalProbe || options.targetId?.startsWith("pack:")) {
       return { members, preferences };
     }
@@ -334,6 +358,7 @@ export function createSpellImporter(deps) {
    */
   function composeDelivery(base, inputs) {
     const { document, provenance } = composeDocument({ base, ...inputs });
+    stampAppliedVisuals(document, provenance.visual);
     const delivery = provenanceToDeliverySummary(provenance);
     const srdSourceUuid = document.flags.neptunium.srdSourceUuid ?? null;
     return { document, provenance, delivery, srdSourceUuid, srdReused: Boolean(srdSourceUuid), externalAutomation: delivery.externalAutomation };
@@ -537,8 +562,8 @@ export function createSpellImporter(deps) {
 
     let indexEntry = null;
     if (options?.prop && options?.key) {
-      const byKey = await entryCatalog.getSnapshotIndexLookup(ctx.storePath, targetSnapshotId, options.prop);
-      indexEntry = byKey.get(options.key) ?? null;
+      const byKey = await entryCatalog.getSnapshotIndexLookup(ctx.storePath, targetSnapshotId, options.prop).catch(() => null);
+      indexEntry = byKey?.get(options.key) ?? null;
     }
 
     return {
@@ -834,7 +859,7 @@ export function createSpellImporter(deps) {
    * Convert a monster shard record and enrich portrait, token, and embedded action icons ONLY
    * (never overwriting converted stats, damage, or activities).
    * @param {MonsterShardRecord} record
-   * @param {Partial<MonsterConversionOptions>} [overrides]
+   * @param {Partial<MonsterConversionOptions> & import('../../../types/foundry-dnd5e.d.ts').ComposeMemberScope} [overrides]
    * @returns {Promise<MonsterPreviewResult>}
    */
   async function prepareMonsterDocument(record, overrides = {}) {
@@ -1308,20 +1333,6 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * C7/C8: retire this legacy reverse-matching path when world refresh and Medkit migrate.
-   * Deterministically claim or match a persisted World Document (either carrying `flags.neptunium` or a legacy
-   * non-Neptunium `Item` / `Actor` / `RollTable` / `JournalEntry`) back to an entry in the active snapshot.
-   * Defaults `allowVisualSibling` to `false` so only `"explicit"`, `"strict-identity"`, and `"same-edition-reprint"`
-   * claim world documents unless explicitly requested otherwise.
-   * @param {unknown} worldDoc
-   * @param {WorldDocumentSnapshotMatchOptions} [options]
-   * @returns {Promise<WorldDocumentSnapshotMatchResult>}
-   */
-  async function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
-    return entryCatalog.matchWorldDocumentToSnapshot(worldDoc, options);
-  }
-
-  /**
    * Enumerate available import targets for any M5/M6 entity type (`Item`, `RollTable`, or `JournalEntry`).
    * @param {EntityType} entityType
    * @returns {ImportTargetDescriptor[]}
@@ -1437,7 +1448,7 @@ export function createSpellImporter(deps) {
    * Shared by `importMonsterData` and the M7 World Refresh service so NPC spell lists stay consistent.
    * @param {Dnd5eNpcDocumentData} documentData
    * @param {readonly MonsterSpellReference[]} [spellReferences]
-   * @param {Partial<MonsterConversionOptions>} [options]
+   * @param {Partial<MonsterConversionOptions> & import('../../../types/foundry-dnd5e.d.ts').ComposeMemberScope} [options]
    * @returns {Promise<Dnd5eNpcDocumentData>}
    */
   async function resolveMonsterSpellItems(documentData, spellReferences = [], options = {}) {
@@ -1467,6 +1478,7 @@ export function createSpellImporter(deps) {
                 snapshotId: effectiveSnapshotId,
                 nameMode: options.nameMode,
                 descriptionLanguage: options.descriptionLanguage,
+                excludeDocumentUuid: options.excludeDocumentUuid,
                 skipExternalProbe: true,
               });
               const spellDoc = prepared.document;
@@ -1594,7 +1606,9 @@ export function createSpellImporter(deps) {
     listEntityImportTargets,
     importEntityData,
     importEntityByKey,
-    matchWorldDocumentToSnapshot,
+    resolveSnapshotEntryForDocument: entryCatalog.resolveSnapshotEntryForDocument,
+    // Legacy Medkit matcher, 由 C8 移除。
+    matchWorldDocumentToSnapshot: entryCatalog.matchWorldDocumentToSnapshot,
     inspectSnapshotRecipeHint,
     invalidateCache: entryCatalog.invalidateCache,
   };

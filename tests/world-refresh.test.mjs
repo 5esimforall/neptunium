@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
+import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
+import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
 import { computeNeptuniumMedkitVersion } from "../module/scripts/domain/cpr-medkit.mjs";
 import {
   buildWorldDocumentRefreshPlan,
@@ -103,7 +106,7 @@ function applyFoundryPatch(obj, patch) {
     const last = parts[parts.length - 1];
     if (last.startsWith("-=")) {
       delete cur[last.slice(2)];
-    } else if (value && typeof value === "object" && !Array.isArray(value) && cur[last] && typeof cur[last] === "object" && !Array.isArray(cur[last]) && last !== "neptunium") {
+    } else if (value && typeof value === "object" && !Array.isArray(value) && cur[last] && typeof cur[last] === "object" && !Array.isArray(cur[last])) {
       applyFoundryPatch(/** @type {Record<string, unknown>} */ (cur[last]), /** @type {Record<string, unknown>} */ (value));
     } else {
       cur[last] = structuredClone(value);
@@ -266,7 +269,7 @@ test("domain diff avoids false positives with Foundry DataModel defaults and sep
   const targetBoth = structuredClone(targetMechChanged);
   targetBoth.system.description.value = "<p>新版描述 + 10d6 伤害。</p>";
   const cmpBoth = compareWorldDocumentWithTarget("Item", existing, targetBoth);
-  assert.equal(cmpBoth.status, "both-changed");
+  assert.equal(cmpBoth.status, "multiple-changed");
 
   const planFull = buildWorldDocumentRefreshPlan("Item", existing, targetBoth, "full");
   assert.equal(planFull.hasChanges, true);
@@ -698,7 +701,7 @@ test("domain refresh handles RollTable and JournalEntry selectively while preser
   assert.equal(jrnMech.hasChanges, false);
 });
 
-test("world refresh service scans claimed, actor-owned, missing, and unclaimed/ambiguous docs and isolates batch errors idempotently", async () => {
+test("world refresh service scans claimed, actor-owned, missing, and Truesight-identified/unidentified docs and isolates batch errors idempotently", async () => {
   const spellIndex = [
     {
       key: "spell|official|phb|fireball",
@@ -861,9 +864,16 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
     allowPlayerBrowse: true,
   };
 
+  const virtualEntries = new Map(spellIndex.map(entry => [buildVirtualCompendiumUuid("spell", entry.key), { prop: "spell", key: entry.key }]));
+  let catalog = catalogFixture([
+    [spellIndex[0].key, "2014", "Item.legacyFireball01"],
+    [spellIndex[1].key, "2014", buildVirtualCompendiumUuid("spell", spellIndex[2].key), "Item.legacyAmbig00001"],
+  ], "unreviewed");
   const importer = createSpellImporter({
     snapshotClient,
     getSettings: () => settings,
+    getTruesightCatalog: () => catalog,
+    lookupVirtualEntry: uuid => virtualEntries.get(uuid),
     getPacks: () => [],
   });
 
@@ -936,7 +946,7 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
     },
   });
 
-  // Unclaimed legacy spell with clear 2014 PHB identity -> strict match
+  // Truesight identifies this world spell; its UUID is absent from toObject().
   const unclaimedFireball = createLiveDocStub("Item", {
     _id: "legacyFireball01",
     name: "Fireball",
@@ -953,7 +963,7 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
     flags: {},
   });
 
-  // Unclaimed legacy spell with NO source/edition matching both 2014 PHB and 2024 XPHB Shield -> ambiguous!
+  // Multiple virtual peers in one projected group must never be resolved by a name/book tie-breaker.
   const ambiguousShield = createLiveDocStub("Item", {
     _id: "legacyAmbig00001",
     name: "Shield",
@@ -976,7 +986,6 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
 
   let isGM = true;
   const service = createWorldRefreshService({
-    snapshotClient,
     importer,
     getSettings: () => settings,
     getUser: () => ({ isGM }),
@@ -1002,12 +1011,13 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
   assert.ok(legacyHit);
   assert.equal(legacyHit.claimed, false);
   assert.equal(legacyHit.key, "spell|official|phb|fireball");
-  assert.ok(legacyHit.status === "text-changed" || legacyHit.status === "both-changed");
+  assert.ok(legacyHit.status === "text-changed" || legacyHit.status === "multiple-changed");
 
   const ambigHit = fullScan.entries.find(e => e.uuid === "Item.legacyAmbig00001");
   assert.ok(ambigHit);
-  assert.equal(ambigHit.status, "ambiguous");
-  assert.equal(ambigHit.ambiguousCandidates.length, 2);
+  assert.equal(ambigHit.status, "unidentified");
+  assert.deepEqual(ambigHit.skippedReasons, ["multiple-neptunium-members"]);
+  assert.equal(legacyHit.identifiedBy, "truesight");
 
   const ownedHit = fullScan.entries.find(e => e.uuid === "Actor.pcWizard00000001.Item.pcFireball000001");
   assert.ok(ownedHit);
@@ -1043,10 +1053,33 @@ test("world refresh service scans claimed, actor-owned, missing, and unclaimed/a
 
   assert.equal(claimedFireball.name, "火球术");
   assert.equal(ownedSpell.name, "火球术");
-  // Unclaimed Fireball was claimed with flags.neptunium and text-refreshed while preserving its custom icon!
+  // A partial refresh does not claim the source of unadopted dimensions.
   assert.equal(unclaimedFireball.name, "火球术");
   assert.equal(unclaimedFireball._data.img, "icons/magic/fire/fireball-red.webp");
-  assert.equal(unclaimedFireball.flags.neptunium.key, "spell|official|phb|fireball");
+  assert.equal(unclaimedFireball.flags.neptunium, undefined);
+
+  // Recheck the live projection on apply, not the previous scan result. Never fall back to Fireball's exact name/book.
+  for (const [projection, reason] of [
+    [catalogFixture([[unclaimedFireball.uuid, "2014", "Item.other"]]), "no-neptunium-member"],
+    [catalogFixture([]), "not-grouped"], [catalogFixture([], "not-ready"), "truesight-not-ready"],
+    [null, "truesight-unavailable"], [{ getStatus() { throw Error("broken"); } }, "truesight-failed"],
+  ]) {
+    const previous = catalog;
+    catalog = projection;
+    const before = unclaimedFireball.toObject();
+    const row = (await service.scanWorldUpdates({ includeUnclaimed: true })).entries.find(e => e.uuid === unclaimedFireball.uuid);
+    assert.equal(row.status, "unidentified");
+    assert.deepEqual(row.skippedReasons, [reason]);
+    const denied = await service.applyWorldUpdates({ includeUnclaimed: true, uuids: [unclaimedFireball.uuid], mode: "full" });
+    assert.deepEqual(denied.skipped[0].skippedReasons, [reason]);
+    assert.deepEqual(unclaimedFireball.toObject(), before);
+    catalog = previous;
+  }
+  const claim = await service.applyWorldUpdates({ includeUnclaimed: true, uuids: [unclaimedFireball.uuid], mode: "full" });
+  assert.equal(claim.updated.length, 1);
+  assert.equal(unclaimedFireball.flags.neptunium.key, spellIndex[0].key);
+  assert.equal(unclaimedFireball._data.img, "icons/magic/fire/fireball-red.webp");
+  assert.equal(unclaimedFireball.flags.neptunium.appliedVisuals, undefined, "do not stamp a preserved custom image as delivered");
 
   // 5. Idempotent re-run after transient error resolves: only doc #2 updates; already-updated docs skip cleanly!
   failSecondDoc = false;
@@ -1132,8 +1165,7 @@ test("world refresh service passes materializeDependencies=false during scan/tex
   };
 
   const service = createWorldRefreshService({
-    snapshotClient: /** @type {any} */ (mockClient),
-    importer: /** @type {any} */ (mockImporter),
+    importer: { ...mockImporter, resolveSnapshotEntryForDocument: createEntryCatalog({ snapshotClient: mockClient }).resolveSnapshotEntryForDocument },
     getSettings: () => ({
       activeSnapshotId: "2026-04",
       snapshotStorePath: "neptunium/snapshots",
@@ -1148,12 +1180,15 @@ test("world refresh service passes materializeDependencies=false during scan/tex
   await service.scanWorldUpdates();
   currentPhase = "text";
   await service.applyWorldUpdates({ uuids: ["Item.cls0000000000001"], mode: "text" });
+  currentPhase = "visual";
+  await service.applyWorldUpdates({ uuids: ["Item.cls0000000000001"], mode: "visual" });
   currentPhase = "mechanics";
   await service.applyWorldUpdates({ uuids: ["Item.cls0000000000001"], mode: "mechanics" });
 
   assert.deepEqual(calls, [
     { phase: "scan", materializeDependencies: false },
     { phase: "text", materializeDependencies: false },
+    { phase: "visual", materializeDependencies: false },
     { phase: "mechanics", materializeDependencies: true },
   ]);
   assert.equal(liveClass._data.system.levels, 3, "class levels preserved after mechanics refresh");
@@ -1181,10 +1216,10 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
           counts: {
             "up-to-date": 0,
             "text-changed": 1,
-            "mechanics-changed": 1,
-            "both-changed": 0,
+            "mechanics-changed": 0,
+            "multiple-changed": 1,
             "missing-in-snapshot": 0,
-            ambiguous: 0,
+            unidentified: 0, error: 0, "visual-changed": 0,
           },
           entries: [
             {
@@ -1202,7 +1237,7 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
               existingSnapshotId: "2026-03",
               targetSnapshotId: "2026-04",
               claimed: true,
-              matchTier: "explicit",
+              identifiedBy: "provenance",
               status: "text-changed",
               textChanged: true,
               mechanicsChanged: false,
@@ -1213,7 +1248,6 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
               preservedCustomizations: ["custom-portrait"],
               skippedReasons: [],
               externalTakeover: { detected: false, modules: [], protectEnglishName: false, protectMechanics: false },
-              ambiguousCandidates: [],
               error: null,
             },
             {
@@ -1231,18 +1265,18 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
               existingSnapshotId: "2026-03",
               targetSnapshotId: "2026-04",
               claimed: true,
-              matchTier: "explicit",
-              status: "mechanics-changed",
+              identifiedBy: "provenance",
+              status: "multiple-changed",
               textChanged: false,
               mechanicsChanged: true,
-              visualChanged: false,
+              visualChanged: true,
               snapshotMismatch: true,
               conversionHashMismatch: true,
-              changes: [{ path: "system.attributes.ac", category: "mechanics", label: "ac" }],
+              changes: [{ path: "system.attributes.ac", category: "mechanics", label: "ac" },
+                { path: "prototypeToken.texture.src", category: "visual", label: "token" }],
               preservedCustomizations: ["custom-biography"],
               skippedReasons: [],
               externalTakeover: { detected: false, modules: [], protectEnglishName: false, protectMechanics: false },
-              ambiguousCandidates: [],
               error: null,
             },
           ],
@@ -1367,12 +1401,20 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
 
     // Switch mode to "full" -> selects both text & mechanics changed entries
     const modeSelect = findAll(root, n => hasClass(n, "np-refresh-mode-select"))[0];
+    assert.equal(modeSelect.getAttribute("aria-label"), "NEPTUNIUM.WorldRefresh.ModeLabel");
+    assert.equal(findAll(root, n => n.tagName === "OPTION" && n.value === "visual").length > 0, true);
+    assert.equal(findAll(root, n => hasClass(n, "np-refresh-visual")).length, 1);
+    modeSelect.value = "visual";
+    modeSelect.onchange();
+    applyBtn.onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(applyCalls[1], { uuids: ["Actor.mechDoc1"], mode: "visual" });
     modeSelect.value = "full";
     modeSelect.onchange();
     applyBtn.onclick();
     await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(applyCalls.length, 2);
-    assert.deepEqual(applyCalls[1], { uuids: ["Item.textDoc1", "Actor.mechDoc1"], mode: "full" });
+    assert.equal(applyCalls.length, 3);
+    assert.deepEqual(applyCalls[2], { uuids: ["Item.textDoc1", "Actor.mechDoc1"], mode: "full" });
 
     // A player cannot reach the tab: the button is hidden and requests for it open the Spells tab
     isGM = false;
@@ -1632,12 +1674,10 @@ test("regression: NPC embedded item ActiveEffect changes propagate through embed
 
   // 2. Runtime service applies embedded item ActiveEffect ops onto the live embedded Item & second pass is 100% idempotent
   const service = createWorldRefreshService({
-    snapshotClient: /** @type {any} */ ({
-      async fetchMonsterIndex() {
-        return [{ key: "monster|mm|giant spider", source: "MM", rulesEdition: "2014" }];
-      },
-    }),
     importer: /** @type {any} */ ({
+      resolveSnapshotEntryForDocument: createEntryCatalog({ snapshotClient: { async fetchMonsterIndex() {
+        return [{ key: "monster|mm|giant spider", source: "MM", rulesEdition: "2014" }];
+      } } }).resolveSnapshotEntryForDocument,
       async resolveActiveContext() {
         return { snapshotId: "2026-04", storePath: "neptunium/snapshots" };
       },
@@ -1812,12 +1852,10 @@ test("world refresh service passes neptuniumSkipExternalHandover when creating e
   };
 
   const service = createWorldRefreshService({
-    snapshotClient: /** @type {any} */ ({
-      async fetchMonsterIndex() {
-        return [{ key: "monster|mm|cultist", source: "MM", rulesEdition: "2014" }];
-      },
-    }),
     importer: /** @type {any} */ ({
+      resolveSnapshotEntryForDocument: createEntryCatalog({ snapshotClient: { async fetchMonsterIndex() {
+        return [{ key: "monster|mm|cultist", source: "MM", rulesEdition: "2014" }];
+      } } }).resolveSnapshotEntryForDocument,
       async resolveActiveContext() {
         return { snapshotId: "2026-05", storePath: "neptunium/snapshots" };
       },
@@ -1848,4 +1886,198 @@ test("world refresh service passes neptuniumSkipExternalHandover when creating e
   assert.ok(itemCreateCall);
   assert.equal(itemCreateCall.ctx.keepId, true);
   assert.equal(itemCreateCall.ctx.neptuniumSkipExternalHandover, true);
+});
+
+test("refresh recomposes from the same members as import: book replaces SRD, visuals are independent, target never donates", async () => {
+  const snapshotId = "current";
+  const identity = { key: "spell|xphb|signal", prop: "spell", source: "XPHB", rulesEdition: "2024",
+    library: "official", englishName: "Signal", chineseName: "信号" };
+  const record = { identity, auditNotes: [], pairingStatus: "bilingual",
+    english: { name: "Signal", source: "XPHB", level: 1, school: "V", entries: ["Send a signal."] },
+    chinese: { name: "信号", source: "XPHB", entries: ["发出一道信号。"] } };
+  const snapshotClient = {
+    async fetchSpellIndex() { return [{ ...identity, bucket: "00" }]; },
+    async fetchSpellRecord() { return record; },
+  };
+  const settings = { activeSnapshotId: snapshotId, snapshotStorePath: "store", defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh", localMechanicsReuseMode: "all" };
+  const img = { srd: "modules/dnd5e/srd.webp", book: "modules/book/signal.webp", gm: "worlds/test/gm.webp" };
+  const donor = (collection, id) => ({
+    collection, documentName: "Item", metadata: { label: id }, uuid: `Compendium.${collection}.Item.${id}`,
+    async getDocument() { return { type: "spell", img: img[id],
+      system: { source: { rules: "2024" }, activities: { [id]: { _id: id, type: "utility" } } } }; },
+  });
+  const srd = donor("dnd5e.spells24", "srd");
+  const book = donor("dnd-players-handbook.spells", "book");
+  let packs = [srd];
+  const uuid = "Item.signal";
+  let projection = catalogFixture([[identity.key, "2024", srd.uuid, uuid]]);
+  const items = [];
+  const importer = createSpellImporter({
+    snapshotClient, getSettings: () => settings, getPacks: () => packs, getTruesightCatalog: () => projection,
+    getItems: () => items, canCreateWorldItem: () => true, createItem: async data => data,
+  });
+  const initial = (await importer.prepareSpellDocument(record, { nameMode: "en", descriptionLanguage: "en" })).document;
+  initial.flags.neptunium.snapshotId = "prior";
+  initial.flags.neptunium.chineseName = "旧快照译名";
+  const live = createLiveDocStub("Item", { _id: "signal", ...initial });
+  items.push(live);
+  assert.equal(live.flags.neptunium.automationSource, "srd-reuse");
+  assert.equal(live.flags.neptunium.appliedVisuals.img.path, img.srd);
+  await live.update({ img: img.gm });
+
+  const service = createWorldRefreshService({ importer, getSettings: () => settings,
+    getUser: () => ({ isGM: true }), getWorldCollections: () => ({ items }) });
+  const scan = async () => (await service.scanWorldUpdates()).entries[0];
+  const apply = mode => service.applyWorldUpdates({ uuids: [uuid], mode });
+  // A self-only group must not turn the GM's custom art into the new baseline.
+  projection = catalogFixture([[identity.key, "2024", uuid]]);
+  const self = await scan();
+  assert.equal(self.provenance.visual.source, "base");
+  assert.equal(self.provenance.existingWorldUuid, null);
+  assert.ok(self.preservedCustomizations.includes("custom-portrait"));
+
+  packs = [srd, book];
+  projection = catalogFixture([[identity.key, "2024", srd.uuid, book.uuid, uuid]]);
+  const row = await scan();
+  assert.equal(row.provenance.mechanics.uuid, book.uuid);
+  assert.equal(row.visualChanged, false);
+  assert.deepEqual(row.changes.find(c => c.sourceChange).sourceChange, {
+    from: { source: "srd-reuse", detail: "srd" }, to: { source: "official-book", detail: "book" },
+  });
+  assert.equal((await apply("mechanics")).updated.length, 1);
+  assert.equal(live.name, initial.name);
+  assert.deepEqual(live._data.system.description, initial.system.description);
+  assert.equal(live._data.img, img.gm);
+  assert.equal(live.flags.neptunium.appliedVisuals.img.path, img.srd);
+  assert.equal(live.flags.neptunium.textLanguage, "en");
+  assert.equal(live.flags.neptunium.chineseName, "旧快照译名");
+  assert.equal(live.flags.neptunium.automationSource, "official-book");
+  assert.deepEqual(Object.keys(live._data.system.activities), ["book"]);
+
+  // The donor's art can change again. Restoring the last delivered image opts the slot back into tracking.
+  await live.update({ img: img.srd });
+  const before = live.toObject();
+  assert.equal((await apply("visual")).updated.length, 1);
+  assert.equal(live._data.img, img.book);
+  assert.equal(live.flags.neptunium.appliedVisuals.img.uuid, book.uuid);
+  assert.deepEqual(live._data.system, before.system);
+  assert.equal(live.name, before.name);
+  const { appliedVisuals: _oldArt, ...oldCredits } = before.flags.neptunium;
+  const { appliedVisuals: _newArt, ...newCredits } = live.flags.neptunium;
+  assert.deepEqual(newCredits, oldCredits);
+  assert.equal(newCredits.snapshotId, "prior");
+  assert.equal((await apply("visual")).updated.length, 0);
+  assert.equal((await apply("full")).updated.length, 1);
+
+  const preview = await importer.prepareSpellDocument(record);
+  const imported = await importer.importSpellData(preview.document);
+  for (const field of ["name", "system", "effects", "img"]) assert.deepEqual(live._data[field], imported[field]);
+  assert.deepEqual(live.flags.neptunium, imported.flags.neptunium);
+  assert.equal((await scan()).status, "up-to-date");
+  assert.equal((await apply("full")).updated.length, 0);
+
+  // Source attribution is itself a mechanical diff, even when the next source has identical activities.
+  projection = catalogFixture([[identity.key, "2024", srd.uuid, uuid]]);
+  srd.getDocument = async () => ({ type: "spell", img: img.book, system: { source: { rules: "2024" }, activities: before.system.activities } });
+  const sameFields = await scan();
+  assert.deepEqual(sameFields.changes.filter(c => c.category === "mechanics").map(c => c.path), ["flags.neptunium.automationSource"]);
+  assert.equal((await apply("mechanics")).updated.length, 1);
+  assert.equal(live.flags.neptunium.srdSourceUuid, srd.uuid);
+  projection = catalogFixture([]);
+  assert.equal((await apply("mechanics")).updated.length, 1);
+  for (const field of ["srdSourceUuid", "sourcePackId", "sourcePackLabel"]) assert.ok(!live.flags.neptunium[field]);
+});
+
+test("visual refresh tracks portrait, token and embedded icon separately; provider takeover only accepts text, even on Actors", () => {
+  const stamp = path => ({ path, source: "base", uuid: null, recipeId: null });
+  const npc = makeSpellDoc({ name: "狼", type: "npc", system: { details: {}, abilities: { dex: { value: 10 } } } });
+  const flags = npc.flags.neptunium;
+  flags.prop = "monster";
+  npc.img = "worlds/test/custom.webp";
+  npc.prototypeToken = { texture: { src: "modules/art/old-token.webp" }, name: "GM token name" };
+  flags.appliedVisuals = { img: stamp("modules/art/old-portrait.webp"), token: stamp(npc.prototypeToken.texture.src) };
+  npc.items = [{ _id: "bite", type: "feat", name: "咬击", img: "modules/art/bite.webp", system: {},
+    flags: { neptunium: { section: "action", englishName: "Bite", appliedVisuals: { img: stamp("modules/art/bite.webp") } } } }];
+  const target = structuredClone(npc);
+  target.img = "modules/art/portrait.webp";
+  target.prototypeToken.texture.src = "modules/art/token.webp";
+  target.flags.neptunium.appliedVisuals = { img: stamp(target.img), token: stamp(target.prototypeToken.texture.src) };
+  target.items[0].img = "modules/art/new-bite.webp";
+  target.items[0].flags.neptunium.appliedVisuals.img = stamp(target.items[0].img);
+  const cmp = compareWorldDocumentWithTarget("Actor", npc, target);
+  assert.equal(cmp.status, "visual-changed");
+  const plan = buildWorldDocumentRefreshPlan("Actor", npc, target, "visual");
+  assert.equal(plan.documentUpdate.img, undefined);
+  assert.equal(plan.documentUpdate["prototypeToken.texture.src"], target.prototypeToken.texture.src);
+  assert.equal(plan.documentUpdate["prototypeToken.name"], undefined);
+  assert.equal(plan.embeddedItemOps.update[0].img, target.items[0].img);
+  assert.ok(plan.preservedCustomizations.includes("custom-portrait"));
+  npc.prototypeToken.texture.src = "icons/svg/eye.svg"; // Even a placeholder can be a deliberate GM edit.
+  const custom = buildWorldDocumentRefreshPlan("Actor", npc, target, "visual");
+  assert.equal(custom.documentUpdate["prototypeToken.texture.src"], undefined);
+  assert.ok(custom.preservedCustomizations.includes("custom-token"));
+
+  npc.flags["gambits-premades"] = { gpsUuid: "wolf" };
+  target.system.details.biography = { value: "新传记" };
+  target.system.abilities.dex.value = 18;
+  target.items[0].system.activities = { bite: { _id: "bite", type: "attack" } };
+  target.items.push({ _id: "new", type: "feat", name: "New" });
+  for (const mode of ["mechanics", "visual", "full"]) {
+    const blocked = buildWorldDocumentRefreshPlan("Actor", npc, target, mode);
+    assert.deepEqual(blocked.embeddedItemOps, { create: [], update: [], deleteIds: [] });
+    assert.deepEqual(blocked.appliedPaths, mode === "full" ? ["system.details.biography.value"] : []);
+    assert.equal(blocked.hasChanges, mode === "full");
+  }
+  const protectedDiff = compareWorldDocumentWithTarget("Actor", npc, target);
+  assert.equal(protectedDiff.status, "text-changed");
+  assert.equal(protectedDiff.visualChanged, false);
+  const ownedItem = createLiveDocStub("Item", npc.items[0], { parentActorUuid: "Actor.wolf" });
+  ownedItem.parent = npc; // The UI can also select this embedded Item independently of its Actor.
+  assert.equal(detectExternalAutomationTakeover(ownedItem).protectMechanics, true);
+  assert.equal(buildWorldDocumentRefreshPlan("Item", ownedItem, target.items[0], "full").hasChanges, false);
+  assert.equal(compareWorldDocumentWithTarget("Item", ownedItem, target.items[0]).status, "up-to-date");
+});
+
+test("mechanics refresh keeps an applied advancement even if the new source removed it", () => {
+  const item = makeSpellDoc({ type: "class" });
+  const chosen = { _id: "choice", type: "ItemChoice", level: 2, value: { added: { spell: "Item.original" } } };
+  item.system.advancement = [chosen, { _id: "unused", type: "Trait", level: 3, value: {} }];
+  const target = structuredClone(item);
+  target.system.advancement = [];
+  const plan = buildWorldDocumentRefreshPlan("Item", item, target, "mechanics");
+  assert.deepEqual(plan.documentUpdate["system.advancement"], [chosen]);
+  applyFoundryPatch(item, plan.documentUpdate);
+  assert.equal(buildWorldDocumentRefreshPlan("Item", item, target, "mechanics").hasChanges, false);
+});
+
+test("apply does not replay recognition or customization captured before asynchronous composition", async () => {
+  const doc = createLiveDocStub("Item", makeSpellDoc({ name: "旧文本", flags: {} }));
+  const target = makeSpellDoc({ name: "新文本", img: "icons/art/new.webp" });
+  const origin = target.flags.neptunium;
+  const virtual = buildVirtualCompendiumUuid("spell", origin.key);
+  let projection = catalogFixture([[doc.uuid, "2014", virtual]]);
+  const resolved = createEntryCatalog({
+    snapshotClient: { fetchSpellIndex: async () => [origin] },
+    getTruesightCatalog: () => projection, lookupVirtualEntry: () => origin,
+  }).resolveSnapshotEntryForDocument;
+  let onPrepare = () => { projection = catalogFixture([]); };
+  const svc = createWorldRefreshService({
+    importer: { resolveActiveContext: async () => ({ snapshotId: "new", storePath: "store" }),
+      resolveSnapshotEntryForDocument: resolved, loadRecordForKey: async () => ({ record: {} }),
+      async prepareSpellDocument() { await onPrepare(); return { document: target }; } },
+    getSettings: () => ({ defaultNameMode: "zh", defaultDescriptionLanguage: "zh" }),
+    getWorldCollections: () => ({ items: [doc] }), getUser: () => ({ isGM: true }),
+  });
+  const refresh = () => svc.applyWorldUpdates({ uuids: [doc.uuid], includeUnclaimed: true, mode: "full" });
+  assert.deepEqual((await refresh()).skipped[0].skippedReasons, ["not-grouped"]);
+  assert.equal(doc.flags.neptunium, undefined);
+  projection = catalogFixture([[doc.uuid, "2014", virtual]]);
+  await doc.update({ img: "icons/svg/eye.svg" });
+  onPrepare = () => doc.update({ img: "worlds/gm/edited-during-load.webp" });
+  const result = await refresh();
+  assert.equal(result.updated.length, 1);
+  assert.ok(result.updated[0].preservedCustomizations.includes("custom-portrait"));
+  assert.equal(doc.name, "新文本");
+  assert.equal(doc._data.img, "worlds/gm/edited-during-load.webp");
 });

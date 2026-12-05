@@ -11,6 +11,12 @@ import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-uti
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshScanResult} WorldRefreshScanResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshService} WorldRefreshService */
 
+const DIMENSIONS = /** @type {const} */ (["text", "mechanics", "visual"]);
+const STATUSES = /** @type {const} */ (["text-changed", "mechanics-changed", "visual-changed", "multiple-changed", "up-to-date", "missing-in-snapshot", "unidentified", "error"]);
+
+/** @param {WorldRefreshScanEntry} entry */
+const hasDimensionChanges = entry => entry.textChanged || entry.mechanicsChanged || entry.visualChanged;
+
 /**
  * Determine whether a scanned entry can be selected and refreshed in the chosen mode.
  * @param {WorldRefreshScanEntry} entry
@@ -18,12 +24,13 @@ import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-uti
  * @returns {boolean}
  */
 function isEntryApplicableForMode(entry, mode) {
-  if (entry.status === "missing-in-snapshot" || entry.status === "ambiguous" || entry.error) {
+  if (entry.status === "missing-in-snapshot" || entry.status === "unidentified" || entry.status === "error" || entry.error) {
     return false;
   }
   if (mode === "text") return entry.textChanged;
   if (mode === "mechanics") return entry.mechanicsChanged;
-  return entry.textChanged || entry.mechanicsChanged || entry.visualChanged;
+  if (mode === "visual") return entry.visualChanged;
+  return hasDimensionChanges(entry) || (entry.identifiedBy === "truesight" && !entry.externalTakeover.detected);
 }
 
 /**
@@ -105,7 +112,9 @@ export function createWorldRefreshTabController(ctx) {
 
   const statusFilterSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-refresh-status-filter"));
   const modeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-refresh-mode-select"));
-  for (const modeVal of /** @type {const} */ (["text", "mechanics", "full"])) {
+  statusFilterSel.setAttribute("aria-label", t("WorldRefresh.Col.Status"));
+  modeSelect.setAttribute("aria-label", t("WorldRefresh.ModeLabel"));
+  for (const modeVal of [...DIMENSIONS, "full"]) {
     const opt = /** @type {HTMLOptionElement} */ (el("option", t(`WorldRefresh.Mode.${modeVal}`)));
     opt.value = modeVal;
     modeSelect.append(opt);
@@ -175,10 +184,7 @@ export function createWorldRefreshTabController(ctx) {
     return scanResult.entries.filter(entry => {
       if (!statusFilter) return true;
       if (statusFilter === "changed") {
-        return entry.status === "text-changed"
-          || entry.status === "mechanics-changed"
-          || entry.status === "both-changed"
-          || entry.visualChanged;
+        return hasDimensionChanges(entry);
       }
       return entry.status === statusFilter;
     });
@@ -204,6 +210,17 @@ export function createWorldRefreshTabController(ctx) {
       ),
     );
 
+    if (lastApplySummary.skipped.length) {
+      const details = el("details");
+      details.append(el("summary", t("WorldRefresh.SkippedDocuments")));
+      for (const item of lastApplySummary.skipped) {
+        const reasons = item.skippedReasons.map(r => r.startsWith("no-changes-for-mode:") ? t("WorldRefresh.NoChangesForMode")
+          : r.startsWith("external-automation-protected:") ? formatPreservationToken(r.replace("-protected:", ":"))
+          : r === "cpr-english-name-protected" ? t("WorldRefresh.Preserve.cpr-english-name") : t(`WorldRefresh.Reason.${r}`));
+        details.append(el("div", `${item.name}: ${reasons.join(" · ")}`));
+      }
+      applyReportBox.append(details);
+    }
     if (lastApplySummary.failed.length > 0) {
       const ul = el("ul", null, "np-refresh-failed-list");
       for (const fail of lastApplySummary.failed) {
@@ -271,35 +288,21 @@ export function createWorldRefreshTabController(ctx) {
     summaryPills.replaceChildren();
     summaryPills.append(
       el("span", tf("WorldRefresh.Pill.Scanned", { count: scanResult.scannedCount }), "np-pill"),
-      el("span", tf("WorldRefresh.Pill.TextChanged", { count: scanResult.counts["text-changed"] }), "np-pill"),
-      el("span", tf("WorldRefresh.Pill.MechanicsChanged", { count: scanResult.counts["mechanics-changed"] }), "np-pill"),
-      el("span", tf("WorldRefresh.Pill.BothChanged", { count: scanResult.counts["both-changed"] }), "np-pill"),
-      el("span", tf("WorldRefresh.Pill.UpToDate", { count: scanResult.counts["up-to-date"] }), "np-pill"),
     );
-    if (scanResult.counts["missing-in-snapshot"] > 0) {
-      summaryPills.append(
-        el("span", tf("WorldRefresh.Pill.Missing", { count: scanResult.counts["missing-in-snapshot"] }), "np-pill np-pill-warn"),
-      );
-    }
-    if (scanResult.counts.ambiguous > 0) {
-      summaryPills.append(
-        el("span", tf("WorldRefresh.Pill.Ambiguous", { count: scanResult.counts.ambiguous }), "np-pill np-pill-warn"),
-      );
+    for (const status of STATUSES) {
+      const count = scanResult.counts[status];
+      if (count) summaryPills.append(el("span", `${statusLabel(status)}: ${count}`, `np-pill np-refresh-status-${status}`));
     }
 
     actionBar.hidden = false;
     if (scanResult !== renderedScanResult) {
+      const { counts } = scanResult;
       fillSelect(
         statusFilterSel,
         t("WorldRefresh.Filter.All"),
         [
           { value: "changed", label: t("WorldRefresh.Filter.ChangedOnly") },
-          { value: "text-changed", label: `${statusLabel("text-changed")} (${scanResult.counts["text-changed"]})` },
-          { value: "mechanics-changed", label: `${statusLabel("mechanics-changed")} (${scanResult.counts["mechanics-changed"]})` },
-          { value: "both-changed", label: `${statusLabel("both-changed")} (${scanResult.counts["both-changed"]})` },
-          { value: "up-to-date", label: `${statusLabel("up-to-date")} (${scanResult.counts["up-to-date"]})` },
-          { value: "missing-in-snapshot", label: `${statusLabel("missing-in-snapshot")} (${scanResult.counts["missing-in-snapshot"]})` },
-          { value: "ambiguous", label: `${statusLabel("ambiguous")} (${scanResult.counts.ambiguous})` },
+          ...STATUSES.map(value => ({ value, label: `${statusLabel(value)} (${counts[value]})` })),
         ],
         statusFilter,
       );
@@ -357,6 +360,7 @@ export function createWorldRefreshTabController(ctx) {
       const checkCell = el("td");
       const cb = /** @type {HTMLInputElement} */ (el("input", null, "np-refresh-row-check"));
       cb.type = "checkbox";
+      cb.setAttribute("aria-label", tf("WorldRefresh.SelectDocument", { name: entry.name }));
       cb.onchange = () => {
         if (cb.checked) selectedUuids.add(entry.uuid);
         else selectedUuids.delete(entry.uuid);
@@ -373,8 +377,8 @@ export function createWorldRefreshTabController(ctx) {
       if (entry.parentActorName) metaBits.push(`@ ${entry.parentActorName}`);
       if (entry.source) metaBits.push(entry.source);
       if (entry.existingSnapshotId) metaBits.push(entry.existingSnapshotId);
-      if (!entry.claimed && entry.matchTier) {
-        metaBits.push(tf("WorldRefresh.UnclaimedBadge", { tier: entry.matchTier }));
+      if (entry.identifiedBy === "truesight") {
+        metaBits.push(t("WorldRefresh.UnclaimedBadge"));
       }
       docCell.append(titleLine, el("div", metaBits.join(" · "), "np-muted np-refresh-doc-meta"));
 
@@ -383,18 +387,42 @@ export function createWorldRefreshTabController(ctx) {
       const changesCell = el("td");
       if (entry.error) {
         changesCell.textContent = entry.error;
-      } else if (entry.status === "ambiguous" && entry.ambiguousCandidates.length > 0) {
-        const candNames = entry.ambiguousCandidates
-          .slice(0, 4)
-          .map(c => `${c.chineseName || c.englishName || c.key} (${c.source ?? "?"})`)
-          .join(", ");
-        changesCell.textContent = tf("WorldRefresh.AmbiguousHint", { candidates: candNames });
-      } else if (entry.changes.length === 0) {
-        changesCell.textContent = "-";
+      } else if (entry.status === "unidentified" || entry.status === "missing-in-snapshot") {
+        const reason = entry.memberStatus === "not-indexed" ? "not-indexed" : entry.skippedReasons[0];
+        changesCell.textContent = t(`WorldRefresh.Reason.${reason}`);
+        if (entry.memberStatus) changesCell.title = entry.memberStatus;
       } else {
-        const labels = entry.changes.slice(0, 6).map(c => c.label);
-        const suffix = entry.changes.length > 6 ? ` +${entry.changes.length - 6}` : "";
-        changesCell.textContent = `${labels.join(", ")}${suffix}`;
+        for (const dim of DIMENSIONS) {
+          const fields = entry.changes.filter(c => c.category === dim).sort((a, b) => Number(Boolean(b.sourceChange)) - Number(Boolean(a.sourceChange)));
+          if (!fields.length) continue;
+          const labels = [...new Set(fields.map(change => {
+            if (change.sourceChange) {
+              /** @param {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMechanicsCredit} credit */
+              const format = credit => {
+                if (!credit.source) return t("WorldRefresh.UnrecordedSource");
+                const key = `Automation.${credit.source}`;
+                const source = t(key);
+                return [source === `NEPTUNIUM.${key}` ? credit.source : source, credit.detail].filter(Boolean).join(" · ");
+              };
+              return tf("WorldRefresh.SourceChange", { from: format(change.sourceChange.from), to: format(change.sourceChange.to) });
+            }
+            if (dim === "visual") return t(change.path === "prototypeToken.texture.src" ? "WorldRefresh.TokenChanged"
+              : change.path === "img" ? "WorldRefresh.ImageChanged" : "WorldRefresh.EmbeddedIconChanged");
+            return change.label;
+          }))];
+          const line = el("div", null, `np-refresh-dimension np-refresh-${dim}`);
+          const heading = el("strong", t(`WorldRefresh.Dimension.${dim}`) + ": ");
+          if (labels.length > 3) {
+            const details = el("details");
+            const summary = el("summary");
+            summary.append(heading, el("span", `${labels.slice(0, 3).join(", ")} +${labels.length - 3}`));
+            details.append(summary, el("div", labels.slice(3).join(", ")));
+            line.append(details);
+          } else line.append(heading, el("span", labels.join(", ")));
+          line.title = fields.map(c => c.path).join(", ");
+          changesCell.append(line);
+        }
+        if (!entry.changes.length) changesCell.textContent = "—";
       }
 
       const preserveCell = el("td");
@@ -402,7 +430,7 @@ export function createWorldRefreshTabController(ctx) {
         ...entry.preservedCustomizations.map(formatPreservationToken),
         ...entry.skippedReasons
           .filter(r => r.startsWith("external-automation-protected:") || r === "cpr-english-name-protected")
-          .map(r => (r === "cpr-english-name-protected" ? t("WorldRefresh.Preserve.cpr-english-name") : r)),
+          .map(r => r === "cpr-english-name-protected" ? t("WorldRefresh.Preserve.cpr-english-name") : formatPreservationToken(r.replace("-protected:", ":"))),
       ];
       preserveCell.textContent = badges.length > 0 ? [...new Set(badges)].join(" · ") : "-";
 
@@ -436,13 +464,13 @@ export function createWorldRefreshTabController(ctx) {
       scanResult = res;
       selectedUuids.clear();
       for (const entry of res.entries) {
-        if (isEntryApplicableForMode(entry, selectedMode)) {
+        if (hasDimensionChanges(entry) && isEntryApplicableForMode(entry, selectedMode)) {
           selectedUuids.add(entry.uuid);
         }
       }
       const msg = tf("WorldRefresh.Notice.ScanDone", {
         scanned: res.scannedCount,
-        changed: res.counts["text-changed"] + res.counts["mechanics-changed"] + res.counts["both-changed"],
+        changed: res.entries.filter(hasDimensionChanges).length,
       });
       feedback.success(msg);
     } catch (error) {
@@ -493,7 +521,7 @@ export function createWorldRefreshTabController(ctx) {
       });
       selectedUuids.clear();
       for (const entry of scanResult.entries) {
-        if (isEntryApplicableForMode(entry, selectedMode)) {
+        if (hasDimensionChanges(entry) && isEntryApplicableForMode(entry, selectedMode)) {
           selectedUuids.add(entry.uuid);
         }
       }
@@ -517,12 +545,12 @@ export function createWorldRefreshTabController(ctx) {
 
   modeSelect.onchange = () => {
     const val = modeSelect.value;
-    selectedMode = val === "mechanics" || val === "full" ? val : "text";
+    selectedMode = val === "mechanics" || val === "visual" || val === "full" ? val : "text";
     modeSelect.value = selectedMode;
     if (scanResult) {
       selectedUuids.clear();
       for (const entry of scanResult.entries) {
-        if (isEntryApplicableForMode(entry, selectedMode)) {
+        if (hasDimensionChanges(entry) && isEntryApplicableForMode(entry, selectedMode)) {
           selectedUuids.add(entry.uuid);
         }
       }

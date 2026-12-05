@@ -30,7 +30,6 @@ import {
 import { normalizeKeyPart } from "./identity.mjs";
 import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
 
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumFlags} NeptuniumFlags */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshComparison} WorldRefreshComparison */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDiffStatus} WorldRefreshDiffStatus */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshDocumentName} WorldRefreshDocumentName */
@@ -193,16 +192,24 @@ export function isUserCustomizedImage(existingImg, targetImg) {
   return !isGenericPlaceholderImage(existingClean);
 }
 
+/** Selecting an NPC's owned Item separately must not bypass the protection of an Actor refresh.
+ * @param {unknown} doc
+ */
+function npcParentAutomationModules(doc) {
+  const parent = isPlainObject(doc) && doc.documentName === "Item" ? doc.parent : null;
+  return isPlainObject(parent) && parent.type === "npc" ? listExternalAutomationFlagModules(parent.flags) : [];
+}
+
 /**
  * Detect whether a World Document has been taken over by external automation modules
  * (`chris-premades`, `gambits-premades`, `midi-item-showcase-community`).
  * @param {unknown} doc
+ * @param {string[]} [inherited]
  * @returns {WorldRefreshExternalTakeoverInfo}
  */
-export function detectExternalAutomationTakeover(doc) {
-  const plain = unwrapDocumentObject(doc);
-  const flags = isPlainObject(plain.flags) ? plain.flags : {};
-  const modules = listExternalAutomationFlagModules(flags);
+export function detectExternalAutomationTakeover(doc, inherited = npcParentAutomationModules(doc)) {
+  const plain = isPlainObject(doc) && "flags" in doc ? doc : unwrapDocumentObject(doc);
+  const modules = [...new Set([...inherited, ...listExternalAutomationFlagModules(plain.flags)])];
 
   const detected = modules.length > 0;
   const existingName = typeof plain.name === "string" ? plain.name.trim() : "";
@@ -498,11 +505,11 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
     else existingByFallback.set(fk, [adv]);
   }
 
-  /** @type {Set<string>} */
-  const consumedExistingIds = new Set();
+  /** @type {Set<Record<string, unknown>>} */
+  const consumed = new Set();
   /** @type {Record<string, unknown>[]} */
   const mergedList = [];
-  let changed = existingNorm.list.length !== targetNorm.list.length;
+  let changed = false;
 
   for (const targetAdv of targetNorm.list) {
     const tId = typeof targetAdv._id === "string" ? targetAdv._id : "";
@@ -510,16 +517,13 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
     if (!matchedExisting) {
       const fk = buildAdvancementMatchKey(targetAdv);
       const bucket = existingByFallback.get(fk) ?? [];
-      matchedExisting = bucket.find(candidate => {
-        const cid = typeof candidate._id === "string" ? candidate._id : "";
-        return !cid || !consumedExistingIds.has(cid);
-      }) ?? null;
+      matchedExisting = bucket.find(candidate => !consumed.has(candidate)) ?? null;
     }
 
     const clonedTarget = structuredClone(targetAdv);
     if (matchedExisting) {
       const existingId = typeof matchedExisting._id === "string" ? matchedExisting._id : "";
-      if (existingId) consumedExistingIds.add(existingId);
+      consumed.add(matchedExisting);
 
       const hasAppliedValue = isPlainObject(matchedExisting.value) && Object.keys(matchedExisting.value).length > 0;
       if (hasAppliedValue) {
@@ -543,8 +547,14 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
     mergedList.push(clonedTarget);
   }
 
-  // Keep any existing advancement that has applied runtime value even if removed upstream?
-  // No — only mark changed if structural list differs; applied choices on surviving advancements stay intact.
+  // A new mechanism source may no longer declare a progression the character already used.
+  for (const prior of existingNorm.list) {
+    if (consumed.has(prior)) continue;
+    if (isPlainObject(prior.value) && Object.keys(prior.value).length) {
+      mergedList.push(structuredClone(prior));
+      pushUnique(preservedCustomizations, "applied-advancement");
+    } else changed = true;
+  }
   if (!changed) {
     return { changed: false, nextValue: null };
   }
@@ -717,36 +727,12 @@ function planEffectsUpdate(existingRaw, targetRaw) {
   return { changed: hasEmbeddedOps(ops), ops };
 }
 
-/**
- * Merge `flags.neptunium` for a selective refresh mode without erasing identity or sibling flags.
- * @param {unknown} existingFlagsRaw
- * @param {unknown} targetFlagsRaw
- * @param {WorldRefreshMode} mode
- * @param {WorldRefreshExternalTakeoverInfo} externalTakeover
- * @returns {Record<string, unknown> | null}
- */
-function buildNextNeptuniumFlags(existingFlagsRaw, targetFlagsRaw, mode, externalTakeover) {
-  if (!isPlainObject(targetFlagsRaw)) return null;
-  const next = structuredClone(targetFlagsRaw);
-  const existing = isPlainObject(existingFlagsRaw) ? existingFlagsRaw : null;
+const MECHANICS_CREDIT_KEYS = ["automationSource", "sourcePackId", "sourcePackLabel", "recipeId", "recipeOrigin"];
 
-  if (existing && existing.schemaVersion === 1) {
-    if (mode === "mechanics" && typeof existing.textLanguage === "string" && existing.textLanguage) {
-      next.textLanguage = existing.textLanguage;
-    }
-    if ((mode === "text" || externalTakeover.protectMechanics) && typeof existing.automationSource === "string" && existing.automationSource) {
-      next.automationSource = existing.automationSource;
-      for (const optKey of ["recipeId", "recipeOrigin", "sourcePackId", "sourcePackLabel", "srdSourceUuid"]) {
-        if (typeof existing[optKey] === "string" && existing[optKey]) {
-          next[optKey] = existing[optKey];
-        } else {
-          delete next[optKey];
-        }
-      }
-    }
-  }
-
-  return next;
+/** @param {Record<string, unknown>} flags */
+function mechanicsCredit(flags) {
+  return { source: typeof flags.automationSource === "string" ? flags.automationSource : null,
+    detail: String(flags.sourcePackLabel || flags.sourcePackId || flags.recipeId || flags.srdSourceUuid || "") || null };
 }
 
 /**
@@ -754,13 +740,16 @@ function buildNextNeptuniumFlags(existingFlagsRaw, targetFlagsRaw, mode, externa
  * @param {Record<string, unknown>} existing
  * @param {Record<string, unknown>} target
  * @param {WorldRefreshMode} mode
+ * @param {string[]} [protectedModules] External takeover inherited by an NPC’s embedded items.
  */
-function createEvalState(existing, target, mode) {
+function createEvalState(existing, target, mode, protectedModules = []) {
   const existingFlags = isPlainObject(existing.flags) ? existing.flags : {};
   const targetFlags = isPlainObject(target.flags) ? target.flags : {};
   const existingNpFlags = isPlainObject(existingFlags.neptunium) ? existingFlags.neptunium : null;
   const targetNpFlags = isPlainObject(targetFlags.neptunium) ? targetFlags.neptunium : null;
-  const externalTakeover = detectExternalAutomationTakeover(existing);
+  const externalTakeover = detectExternalAutomationTakeover(existing, protectedModules);
+  const appliedVisuals = isPlainObject(existingNpFlags?.appliedVisuals) ? { ...existingNpFlags.appliedVisuals } : {};
+  const targetVisuals = isPlainObject(targetNpFlags?.appliedVisuals) ? targetNpFlags.appliedVisuals : {};
   /** @type {string[]} */
   const preservedCustomizations = [];
   for (const modId of externalTakeover.modules) {
@@ -769,6 +758,9 @@ function createEvalState(existing, target, mode) {
   return {
     existingFlags,
     targetFlags,
+    appliedVisuals, targetVisuals,
+    /** @type {string | null} */
+    artDonor: null,
     existingNpFlags,
     targetNpFlags,
     externalTakeover,
@@ -782,8 +774,8 @@ function createEvalState(existing, target, mode) {
     /** @type {string[]} */
     appliedPaths: [],
     applyText: mode === "text" || mode === "full",
-    applyMechanics: mode === "mechanics" || mode === "full",
-    applyVisual: mode === "full",
+    applyMechanics: !externalTakeover.detected && (mode === "mechanics" || mode === "full"),
+    applyVisual: !externalTakeover.detected && (mode === "visual" || mode === "full"),
   };
 }
 
@@ -797,17 +789,32 @@ function createEvalState(existing, target, mode) {
  * @param {string} preserveTag
  */
 function evaluateVisualImageField(state, existingImgRaw, targetImgRaw, path, label, preserveTag) {
+  if (state.externalTakeover.detected) return; // A provider-owned document only accepts text.
   const existingImg = normalizeImgPath(existingImgRaw);
   const targetImg = normalizeImgPath(targetImgRaw);
-  if (!targetImg || existingImg === targetImg) return;
-  if (isUserCustomizedImage(existingImg, targetImg)) {
+  if (!targetImg) return;
+  const slot = path === "img" ? "img" : "token";
+  const prior = state.appliedVisuals[slot];
+  const next = state.targetVisuals[slot];
+  const tracked = isPlainObject(prior) && typeof prior.path === "string";
+  // Without a recorded baseline we can safely replace only a placeholder, never assume a specific image is ours.
+  if (tracked ? existingImg !== normalizeImgPath(prior.path) : isUserCustomizedImage(existingImg, targetImg)) {
     pushUnique(state.preservedCustomizations, preserveTag);
-  } else if (!isGenericPlaceholderImage(targetImg)) {
+    return;
+  }
+  if (!tracked && existingImg !== targetImg && isGenericPlaceholderImage(targetImg) && !next) return;
+  const imageChanged = existingImg !== targetImg;
+  const creditChanged = tracked && isPlainObject(next) && !matchesTargetSubset(prior, next);
+  if (imageChanged || creditChanged) {
     state.changes.push({ path, category: "visual", label });
     if (state.applyVisual) {
-      state.documentUpdate[path] = targetImgRaw;
+      if (imageChanged) state.documentUpdate[path] = targetImgRaw;
       state.appliedPaths.push(path);
     }
+  }
+  if (state.applyVisual && isPlainObject(next)) {
+    state.appliedVisuals[slot] = next;
+    if (typeof next.uuid === "string" && next.uuid.startsWith("Compendium.")) state.artDonor ??= next.uuid;
   }
 }
 
@@ -829,12 +836,53 @@ function finalizeNeptuniumFlags(state, mode, hasContentUpdates, isEmbedded = fal
     && existingNpFlags.conversionHash !== targetNpFlags.conversionHash,
   );
 
-  const shouldWriteFlags = isEmbedded
-    ? Boolean(hasContentUpdates && targetNpFlags)
-    : Boolean(targetNpFlags && (hasContentUpdates || (!existingNpFlags && state.changes.length > 0)));
-  if (shouldWriteFlags) {
-    const nextFlags = buildNextNeptuniumFlags(existingNpFlags, targetNpFlags, mode, externalTakeover);
-    if (nextFlags) state.documentUpdate["flags.neptunium"] = nextFlags;
+  const artDocument = targetNpFlags?.prop === "monster" || targetNpFlags?.prop === "table";
+  // Actor/Table srdSourceUuid credits artwork; for an Item it credits the chosen mechanism.
+  const creditKeys = artDocument ? MECHANICS_CREDIT_KEYS : [...MECHANICS_CREDIT_KEYS, "srdSourceUuid"];
+  const hasOrigin = existingNpFlags?.schemaVersion === 1;
+  const creditChanged = hasOrigin && !externalTakeover.detected && targetNpFlags?.automationSource
+    && creditKeys.some(k => (existingNpFlags[k] ?? null) !== (targetNpFlags[k] ?? null));
+  if (creditChanged) {
+    state.changes.push({ category: "mechanics", path: "flags.neptunium.automationSource", label: "mechanics-source",
+      sourceChange: { from: mechanicsCredit(existingNpFlags), to: mechanicsCredit(targetNpFlags) } });
+    if (state.applyMechanics) state.appliedPaths.push("flags.neptunium.automationSource");
+  }
+  const languageChanged = hasOrigin && targetNpFlags?.textLanguage && existingNpFlags.textLanguage !== targetNpFlags.textLanguage;
+  if (languageChanged) {
+    state.changes.push({ category: "text", path: "flags.neptunium.textLanguage", label: "textLanguage" });
+    if (state.applyText) state.appliedPaths.push("flags.neptunium.textLanguage");
+  }
+  const claim = !isEmbedded && !hasOrigin && targetNpFlags?.schemaVersion === 1 && mode === "full" && !externalTakeover.detected;
+  if (claim) state.appliedPaths.push("flags.neptunium");
+  if (targetNpFlags && (hasContentUpdates || state.appliedPaths.length)) {
+    const complete = mode === "full" && !externalTakeover.detected;
+    const section = isEmbedded && targetNpFlags.section && !targetNpFlags.schemaVersion;
+    if (hasOrigin || claim || (section && (complete || existingNpFlags?.section))) {
+      // Start partial refreshes from the live origin: a visual update must not migrate the
+      // snapshot, pairing, names or mechanism credits. Only a full refresh adopts a whole origin.
+      const next = structuredClone(complete ? targetNpFlags : existingNpFlags ?? {});
+      if (!complete && state.applyText) {
+        for (const key of ["englishName", "chineseName", "rawEnglishName", "textLanguage"]) {
+          if (Object.hasOwn(targetNpFlags, key)) next[key] = targetNpFlags[key];
+        }
+      }
+      if (hasOrigin && state.applyMechanics) {
+        for (const key of [...creditKeys, "degraded", "degradationReasons"]) {
+          if (Object.hasOwn(targetNpFlags, key)) next[key] = structuredClone(targetNpFlags[key]);
+          else if (Object.hasOwn(existingNpFlags, key)) {
+            delete next[key]; // Omission alone does not remove the stale credit in Foundry's recursive merge.
+            next[`-=${key}`] = null;
+          }
+        }
+      }
+      delete next.appliedVisuals;
+      if (Object.keys(state.appliedVisuals).length) next.appliedVisuals = state.appliedVisuals;
+      if (artDocument && state.applyVisual && targetNpFlags.appliedVisuals) next.srdSourceUuid = state.artDonor;
+      state.documentUpdate["flags.neptunium"] = next;
+    } else if (state.applyVisual && Object.keys(state.appliedVisuals).length) {
+      // A partial refresh of a Truesight peer must not claim unadopted text or mechanics.
+      state.documentUpdate["flags.neptunium.appliedVisuals"] = state.appliedVisuals;
+    }
   }
 
   return { snapshotMismatch, conversionHashMismatch };
@@ -845,12 +893,12 @@ function finalizeNeptuniumFlags(state, mode, hasContentUpdates, isEmbedded = fal
  * @param {Record<string, unknown>} existing
  * @param {Record<string, unknown>} target
  * @param {WorldRefreshMode} mode
- * @param {{ isEmbedded?: boolean }} [options]
+ * @param {{ isEmbedded?: boolean, protectedModules?: string[] }} [options]
  */
 function evaluateItemRefresh(existing, target, mode, options = {}) {
   const existingSystem = isPlainObject(existing.system) ? existing.system : {};
   const targetSystem = isPlainObject(target.system) ? target.system : {};
-  const state = createEvalState(existing, target, mode);
+  const state = createEvalState(existing, target, mode, options.protectedModules);
   const {
     existingFlags,
     targetFlags,
@@ -912,7 +960,7 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
     pushUnique(preservedCustomizations, "class-levels");
   }
 
-  // 2. Visual dimension: img (only upgrade placeholders/defaults in "full" mode; preserve custom portraits)
+  // 2. Visual dimension: last-applied image or an untracked placeholder
   evaluateVisualImageField(state, existing.img, target.img, "img", "img", "custom-portrait");
 
   // 3. Mechanics dimension: core system fields, uses, hd, activities, advancement, effects, riders
@@ -1074,6 +1122,7 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
     conversionHashMismatch,
     documentUpdate,
     effectsOps,
+    artDonor: state.artDonor,
     appliedPaths,
   };
 }
@@ -1373,6 +1422,11 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
       changes.push({ path: `items.+${tId || label}`, category: "mechanics", label });
       if (applyMechanics) {
         embeddedItemOps.create.push(structuredClone(targetItem));
+        if (state.applyVisual) {
+          const flags = isPlainObject(targetItem.flags) ? targetItem.flags.neptunium : null;
+          const img = isPlainObject(flags) && isPlainObject(flags.appliedVisuals) ? flags.appliedVisuals.img : null;
+          if (isPlainObject(img) && typeof img.uuid === "string" && img.uuid.startsWith("Compendium.")) state.artDonor ??= img.uuid;
+        }
         appliedPaths.push(`items.+${tId || label}`);
       }
       continue;
@@ -1381,11 +1435,12 @@ function evaluateActorRefresh(existing, target, mode, options = {}) {
     const eId = typeof existingItem._id === "string" ? existingItem._id : "";
     if (eId) matchedItemIds.add(eId);
 
-    const subEval = evaluateItemRefresh(existingItem, targetItem, mode, { isEmbedded: true });
+    const subEval = evaluateItemRefresh(existingItem, targetItem, mode, { isEmbedded: true, protectedModules: externalTakeover.modules });
+    state.artDonor ??= subEval.artDonor;
     for (const c of subEval.changes) {
       changes.push({
+        ...c,
         path: `items.${eId || tId}.${c.path}`,
-        category: c.category,
         label: `${String(existingItem.name ?? targetItem.name ?? "")}: ${c.label}`,
       });
     }
@@ -1556,7 +1611,7 @@ function evaluateRollTableRefresh(existing, target, mode) {
     const eId = typeof eRow._id === "string" ? eRow._id : "";
     if (eId && !matchedIds.has(eId)) {
       changes.push({ path: `results.-${eId}`, category: "mechanics", label: "removed result" });
-      if (mode === "full") {
+      if (applyMechanics) {
         tableResultOps.deleteIds.push(eId);
         appliedPaths.push(`results.-${eId}`);
       }
@@ -1704,10 +1759,8 @@ function summarizeChangeStatus(changes) {
   }
 
   /** @type {WorldRefreshDiffStatus} */
-  let status = "up-to-date";
-  if (textChanged && mechanicsChanged) status = "both-changed";
-  else if (textChanged) status = "text-changed";
-  else if (mechanicsChanged) status = "mechanics-changed";
+  const status = [textChanged, mechanicsChanged, visualChanged].filter(Boolean).length > 1 ? "multiple-changed"
+    : textChanged ? "text-changed" : mechanicsChanged ? "mechanics-changed" : visualChanged ? "visual-changed" : "up-to-date";
 
   return { status, textChanged, mechanicsChanged, visualChanged };
 }
@@ -1715,12 +1768,14 @@ function summarizeChangeStatus(changes) {
 /**
  * Dispatch evaluation to the matching document-type handler and normalize common output fields.
  * @param {WorldRefreshDocumentName} documentName
- * @param {Record<string, unknown>} existing
- * @param {Record<string, unknown>} target
+ * @param {unknown} existingDoc
+ * @param {unknown} targetDoc
  * @param {WorldRefreshMode} mode
  * @param {{ overwriteBiography?: boolean }} [options]
  */
-function evaluateDocumentByName(documentName, existing, target, mode, options = {}) {
+function evaluateDocumentByName(documentName, existingDoc, targetDoc, mode, options = {}) {
+  const existing = unwrapDocumentObject(existingDoc);
+  const target = unwrapDocumentObject(targetDoc);
   const empty = createEmptyEmbeddedOps();
   /** @type {Record<string, WorldRefreshEmbeddedOps>} */
   const emptyItemEffects = {};
@@ -1736,7 +1791,7 @@ function evaluateDocumentByName(documentName, existing, target, mode, options = 
     const res = evaluateJournalRefresh(existing, target, mode);
     return { ...res, effectsOps: empty, embeddedItemOps: empty, embeddedItemEffectsOps: emptyItemEffects, tableResultOps: empty };
   }
-  const res = evaluateItemRefresh(existing, target, mode);
+  const res = evaluateItemRefresh(existing, target, mode, { protectedModules: npcParentAutomationModules(existingDoc) });
   return { ...res, embeddedItemOps: empty, embeddedItemEffectsOps: emptyItemEffects, tableResultOps: empty, journalPageOps: empty };
 }
 
@@ -1750,12 +1805,13 @@ function evaluateDocumentByName(documentName, existing, target, mode, options = 
  * @returns {WorldRefreshComparison}
  */
 export function compareWorldDocumentWithTarget(documentName, existingDoc, targetDoc, options = {}) {
-  const res = evaluateDocumentByName(documentName, unwrapDocumentObject(existingDoc), unwrapDocumentObject(targetDoc), "full", options);
+  const res = evaluateDocumentByName(documentName, existingDoc, targetDoc, "full", options);
+  const changes = res.externalTakeover.detected ? res.changes.filter(c => c.category === "text") : res.changes;
   return {
-    ...summarizeChangeStatus(res.changes),
+    ...summarizeChangeStatus(changes),
     snapshotMismatch: res.snapshotMismatch,
     conversionHashMismatch: res.conversionHashMismatch,
-    changes: res.changes,
+    changes,
     preservedCustomizations: res.preservedCustomizations,
     skippedReasons: res.skippedReasons,
     externalTakeover: res.externalTakeover,
@@ -1764,7 +1820,7 @@ export function compareWorldDocumentWithTarget(documentName, existingDoc, target
 
 /**
  * Build a minimal, controlled Foundry V13 update plan for `existingDoc` against `targetDoc` in the chosen refresh mode
- * (`"text"`, `"mechanics"`, or `"full"`), strictly preserving portraits, tokens, GM notes, sibling flags,
+ * (`"text"`, `"mechanics"`, `"visual"`, or `"full"`), strictly preserving portraits, tokens, GM notes, sibling flags,
  * runtime character state, applied advancements, and external automation takeovers.
  * @param {WorldRefreshDocumentName} documentName
  * @param {unknown} existingDoc
@@ -1774,7 +1830,7 @@ export function compareWorldDocumentWithTarget(documentName, existingDoc, target
  * @returns {WorldRefreshPlan}
  */
 export function buildWorldDocumentRefreshPlan(documentName, existingDoc, targetDoc, mode, options = {}) {
-  const res = evaluateDocumentByName(documentName, unwrapDocumentObject(existingDoc), unwrapDocumentObject(targetDoc), mode, options);
+  const res = evaluateDocumentByName(documentName, existingDoc, targetDoc, mode, options);
   const normalizedDocName = documentName === "Actor" || documentName === "RollTable" || documentName === "JournalEntry"
     ? documentName
     : "Item";

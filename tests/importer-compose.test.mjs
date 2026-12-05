@@ -303,3 +303,38 @@ test("preview projects the selected actor's handover policy and never probes pac
   }
   assert.equal(probes, 2);
 });
+
+test("reverse lookup follows one published fallback UUID (including shared packs), or returns a reason without guessing", async () => {
+  const entry = { key: "subclassFeature|phb|fighter:phb:3|improved critical", prop: "subclassFeature", source: "PHB", rulesEdition: "2014" };
+  const virtual = buildVirtualCompendiumUuid(entry.prop, entry.key);
+  const world = { uuid: "Actor.fighter.Item.improved", documentName: "Item" };
+  let projection = catalogFixture([[world.uuid, "2014", virtual, virtual, "Compendium.other.fallback.Item.notOurs"]], "unreviewed");
+  let indexFailure = true;
+  const { resolveSnapshotEntryForDocument: resolve } = createEntryCatalog({
+    getTruesightCatalog: () => projection, resolveActiveSnapshotContext: async () => ({ storePath: "store", snapshotId }),
+    lookupVirtualEntry: uuid => uuid === virtual ? entry : null,
+    snapshotClient: { async fetchEntityIndex(_store, _id, prop) {
+      assert.equal(prop, "subclassFeature", "the features pack's default prop is NOT the recognized row's prop");
+      if (indexFailure) throw Error("offline");
+      return [entry];
+    } },
+  });
+  assert.equal((await resolve(world)).reason, "snapshot-index-failed");
+  indexFailure = false;
+  const hit = await resolve(world);
+  assert.deepEqual(hit, { resolved: true, via: "truesight", snapshotId, key: entry.key, prop: entry.prop, entry });
+  hit.entry.key = "caller edit";
+  assert.equal((await resolve(world)).entry.key, entry.key);
+  projection = catalogFixture([[world.uuid, "2014", virtual, buildVirtualCompendiumUuid("feat", "unpublished")]], "ready");
+  assert.equal((await resolve(world)).reason, "multiple-neptunium-members", "do not discard stale peers to manufacture uniqueness");
+
+  const own = { ...world, flags: { neptunium: { schemaVersion: 1, key: entry.key, prop: entry.prop, snapshotId: "older" } } };
+  const reads = projection.calls.length;
+  assert.equal((await resolve(own)).via, "provenance");
+  assert.equal((await resolve({ ...own, documentName: "RollTable" })).reason, "document-type-mismatch");
+  assert.equal((await resolve({ ...own, flags: { neptunium: { ...own.flags.neptunium, key: "removed" } } })).reason, "missing-in-snapshot");
+  assert.equal((await resolve({ ...own, flags: { neptunium: { schemaVersion: 2, key: entry.key } } })).reason, "invalid-identity");
+  assert.equal((await resolve({}, { includeUnclaimed: false })).reason, "unclaimed-disabled");
+  assert.equal((await resolve({})).reason, "missing-document-uuid");
+  assert.equal(projection.calls.length, reads, "own claims and disabled unclaimed lookup never consult Truesight");
+});
