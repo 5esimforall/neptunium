@@ -226,6 +226,7 @@ export interface TruesightCatalogReader {
 export interface DeliverySummary {
   mechanicsSource: SpellAutomationSource;
   visualSources: DimensionSource<VisualSource>[];
+  appliedExternalSource?: string;
   externalHandoverStatus: CompositionProvenance["externalHandover"]["status"];
   mechanicsPackId: string | null;
   mechanicsPackLabel: string | null;

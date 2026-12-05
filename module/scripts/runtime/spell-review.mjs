@@ -111,7 +111,7 @@ export const CURATED_SPELL_REVIEW_LIST = Object.freeze([
     hintEn: "2024-exclusive SRD cantrip: verify SRD activity and description.",
   },
 
-  // Group B: External automation handover (CPR / GPS / MISC), edition isolation, and Medkit switchback
+  // Group B: External automation handover (CPR / GPS / MISC), edition isolation, and explicit world refresh
   {
     key: "spell|phb|bless",
     order: 8,
@@ -125,8 +125,8 @@ export const CURATED_SPELL_REVIEW_LIST = Object.freeze([
     order: 9,
     group: "external",
     shortTag: "CPR",
-    hintZh: "CPR 2024 接管：应匹配 2024 版 CPR 自动化，Medkit 状态完整。",
-    hintEn: "CPR 2024 handover: matches 2024 CPR automation cleanly.",
+    hintZh: "CPR 2024 接管：应匹配 2024 版 CPR 自动化，在世界刷新中显示接管方。",
+    hintEn: "CPR 2024 handover: matches 2024 CPR automation and lists CPR in World Refresh.",
   },
   {
     key: "spell|tce|summon fey",
@@ -229,24 +229,24 @@ export const CURATED_SPELL_REVIEW_LIST = Object.freeze([
     order: 22,
     group: "external",
     shortTag: "切回",
-    hintZh: "CPR + 配方共存：默认走 CPR，物品 Medkit 内应可一键切回 Neptunium 规则配方。",
-    hintEn: "CPR + Recipe coexistence: defaults to CPR; Medkit allows switching back to Neptunium.",
+    hintZh: "CPR + 配方共存：默认走 CPR，世界刷新中可对该物品恢复 Neptunium 规则配方。",
+    hintEn: "CPR + Recipe coexistence: defaults to CPR; use World Refresh to restore Neptunium mechanics.",
   },
   {
     key: "spell|phb|wrathful smite",
     order: 23,
     group: "external",
     shortTag: "切回",
-    hintZh: "CPR + 配方共存：默认走 CPR，Medkit 内可切回 Neptunium（1d6 心灵 + 恐慌豁免）。",
-    hintEn: "CPR + Recipe coexistence: defaults to CPR; Medkit can switch back to Neptunium recipe.",
+    hintZh: "CPR + 配方共存：默认走 CPR，世界刷新中可显式恢复 Neptunium（1d6 心灵 + 恐慌豁免）。",
+    hintEn: "CPR + Recipe coexistence: defaults to CPR; World Refresh can restore the Neptunium recipe.",
   },
   {
     key: "spell|phb|hunger of hadar",
     order: 24,
     group: "external",
     shortTag: "切回",
-    hintZh: "CPR + 配方共存：默认走 CPR，Medkit 内可切回 Neptunium 分段区域危害。",
-    hintEn: "CPR + Recipe coexistence: defaults to CPR; Medkit can switch back to Neptunium recipe.",
+    hintZh: "CPR + 配方共存：默认走 CPR，世界刷新中可显式恢复 Neptunium 分段区域危害。",
+    hintEn: "CPR + Recipe coexistence: defaults to CPR; World Refresh can restore the Neptunium recipe.",
   },
 
   // Group C1: Neptunium built-in recipes (no SRD & no external coverage)
@@ -255,8 +255,8 @@ export const CURATED_SPELL_REVIEW_LIST = Object.freeze([
     order: 25,
     group: "recipe",
     shortTag: "配方",
-    hintZh: "Neptunium 规则配方：应生成 6 个互斥仪式动作，Medkit 可亮黄灯升级。",
-    hintEn: "Neptunium recipe: generates 6 exclusive ceremony activities and yellow Medkit status.",
+    hintZh: "Neptunium 规则配方：应生成 6 个互斥仪式动作，可通过世界刷新更新机制。",
+    hintEn: "Neptunium recipe: generates 6 exclusive ceremony activities; use World Refresh for updates.",
   },
   {
     key: "spell|tce|tasha's otherworldly guise",

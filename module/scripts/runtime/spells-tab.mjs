@@ -3,10 +3,10 @@
 import { sourceSpellLevel, UNKNOWN_FACET } from "../domain/source-facts.mjs";
 
 import {
-  NEPTUNIUM_MEDKIT_SOURCE,
+  LEGACY_MEDKIT_SOURCE,
   formatExternalSourceShortLabel,
-  getAppliedMedkitSource,
-} from "../domain/cpr-medkit.mjs";
+  getAppliedAutomationSource,
+} from "../domain/external-automation.mjs";
 import { lookupBrewSpellSchoolName } from "../domain/source-catalog.mjs";
 import {
   SPELL_SORT_MODES,
@@ -418,8 +418,8 @@ export function createSpellsTabController(ctx) {
           const imported = await importer.importSpellData(previewResult.document, targetId, {
             ...importOptions, externalHandover: previewResult.provenance?.externalHandover,
           });
-          const appliedSource = getAppliedMedkitSource(/** @type {any} */ (imported)?.flags ?? imported);
-          if (appliedSource && appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {
+          const appliedSource = getAppliedAutomationSource(/** @type {any} */ (imported)?.flags ?? imported);
+          if (appliedSource && appliedSource !== LEGACY_MEDKIT_SOURCE) {
             return tf("Notice.ImportedWithExternal", {
               name: previewResult.document.name,
               source: formatExternalSourceShortLabel(appliedSource) || appliedSource,

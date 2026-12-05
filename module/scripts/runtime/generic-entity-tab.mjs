@@ -6,10 +6,10 @@ import {
   DEFAULT_TABLE_IMG,
 } from "../domain/conversion-utils.mjs";
 import {
-  NEPTUNIUM_MEDKIT_SOURCE,
+  LEGACY_MEDKIT_SOURCE,
   formatExternalSourceShortLabel,
-  getAppliedMedkitSource,
-} from "../domain/cpr-medkit.mjs";
+  getAppliedAutomationSource,
+} from "../domain/external-automation.mjs";
 import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
   GENERIC_ENTITY_SORT_MODES,
@@ -515,8 +515,8 @@ export function createGenericEntityTabController(ctx) {
               ...importOptions, externalHandover: previewResult.provenance?.externalHandover,
             });
           }
-          const appliedSource = getAppliedMedkitSource(/** @type {any} */ (imported)?.flags ?? imported);
-          if (appliedSource && appliedSource !== NEPTUNIUM_MEDKIT_SOURCE) {
+          const appliedSource = getAppliedAutomationSource(/** @type {any} */ (imported)?.flags ?? imported);
+          if (appliedSource && appliedSource !== LEGACY_MEDKIT_SOURCE) {
             return tf("Notice.ImportedWithExternal", {
               name: doc.name,
               source: formatExternalSourceShortLabel(appliedSource) || appliedSource,

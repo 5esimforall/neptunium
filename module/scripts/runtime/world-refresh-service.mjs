@@ -2,10 +2,13 @@
 
 import {
   buildWorldDocumentRefreshPlan,
+  buildWorldRecoveryPlan, worldRecoveryMode,
   compareWorldDocumentWithTarget,
   detectExternalAutomationTakeover,
   hasEmbeddedOps,
 } from "../domain/world-refresh.mjs";
+import { provenanceToDeliverySummary } from "../domain/compose.mjs";
+import { readFlagPath } from "../domain/external-automation.mjs";
 import { isTopLevelNeptuniumFlags } from "../domain/metadata-guard.mjs";
 import { collectionValues } from "./runtime-utils.mjs";
 
@@ -97,6 +100,58 @@ async function applyEmbeddedOps(doc, embeddedName, ops) {
       : { keepId: true };
     await doc.createEmbeddedDocuments(embeddedName, structuredClone(ops.create), createCtx);
   }
+}
+
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotEntryResolution} Resolution */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRecoverySelection} RecoverySelection */
+
+/** A confirmation binds one live UUID/receipt to the rules identity previewed by the GM.
+ * @param {string} uuid @param {string} snapshotId @param {Resolution} identity
+ * @param {WorldRefreshScanEntry["externalTakeover"]} owner @param {unknown} flags
+ * @param {{snapshotId: string|null, storePath: string}} context @returns {RecoverySelection} */
+function recoverySelection(uuid, snapshotId, identity, {source, version, providers}, flags, context) {
+  // Bind the original stamp even when a stale identity cannot be resolved in this snapshot.
+  const evidence = ["neptunium.snapshotId", "neptunium.prop", "neptunium.key",
+    "chris-premades.info.identifier", "chris-premades.info.rules", "gambits-premades.gpsUuid"]
+    .map(path => readFlagPath(flags, path) ?? null);
+  return { uuid, snapshotId, prop: identity.resolved ? identity.prop : null, key: identity.resolved ? identity.key : null,
+    via: identity.resolved ? identity.via : null, source, version, providers, evidence: JSON.stringify([context.storePath, context.snapshotId, ...evidence]) };
+}
+
+/** @param {RecoverySelection} expected @param {RecoverySelection} live */
+function matchesSelection(expected, live) {
+  return expected.uuid === live.uuid && expected.snapshotId === live.snapshotId && expected.prop === live.prop
+    && expected.key === live.key && expected.via === live.via && expected.source === live.source && expected.evidence === live.evidence
+    && expected.version === live.version && Array.isArray(expected.providers) && expected.providers.length === live.providers.length
+    && live.providers.every(id => expected.providers.includes(id));
+}
+
+/** Use the same dnd5e persisted defaults as a fresh import when replacing rule structures.
+ * Construct in memory only; no create Hooks, preparation of actor data, or world writes.
+ * @param {FoundryLiveDocLike} live @param {unknown} data */
+function nativeRecoveryTarget(live, data) {
+  if (!data || typeof CONFIG === "undefined") return data;
+  if (live.documentName === "Item" && CONFIG.Item?.documentClass && live instanceof CONFIG.Item.documentClass) {
+    return new CONFIG.Item.documentClass(/** @type {any} */ (data), { parent: live.parent }).toObject();
+  }
+  if (live.documentName === "Actor" && CONFIG.Actor?.documentClass && live instanceof CONFIG.Actor.documentClass) {
+    return new CONFIG.Actor.documentClass(/** @type {any} */ (data)).toObject();
+  }
+  return data;
+}
+
+/** The ordinary dimensions describe the assembled target; the handover dimension reports
+ * the current world receipt, not a new offer to apply a provider during refresh.
+ * @param {import('../../../types/compose.d.ts').CompositionProvenance | null} assembled
+ * @param {WorldRefreshScanEntry["externalTakeover"]} owner */
+function refreshProjections(assembled, owner) {
+  if (!assembled) return { provenance: null, delivery: null };
+  const appliedSource = owner.source ?? owner.providers[0];
+  const provenance = appliedSource ? { ...assembled, externalHandover: {
+    status: owner.legacyMedkitSource ? /** @type {const} */ ("legacy-source") : /** @type {const} */ ("applied"),
+    probe: null, appliedSource,
+  } } : assembled;
+  return { provenance, delivery: provenanceToDeliverySummary(provenance) };
 }
 
 /**
@@ -243,7 +298,8 @@ export function createWorldRefreshService(deps) {
     if (docTypes.has("Actor")) {
       for (const raw of collectionValues(collections.actors)) {
         const actor = /** @type {FoundryLiveDocLike} */ (raw);
-        if (actor.type === "character" && !isTopLevelNeptuniumFlags(actor.flags?.neptunium)) continue;
+        if (actor.type === "character" && !isTopLevelNeptuniumFlags(actor.flags?.neptunium)
+          && !detectExternalAutomationTakeover(actor).source) continue;
         candidates.push({
           doc: actor,
           documentName: "Actor",
@@ -305,15 +361,21 @@ export function createWorldRefreshService(deps) {
         source: origin?.source ?? null, rulesEdition: origin?.rulesEdition ?? "unknown",
         claimed: Boolean(origin), existingSnapshotId: origin?.snapshotId ?? null, targetSnapshotId: snapshotId,
         snapshotMismatch: Boolean(origin && origin.snapshotId !== snapshotId), conversionHashMismatch: false,
-        identifiedBy: null, status: "unidentified", provenance: null,
+        identifiedBy: null, status: "unidentified", provenance: null, delivery: null, recovery: null,
         textChanged: false, mechanicsChanged: false, visualChanged: false,
         changes: [], preservedCustomizations: [], skippedReasons: [], error: null,
         externalTakeover: detectExternalAutomationTakeover(doc),
       };
       try {
         const identity = await importer.resolveSnapshotEntryForDocument({ uuid, documentName, flags: doc.flags }, { snapshotId, includeUnclaimed });
+        const mode = worldRecoveryMode(documentName, row.externalTakeover);
+        const selection = recoverySelection(uuid, snapshotId, identity, row.externalTakeover, doc.flags, ctx);
+        if (mode === "clear-legacy-source") {
+          const { paths, differences } = buildWorldRecoveryPlan(documentName, doc, null, mode);
+          row.recovery = { mode, selection, paths, differences };
+        }
         if (!identity.resolved) {
-          if (identity.reason === "unclaimed-disabled") continue;
+          if (identity.reason === "unclaimed-disabled" && !row.recovery && !row.externalTakeover.providers.length) continue;
           if (identity.reason === "missing-in-snapshot") row.status = "missing-in-snapshot";
           row.skippedReasons = [identity.reason];
           row.memberStatus = identity.memberStatus;
@@ -323,8 +385,13 @@ export function createWorldRefreshService(deps) {
           });
           Object.assign(row, compareWorldDocumentWithTarget(documentName, doc, document), {
             prop: identity.prop, key: identity.key, source: identity.entry.source, rulesEdition: identity.entry.rulesEdition,
-            identifiedBy: identity.via, provenance,
+            identifiedBy: identity.via, ...refreshProjections(provenance, row.externalTakeover),
           });
+          if (mode === "restore-mechanics") {
+            const plan = buildWorldRecoveryPlan(documentName, doc, nativeRecoveryTarget(doc, document), mode);
+            if (plan.paths.length) row.recovery = { mode, selection, paths: plan.paths, differences: plan.differences };
+            else row.skippedReasons.push("document-type-mismatch");
+          }
         }
       } catch (err) {
         row.status = "error";
@@ -332,7 +399,7 @@ export function createWorldRefreshService(deps) {
         row.error = err instanceof Error ? err.message : String(err);
       }
       counts[row.status]++;
-      if (!onlyChanged || row.status !== "up-to-date") entries.push(row);
+      if (!onlyChanged || row.status !== "up-to-date" || row.recovery || row.externalTakeover.providers.length) entries.push(row);
     }
 
     return { snapshotId, scannedCount: Object.values(counts).reduce((sum, n) => sum + n, 0), entries, counts };
@@ -350,7 +417,8 @@ export function createWorldRefreshService(deps) {
     }
 
     const mode = options?.mode;
-    if (mode !== "text" && mode !== "mechanics" && mode !== "visual" && mode !== "full") {
+    const recovery = mode === "restore-mechanics" || mode === "clear-legacy-source";
+    if (!recovery && mode !== "text" && mode !== "mechanics" && mode !== "visual" && mode !== "full") {
       throw new Error(`Unsupported World refresh mode "${String(mode)}". Expected "text", "mechanics", "visual", or "full".`);
     }
 
@@ -370,6 +438,10 @@ export function createWorldRefreshService(deps) {
     const materializeDependencies = mode === "mechanics" || mode === "full";
 
     const uniqueUuids = [...new Set((options.uuids ?? []).map(u => String(u ?? "").trim()).filter(Boolean))];
+
+    if (recovery && (uniqueUuids.length !== 1 || options.selection?.uuid !== uniqueUuids[0])) {
+      throw new Error(localize("NEPTUNIUM.WorldRefresh.OneDocumentRequired"));
+    }
 
     /** @type {WorldRefreshApplyItemResult[]} */
     const updated = [];
@@ -414,6 +486,39 @@ export function createWorldRefreshService(deps) {
         });
 
         const identity = await resolveIdentity();
+        if (recovery) {
+          const matchesLive = (/** @type {Resolution} */ resolution, /** @type {typeof ctx} */ active) => {
+            const owner = detectExternalAutomationTakeover(doc);
+            return worldRecoveryMode(resolvedDocName, owner) === mode
+              && matchesSelection(options.selection, recoverySelection(uuid, snapshotId, resolution, owner, doc.flags, active));
+          };
+          if (!matchesLive(identity, ctx)) { skip("identity-changed"); continue; }
+          resolvedKey = identity.resolved ? identity.key : null;
+          if (mode === "restore-mechanics" && !identity.resolved) { skip(identity.reason); continue; }
+          let prepared = null;
+          if (identity.resolved) {
+            try {
+              prepared = await prepareTargetDocument(identity, { nameMode, descriptionLanguage, excludeDocumentUuid: uuid,
+                materializeDependencies: mode === "restore-mechanics" });
+            } catch (err) {
+              if (mode === "restore-mechanics") throw err;
+              // Marker-only cleanup is independent of whether a target can be previewed.
+            }
+          }
+
+          if (await lookupDocByUuid(uuid) !== doc) { skip("identity-changed"); continue; }
+          const [current, active] = await Promise.all([resolveIdentity(), importer.resolveActiveContext()]);
+          if (!matchesLive(current, active)) { skip("identity-changed"); continue; }
+          const plan = buildWorldRecoveryPlan(resolvedDocName, doc, nativeRecoveryTarget(doc, prepared?.document), mode);
+          if (!plan.paths.length) { skip("document-type-mismatch"); continue; }
+          if (!doc.update) throw new Error(`Document "${uuid}" does not support update().`);
+          const written = await doc.update(plan.update, plan.options);
+          if (!written) throw new Error(localize("NEPTUNIUM.WorldRefresh.WriteRejected"));
+          updated.push({ uuid, name: docNameLabel, documentName: resolvedDocName, key: resolvedKey, outcome: "updated",
+            appliedPaths: plan.paths, skippedReasons: [], preservedCustomizations: plan.preserved,
+            ...refreshProjections(prepared?.provenance ?? null, detectExternalAutomationTakeover(doc)), error: null });
+          continue;
+        }
         if (!identity.resolved) {
           skip(identity.reason);
           continue;

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
+import { formatExternalSourceShortLabel } from "../domain/external-automation.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";

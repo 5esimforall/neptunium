@@ -80,6 +80,7 @@ export interface SnapshotManifest {
   counts: SnapshotCounts;
   countsByType?: Record<string, SnapshotCounts>;
   shardBucketsByType?: Record<string, number>;
+  /** Accepted on immutable older v1 snapshots; not emitted by new builds. */
   recipeIndexCount?: number;
 }
 
@@ -99,7 +100,6 @@ export interface SpellIndexEntry {
   ritual: boolean;
   concentration: boolean;
   hasSideData: boolean;
-  hasRecipe?: boolean;
   activationType?: string;
   components?: ("vocal" | "somatic" | "material")[];
   materialCost?: number;
@@ -172,7 +172,6 @@ export interface MonsterIndexEntry {
   hasLegendary: boolean;
   legendaryActions?: number;
   hasSideData: boolean;
-  hasRecipe?: boolean;
 }
 
 export interface MonsterShardRecord {
@@ -237,7 +236,6 @@ export interface GenericEntityIndexEntry {
   featurePrerequisite?: FeatureIndexPrerequisite | null;
   speciesType?: { value: string; subtype: string };
   hasSideData?: boolean;
-  hasRecipe?: boolean;
 }
 
 export interface GenericEntityShardRecord {

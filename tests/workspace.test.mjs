@@ -25,8 +25,6 @@ test("module manifest and i18n language files match workspace contract", async (
   const cn = JSON.parse(await readFile(join(directory, "lang/cn.json"), "utf8"));
   assert.deepEqual([...sharedI18nKeys(Object.keys(cn), "cn.json")].sort(), [...sharedI18nKeys(Object.keys(en), "en.json")].sort());
   assert.throws(() => sharedI18nKeys(["NEPTUNIUM.Count.Effects.one"], "en.json"), /no "\.other" fallback/);
-  assert.equal(en["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium Recipe");
-  assert.equal(cn["CHRISPREMADES.Medkit.ModuleIds.neptunium"], "Neptunium 规则配方");
   for (const [key, value] of Object.entries(cn)) {
     assert.ok(typeof value === "string" && value.trim().length > 0, `Missing CN value for ${key}`);
   }
@@ -65,6 +63,11 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     },
   };
 
+  const previousCpr = globalThis.chrisPremades;
+  const compendiumUtils = { getAllAutomations: async () => [], getPreferredAutomation: async () => null, getAppliedOrPreferredAutomation: async () => null };
+  const itemUtils = { isUpToDate: async () => -1 };
+  const originals = { ...compendiumUtils, ...itemUtils };
+  globalThis.chrisPremades = { utils: { compendiumUtils, itemUtils } };
   const prevHooks = globalThis.Hooks;
   const prevGame = globalThis.game;
   globalThis.Hooks = {
@@ -89,7 +92,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
         ? modRecord
         : id === "sidebar-layout"
           ? sidebarLayoutRecord
-          : undefined),
+          : id === "chris-premades" ? { active: true } : undefined),
     },
     settings: {
       register(ns, key, def) {
@@ -113,7 +116,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     const mod = await import(`${pathToFileURL(join(root, "module/scripts/main.mjs")).href}?t=${Date.now()}`);
     assert.ok(hooks.has("init"));
     assert.ok(hooks.has("ready"));
-    assert.ok(hooks.has("cprReady"));
+    assert.equal(hooks.has("cprReady"), false);
     assert.ok(hooks.has("createItem"));
     assert.ok(hooks.has("renderItemDirectory"));
     assert.ok(hooks.has("renderActorDirectory"));
@@ -122,10 +125,10 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("QuickInsert:IndexCompleted"));
     assert.ok(hooks.has("preUpdateItem"));
     assert.ok(hooks.has("preUpdateActor"));
-    assert.ok(hooks.has("babele.ready"));
-    assert.ok(hooks.has("truesightChanged"));
-    assert.ok(hooks.has("babele.dataLoaded"));
-    assert.ok(hooks.has("babele.reinitialized"));
+    assert.equal(hooks.has("babele.ready"), false);
+    assert.equal(hooks.has("truesightChanged"), false);
+    assert.equal(hooks.has("babele.dataLoaded"), false);
+    assert.equal(hooks.has("babele.reinitialized"), false);
     assert.equal(hooks.has("babele.translateDocumentData"), false);
     for (const packHook of [
       "updateItem",
@@ -172,8 +175,6 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       "neptunium.globalSearchLibraries",
       "neptunium.customRecipesJson",
       "neptunium.preferExternalAutomationOnImport",
-      "neptunium.medkitProviderScope",
-      "neptunium.medkitPriority",
       "neptunium.spellReviewRecordsJson",
       "neptunium.browserUiStateJson",
     ]) {
@@ -182,16 +183,9 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.equal(registeredSettings.get("neptunium.browserUiStateJson").scope, "client");
     assert.equal(registeredSettings.get("neptunium.browserUiStateJson").config, false);
     assert.ok(registeredMenus.has("neptunium.openBrowser"));
-    assert.equal(typeof modRecord.api.getCprMedkitStatus, "function");
-    assert.deepEqual(modRecord.api.getCprMedkitStatus(), {
-      installed: false,
-      cprActive: false,
-      preferExternalAutomationOnImport: "player-and-standalone",
-      medkitProviderScope: "recipes-only",
-      medkitPriority: 100,
-      lastError: null,
-      identificationIssues: [],
-    });
+    assert.equal(modRecord.api.getCprMedkitStatus, undefined);
+    assert.equal(registeredSettings.has("neptunium.medkitProviderScope"), false);
+    assert.equal(registeredSettings.has("neptunium.medkitPriority"), false);
 
     assert.deepEqual(mod.getStatus(), {
       moduleId: "neptunium",
@@ -217,6 +211,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       globalThis.fetch = prevFetch;
     }
     assert.equal(unexpectedFetchCount, 0);
+    for (const [key, original] of Object.entries(originals)) assert.equal((compendiumUtils[key] ?? itemUtils[key]), original);
     assert.deepEqual(mod.getEcosystemStatus(), {
       snapshotId: null,
       canBrowse: true,
@@ -312,6 +307,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       allowPlayerBrowse: true,
     });
   } finally {
+    globalThis.chrisPremades = previousCpr;
     globalThis.Hooks = prevHooks;
     globalThis.game = prevGame;
   }

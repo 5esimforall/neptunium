@@ -1,6 +1,6 @@
 // @ts-check
 
-import { EXTERNAL_AUTOMATION_FLAG_MODULES } from "./cpr-medkit.mjs";
+import { EXTERNAL_AUTOMATION_FLAG_MODULES } from "./external-automation.mjs";
 import {
   DEFAULT_SKIP_ASSET_MODULES,
   toPlainActivities,
@@ -142,7 +142,7 @@ export function isPackReuseAutomationSource(source) {
 }
 
 /**
- * Check whether an object's `flags` carry external automation macro/control state that must go through Medkit.
+ * Check whether an object's `flags` carry external automation macro/control state that is not a safe native mechanics donor.
  * @param {unknown} flags
  * @returns {boolean}
  */

@@ -21,12 +21,9 @@ import {
   DEFAULT_WEAPON_IMG,
 } from "./conversion-utils.mjs";
 import {
-  EXTERNAL_AUTOMATION_FLAG_MODULES,
-  computeNeptuniumMedkitVersion,
-  getAppliedMedkitVersion,
-  isNeptuniumMedkitManagedFlags,
-  listExternalAutomationFlagModules,
-} from "./cpr-medkit.mjs";
+  AUTOMATION_CONTROL_PATHS, EXTERNAL_AUTOMATION_FLAG_MODULES, LEGACY_STAMP_PATHS,
+  automationOwnership, listExternalAutomationFlagModules, readFlagPath,
+} from "./external-automation.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
 import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
 
@@ -38,8 +35,6 @@ import { isNonSpecificReuseIcon } from "./srd-reuse.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshFieldChange} WorldRefreshFieldChange */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshMode} WorldRefreshMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldRefreshPlan} WorldRefreshPlan */
-
-export const EXTERNAL_AUTOMATION_MODULES = EXTERNAL_AUTOMATION_FLAG_MODULES;
 
 const DEFAULT_FALLBACK_IMGS = new Set([
   DEFAULT_ACTION_IMG,
@@ -211,11 +206,14 @@ export function detectExternalAutomationTakeover(doc, inherited = npcParentAutom
   const plain = isPlainObject(doc) && "flags" in doc ? doc : unwrapDocumentObject(doc);
   const modules = [...new Set([...inherited, ...listExternalAutomationFlagModules(plain.flags)])];
 
-  const detected = modules.length > 0;
+  // ActorMedkit also stores a GM-entered lookup name in info.identifier; unlike an Item identifier it isn't a receipt.
+  const ownership = automationOwnership(plain.flags, plain.documentName === "Actor" || plain.type === "npc" || plain.type === "character");
+  const detected = modules.length > 0 || ownership.legacyMedkitSource;
   const existingName = typeof plain.name === "string" ? plain.name.trim() : "";
   const protectEnglishName = detected && existingName.length > 0 && !CJK_RE.test(existingName);
 
   return {
+    ...ownership,
     detected,
     modules,
     protectEnglishName,
@@ -481,9 +479,10 @@ function stripAdvancementRuntimeValue(adv) {
  * @param {unknown} existingRaw
  * @param {unknown} targetRaw
  * @param {string[]} preservedCustomizations
+ * @param {boolean} [replace]
  * @returns {{ changed: boolean, nextValue: unknown }}
  */
-function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) {
+function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations, replace = false) {
   const existingNorm = normalizeAdvancements(existingRaw);
   const targetNorm = normalizeAdvancements(targetRaw);
 
@@ -507,6 +506,7 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
 
   /** @type {Set<Record<string, unknown>>} */
   const consumed = new Set();
+  const targetIds = new Set(targetNorm.list.map(a => a._id).filter(Boolean));
   /** @type {Record<string, unknown>[]} */
   const mergedList = [];
   let changed = false;
@@ -517,7 +517,14 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
     if (!matchedExisting) {
       const fk = buildAdvancementMatchKey(targetAdv);
       const bucket = existingByFallback.get(fk) ?? [];
-      matchedExisting = bucket.find(candidate => !consumed.has(candidate)) ?? null;
+      if (!replace) matchedExisting = bucket.find(c => !consumed.has(c)) ?? null;
+      else {
+        const available = bucket.filter(c => !consumed.has(c) && !targetIds.has(c._id));
+        // Do not consume a later exact ID or transfer a character's choice between ambiguous grants.
+        if (available.length === 1 && targetNorm.list.filter(a => buildAdvancementMatchKey(a) === fk && !existingById.has(String(a._id))).length === 1) {
+          matchedExisting = available[0];
+        }
+      }
     }
 
     const clonedTarget = structuredClone(targetAdv);
@@ -555,7 +562,7 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
       pushUnique(preservedCustomizations, "applied-advancement");
     } else changed = true;
   }
-  if (!changed) {
+  if (!changed && !replace) {
     return { changed: false, nextValue: null };
   }
 
@@ -572,7 +579,7 @@ function planAdvancementUpdate(existingRaw, targetRaw, preservedCustomizations) 
     }
     for (const oldAdv of existingNorm.list) {
       const oldId = typeof oldAdv._id === "string" ? oldAdv._id : "";
-      if (oldId && !keptIds.has(oldId)) {
+      if (!replace && oldId && !keptIds.has(oldId)) {
         patchMap[`-=${oldId}`] = null;
       }
     }
@@ -1092,19 +1099,6 @@ function evaluateItemRefresh(existing, target, mode, options = {}) {
       if (applyMechanics) {
         documentUpdate["flags.dnd5e.riders"] = structuredClone(targetDnd5eFlags.riders);
         appliedPaths.push("flags.dnd5e.riders");
-      }
-    }
-  }
-
-  // Keep Neptunium-managed CPR Medkit version fingerprint synchronized on mechanics/full refresh
-  if (!externalTakeover.protectMechanics && isNeptuniumMedkitManagedFlags(existingFlags)) {
-    const nextMedkitVersion = computeNeptuniumMedkitVersion(target);
-    const existingMedkitVersion = getAppliedMedkitVersion(existingFlags) ?? "";
-    if (nextMedkitVersion && existingMedkitVersion !== nextMedkitVersion) {
-      changes.push({ path: "flags.chris-premades.info.version", category: "mechanics", label: "medkit-version" });
-      if (applyMechanics) {
-        documentUpdate["flags.chris-premades.info.version"] = nextMedkitVersion;
-        appliedPaths.push("flags.chris-premades.info.version");
       }
     }
   }
@@ -1868,4 +1862,175 @@ export function buildWorldDocumentRefreshPlan(documentName, existingDoc, targetD
     skippedReasons,
     externalTakeover: res.externalTakeover,
   };
+}
+
+/** Only an applied version on this document authorizes restoration. Inherited NPC
+ * protection and opaque third-party state are not consent to replace a child's rules.
+ * @param {WorldRefreshDocumentName} documentName @param {WorldRefreshExternalTakeoverInfo} owner
+ * @returns {import('../../../types/foundry-dnd5e.d.ts').WorldRecoveryMode | null} */
+export function worldRecoveryMode(documentName, owner) {
+  if (documentName !== "Item" && documentName !== "Actor") return null;
+  if (owner.legacyMedkitSource) return "clear-legacy-source";
+  return owner.providers.length && owner.providers.every(id => EXTERNAL_AUTOMATION_FLAG_MODULES.includes(id))
+    ? "restore-mechanics" : null;
+}
+
+/** Exact JSON comparison, unlike the subset comparison for ordinary refresh.
+ * A provider-only key in a matching activity or effect must also be removed.
+ * @param {unknown} a @param {unknown} b @returns {boolean} */
+function equalData(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => equalData(v, b[i]));
+  return isPlainObject(a) && isPlainObject(b) && Object.keys(a).length === Object.keys(b).length
+    && Object.keys(a).every(k => Object.hasOwn(b, k) && equalData(a[k], b[k]));
+}
+
+const ITEM_NON_RESTORED_FIELDS = new Set([...ITEM_PRESERVED_STATE_KEYS, "description", "source", "chatFlavor", "requirements",
+  "notes", "gmNotes", "flavor", "biography", "sourceItem", "sourceClass"]);
+const ITEM_RULE_FIELDS = new Set(["activities", "advancement", "activation", "ability", "actionType", "attack", "damage",
+  "duration", "formula", "hd", "level", "materials", "method", "properties", "range", "recovery", "save", "school",
+  "scaling", "target", "uses"]);
+
+/**
+ * Build the separately consented operation, never a variant of ordinary full refresh. Use
+ * a single Document.update so a failed write cannot strand an unmarked, half-restored document.
+ * V13 persists embedded effects in a separate DB collection. When replacing them we must
+ * send the literal hierarchy field "effects" with recursive:false, NOT "==effects" (which
+ * changes the in-memory IDs but does not tell the backend to write the embedded records).
+ * @param {WorldRefreshDocumentName} documentName @param {unknown} existingDoc
+ * @param {unknown} targetDoc Null for marker-only cleanup, which never needs a matching rules entry.
+ * @param {import('../../../types/foundry-dnd5e.d.ts').WorldRecoveryMode} mode
+ */
+export function buildWorldRecoveryPlan(documentName, existingDoc, targetDoc, mode) {
+  const existing = unwrapDocumentObject(existingDoc);
+  const target = unwrapDocumentObject(targetDoc);
+  const replaceEffects = mode === "restore-mechanics" && !equalData(existing.effects ?? [], target.effects ?? []);
+  /** @type {Record<string, unknown>} */
+  const update = {};
+  /** @type {string[]} */
+  const paths = [];
+  /** @type {Array<{path: string, before: string, after: string}>} */
+  const differences = [];
+  /** @type {string[]} */
+  const preserved = [];
+  /** @param {string} path @param {unknown} before @param {unknown} after */
+  function replace(path, before, after) {
+    if (equalData(before, after)) return;
+    const parts = path.split(".");
+    if (parts.some(k => ["__proto__", "prototype", "constructor"].includes(k))) return;
+    if (replaceEffects) {
+      // Non-recursive updates replace each supplied root. Start ONLY changed roots from the
+      // freshly re-read source (not the import target), retaining all user text, flags and state.
+      let parent = update;
+      for (const key of parts.slice(0, -1)) {
+        if (parent === update && !Object.hasOwn(parent, key)) parent[key] = structuredClone(existing[key] ?? {});
+        if (!isPlainObject(parent[key])) parent[key] = {};
+        parent = /** @type {Record<string, unknown>} */ (parent[key]);
+      }
+      const key = parts[parts.length - 1];
+      if (after === undefined) delete parent[key];
+      else parent[key] = structuredClone(after);
+    } else {
+      const dot = path.lastIndexOf(".") + 1;
+      const op = after === undefined ? "-=" : typeof after === "object" && after !== null ? "==" : "";
+      update[path.slice(0, dot) + op + path.slice(dot)] = after === undefined ? null : structuredClone(after);
+    }
+    paths.push(path);
+    // Preview the first differing leaves, not the common prefix of two large rule structures.
+    const start = differences.length;
+    /** @param {string} field @param {unknown} from @param {unknown} to */
+    function preview(field, from, to) {
+      if (equalData(from, to)) return;
+      if (Array.isArray(from) && Array.isArray(to)) {
+        for (let i = 0; i < Math.max(from.length, to.length) && differences.length - start < 4; i++) preview(field + "[" + i + "]", from[i], to[i]);
+      } else if (isPlainObject(from) && isPlainObject(to)) {
+        for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
+          if (differences.length - start >= 4) break;
+          preview(field + "." + key, from[key], to[key]);
+        }
+      } else differences.push({ path: field, before: previewValue(from), after: previewValue(to) });
+    }
+    preview(path, before, after);
+  }
+
+  const plan = { update, options: replaceEffects ? { recursive: false } : {}, paths, differences, preserved };
+  if (worldRecoveryMode(documentName, detectExternalAutomationTakeover(existingDoc)) !== mode) return plan;
+  if (mode === "clear-legacy-source") {
+    for (const key of LEGACY_STAMP_PATHS) replace("flags." + key, readFlagPath(existing.flags, key), undefined);
+    return plan;
+  }
+  if (!isPlainObject(target.system) || !isPlainObject(existing.system) || target.type !== existing.type) return plan;
+
+  if (documentName === "Item") {
+    const prior = existing.system, next = target.system;
+    for (const key of new Set([...Object.keys(next), ...ITEM_RULE_FIELDS])) {
+      if (ITEM_NON_RESTORED_FIELDS.has(key)) continue;
+      let value = next[key];
+      if (key === "advancement") {
+        const merged = planAdvancementUpdate(prior[key], value, preserved, true);
+        value = merged.nextValue ?? value;
+      } else if ((key === "uses" || key === "hd") && isPlainObject(value) && isPlainObject(prior[key])) {
+        const spent = prior[key].spent;
+        if (typeof spent === "number") {
+          value = { ...value, spent };
+          if (spent) pushUnique(preserved, key === "uses" ? "runtime-uses" : "class-hd-spent");
+        }
+      } else if (key === "activities" && isPlainObject(value)) {
+        const activities = structuredClone(value);
+        for (const [id, activity] of Object.entries(activities)) {
+          const spent = readFlagPath(prior.activities, id + ".uses.spent");
+          if (typeof spent === "number" && isPlainObject(activity) && isPlainObject(activity.uses)) activity.uses.spent = spent;
+        }
+        value = activities;
+      } else if (key === "materials" && isPlainObject(value) && isPlainObject(prior.materials) && "value" in prior.materials) {
+        value = { ...value, value: prior.materials.value }; // localized component text
+      }
+      replace("system." + key, prior[key], value);
+    }
+  } else {
+    // Only this NPC's rules, not its children. Reuse HP/slot/resource preservation from ordinary refresh.
+    const ordinary = evaluateActorRefresh({ ...existing, flags: {}, items: [], effects: [] },
+      { ...target, flags: {}, items: [], effects: [] }, "mechanics");
+    for (const [path, value] of Object.entries(ordinary.documentUpdate)) {
+      if (path.startsWith("system.attributes.hp.") || path.startsWith("system.resources.") || path.startsWith("system.spells.")) {
+        replace(path, readFlagPath(existing, path), value);
+      }
+    }
+    for (const block of ["abilities", "skills", "traits", "details.type", "details.cr", "attributes.ac",
+      "attributes.init", "attributes.movement", "attributes.senses", "attributes.spellcasting", "attributes.spell", "attributes.concentration"]) {
+      const path = "system." + block;
+      replace(path, readFlagPath(existing, path), readFlagPath(target, path));
+    }
+    preserved.push(...ordinary.preservedCustomizations);
+  }
+  replace("effects", existing.effects ?? [], target.effects ?? []);
+  for (const key of AUTOMATION_CONTROL_PATHS) replace("flags." + key, readFlagPath(existing.flags, key), undefined);
+  // Providers ship executable Item flags alongside activities and effects. Replace only the rule
+  // scopes, not sheet flags, source UUIDs, user notes or any part of flags.neptunium.
+  const ruleFlags = ["midi-qol", "midiProperties", "dae.macro", "itemacro.macro", "dnd5e.riders"];
+  for (const key of ruleFlags) {
+    replace("flags." + key, readFlagPath(existing.flags, key), readFlagPath(target.flags, key));
+  }
+  if (readFlagPath(target.flags, "neptunium.automationSource") === "recipe" && isPlainObject(target.flags)) {
+    // Additional flags explicitly delivered by a recipe are rules too. Never erase unrelated sibling flags.
+    /** @param {string} path @param {unknown} value */
+    function applyRecipeFlag(path, value) {
+      if (ruleFlags.includes(path)) return;
+      if (isPlainObject(value)) {
+        for (const [key, child] of Object.entries(value)) applyRecipeFlag(path + "." + key, child);
+      } else replace("flags." + path, readFlagPath(existing.flags, path), value);
+    }
+    for (const [scope, value] of Object.entries(target.flags)) {
+      if (!["neptunium", "core", "babele", ...EXTERNAL_AUTOMATION_FLAG_MODULES].includes(scope)) applyRecipeFlag(scope, value);
+    }
+  }
+  return plan;
+}
+
+/** Bounded, text-only before/after values for the read-only scan.
+ * @param {unknown} value */
+function previewValue(value) {
+  if (value === undefined) return "—";
+  const text = JSON.stringify(value);
+  return text.length > 180 ? text.slice(0, 179) + "…" : text;
 }

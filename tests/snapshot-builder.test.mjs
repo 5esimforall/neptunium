@@ -375,7 +375,7 @@ test("writeSnapshotWithAdapter writes manifest.json last under concurrency and a
   assert.equal(failedRegistryWritten, false);
 });
 
-test("buildSnapshotArtifacts emits hasRecipe index flags and manifest.recipeIndexCount for ours & inline recipes", async () => {
+test("snapshot shards retain inline and ours recipes without provider-specific index hints", async () => {
   const fsMap = new Map([
     ["site.zip", buildTestZipBytes([{ name: "data/spells/index.json", text: "{}" }])],
     [
@@ -456,19 +456,18 @@ test("buildSnapshotArtifacts emits hasRecipe index flags and manifest.recipeInde
   });
 
   assert.equal(validateSnapshotManifest(artifacts.manifest).ok, true);
-  assert.equal(artifacts.manifest.recipeIndexCount, 3);
-
-  const spellIndex = JSON.parse(artifacts.files.get("index/spell.json"));
-  const inlineRow = spellIndex.find(r => r.englishName === "Inline Recipe Spell");
-  const plainRow = spellIndex.find(r => r.englishName === "Plain Ours Spell");
-  assert.equal(inlineRow?.hasRecipe, true);
-  assert.equal(plainRow?.hasRecipe, undefined);
-
-  const monsterIndex = JSON.parse(artifacts.files.get("index/monster.json"));
-  assert.equal(monsterIndex[0]?.hasRecipe, true);
-
-  const featIndex = JSON.parse(artifacts.files.get("index/feat.json"));
-  assert.equal(featIndex[0]?.hasRecipe, true);
+  assert.equal(artifacts.manifest.recipeIndexCount, undefined);
+  for (const prop of ["spell", "monster", "feat"]) {
+    const index = JSON.parse(artifacts.files.get(`index/${prop}.json`));
+    assert.ok(index.length);
+    for (const row of index) {
+      assert.equal(row.hasRecipe, undefined);
+      const record = JSON.parse(artifacts.files.get(`shards/${prop}/${row.bucket}.json`))[row.key];
+      if (prop !== "spell") assert.equal(record.recipe.template, "composite");
+      else if (row.englishName === "Inline Recipe Spell") assert.equal(record.chinese.neptuniumRecipe.template, "smite");
+      else assert.equal(record.chinese.neptuniumRecipe, undefined);
+    }
+  }
 });
 
 test("brew spell schools reach the snapshot source catalog for the sources whose files declare them", async () => {

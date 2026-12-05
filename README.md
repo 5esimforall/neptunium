@@ -36,7 +36,7 @@ GM 可以在 Foundry 浏览器内打开 Neptunium 窗口（侧栏启动按钮，
 
 无需重建或改写旧快照。读取器识别旧环阶标记，并只对有歧义的旧索引值回查原分片；取不到来源时显示未知。导入后 dnd5e 可以初始化原生字段，交付摘要单独指出来源缺失，不把系统默认说成原书规则。离线 Babele 只从可严格对应的真实双语快照或本合集已有的精确译文补缺，不翻译单语条目，也不从另一合集的同名文档猜译文。
 
-若 CPR Medkit 没列出预期的 Neptunium 候选，可在**本地快照 → Medkit：最近未能识别的物品**查看本客户端的识别失败原因。该列表只在有记录时显示。
+**导入和恢复是两次不同的选择。** 启用 CPR 时，预览可选择本次采用 CPR / GPS 等外部自动化，或保留 Neptunium 版本；未命中同代际候选不移交。Neptunium 不再是 Medkit 中的一个来源。
 
 需要离线生成静态 Babele 补全翻译包或构建、查看、切换与清理快照时，可使用 `tools/` 下的命令行工具（Babele 补缺生成器支持从 GM 导出的 Foundry 合集 JSON、已有/精选 Babele 目录与激活快照按需产包，并自动保护 `chris-premades`、`gambits-premades`、`midi-item-showcase-community` 英文原名与清理粘连后缀；`snapshot.mjs` 支持全 19 类规则实体与自适应分片）：
 
@@ -55,8 +55,15 @@ node tools/babele-gap-pack.mjs --packs "<exported-packs.json|dir>" --store "<Dat
 
 - **按维度组装**：预览和导入从同代际可见成员中分别选择机制与视觉，摘要分别列出两个来源。世界设置 `localMechanicsReuseMode` 控制机制范围：`all` 接受官方规则书、SRD 与通过 5.3 安全校验的热合集，`official-only` 只接受官方书与 SRD，`off` 保留 Neptunium 机制。显式覆写配方可保留自己的机制。
 - **图标与立绘**：机制设置不拦截组装时借图；优先保留显式图标，不借另一规则代际的同名条目。怪物只借立绘、Token 和对应内嵌条目图标，不修改转换出的数值与动作。全局检索显示条目自身的索引图标，不加载同组文档或冷库。
-- **存量世界文档刷新**：GM 在 **世界刷新** 页只读扫描，查看文本、规则机制与视觉的差异（包括机制来源变化），选择文档后应用“仅文本 / 仅机制 / 仅视觉 / 完整刷新”。已标记文档凭自身出处定位；勾选“包含由 Truesight 识别的未标记文档”后，只有同组恰有一个 Neptunium 虚拟条目的文档可刷新。单维度不认领，完整刷新才写入身份（外部接管除外）。自定义立绘、Token、GM 笔记及角色已选进度保留；已被外部自动化接管的文档只允许更新文本。脚本入口为 `api.resolveSnapshotEntryForDocument`、`api.scanWorldUpdates` 与 `api.applyWorldUpdates`，见[生态契约](ECOSYSTEM_CONTRACT.md)。
+- **存量世界文档刷新**：GM 在 **世界刷新** 页只读扫描，查看文本、规则机制与视觉的差异（包括机制来源变化），选择文档后应用“仅文本 / 仅机制 / 仅视觉 / 完整刷新”。已标记文档凭自身出处定位；勾选“包含由 Truesight 识别的未标记文档”后，只有同组恰有一个 Neptunium 虚拟条目的文档可刷新。单维度不认领，完整刷新才写入身份（外部接管除外）。自定义立绘、Token、GM 笔记及角色已选进度保留；在这四种普通模式中，已被外部自动化接管的文档只允许更新文本。脚本入口为 `api.resolveSnapshotEntryForDocument`、`api.scanWorldUpdates` 与 `api.applyWorldUpdates`，见[生态契约](ECOSYSTEM_CONTRACT.md)。
 - **跨模组只读协作契约**：面向 Truesight、Slow Insert、Cold Fish、`fvtt-zh-aliases` 与重度自动化模组的 `flags.neptunium` 写保护、虚拟合集 `delivery: "fallback"` 分层、公开 `api`（`apiVersion: 1`）及 `neptuniumSnapshotChanged` Hook 约定见 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)。
+
+### GM：恢复一项已接管的机制
+
+1. 打开 **世界刷新**。要处理角色卡上的物品，先勾选包含角色内嵌物品，再扫描。若要为非 Neptunium 导入的条目恢复机制，还需开启 Truesight 未标记文档识别；同组必须只有一个 Neptunium 条目。
+2. 找到标有 **接管方：CPR / GPS / MISC** 的对应行。展开 **恢复 Neptunium 机制**，核对目标机制来源、活动、效果及将改变的字段。这里的“Neptunium 机制”是该条目**本次不移交外部自动化时**的组装结果，可能来自配方、官方书或 SRD。
+3. 单独勾选 **仅对「该文档」执行**，点击其恢复按钮。普通全选、仅机制和完整刷新均不执行此操作。名称、正文、图像、GM 笔记、来源身份及角色已选成长进度保持不变；刷新后原提供方不再被记为已应用。
+4. 标有 **遗留 Medkit 来源** 的行不同：CPR 已找不到 `neptunium` 来源合集，无法核对旧版本。逐项确认 **清理遗留 Medkit 来源** 只移除旧标记，不改机制，不认领未匹配的物品。没有后台迁移；如果来源或身份在确认前变了，请重新扫描。
 
 ## 规则质量防线与隔离实机验收
 

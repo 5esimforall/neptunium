@@ -4,9 +4,6 @@ export { compileRecipe, compileCompositeToSideData, compilePatchToSideData } fro
 export {
   BUILTIN_RECIPES,
   clearRuntimeRecipes,
-  hasAnyRegisteredRecipeForProp,
-  hasPotentialRecipeForRecord,
-  hasRegisteredRecipeFor,
   listRegisteredRecipes,
   matchRecipe,
   pickBestMatchingRecipe,

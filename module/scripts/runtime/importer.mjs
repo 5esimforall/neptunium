@@ -9,7 +9,7 @@ import {
 } from "../domain/class-converter.mjs";
 import { compareComposeMembers, composeDocument, provenanceToDeliverySummary } from "../domain/compose.mjs";
 import { buildAsciiIdentifier, deterministicFoundryId } from "../domain/conversion-utils.mjs";
-import { normalizePreferExternalMode, shouldHandoverOnImport } from "../domain/cpr-medkit.mjs";
+import { normalizePreferExternalMode, shouldHandoverOnImport } from "../domain/external-automation.mjs";
 import { sanitizeInnateSpellActivities } from "../domain/dnd5e/dnd5e-rules.mjs";
 import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import {
@@ -153,11 +153,11 @@ function stampAppliedVisuals(doc, visual) {
  *     localMechanicsReuseMode?: LocalMechanicsReuseMode,
  *     preferExternalAutomationOnImport?: PreferExternalAutomationMode,
  *   },
- *   getCprMedkitBridge?: () => ({
+ *   externalHandover?: {
  *     withSuppressedCreateHook?: <T>(fn: () => Promise<T>, suppressKey?: string | null) => Promise<T>,
  *     applyPreferredExternalAutomation?: (item: unknown, options?: Record<string, unknown>) => Promise<unknown>,
  *     probeExternalAutomations?: (docData: unknown) => Promise<ExternalAutomationProbeSummary | null>,
- *   } | null | undefined),
+ *   },
  *   getPacks?: () => unknown,
  *   getActors?: () => unknown,
  *   getItems?: () => unknown,
@@ -183,7 +183,7 @@ export function createSpellImporter(deps) {
   const {
     snapshotClient,
     getSettings,
-    getCprMedkitBridge = () => null,
+    externalHandover,
     getPacks = () => (typeof game !== "undefined" ? game.packs : undefined),
     getActors = () => (typeof game !== "undefined" ? game.actors : undefined),
     getItems = () => (typeof game !== "undefined" ? game.items : undefined),
@@ -330,7 +330,7 @@ export function createSpellImporter(deps) {
     if (getEntityDocumentName(prop) !== "Item" || options.externalAutomation === "excluded" || options.targetId?.startsWith("pack:")) {
       return { members, preferences: { ...preferences, externalAutomation: "excluded" } };
     }
-    const probe = await getCprMedkitBridge()?.probeExternalAutomations?.(document).catch(() => null);
+    const probe = await externalHandover?.probeExternalAutomations?.(document).catch(() => null);
     if (!probe) return { members, preferences };
     const isActorTarget = options.targetId?.startsWith("actor:");
     const actor = isActorTarget ? /** @type {FoundryActorLike[]} */ (collectionValues(getActors()))
@@ -499,20 +499,6 @@ export function createSpellImporter(deps) {
     return /** @type {GenericEntityIndexEntry} */ (candidates[0].raw);
   }
 
-  /** Read the lightweight recipe count. Legacy/absent manifests need a record-level check.
-   * @param {string} snapshotId
-   * @returns {Promise<number | null>}
-   */
-  async function getSnapshotRecipeIndexCount(snapshotId) {
-    try {
-      const manifest = await snapshotClient.fetchManifest(getSettings().snapshotStorePath, snapshotId);
-      const count = manifest.recipeIndexCount;
-      return typeof count === "number" && Number.isFinite(count) ? count : null;
-    } catch {
-      return null;
-    }
-  }
-
   /**
    * Resolve shard bucket for `key`, respecting adaptive `manifest.shardBucketsByType` when `indexEntry.bucket` is absent.
    * @param {EntityType} entityType
@@ -665,14 +651,14 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Wrap DB creation calls cleanly when `cprMedkitBridge` is active to suppress duplicate `createItem` hooks.
+   * Wrap DB creation calls cleanly when `externalHandover` is active to suppress duplicate `createItem` hooks.
    * @template T
    * @param {() => Promise<T>} fn
    * @param {string | null} [suppressKey]
    * @returns {Promise<T>}
    */
   function runWithCreateSuppression(fn, suppressKey = null) {
-    const bridge = getCprMedkitBridge?.();
+    const bridge = externalHandover;
     if (bridge && typeof bridge.withSuppressedCreateHook === "function") {
       return bridge.withSuppressedCreateHook(fn, suppressKey);
     }
@@ -689,7 +675,7 @@ export function createSpellImporter(deps) {
   async function importSpellData(documentData, targetId = "world", importOptions = {}) {
     const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(documentData)));
     stripVirtualCompendiumSource(payload);
-    const bridge = getCprMedkitBridge?.() ?? null;
+    const bridge = externalHandover;
     const status = importOptions.externalHandover?.status;
     const handover = (status === "pending" && importOptions.preferExternalAutomation !== false)
       || (status === "available" && importOptions.preferExternalAutomation === true);
@@ -1475,7 +1461,7 @@ export function createSpellImporter(deps) {
       const createdActor = await runWithCreateSuppression(() =>
         createActor(payload, { keepEmbeddedIds: true, neptuniumSkipExternalHandover: true }),
       );
-      const bridge = getCprMedkitBridge?.() ?? null;
+      const bridge = externalHandover;
       if (bridge && typeof bridge.applyPreferredExternalAutomation === "function" && createdActor) {
         const settings = getSettings();
         if (shouldHandoverOnImport({
@@ -1541,7 +1527,6 @@ export function createSpellImporter(deps) {
     importEntityData,
     importEntityByKey,
     resolveSnapshotEntryForDocument: entryCatalog.resolveSnapshotEntryForDocument,
-    getSnapshotRecipeIndexCount,
     invalidateCache: entryCatalog.invalidateCache,
   };
 }

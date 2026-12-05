@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
 import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
-import { computeNeptuniumMedkitVersion } from "../module/scripts/domain/cpr-medkit.mjs";
 import {
   buildWorldDocumentRefreshPlan,
+  buildWorldRecoveryPlan, worldRecoveryMode,
   compareWorldDocumentWithTarget,
   detectExternalAutomationTakeover,
   isGenericPlaceholderImage,
@@ -92,7 +92,11 @@ function makeSpellDoc(overrides = {}) {
  * @param {Record<string, unknown>} obj
  * @param {Record<string, unknown>} patch
  */
-function applyFoundryPatch(obj, patch) {
+function applyFoundryPatch(obj, patch, options = {}) {
+  if (options.recursive === false) {
+    Object.assign(obj, structuredClone(patch));
+    return;
+  }
   for (const [rawPath, value] of Object.entries(patch)) {
     const parts = rawPath.split(".");
     let cur = obj;
@@ -104,7 +108,9 @@ function applyFoundryPatch(obj, patch) {
       cur = /** @type {Record<string, unknown>} */ (cur[part]);
     }
     const last = parts[parts.length - 1];
-    if (last.startsWith("-=")) {
+    if (last.startsWith("==")) {
+      cur[last.slice(2)] = structuredClone(value);
+    } else if (last.startsWith("-=")) {
       delete cur[last.slice(2)];
     } else if (value && typeof value === "object" && !Array.isArray(value) && cur[last] && typeof cur[last] === "object" && !Array.isArray(cur[last])) {
       applyFoundryPatch(/** @type {Record<string, unknown>} */ (cur[last]), /** @type {Record<string, unknown>} */ (value));
@@ -143,11 +149,11 @@ function createLiveDocStub(documentName, initialData, options = {}) {
     toObject() {
       return structuredClone(data);
     },
-    async update(patch) {
+    async update(patch, context = {}) {
       if (typeof options.onUpdate === "function") {
         await options.onUpdate(patch, data);
       }
-      applyFoundryPatch(data, patch);
+      applyFoundryPatch(data, patch, context);
       return doc;
     },
     async createEmbeddedDocuments(embeddedName, createdList) {
@@ -1247,7 +1253,9 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
               changes: [{ path: "system.description.value", category: "text", label: "description" }],
               preservedCustomizations: ["custom-portrait"],
               skippedReasons: [],
-              externalTakeover: { detected: false, modules: [], protectEnglishName: false, protectMechanics: false },
+              externalTakeover: { detected: true, modules: ["chris-premades"], providers: ["chris-premades"], protectMechanics: true },
+              recovery: { mode: "restore-mechanics", selection: {uuid: "Item.textDoc1", key: "k", evidence: "receipt"},
+                paths: ["system.level"], differences: [{path: "system.level", before: "1", after: "2"}] },
               error: null,
             },
             {
@@ -1283,7 +1291,7 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
         };
       },
       async applyWorldUpdates(opts) {
-        applyCalls.push({ uuids: [...opts.uuids], mode: opts.mode });
+        applyCalls.push({ uuids: [...opts.uuids], mode: opts.mode, ...(opts.selection ? {selection: opts.selection} : {}) });
         return {
           snapshotId: "2026-04",
           mode: opts.mode,
@@ -1415,6 +1423,25 @@ test("GM world refresh tab scans, filters modes, applies selected refresh, and s
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(applyCalls.length, 3);
     assert.deepEqual(applyCalls[2], { uuids: ["Item.textDoc1", "Actor.mechDoc1"], mode: "full" });
+
+    // Even Full → Select all does not authorize recovery. Only the adjacent, initially unchecked control can.
+    findAll(root, n => hasClass(n, "np-refresh-select-all"))[0].onclick();
+    const action = findAll(root, n => hasClass(n, "np-refresh-recovery"))[0];
+    assert.ok(findAll(action, n => n.tagName === "LI" && n.textContent.includes("1 → 2")).length);
+    const confirm = findAll(action, n => n.tagName === "INPUT")[0];
+    const single = findAll(action, n => n.tagName === "BUTTON")[0];
+    assert.equal(confirm.checked, false);
+    assert.equal(single.disabled, true);
+    single.onclick();
+    assert.equal(applyCalls.length, 3);
+    confirm.checked = true;
+    confirm.onchange();
+    assert.equal(single.disabled, false);
+    single.onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(applyCalls[3], {uuids: ["Item.textDoc1"], mode: "restore-mechanics",
+      selection: {uuid: "Item.textDoc1", key: "k", evidence: "receipt"}});
+    assert.equal(confirm.checked, false);
 
     // A player cannot reach the tab: the button is hidden and requests for it open the Spells tab
     isGM = false;
@@ -1714,7 +1741,7 @@ test("regression: NPC embedded item ActiveEffect changes propagate through embed
   assert.equal(secondApply.skipped.length, 1);
 });
 
-test("Stage 3 domain refresh protects top-level system mechanics under CPR/GPS takeover while allowing source=neptunium mechanics & version sync", () => {
+test("Stage 3 domain refresh protects top-level system mechanics under CPR/GPS takeover", () => {
   const existingCpr = makeSpellDoc({
     name: "Fireball",
     flags: {
@@ -1754,56 +1781,6 @@ test("Stage 3 domain refresh protects top-level system mechanics under CPR/GPS t
   assert.equal(fullPlan.documentUpdate["system.range"], undefined);
   assert.equal(fullPlan.documentUpdate["system.uses"], undefined);
 
-  // Now test an item managed by Neptunium via CPR Medkit (`info.source === "neptunium"`):
-  // must NOT be treated as external takeover, updates mechanics normally, and syncs info.version!
-  const npManaged = makeSpellDoc({
-    name: "旧仪式术",
-    flags: {
-      ...makeSpellDoc().flags,
-      neptunium: {
-        ...makeSpellDoc().flags.neptunium,
-        automationSource: "recipe",
-        recipeId: "spell.xge.ceremony",
-        recipeOrigin: "builtin",
-      },
-      "chris-premades": {
-        info: {
-          source: "neptunium",
-          version: "builtin+00000000",
-          rules: "legacy",
-        },
-      },
-    },
-  });
-  const npTarget = makeSpellDoc({
-    name: "仪式术",
-    flags: {
-      ...makeSpellDoc().flags,
-      neptunium: {
-        ...makeSpellDoc().flags.neptunium,
-        snapshotId: "2026-05",
-        automationSource: "recipe",
-        recipeId: "spell.xge.ceremony",
-        recipeOrigin: "builtin",
-      },
-    },
-  });
-  npTarget.system.range = { value: "30", units: "ft", special: "" };
-
-  const npTakeover = detectExternalAutomationTakeover(npManaged);
-  assert.equal(npTakeover.detected, false);
-  assert.deepEqual(npTakeover.modules, []);
-
-  // Text-only refresh keeps existing Medkit version untouched
-  const npTextPlan = buildWorldDocumentRefreshPlan("Item", npManaged, npTarget, "text");
-  assert.equal(npTextPlan.documentUpdate.name, "仪式术");
-  assert.equal(npTextPlan.documentUpdate["flags.chris-premades.info.version"], undefined);
-
-  // Mechanics refresh updates range AND synchronizes `flags.chris-premades.info.version`
-  const npMechPlan = buildWorldDocumentRefreshPlan("Item", npManaged, npTarget, "mechanics");
-  assert.equal(npMechPlan.hasChanges, true);
-  assert.deepEqual(npMechPlan.documentUpdate["system.range"], { value: "30", units: "ft", special: "" });
-  assert.equal(npMechPlan.documentUpdate["flags.chris-premades.info.version"], computeNeptuniumMedkitVersion(npTarget));
 });
 
 test("world refresh service passes neptuniumSkipExternalHandover when creating embedded Actor items", async () => {
@@ -2080,4 +2057,236 @@ test("apply does not replay recognition or customization captured before asynchr
   assert.ok(result.updated[0].preservedCustomizations.includes("custom-portrait"));
   assert.equal(doc.name, "新文本");
   assert.equal(doc._data.img, "worlds/gm/edited-during-load.webp");
+});
+
+async function recoveryFixture() {
+  const settings = { activeSnapshotId: "now", snapshotStorePath: "store", defaultNameMode: "zh",
+    defaultDescriptionLanguage: "zh", localMechanicsReuseMode: "all" };
+  const identity = { key: "spell|phb|signal", prop: "spell", source: "PHB", rulesEdition: "2014",
+    library: "official", englishName: "Signal", chineseName: "信号" };
+  const record = { identity, auditNotes: [], pairingStatus: "bilingual",
+    english: { name: "Signal", source: "PHB", level: 1, school: "V", entries: ["Send a signal."] },
+    chinese: { name: "信号", source: "PHB", entries: ["发出信号。"] } };
+  const book = { collection: "dnd-players-handbook.spells", documentName: "Item", metadata: { label: "Book" },
+    async getDocument() { return { type: "spell", img: "modules/book/signal.webp", system: { source: { rules: "2014" },
+      activities: { use: { _id: "use", type: "utility", effects: [{_id: "glow"}] } } },
+      effects: [{_id: "glow", name: "Light", changes: [{key: "system.attributes", value: "2"}]}] }; } };
+  const probes = [], writes = [], items = [], actors = [];
+  const deps = { getSettings: () => settings, getWorldCollections: () => ({ items, actors }), getUser: () => ({isGM: true}) };
+  const importer = createSpellImporter({ ...deps, snapshotClient: { async fetchSpellIndex() { return [{...identity, bucket: "00"}]; },
+    async fetchSpellRecord() { return record; } }, getPacks: () => [book], getItems: () => items,
+    getTruesightCatalog: () => catalogFixture([[identity.key, "2014", "Compendium.dnd-players-handbook.spells.Item.book"]]),
+    canCreateWorldItem: () => true, createItem: async data => data,
+    externalHandover: { probeExternalAutomations() { probes.push("probe"); throw Error("unexpected probe"); },
+      applyPreferredExternalAutomation() { probes.push("apply"); throw Error("unexpected handover"); } } });
+  const native = await importer.prepareSpellDocument(record, { externalAutomation: "excluded" });
+  const imported = await importer.importSpellData(native.document, "world", {externalHandover: native.provenance.externalHandover});
+  assert.equal(native.provenance.mechanics.source, "official-book");
+  function add(source, id, embedded = false) {
+    const data = structuredClone(imported);
+    Object.assign(data, {_id: id, name: "GM 名称", img: "worlds/table/custom.webp"});
+    data.system.source.custom = "original book note";
+    data.flags.neptunium.snapshotId = "original";
+    data.flags.neptunium.gmMetadata = "retain";
+    data.flags["chris-premades"] = { info: {source, version: "1.2", rules: "legacy"}, config: { sound: false } };
+    if (source === "chris-premades") Object.assign(data.flags["chris-premades"], {macros: {item: ["signal"]},
+      activityIdentifiers: {use: "old"}, hiddenActivities: ["use"], spellActivities: ["use"], castActivities: ["use"]});
+    if (source === "gambits-premades") {
+      data.flags["gambits-premades"] = { gpsUuid: "gps-identifier" };
+      data.flags["chris-premades"].customConfig = [{value:"playAnimation"}];
+    }
+    data.flags["midi-qol"] = {onUseMacroName: "provider callback"};
+    data.flags.dae = {macro: {command: "provider"}, sheetPreference: "keep"};
+    data.flags.world = { gmNotes: "keep this note" };
+    Object.assign(data.system, {description: {value: "GM 正文", chat: "private"}, level: 7, identifier: "external-signal",
+      advancement: [{_id: "oldGrant", type: "ItemGrant", level: 1, value: {added: {owned: "Actor.pc.Item.owned"}}}]});
+    data.system.activities.use.providerOnly = true;
+    data.system.activities.extra = {_id: "extra", type: "utility"};
+    data.effects = [{...data.effects[0], providerOnly: true}, {_id: "foreign", name: "Provider aura"}];
+    const doc = createLiveDocStub("Item", data, {parentActorUuid: embedded ? "Actor.pc" : null,
+      onUpdate: patch => writes.push(patch)});
+    if (embedded) actors.push(createLiveDocStub("Actor", {_id: "pc", type: "character"}, {liveItems: [doc]}));
+    else items.push(doc);
+    return doc;
+  }
+  const service = createWorldRefreshService({importer, ...deps});
+  const scan = async () => (await service.scanWorldUpdates({includeActorItems: true, onlyChanged: true})).entries;
+  const apply = row => service.applyWorldUpdates({uuids: [row.uuid], mode: row.recovery.mode, selection: row.recovery.selection});
+  return {add, imported, probes, writes, items, importer, deps, service, scan, apply};
+}
+
+test("CPR, GPS (owned Item) and MISC restore the same rules as excluded import, only with separate consent", async () => {
+  const {add, imported, probes, writes, service, scan, apply} = await recoveryFixture();
+  const providers = ["chris-premades", "gambits-premades", "midi-item-showcase-community"];
+  const docs = providers.map((s,i) => add(s, "test"+i, i === 1));
+  for (const mode of ["mechanics", "full"]) {
+    const summary = await service.applyWorldUpdates({uuids: docs.map(d => d.uuid), mode});
+    assert.equal(summary.failed.length, 0);
+    for (const doc of docs) {
+      assert.equal(doc._data.system.level, 7);
+      assert.ok(doc._data.system.activities.extra);
+      assert.ok(doc._data.effects[1]);
+      assert.ok(doc.flags["chris-premades"].info.source);
+    }
+  }
+  // Ordinary full may update text by consent; restore must not, even if text differs from today's snapshot.
+  for (const doc of docs) await doc.update({name: "GM 名称", "system.description.value": "GM 正文"});
+  const rows = await scan();
+  assert.ok(rows.find(r => r.uuid === docs[1].uuid).parentActorUuid);
+  for (const [i,doc] of docs.entries()) {
+    const before = doc.toObject(), row = rows.find(r => r.uuid === doc.uuid);
+    assert.equal(row.recovery.mode, "restore-mechanics");
+    assert.deepEqual(row.externalTakeover.providers, [providers[i]]);
+    assert.equal(row.provenance.externalHandover.status, "applied");
+    assert.equal(row.delivery.appliedExternalSource, providers[i]);
+    assert.ok(row.recovery.paths.includes("system.activities"));
+    assert.ok(row.recovery.differences.some(d => d.path === "system.level" && d.before === "7" && d.after === "1"));
+    const n = writes.length;
+    const result = await apply(row);
+    assert.equal(result.updated.length, 1, JSON.stringify(result));
+    assert.equal(writes.length, n+1, "one atomic document update");
+    assert.ok(Array.isArray(writes.at(-1).effects), "the server must see the literal embedded hierarchy key to persist effects");
+    assert.ok(!("==effects" in writes.at(-1)));
+    assert.equal(result.updated[0].delivery.externalHandoverStatus, "not-applicable");
+    assert.equal(result.updated[0].provenance.externalHandover.appliedSource, undefined);
+    const after = doc.toObject();
+    for (const key of ["activities", "identifier", "level", "range", "properties"]) assert.deepEqual(after.system[key], imported.system[key]);
+    assert.deepEqual(after.effects, imported.effects);
+    for (const key of ["description", "advancement", "source"]) assert.deepEqual(after.system[key], before.system[key]);
+    for (const key of ["img","name"]) assert.equal(after[key], before[key]);
+    assert.deepEqual(after.flags.neptunium, before.flags.neptunium);
+    assert.deepEqual(after.flags.world, before.flags.world);
+    assert.deepEqual(after.flags["chris-premades"], {info: {}, config: {sound: false},
+      ...(i === 1 ? {customConfig: [{value:"playAnimation"}]} : {})});
+    assert.equal(after.flags["gambits-premades"]?.gpsUuid, undefined);
+    assert.equal(after.flags["midi-qol"], undefined);
+    assert.deepEqual(after.flags.dae, {sheetPreference: "keep"});
+    assert.equal(detectExternalAutomationTakeover(doc).detected, false);
+    assert.equal((await apply(row)).skipped[0].skippedReasons[0], "identity-changed");
+  }
+  assert.deepEqual(probes, []);
+});
+
+test("legacy Medkit receipts are visible without recognition; a single confirmed cleanup never adopts or changes rules", async () => {
+  const {add, service, scan, apply, importer, deps, writes} = await recoveryFixture();
+  const doc = add("neptunium","legacy");
+  delete doc._data.flags.neptunium;
+  doc._data.flags["chris-premades"].macros = {item:["keep-my-macro"]};
+  const original = doc.toObject(), row = (await scan())[0];
+  assert.equal(row.claimed, false);
+  assert.equal(row.status, "unidentified");
+  assert.equal(row.externalTakeover.legacyMedkitSource, true);
+  assert.equal(row.recovery.mode, "clear-legacy-source");
+  assert.deepEqual(row.recovery.paths, ["source","version","rules"].map(k => "flags.chris-premades.info."+k));
+  for (const mode of ["mechanics","full"]) await service.applyWorldUpdates({uuids:[doc.uuid],mode});
+  await assert.rejects(service.applyWorldUpdates({uuids:[doc.uuid], mode:row.recovery.mode}), /OneDocument/);
+  await assert.rejects(service.applyWorldUpdates({uuids:[doc.uuid,"Item.other"], ...row.recovery}), /OneDocument/);
+  await assert.rejects(createWorldRefreshService({importer,...deps,getUser:()=>({isGM:false})})
+    .applyWorldUpdates({uuids:[doc.uuid], ...row.recovery}), /GmOnly/);
+  assert.equal(writes.length, 0);
+  const result = await apply(row);
+  assert.equal(result.updated.length, 1, JSON.stringify(result));
+  const expected = structuredClone(original);
+  expected.flags["chris-premades"].info = {};
+  assert.deepEqual(doc.toObject(), expected);
+  assert.equal((await scan())[0].externalTakeover.legacyMedkitSource, false);
+});
+
+test("confirmed recovery rechecks the provider receipt and live snapshot identity after asynchronous assembly", async () => {
+  const {add, service, scan, apply, importer, writes} = await recoveryFixture();
+  const doc = add("gambits-premades","stale");
+  const row = (await scan())[0];
+  doc._data.flags["gambits-premades"].gpsUuid = "different-id";
+  assert.deepEqual((await apply(row)).skipped[0].skippedReasons, ["identity-changed"]);
+  const next = (await scan())[0];
+  const prepare = importer.prepareSpellDocument;
+  importer.prepareSpellDocument = async (...args) => {
+    const prepared = await prepare(...args);
+    doc._data.flags.neptunium.key = "spell|phb|changed-while-preparing";
+    return prepared;
+  };
+  assert.deepEqual((await apply(next)).skipped[0].skippedReasons, ["identity-changed"]);
+  assert.equal(writes.length, 0);
+  const unmarked = add("midi-item-showcase-community","not-recognized");
+  delete unmarked.flags.neptunium;
+  const r = (await service.scanWorldUpdates()).entries.find(e => e.uuid === unmarked.uuid);
+  assert.equal(r.status, "unidentified");
+  assert.deepEqual(r.externalTakeover.providers, ["midi-item-showcase-community"]);
+  assert.equal(r.recovery, null);
+});
+
+test("explicit recovery distinguishes direct MISC macro bindings from preferences or inherited NPC protection", () => {
+  const item = makeSpellDoc(), target = structuredClone(item);
+  item.flags["midi-qol"] = { onUseMacroName: "[postActiveEffects]function.MISC.macros.spells.crownOfStars" };
+  target.flags.neptunium.automationSource = "recipe";
+  target.flags.world = {rules: {cmd: "native"}};
+  item.flags.world = {rules: {cmd: "external"}, notes: "private"};
+  item.system.notes = "GM only";
+  target.system.notes = "";
+  const owner = detectExternalAutomationTakeover(item);
+  assert.deepEqual(owner.providers, ["midi-item-showcase-community"]);
+  const plan = buildWorldRecoveryPlan("Item", item, target, "restore-mechanics");
+  applyFoundryPatch(item, plan.update, plan.options);
+  assert.equal(item.flags["midi-qol"], undefined);
+  assert.deepEqual(item.flags.world, {rules: {cmd: "native"}, notes: "private"});
+  assert.equal(item.system.notes, "GM only");
+  const actor = {type: "npc", flags: {"chris-premades": {info: {identifier: "GM lookup name"}}}};
+  assert.equal(worldRecoveryMode("Actor", detectExternalAutomationTakeover(actor)), null);
+  const owned = {...item, documentName: "Item", parent: actor};
+  assert.equal(detectExternalAutomationTakeover(owned).protectMechanics, true);
+  assert.deepEqual(buildWorldRecoveryPlan("Item", owned, target, "restore-mechanics").update, {});
+});
+
+test("restoring one NPC never updates its embedded Items, biography, wounded HP, art or receipt-free notes", () => {
+  const existing = {_id:"actor", type:"npc", name:"GM", img:"my-art", prototypeToken:{name:"Token"}, flags:{
+    "chris-premades": {info:{source:"chris-premades",version:"1"}}, world: {notes: "keep"}},
+    system:{details:{biography:{value:"notes",public:"my story"}}, abilities:{dex:{value:14, providerOnly:1}},
+      attributes:{hp:{value:3,max:7,temp:4}}}, effects:[{_id:"old"}], items:[{_id:"child",name:"keep"}]};
+  const target = {type:"npc",name:"Replacement",system:{details:{biography:{value:"replace?"}},abilities:{dex:{value:14}},
+    attributes:{hp:{value:12,max:12,temp:0}}}, effects:[{_id:"new"}], items:[{_id:"other"}]};
+  const plan = buildWorldRecoveryPlan("Actor", existing, target, "restore-mechanics");
+  applyFoundryPatch(existing, plan.update, plan.options);
+  assert.deepEqual(existing.system.abilities, target.system.abilities, "even matching abilities lose provider-only keys");
+  assert.deepEqual(existing.system.details.biography, {value:"notes",public:"my story"});
+  assert.deepEqual(existing.items,[{_id:"child",name:"keep"}]);
+  assert.deepEqual(existing.effects,target.effects);
+  assert.deepEqual([existing.name,existing.img,existing.prototypeToken.name], ["GM","my-art","Token"]);
+  assert.equal(existing.system.attributes.hp.value,3);
+  assert.equal(existing.system.attributes.hp.temp,4);
+  assert.equal(existing.system.attributes.hp.max,12);
+  assert.equal(existing.flags.world.notes,"keep");
+  assert.equal(existing.flags["chris-premades"].info.source,undefined);
+});
+
+test("restoring a class preserves applied growth IDs/choices even if the new advancement mapping has a different ID", () => {
+  const current = makeSpellDoc({type:"class"}), target = structuredClone(current);
+  current.flags["gambits-premades"] = {gpsUuid:"class-key"};
+  const choice = {type:"ItemChoice",title:"Training",level:2, configuration:{identifier:"train"}};
+  current.system.levels = 5;
+  current.system.advancement = {owned:{...choice,_id:"owned",value:{added:{doc:"Actor.pc.Item.grant"}},old:true},
+    orphan:{_id:"orphan",type:"Trait",title:"Languages",value:{chosen:["Elvish"]}}, unused:{_id:"unused",type:"ItemGrant",value:{}}};
+  target.system.levels = 1;
+  target.system.advancement = {newId:{...choice,_id:"newId",value:{},configuration:{identifier:"train",choices:2}}};
+  const expected = structuredClone(current.system.advancement);
+  const plan = buildWorldRecoveryPlan("Item",current,target,"restore-mechanics");
+  applyFoundryPatch(current, plan.update, plan.options);
+  assert.deepEqual(current.system.advancement, {owned:{...target.system.advancement.newId,_id:"owned",value:expected.owned.value},orphan:expected.orphan});
+  assert.equal(current.system.levels,5);
+  assert.ok(plan.preserved.includes("applied-advancement"));
+});
+
+test("legacy cleanup on an identified Item reports fresh delivery without changing or adopting mechanics; stale stores cannot write", async () => {
+  const {add, scan, apply, deps} = await recoveryFixture();
+  const doc = add("neptunium","old-recipe"), before = doc.toObject();
+  const row = (await scan())[0];
+  assert.equal(row.delivery.externalHandoverStatus, "legacy-source");
+  assert.equal(row.provenance.externalHandover.appliedSource, "neptunium");
+  deps.getSettings().snapshotStorePath = "other-store-with-the-same-snapshot-id";
+  assert.deepEqual((await apply(row)).skipped[0].skippedReasons, ["identity-changed"]);
+  assert.deepEqual(doc.toObject(),before);
+  const result = await apply((await scan())[0]);
+  assert.equal(result.updated.length,1);
+  assert.equal(result.updated[0].delivery.externalHandoverStatus,"not-applicable");
+  assert.deepEqual(doc.toObject().system,before.system);
+  assert.deepEqual(doc.flags.neptunium,before.flags.neptunium);
 });

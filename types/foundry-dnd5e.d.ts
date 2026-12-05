@@ -693,26 +693,6 @@ export interface ExternalHandoverResult {
 }
 
 export type PreferExternalAutomationMode = "off" | "player-and-standalone" | "all";
-export type MedkitProviderScope = "recipes-only" | "all" | "off";
-
-/** A client-local recognition failure, never a selectable Medkit automation. */
-export interface MedkitIdentificationIssue {
-  uuid: string | null;
-  name: string | null;
-  reason: SnapshotEntryResolutionReason;
-  memberStatus?: string;
-}
-
-export interface CprMedkitBridgeStatus {
-  installed: boolean;
-  cprActive: boolean;
-  preferExternalAutomationOnImport: PreferExternalAutomationMode;
-  medkitProviderScope: MedkitProviderScope;
-  medkitPriority: number;
-  lastError: string | null;
-  identificationIssues: MedkitIdentificationIssue[];
-}
-
 export interface ItemImportOptions {
   preferExternalAutomation?: boolean;
 }
@@ -1168,7 +1148,6 @@ export interface SpellImporter {
     overrides?: Partial<GenericItemConversionOptions> & ItemAssemblyOptions,
   ): Promise<unknown>;
   resolveSnapshotEntryForDocument: ResolveSnapshotEntryForDocument;
-  getSnapshotRecipeIndexCount(snapshotId: string): Promise<number | null>;
   findExistingWorldDocument?(
     prop: EntityType,
     key: string,
@@ -1475,7 +1454,26 @@ export type WorldRefreshDiffStatus =
   | "unidentified"
   | "error";
 
+export type WorldRecoveryMode = "restore-mechanics" | "clear-legacy-source";
+
+export interface WorldRecoverySelection {
+  /** Opaque evidence captured at scan time; return the complete selection unchanged. */
+  evidence: string;
+  uuid: string;
+  snapshotId: string;
+  prop: EntityType | null;
+  key: string | null;
+  via: "provenance" | "truesight" | null;
+  source: string | null;
+  version: string | number | null;
+  providers: string[];
+}
+
 export interface WorldRefreshExternalTakeoverInfo {
+  source: string | null;
+  version: string | number | null;
+  providers: string[];
+  legacyMedkitSource: boolean;
   detected: boolean;
   modules: string[];
   protectEnglishName: boolean;
@@ -1555,6 +1553,9 @@ export interface WorldRefreshScanEntry extends WorldRefreshComparison {
   targetSnapshotId: string;
   claimed: boolean;
   identifiedBy: "provenance" | "truesight" | null;
+  delivery: DeliverySummary | null;
+  recovery: { mode: WorldRecoveryMode; selection: WorldRecoverySelection; paths: string[];
+    differences: {path: string; before: string; after: string}[] } | null;
   memberStatus?: string;
   provenance: CompositionProvenance | null;
   error: string | null;
@@ -1567,9 +1568,12 @@ export interface WorldRefreshScanResult {
   counts: Record<WorldRefreshDiffStatus, number>;
 }
 
-export interface WorldRefreshApplyOptions {
+export type WorldRefreshApplyOptions = ({
+  mode: WorldRefreshMode; selection?: never;
+} | {
+  mode: WorldRecoveryMode; selection: WorldRecoverySelection;
+}) & {
   uuids: readonly string[];
-  mode: WorldRefreshMode;
   snapshotId?: string | null;
   includeActorItems?: boolean;
   includeUnclaimed?: boolean;
@@ -1584,6 +1588,8 @@ export interface WorldRefreshApplyItemResult {
   documentName: WorldRefreshDocumentName;
   key: string | null;
   outcome: "updated" | "skipped" | "failed";
+  provenance?: CompositionProvenance | null;
+  delivery?: DeliverySummary | null;
   appliedPaths: string[];
   preservedCustomizations: string[];
   skippedReasons: string[];
@@ -1592,7 +1598,7 @@ export interface WorldRefreshApplyItemResult {
 
 export interface WorldRefreshApplySummary {
   snapshotId: string;
-  mode: WorldRefreshMode;
+  mode: WorldRefreshMode | WorldRecoveryMode;
   total: number;
   updated: WorldRefreshApplyItemResult[];
   skipped: WorldRefreshApplyItemResult[];
@@ -1607,7 +1613,6 @@ export interface WorldRefreshService {
 export interface NeptuniumModuleApi {
   readonly apiVersion: 1;
   getStatus(): NeptuniumStatus;
-  getCprMedkitStatus?(): CprMedkitBridgeStatus;
   getEcosystemStatus(): NeptuniumEcosystemSyncSummary;
   syncEcosystem(): Promise<NeptuniumEcosystemSyncSummary>;
   openBrowser(options?: { tab?: "spells" | "monsters" | "compendium" | "snapshots" | "worldRefresh" | EntityType, key?: string | null }): Promise<unknown>;

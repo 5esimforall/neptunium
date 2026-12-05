@@ -19,7 +19,7 @@ import {
   normalizeChineseLibrary,
   runThreeTrackPairing,
 } from "./pairing-core.mjs";
-import { extractInlineRecipe, extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
+import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 import { collectGenericIndexEvidence } from "../virtual-index-evidence.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
@@ -711,7 +711,6 @@ export function pairGenericEntityDataset({
         ? primary.subclassName.trim()
         : (subclassShortName ?? null),
     }) ?? inheritedRecipe;
-    const hasRecipe = Boolean(recipe || extractInlineRecipe(english) || extractInlineRecipe(chinese));
 
     /** @type {GenericEntityIndexEntry} */
     const indexEntry = {
@@ -734,7 +733,6 @@ export function pairGenericEntityDataset({
       ...(featureType && featureType.length > 0 ? { featureType } : {}),
       ...(featureOwner ? { featureOwner } : {}),
       ...(sideData ? { hasSideData: true } : {}),
-      ...(hasRecipe ? { hasRecipe: true } : {}),
     };
     Object.assign(indexEntry, collectGenericIndexEvidence(indexEntry, primary));
 

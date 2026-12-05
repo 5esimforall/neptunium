@@ -2,8 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { computeNeptuniumMedkitVersion } from "../module/scripts/domain/cpr-medkit.mjs";
-import { createCprMedkitBridge } from "../module/scripts/runtime/cpr-medkit-bridge.mjs";
 import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { catalogFixture } from "./helpers/truesight-catalog.mjs";
@@ -113,95 +111,6 @@ test("world import and its rendered preview credit book mechanics and a differen
   assert.equal(recipes.provenance.mechanics.recipeId, "signal.mechanics");
   assert.equal(recipes.document.flags.neptunium.recipeId, "signal.mechanics");
   assert.equal(recipes.provenance.visual.recipeId, illustration.id);
-});
-
-test("Medkit composes the same three dimensions as a non-handed-over import, without re-entering the installed wrapper", async t => {
-  const book = pack("dnd-players-handbook.spells", "PHB", [spell("book", { system: { source,
-    activities: { bookSave: { _id: "bookSave", type: "save", name: "Book save" } } } })]);
-  const art = pack("gallery.spells", "Gallery", [spell("art", { img: "modules/gallery/signal.webp" })]);
-  const live = { uuid: "Actor.player.Item.signal", documentName: "Item", name: "Renamed spell", type: "spell",
-    system: { source }, toObject: () => ({ name: "Renamed spell", type: "spell" }) };
-  const virtual = buildVirtualCompendiumUuid("spell", identity.key);
-  const group = [identity.key, "2024", live.uuid, packUuid(book.collection, "book"), packUuid(art.collection, "art")];
-  let catalog = catalogFixture([group], "unreviewed");
-  let recordReads = 0;
-  const delivered = [];
-  const importer = createSpellImporter({
-    snapshotClient: { fetchSpellIndex: async () => [{ ...identity, bucket: "42" }],
-      fetchSpellRecord: async (_store, _id, key, bucket) => {
-        assert.equal(key, identity.key); assert.equal(bucket, "42"); recordReads++; return record;
-      } },
-    getSettings: () => settings, getPacks: () => [book, art], getTruesightCatalog: () => catalog,
-    lookupVirtualEntry: uuid => uuid === virtual ? identity : null,
-    getCprMedkitBridge: () => bridge, canCreateWorldItem: () => true,
-    createItem: async data => { delivered.push(data); return data; },
-  });
-  const cu = { getAllAutomations: async () => [{ source: "gambits-premades", priority: 10, document: {} }] };
-  const bridge = createCprMedkitBridge({ importer, getSettings: () => ({ ...settings, medkitProviderScope: "all" }),
-    getCprGlobal: () => ({ utils: { compendiumUtils: cu, itemUtils: { isUpToDate: async () => -1 } } }), isCprModuleActive: () => true });
-  assert.equal(bridge.install(), true);
-  t.after(() => bridge.stop());
-
-  const preview = await importer.prepareSpellDocument(record, { preferExternalAutomation: false });
-  assert.equal(preview.provenance.externalHandover.status, "available", "a user may still opt into GPS on a normal import");
-  const imported = await importer.importSpellData(preview.document, "world", { externalHandover: preview.provenance.externalHandover });
-  assert.equal(imported.flags.neptunium.automationSource, "official-book");
-  assert.equal(imported.system.activities.bookSave.type, "save");
-  assert.equal(imported.img, "modules/gallery/signal.webp");
-  assert.match(imported.system.description.value, /发出一道信号/);
-
-  const enumerate = cu.getAllAutomations.bind(cu);
-  let reentries = 0;
-  cu.getAllAutomations = () => { reentries++; assert.fail("candidate assembly called the wrapped getAllAutomations"); };
-  const version = computeNeptuniumMedkitVersion(imported);
-  assert.match(version, /^official-book\+[0-9a-f]{8}$/);
-  const native = convertSpellRecord(record, { snapshotId }).document;
-  assert.notEqual(version, computeNeptuniumMedkitVersion(native));
-  const applied = { ...imported, uuid: "Item.own" };
-  const own = await bridge.resolveNeptuniumCandidate(applied, { rules: "modern" });
-  assert.equal(own.version, version);
-  const payload = own.document.toObject();
-  assert.equal(payload.name, imported.name);
-  assert.deepEqual(payload.system, imported.system); // text + mechanics (including the official activity)
-  assert.deepEqual(payload.effects, imported.effects);
-  assert.equal(payload.img, imported.img);
-  assert.deepEqual(payload.flags.neptunium, imported.flags.neptunium);
-
-  const candidates = await enumerate(live, { rules: "modern" });
-  assert.deepEqual(candidates.map(c => c.source), ["gambits-premades", "neptunium"]);
-  assert.equal(candidates[1].version, version, "fingerprint the composed mechanics before removing an unclaimed identity");
-  assert.equal(candidates[1].document.toObject().flags.neptunium, undefined);
-  assert.equal(await bridge.resolveNeptuniumCandidate(live, { rules: "legacy" }), null);
-  assert.deepEqual(bridge.getStatus().identificationIssues, []);
-  assert.equal(recordReads, 2);
-  assert.equal(delivered.length, 1);
-
-  // The same live UUID is now unresolved. Neither the warm candidate nor an exact name & book may bypass C7.
-  live.name = "Signal";
-  for (const [projection, reason, memberStatus] of [
-    [catalogFixture([group], "not-ready"), "truesight-not-ready"],
-    [catalogFixture([[live.uuid, "2024", "Item.peer"]]), "no-neptunium-member"],
-    [catalogFixture([[...group, buildVirtualCompendiumUuid("spell", "spell|xphb|other")]]), "multiple-neptunium-members"],
-    [catalogFixture([]), "not-grouped", "not-indexed"],
-  ]) {
-    catalog = projection;
-    assert.deepEqual((await enumerate(live, { rules: "modern" })).map(c => c.source), ["gambits-premades"]);
-    assert.deepEqual(bridge.getStatus().identificationIssues, [{ uuid: live.uuid, name: live.name, reason, ...(memberStatus && { memberStatus }) }]);
-  }
-  catalog = catalogFixture([group]);
-  assert.ok(await bridge.resolveNeptuniumCandidate(live));
-  assert.deepEqual(bridge.getStatus().identificationIssues, []);
-  assert.equal(recordReads, 2, "re-identify before using the LRU; misses must not load shards");
-  bridge.onTruesightChanged({ changes: ["publication"] }); // GM publication rights do not affect a donor.
-  assert.equal((await bridge.resolveNeptuniumCandidate(live)).version, version);
-  assert.equal(recordReads, 2);
-  catalog = catalogFixture([[identity.key, "2024", live.uuid]]);
-  bridge.onTruesightChanged({ changes: ["access"] });
-  const withoutDonors = await bridge.resolveNeptuniumCandidate(live);
-  assert.equal(withoutDonors.version, computeNeptuniumMedkitVersion(native));
-  assert.equal(withoutDonors.document.img, native.img);
-  assert.equal(recordReads, 3, "the same identity must not retain mechanics or artwork from now-invisible members");
-  assert.equal(reentries, 0, "a swallowed probe failure would also be a recursion path");
 });
 
 test("member adapter includes all reviewed peers and exact visible world copies, without guessing ambiguous names", async () => {
@@ -354,10 +263,10 @@ test("creation follows the edition-bound expectation and one-shot intent, not a 
   let probeEdition = "2024";
   const importer = createSpellImporter({
     snapshotClient: {}, getSettings: () => settings, getPacks: () => [], canCreateWorldItem: () => true,
-    getCprMedkitBridge: () => ({
+    externalHandover: {
       probeExternalAutomations: async () => ({ rulesEdition: probeEdition, available: true, sources: ["GPS"], preferredSource: "GPS" }),
       applyPreferredExternalAutomation: async () => calls.push("handover"),
-    }),
+    },
     createItem: async data => { calls.push("created"); return data; },
   });
   for (const [edition, preference, override, status, expectHandover] of [
@@ -380,9 +289,9 @@ test("preview projects the selected actor's handover policy and never probes pac
   const importer = createSpellImporter({
     snapshotClient: {}, getSettings: () => settings, getPacks: () => [],
     getActors: () => [{ id: "pc", type: "character" }, { id: "npc", type: "npc" }],
-    getCprMedkitBridge: () => ({
+    externalHandover: {
       probeExternalAutomations: async () => { probes++; return { available: true, sources: ["GPS"], preferredSource: "GPS" }; },
-    }),
+    },
   });
   for (const [opts, expected] of [
     [{ targetId: "actor:pc" }, "pending"], [{ targetId: "actor:npc" }, "available"],

@@ -567,7 +567,7 @@ test("main.mjs registers localMechanicsReuseMode world setting and exposes the u
     assert.equal(mechDef.default, "all");
     assert.equal(mechDef.type, String);
     assert.deepEqual(Object.keys(mechDef.choices), ["all", "official-only", "off"]);
-    assert.equal(typeof mechDef.onChange, "function");
+    assert.equal(mechDef.onChange, undefined, "the next assembly reads the setting; no provider cache to invalidate");
     assert.equal(registeredSettings.has("neptunium.reuseLocalVisuals"), false);
     assert.equal(registeredSettings.has("neptunium.reuseSettingsMigratedV2"), false);
     assert.equal(typeof mod.api.resolveSnapshotEntryForDocument, "function");

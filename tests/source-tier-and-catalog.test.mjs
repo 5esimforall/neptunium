@@ -10,7 +10,7 @@ import {
   normalizeLocalMechanicsReuseMode,
   validateHotPackMechanismCandidate,
 } from "../module/scripts/domain/source-tier.mjs";
-import { createCprMedkitBridge } from "../module/scripts/runtime/cpr-medkit-bridge.mjs";
+import { createExternalHandover } from "../module/scripts/runtime/external-handover.mjs";
 import { buildDeliverySummary } from "../module/scripts/runtime/delivery-summary.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
@@ -461,11 +461,8 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
   assert.equal(goblin.document.items[0].img, "icons/weapons/swords/scimitar.webp");
 });
 
-test("external preview probes only the base edition and suppresses Neptunium injection", async () => {
-  let identifications = 0;
+test("external preview probes only the base edition with a standalone Item", async () => {
   const probedOwners = [];
-  const importer = { resolveSnapshotEntryForDocument() { identifications++; assert.fail("suppressed probes do not identify candidates"); } };
-
   const cprGlobal = {
     utils: {
       compendiumUtils: {
@@ -483,45 +480,37 @@ test("external preview probes only the base edition and suppresses Neptunium inj
     },
   };
 
-  const bridge = createCprMedkitBridge({
-    importer: /** @type {any} */ (importer),
+  const bridge = createExternalHandover({
     getSettings: () => ({}),
     getCprGlobal: () => cprGlobal,
     isCprModuleActive: () => true,
-    isSelfModuleActive: () => true,
   });
 
-  assert.equal(bridge.install(), true);
-  try {
-    const spell24 = {
-      name: "仪式术",
-      type: "spell",
-      documentName: "Item",
-      system: { source: { book: "XPHB", rules: "2024" } },
-      flags: {
-        neptunium: {
-          key: "spell|xphb|ceremony",
-          prop: "spell",
-          source: "XPHB",
-          rulesEdition: "2024",
-          englishName: "Ceremony",
-        },
+  const spell24 = {
+    name: "仪式术",
+    type: "spell",
+    documentName: "Item",
+    system: { source: { book: "XPHB", rules: "2024" } },
+    flags: {
+      neptunium: {
+        key: "spell|xphb|ceremony",
+        prop: "spell",
+        source: "XPHB",
+        rulesEdition: "2024",
+        englishName: "Ceremony",
       },
-    };
-    const summary = await bridge.probeExternalAutomations(spell24);
-    assert.deepEqual(summary, {
-      available: false,
-      preferredSource: null,
-      sources: [],
-    });
+    },
+  };
+  const summary = await bridge.probeExternalAutomations(spell24);
+  assert.deepEqual(summary, {
+    available: false,
+    preferredSource: null,
+    sources: [],
+  });
 
-    const legacy = await bridge.probeExternalAutomations({ ...spell24, flags: {}, system: { source: { rules: "2014" } } });
-    assert.deepEqual(legacy.sources, ["gambits-premades"]);
-    assert.deepEqual(probedOwners, [undefined, undefined], "CPR must receive a standalone Item, not a fabricated classed Actor");
-    assert.equal(identifications, 0);
-  } finally {
-    bridge.stop();
-  }
+  const legacy = await bridge.probeExternalAutomations({ ...spell24, flags: {}, system: { source: { rules: "2014" } } });
+  assert.deepEqual(legacy.sources, ["gambits-premades"]);
+  assert.deepEqual(probedOwners, [undefined, undefined], "CPR must receive a standalone Item, not a fabricated classed Actor");
 });
 
 test("buildDeliverySummary renders handover + base, world badge, hot-pack rejection, and native fallback", async () => {

@@ -9,13 +9,13 @@ Foundry 桌面生态中，检索聚合、成品冷封存、别名查询、战斗
 | 协作方 | 职责分工 | 与 Neptunium 的交互方向与边界 |
 | --- | --- | --- |
 | **Neptunium** | 5etools 离线双语快照、按需转换与按维度组装、世界文档可控刷新 | 产出标准原生 `dnd5e` 文档与 `flags.neptunium`（持久化文档绝不伪造 `flags.babele.originalName`）；向检索层提供携带确定性对应证据的 `delivery: "fallback"` 虚拟合集与出版物目录；提供公开 `api` 与 `neptuniumSnapshotChanged` Hook（静态 Babele 补缺导出由同仓离线 `tools/babele-gap-pack.mjs` CLI 独立承担）。 |
-| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；组装的外部成员只来自当前客户端 [catalog API v1](../truesight/module/README.md#目录与状态) 的有效成员投影（确定性对应 + 已审核关系）；不发布审核、不改组。未标记世界文档仅凭有效组中唯一的 Neptunium 虚拟条目参与刷新或 Medkit 切换。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
+| **[Truesight](../truesight/DESIGN.md)** | 跨来源规则身份聚类、出版物归一化、确定性对应与人工审核 | Neptunium 经 Bifrost 只读注册 `registerPublications` 与 `registerPackProvider`；组装的外部成员只来自当前客户端 [catalog API v1](../truesight/module/README.md#目录与状态) 的有效成员投影（确定性对应 + 已审核关系）；不发布审核、不改组。未标记世界文档仅凭有效组中唯一的 Neptunium 虚拟条目参与规则刷新。Truesight 名称层默认跳过 `delivery: "fallback"` 虚拟合集而直接在 `resolveItemAlias` 中读取条目自身原名出处。 |
 | **[Slow Insert](../slow-insert/DESIGN.md)** / **Quick Insert** | 桌边全局检索、同屏对比、预览与拖放入口 | 通过 Quick Insert 搜索索引和 Truesight 聚合视图发现 Neptunium 条目；点击打开预览，拖放由 Neptunium 拦截并即时物化为原生文档。 |
 | **[Cold Fish](../cold-fish/DESIGN.md)** | 已安装第三方静态 Foundry 合集的冷热封存与按需解冻 | 以 `delivery: "cold"` 提供已封存成品合集；Neptunium 通过 Bifrost `delivery: "fallback"` 让位给冷库与热合集，并通过 `libWrapper` 声明互跳各自拖放载荷，绝不直接调用 Cold Fish API、索引或读取冷库分片正文。 |
 | **[fvtt-zh-aliases](../fvtt-zh-aliases/DESIGN.md)** | 中文别名索引与搜索辅助 | 无需直接依赖 Neptunium，经 Truesight `api.names` 只读消费已导入世界文档及怪物内嵌条目上的 `flags.neptunium.englishName`，在保留中文显示名下即时核对提供方英文目录。 |
-| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏、自动化脚本与医疗包接管 | Neptunium 只输出标准原生 `Activities` / `ActiveEffect` 并在 `preUpdate*` 中保护自身来源标识（含怪物内嵌特性）；启用 CPR 时提供可选 `cprReady` 医疗包桥接：支持按 `preferExternalAutomationOnImport`（默认 `"player-and-standalone"`）在导入或拖放后优先经公开 `itemUtils.itemUpdate` 移交外部自动化，并以低优先级按需虚拟提供方（携带 `pack: "neptunium"` 与 `flags["chris-premades"].info` 以兼容 `ItemMedkit` 与 `ActorMedkit`）参与统一医疗包切换与版本追踪（`medkitProviderScope` / `medkitPriority`）；在世界可控刷新及离线 Babele 补缺导出中显式跳过或保护 CPR / GPS / MISC 合集英文名及外部接管后的全部机械 `system.*` / `activities` / `effects`，而对 `info.source === "neptunium"` 管理的条目正常执行机制刷新与版本同步。 |
+| **CPR / GPS / MISC / Midi-QOL / DAE** | 重度战斗宏与自动化实现 | Neptunium 是导入期消费者：同代际查询和创建后移交走 CPR 公开入口，不改写 CPR 函数、不提供 Medkit 候选。普通刷新保护外部机制；回到不移交时的机制须由 GM 逐文档确认。Babele 补缺继续保护外部合集的英文名。 |
 
-**预览与导入怎样消费成员**：以条目的虚拟 UUID 及 `flags.neptunium` 中 `(prop, key, snapshotId)` 一致的可见世界副本为种子，在启用的 `game.modules.get("truesight").api`（`apiVersion === 1`）上调用 `catalog.read(seeds)`。只消费状态为 `member` 的种子所指向的 `groups.get(key).members`；`ready` 和 `unreviewed` 均可读，后者无需等待首次审核。按 UUID 去重，按当前玩家的可见性筛选（角色内嵌 Item 要求对角色至少有 `OBSERVER` 权限），只加载真实热合集和世界文档；正文未声明规则代际时，可读该成员自己的 `catalog.getMember(uuid).rules`。CPR / GPS / MISC 等自动化包即使在组中也只走独立的 Medkit 通道。
+**预览与导入怎样消费成员**：以条目的虚拟 UUID 及 `flags.neptunium` 中 `(prop, key, snapshotId)` 一致的可见世界副本为种子，在启用的 `game.modules.get("truesight").api`（`apiVersion === 1`）上调用 `catalog.read(seeds)`。只消费状态为 `member` 的种子所指向的 `groups.get(key).members`；`ready` 和 `unreviewed` 均可读，后者无需等待首次审核。按 UUID 去重，按当前玩家的可见性筛选（角色内嵌 Item 要求对角色至少有 `OBSERVER` 权限），只加载真实热合集和世界文档；正文未声明规则代际时，可读该成员自己的 `catalog.getMember(uuid).rules`。CPR / GPS / MISC 等自动化包即使在组中也不为原生组装供材；仅在导入期走独立的外部移交通道。
 
 **目录不可用时**：未启用、接口不兼容、未就绪或读取失败时，不等待索引、不自行扫描合集。Neptunium 只凭自己的 flags 报告可见世界副本；未成组的自身副本只供“已存在”标记，预览和导入的文本、机制与视觉仍取自身转换。Quick Insert 使用条目自身的索引图标，不依赖目录就绪，也不代表组装后的立绘。
 
@@ -126,7 +126,6 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | 接口 | 性质 | 权限与用途 |
 | --- | --- | --- |
 | `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及 `localMechanicsReuseMode`、`allowPlayerBrowse` 等核心开关摘要。 |
-| `getCprMedkitStatus()` | 只读 | 返回桥接安装、激活和配置状态。`identificationIssues` 为本客户端最近至多 16 条 Medkit 识别失败（`{uuid, name, reason, memberStatus?}`，无 UUID 或名称时为 `null`）。同一 UUID 只保留最近一条；重新认定成功或缓存失效后清除。浏览器「本地快照」页显示本地化原因。 |
 | `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数；部分索引不可读时包含 `failedIndexes`。 |
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
 | `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
@@ -134,15 +133,21 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 只读组装单条原生文档，同时返回逐维度出处 `provenance`（文本、机制、视觉、外部移交及拒绝原因）与投影 `delivery`（含 `visualSources`）；原单一候选诊断 `correspondence` 不再返回。Item 预览可传 `externalAutomation: "excluded"` 排除外部自动化；不探测，移交状态为 `not-applicable`。完整出处不写入 flags，预览不创建文档或移交。 |
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
 | `resolveSnapshotEntryForDocument(doc, {snapshotId?, includeUnclaimed?}?)` | 只读 | 用自身 `flags.neptunium` 或 Truesight 有效组内唯一的 Neptunium 虚拟 UUID 查快照。成功返回 `{resolved:true, via:"provenance"或"truesight", snapshotId, prop, key, entry}`；失败返回 `{resolved:false, reason, memberStatus?}`。未标记文档需传实时文档或含真实 `uuid` 的对象；此入口默认允许识别它们。 |
-| `scanWorldUpdates(options?)` | 只读 | 默认只扫已标记文档，可选 `includeActorItems`、`includeUnclaimed`。每项返回 `identifiedBy`、目标 `provenance`、三个维度的变更标记与 `changes[].category`；机制出处变化附 `sourceChange: {from,to}`。状态为 `up-to-date`、`text-changed`、`mechanics-changed`、`visual-changed`、`multiple-changed`、`missing-in-snapshot`、`unidentified` 或 `error`，各文档只计一次。无法识别时由 `skippedReasons` 解释，目录的非成员状态可见于 `memberStatus`，不再列本地候选。 |
+| `scanWorldUpdates(options?)` | 只读 | 默认识别已标记文档；未标记但带接管凭据或遗留来源的文档也可列出（不自动认领），可选 `includeActorItems`、`includeUnclaimed`。每项返回 `identifiedBy`、`externalTakeover`、独立的 `recovery`（或 null）、目标 `provenance` 与 `delivery`、三个维度的变更标记与 `changes[].category`；机制出处变化附 `sourceChange: {from,to}`。状态为 `up-to-date`、`text-changed`、`mechanics-changed`、`visual-changed`、`multiple-changed`、`missing-in-snapshot`、`unidentified` 或 `error`，各文档只计一次。无法识别时由 `skippedReasons` 解释，目录的非成员状态可见于 `memberStatus`，不再列本地候选。 |
 | `openBrowser(options?)` / `syncEcosystem()` | 客户端交互 | 打开并聚焦指定标签页/条目，或显式刷新检索生态同步状态。 |
-| `applyWorldUpdates(options)` | GM 显式写入 | 对选定世界 UUID 重新认定、组装，并按 `text` / `mechanics` / `visual` / `full` 更新。未标记文档须显式启用 `includeUnclaimed`；单维度不认领，未被外部接管的文档可经完整刷新认领。保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
+| `applyWorldUpdates(options)` | GM 显式写入 | 对选定世界 UUID 重新认定、组装，并按 `text` / `mechanics` / `visual` / `full` 更新；另有两种仅允许单文档的操作，见下。未标记文档须显式启用 `includeUnclaimed`；单维度不认领，未被外部接管的文档可经完整刷新认领。保留自定义立绘、Token、GM 笔记、同级 flags、角色运行期进度与外部自动化接管状态，单条失败不影响同批其余文档。 |
 | `activateSnapshot` / `buildSnapshot` / `archiveSnapshot` / `unarchiveSnapshot` | GM 显式写入 | 管理本地不可变快照生命周期。 |
 | `importSpell` / `importMonster` / `importEntity` | 显式写入 | 按权限将单条转换产物导入世界/合集/角色卡。Item 导入接受与预览相同的外部自动化排除选项。 |
 | `validateRecipe` / `compileRecipe` / `listRecipes` | 只读 / 纯函数 | 校验单条声明式规则配方（`RuleRecipe`）、将其编译为原生 `sideData` 载荷或列举当前已加载配方（`builtin` / `world` / `api`）。 |
 | `registerRecipes` / `unregisterRecipes` | 运行期注册 | 动态登记或注销 API 层规则配方（默认 `priority: "errata"`、`overrideSrd: true`，单条校验容错），配合世界可控刷新或按需转换免重建快照生效，可通过世界设置 `customRecipesJson` 配置持久化的世界级配方。 |
 
-原 Medkit 专用的世界文档反查 API 已移除；请改用 `resolveSnapshotEntryForDocument`，按 `resolved` 而非旧的 `matched` 分支处理。世界刷新与 Medkit 均使用这个入口，拒绝时不会退回名称匹配。快照或出处问题分别返回 `no-active-snapshot`、`snapshot-index-failed`、`missing-in-snapshot`、`invalid-identity` 或 `document-type-mismatch`。未标记文档可能返回 `unclaimed-disabled`、`missing-document-uuid`、`truesight-unavailable`、`truesight-not-ready`、`truesight-failed`、`not-grouped`（可附 `memberStatus`）、`no-neptunium-member` 或 `multiple-neptunium-members`。
+规则恢复与普通刷新共用 `resolveSnapshotEntryForDocument`，拒绝时不会退回名称匹配。快照或出处问题分别返回 `no-active-snapshot`、`snapshot-index-failed`、`missing-in-snapshot`、`invalid-identity` 或 `document-type-mismatch`。未标记文档可能返回 `unclaimed-disabled`、`missing-document-uuid`、`truesight-unavailable`、`truesight-not-ready`、`truesight-failed`、`not-grouped`（可附 `memberStatus`）、`no-neptunium-member` 或 `multiple-neptunium-members`。
+
+**接管与恢复**：世界设置 `preferExternalAutomationOnImport` 和单次 `preferExternalAutomation` 只控制导入。Medkit 不再列 Neptunium，不能在那里检查或切换它的配方版本。替代入口是「世界刷新」。不要把普通 `mechanics` / `full` 当成恢复同意。
+
+- 接管标识位于扫描项的 `externalTakeover.providers`（真实来源 ID）；`modules` 也可含父 NPC 或保守保护的第三方数据，不足以单独授权恢复。`provenance.externalHandover.status` 与 `delivery.externalHandoverStatus` 可为 `applied` 或 `legacy-source`，来源分别见 `appliedSource` 与 `appliedExternalSource`。恢复后重新投影为 `not-applicable`，不改写导入身份。
+- GM 从一次扫描中取**一行**的 `recovery`，预览 `paths` 与 `differences`（简短前后值），确认后调用 `applyWorldUpdates({uuids: [row.uuid], snapshotId, mode: row.recovery.mode, selection: row.recovery.selection, includeUnclaimed})`。按原扫描传回凭据和识别范围；世界 UUID、快照条目、身份路径或提供方证据变化须重新扫描。服务不重放旧补丁，也不调用 CPR 执行恢复。
+- `restore-mechanics` 仅适用于已识别且有自身 CPR / GPS / MISC 接管证据的文档；不覆盖文本、视觉、`flags.neptunium`、GM 笔记或已选成长。来自父 NPC 的普通保护不会授权重置其每个子项。`clear-legacy-source` 只在旧来源仍为 `neptunium` 时删除 CPR 的 `info.source/version/rules`，不改规则；没有快照对应也可确认清理，不认领。扫描、启动和切换快照均不写世界文档。
 
 ### 2. 生命周期 Hook
 
@@ -151,10 +156,8 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | `neptuniumSnapshotChanged` | Neptunium 触发 | 载荷为 `{ snapshotId: string \| null, storePath: string }`。在 GM 显式切换激活快照或修改快照存储路径后单次触发；本地缓存已先失效并安排 `syncEcosystem()` 原地原子替换虚拟合集注册（失败时回退清理），外部只读监听方可据此刷新派生缓存。 |
 | `neptuniumRecipesChanged` | Neptunium 触发 | 载荷为 `{ origin: "world" \| "api", registeredIds?: string[], removedCount?: number, invalidCount?: number }`。在修改 `customRecipesJson` 世界设置或调用 `registerRecipes` / `unregisterRecipes` 成功变更运行期配方后触发，外部只读监听方可据此提示或刷新派生 preview。 |
 | `QuickInsert:IndexCompleted` | Neptunium 监听 | 在 Quick Insert 索引重建完成后同步回注 Neptunium 虚拟检索条目。 |
-| `truesightChanged` | Neptunium 监听（可选） | `changes` 涉及身份、权限、来源、审核或展示时，使 Medkit 组装缓存失效。下一次请求重新读取可见成员；不写入 Truesight。 |
 | `sidebarLayoutApplied` | Neptunium 监听 | 与 `sidebar-layout` 协作同步右侧边栏入口按钮。 |
-| `babele.ready` / `babele.dataLoaded` / `babele.reinitialized` | Neptunium 监听 | 在 Babele 加载或重载译文后使 Medkit 候选缓存失效。组装不持有外部合集对应缓存。 |
-| `cprReady` / `createItem` | Neptunium 监听（可选） | 在启用 `chris-premades` 时安装零硬依赖的统一医疗包按需提供方，并在用户开启 `preferExternalAutomationOnImport` 时为拖放物化的带标记物品触发导入后优先移交（显式导入 Item 依据组装时的目标、同代际探测和本次预览选择在创建后移交，抑制重复触发）。 |
+| `createItem` | Neptunium 监听 | 仅在创建者客户端对符合策略的带标记 Item 尝试导入后移交；显式导入抑制重复触发。不注册 CPR 就绪回调。 |
 
 ## 五、干净退场保证
 

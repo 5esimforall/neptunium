@@ -8,7 +8,6 @@ import {
   resolveRulesEdition,
 } from "../identity.mjs";
 import { pickBestMatchingRecipe } from "../recipes/registry.mjs";
-import { extractInlineRecipe } from "../side-data.mjs";
 import { expandMonsterCopies } from "./copy-expander.mjs";
 import {
   buildBookLookupMap,
@@ -241,7 +240,6 @@ export function pairMonsterDataset({
       englishName,
       chineseName,
     });
-    const hasRecipe = Boolean(recipe || extractInlineRecipe(english) || extractInlineRecipe(chinese));
 
     const cr = sourceMonsterCr(primary.cr);
     const legendaryGroup = resolveMonsterLegendaryGroup(english, chinese, enLegMap, cnLegMap);
@@ -266,7 +264,6 @@ export function pairMonsterDataset({
         || (Array.isArray(primary.mythic) && primary.mythic.length > 0)
         || Boolean(legendaryGroup),
       hasSideData: sideData !== null,
-      ...(hasRecipe ? { hasRecipe: true } : {}),
     };
 
     /** @type {MonsterShardRecord} */

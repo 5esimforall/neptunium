@@ -1,5 +1,7 @@
 // @ts-check
 
+import { formatExternalSourceShortLabel } from "../domain/external-automation.mjs";
+import { formatDeliveryBaseLabel } from "./delivery-summary.mjs";
 import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
@@ -184,7 +186,7 @@ export function createWorldRefreshTabController(ctx) {
     return scanResult.entries.filter(entry => {
       if (!statusFilter) return true;
       if (statusFilter === "changed") {
-        return hasDimensionChanges(entry);
+        return hasDimensionChanges(entry) || Boolean(entry.recovery || entry.externalTakeover?.detected);
       }
       return entry.status === statusFilter;
     });
@@ -425,6 +427,43 @@ export function createWorldRefreshTabController(ctx) {
         if (!entry.changes.length) changesCell.textContent = "—";
       }
 
+      const owner = entry.externalTakeover;
+      if (owner?.providers?.length) statusCell.append(el("div", tf("WorldRefresh.AppliedBy", {
+        source: owner.providers.map(formatExternalSourceShortLabel).join(" / "),
+      })));
+      if (owner?.legacyMedkitSource) statusCell.append(el("div", t("WorldRefresh.LegacySource"), "np-muted"));
+
+      if (entry.recovery) {
+        const { mode, paths, differences } = entry.recovery;
+        const details = el("details", null, "np-refresh-recovery");
+        const title = t(`WorldRefresh.ModeShort.${mode}`);
+        details.append(el("summary", title));
+        if (mode === "restore-mechanics" && entry.delivery) {
+          const base = formatDeliveryBaseLabel({ delivery: entry.delivery, automationSource: entry.delivery.mechanicsSource, t, tf });
+          details.append(el("p", tf("WorldRefresh.SourceChange", { from: owner.providers.map(formatExternalSourceShortLabel).join(" / "), to: base })));
+        }
+        const preview = el("ul", null, "np-recovery-diff");
+        for (const d of differences) preview.append(el("li", `${d.path}: ${d.before} → ${d.after}`));
+        preview.title = paths.join(", ");
+        details.append(preview);
+        const label = el("label", null, "np-checkbox");
+        const confirm = /** @type {HTMLInputElement} */ (el("input"));
+        confirm.type = "checkbox";
+        const button = /** @type {HTMLButtonElement} */ (el("button", title, "np-btn np-btn-secondary"));
+        button.type = "button";
+        label.append(confirm, el("span", tf("WorldRefresh.ConfirmDocument", { name: entry.name })));
+        rowControls.bind(confirm);
+        rowControls.bind(button, () => confirm.checked);
+        confirm.onchange = () => rowControls.sync();
+        button.onclick = () => {
+          if (!confirm.checked) return;
+          confirm.checked = false;
+          void runApply(entry.recovery);
+        };
+        details.append(label, button);
+        changesCell.append(details);
+      }
+
       const preserveCell = el("td");
       const badges = [
         ...entry.preservedCustomizations.map(formatPreservationToken),
@@ -471,6 +510,7 @@ export function createWorldRefreshTabController(ctx) {
       const msg = tf("WorldRefresh.Notice.ScanDone", {
         scanned: res.scannedCount,
         changed: res.entries.filter(hasDimensionChanges).length,
+        pending: res.entries.filter(entry => entry.recovery).length,
       });
       feedback.success(msg);
     } catch (error) {
@@ -484,9 +524,10 @@ export function createWorldRefreshTabController(ctx) {
 
   /**
    * Apply selective refresh in the currently chosen mode to all checked rows, then re-scan cleanly.
+   * @param {WorldRefreshScanEntry["recovery"]} [recovery]
    */
-  async function runApply() {
-    if (!worldRefreshService || !activeSnapshotId || busy.active || scanning || applying || selectedUuids.size === 0) return;
+  async function runApply(recovery = null) {
+    if (!worldRefreshService || !activeSnapshotId || busy.active || scanning || applying || (!recovery && selectedUuids.size === 0)) return;
     applying = true;
     busy.set(true);
     feedback.clear();
@@ -494,8 +535,8 @@ export function createWorldRefreshTabController(ctx) {
 
     try {
       const summaryRes = await worldRefreshService.applyWorldUpdates({
-        uuids: [...selectedUuids],
-        mode: selectedMode,
+        ...(recovery ? { uuids: [recovery.selection.uuid], mode: recovery.mode, selection: recovery.selection }
+          : { uuids: [...selectedUuids], mode: selectedMode }),
         snapshotId: activeSnapshotId,
         includeActorItems: Boolean(actorItemsCheckbox.checked),
         includeUnclaimed: Boolean(unclaimedCheckbox.checked),

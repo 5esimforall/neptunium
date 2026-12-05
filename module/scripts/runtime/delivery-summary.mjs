@@ -1,6 +1,6 @@
 // @ts-check
 
-import { formatExternalSourceShortLabel } from "../domain/cpr-medkit.mjs";
+import { formatExternalSourceShortLabel } from "../domain/external-automation.mjs";
 
 /** @typedef {import('../../../types/correspondence.d.ts').DeliverySummary} DeliverySummary */
 /** @typedef {import('../../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
@@ -68,7 +68,11 @@ export function buildDeliverySummary({
   const baseLabel = formatDeliveryBaseLabel({ delivery, automationSource, t, tf });
 
   const mainRow = el("div", null, "np-delivery-main");
-  if (!isMonster && effectiveExternal?.available && effectiveExternal.sources.length > 0) {
+  if (delivery?.externalHandoverStatus === "applied") {
+    mainRow.append(el("span", tf("WorldRefresh.AppliedBy", { source: formatExternalSourceShortLabel(delivery.appliedExternalSource) }), "np-delivery-primary"));
+  } else if (delivery?.externalHandoverStatus === "legacy-source") {
+    mainRow.append(el("span", t("WorldRefresh.LegacySource"), "np-delivery-primary"));
+  } else if (!isMonster && effectiveExternal?.available && effectiveExternal.sources.length > 0) {
     const extLabels = effectiveExternal.sources.map(formatExternalSourceShortLabel).join(" / ");
     const preferredLabel = formatExternalSourceShortLabel(effectiveExternal.preferredSource) || extLabels;
     if (delivery?.externalHandoverStatus === "pending") {

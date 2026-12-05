@@ -86,7 +86,9 @@ export interface CompositionProvenance {
     };
   };
   externalHandover: {
-    status: "pending" | "available" | "unavailable" | "edition-mismatch" | "edition-unknown" | "not-applicable";
+    status: "pending" | "available" | "unavailable" | "edition-mismatch" | "edition-unknown" | "not-applicable" | "applied" | "legacy-source";
+    /** Current receipt on a scanned world document; never a preview candidate. */
+    appliedSource?: string;
     probe: EditionAutomationProbe | null;
   };
   existingWorldUuid: string | null;

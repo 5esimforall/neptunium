@@ -982,6 +982,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
   color: var(--np-error-text);
 }
 
+.neptunium-app .np-recovery-diff {
+  padding-inline-start: 1.2em;
+  max-height: 12em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .neptunium-app .np-refresh-report {
   padding: 0.35rem 0.55rem;
   border-radius: 4px;

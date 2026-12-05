@@ -303,6 +303,7 @@ export const provenanceToDeliverySummary = provenance => {
     recipeOrigin: mechanics.recipeOrigin ?? null,
     visualSources: visualCredits(provenance.visual),
     externalHandoverStatus: status,
+    ...(provenance.externalHandover.appliedSource ? { appliedExternalSource: provenance.externalHandover.appliedSource } : {}),
     externalAutomation: external,
     existingWorldUuid,
     rejectedReason: mechanics.rejected.find(member => member.gate === "hot-pack-5.3")?.reason ?? null,

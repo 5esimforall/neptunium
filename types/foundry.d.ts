@@ -5,7 +5,6 @@
 
 import type { LocalMechanicsReuseMode, TruesightCatalogReader } from "./correspondence.d.ts";
 import type {
-  MedkitProviderScope,
   NeptuniumGlobalSearchEntities,
   NeptuniumGlobalSearchLibraries,
   NeptuniumModuleApi,
@@ -67,8 +66,6 @@ declare module "fvtt-types/configuration" {
     "neptunium.globalSearchLibraries": NeptuniumGlobalSearchLibraries;
     "neptunium.customRecipesJson": string;
     "neptunium.preferExternalAutomationOnImport": PreferExternalAutomationMode;
-    "neptunium.medkitProviderScope": MedkitProviderScope;
-    "neptunium.medkitPriority": number;
     "neptunium.spellReviewRecordsJson": string;
     "neptunium.browserUiStateJson": string;
     /** `dnd5e` world rules version; the browser's search ranking prefers the matching edition. */
@@ -77,8 +74,6 @@ declare module "fvtt-types/configuration" {
 
   namespace Hooks {
     interface HookConfig {
-      cprReady: () => void;
-      truesightChanged: (change: { changes: readonly string[] }) => void;
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
       neptuniumRecipesChanged: (payload: {
         origin: "world" | "api";
@@ -88,9 +83,6 @@ declare module "fvtt-types/configuration" {
       }) => void;
       "QuickInsert:IndexCompleted": (qi: QuickInsertApiLike) => void;
       sidebarLayoutApplied: (resolved: unknown) => void;
-      "babele.ready": () => void;
-      "babele.dataLoaded": () => void;
-      "babele.reinitialized": () => void;
       "dnd5e.advancementManagerComplete": (...args: unknown[]) => void;
     }
   }
