@@ -8,11 +8,21 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: neptunium
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: neptunium
+      - uses: actions/checkout@v4
+        with:
+          repository: 5esimforall/truesight
+          path: truesight
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -20,6 +30,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: neptunium/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - run: pnpm test
