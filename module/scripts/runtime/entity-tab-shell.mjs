@@ -858,7 +858,8 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Build one list row: the shared title, the tab's badges, the source badge, and the tab's meta line.
+   * Build one list row: a head with the shared title, the tab's badges and the source badge, and a foot with
+   * the tab's meta line and the pairing tag, which keeps the title line wide enough for long bilingual names.
    * The title shows the English name after the Chinese name only when the two differ.
    * @param {TEntry} entry
    * @returns {HTMLElement}
@@ -878,13 +879,11 @@ export function createEntityTabShell(config) {
     title.append(entry.chineseName || entry.englishName ? name : tf("Browser.CanonicalKey", { key: entry.key }));
     if (englishName) title.append(el("span", ` · ${englishName}`, "np-row-title-english"));
     const head = el("span", null, "np-row-head");
-    head.append(
-      title,
-      ...(entry.pairingStatus ? [el("span", t(`Pairing.${entry.pairingStatus}`), `np-pill np-pairing-${entry.pairingStatus}`)] : []),
-      ...(description.badges ?? []),
-      createSourceBadge(entry.source, { library: entry.library, variant: "row" }),
-    );
-    row.append(head, el("span", description.meta, "np-row-meta"));
+    head.append(title, ...(description.badges ?? []), createSourceBadge(entry.source, { library: entry.library, variant: "row" }));
+    const foot = el("span", null, "np-row-foot");
+    foot.append(el("span", description.meta, "np-row-meta"));
+    if (entry.pairingStatus) foot.append(el("span", t(`Pairing.${entry.pairingStatus}`), `np-row-pairing np-pairing-${entry.pairingStatus}`));
+    row.append(head, foot);
     row.onclick = () => selectEntry(entry.key);
     return row;
   };

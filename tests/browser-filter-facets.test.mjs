@@ -739,9 +739,12 @@ test("shell rows share one title: the Chinese name, then the English name only w
   const english = findAll(rows[0], n => hasClass(n, "np-row-title-english"))[0];
   assert.equal(english.textContent, " · Fireball", "the English part is its own muted span");
 
-  const [head, meta] = rows[0].children;
-  assert.deepEqual(head.children.map(child => child.className), ["np-row-title", "np-pill np-pairing-bilingual", "np-source-badge np-source-official"]);
-  assert.equal(meta.textContent, "meta:fireball");
+  const [head, foot] = rows[0].children;
+  assert.deepEqual(head.children.map(child => child.className), ["np-row-title", "np-source-badge np-source-official"]);
+  assert.deepEqual(foot.children.map(child => [child.className, child.textContent]), [
+    ["np-row-meta", "meta:fireball"],
+    ["np-row-pairing np-pairing-bilingual", "NEPTUNIUM.Pairing.bilingual"],
+  ], "the pairing tag sits beside the meta line, leaving the title line to the name");
   assert.equal(rows[0].dataset.key, "fireball");
   assert.equal(rows[0].draggable, true, "rows carry the drag payload");
   let payload = "";
