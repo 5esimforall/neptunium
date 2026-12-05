@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
-import { findAll, hasClass, installDomStubs, readPageLabel } from "./helpers/dom-stub.mjs";
+import { countRenderedRows, findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
 
 function makeSpellDoc(entry) {
   return {
@@ -233,7 +233,7 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
   try {
     const BrowserCls = createHarness();
 
-    // 1. Initial open straight to a monster on page 2
+    // 1. Initial open straight to a monster past the first rendered batch
     const appFromMonster = new BrowserCls({
       initialTab: "monsters",
       initialKey: "monster|mm|monster-63",
@@ -246,13 +246,13 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(monsterViewFirst.hidden, false);
     assert.equal(spellViewFirst.hidden, true);
 
-    assert.equal(readPageLabel(monsterViewFirst), "2 / 2");
+    assert.ok(countRenderedRows(monsterViewFirst) > 50, "rows through the focused monster are rendered");
     const selectedMonsterRow = findAll(monsterViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedMonsterRow?.dataset.key, "monster|mm|monster-63");
     const monsterTitle = findAll(monsterViewFirst, n => hasClass(n, "np-detail-title"))[0];
     assert.equal(monsterTitle?.textContent, "怪物63");
 
-    // 2. Apply conflicting filters on Monsters, then jump via navigate to a Spell on page 2, then back to a filtered-out Monster
+    // 2. Apply conflicting filters on Monsters, then jump via navigate to a Spell past the first batch, then back to a filtered-out Monster
     const monsterSearch = findAll(monsterViewFirst, n => hasClass(n, "np-search"))[0];
     monsterSearch.value = "Monster 00";
     monsterSearch.oninput();
@@ -263,12 +263,12 @@ test("NeptuniumBrowserApp supports initialTab/initialKey jump on first render an
     assert.equal(spellViewFirst.hidden, false);
     assert.equal(monsterViewFirst.hidden, true);
 
-    assert.equal(readPageLabel(spellViewFirst), "2 / 2");
+    assert.ok(countRenderedRows(spellViewFirst) > 50, "rows through the focused spell are rendered");
     const selectedSpellRow = findAll(spellViewFirst, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0];
     assert.equal(selectedSpellRow?.dataset.key, "spell|phb|spell-62");
     assert.equal(findAll(spellViewFirst, n => hasClass(n, "np-detail-title"))[0]?.textContent, "法术62");
 
-    // Apply conflicting spell filter, then focus another spell on page 2 -> resets filter automatically
+    // Apply conflicting spell filter, then focus another spell past the first batch -> resets filter automatically
     const spellSearch = findAll(spellViewFirst, n => hasClass(n, "np-search"))[0];
     spellSearch.value = "NonexistentSpellFilter";
     spellSearch.oninput();

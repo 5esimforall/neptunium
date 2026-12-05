@@ -273,6 +273,7 @@ test("navigate is the single entry point: it queues before render and while clos
     assert.equal(selectedKey(viewOf(root, "np-monsters-view")), MONSTERS[1].key);
 
     // While closed, navigation is recorded and the reopened view applies it
+    await app._preClose();
     await app._onClose();
     await app.navigate({ tab: "spells", key: SPELLS[2].key });
     assert.equal(app.tab, "spells");

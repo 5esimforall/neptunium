@@ -1019,7 +1019,29 @@ export function createNeptuniumBrowserClass(deps) {
      */
     _replaceHTML(result, host) {
       host.replaceChildren(result);
+    }
+
+    /**
+     * Restore the active tab's scroll offsets once the window is in the document. On first render Foundry inserts
+     * the window only after `_replaceHTML`, so offsets written there would be dropped.
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderContext>} context
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} options
+     * @returns {Promise<void>}
+     */
+    async _onRender(context, options) {
+      await super._onRender?.(context, options);
       this._mountedView?.restoreScroll();
+    }
+
+    /**
+     * Persist the view state while the window is still laid out: Foundry collapses the window for the closing
+     * transition and removes it before `_onClose`, which would read every scroll offset as 0.
+     * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} [options]
+     * @returns {Promise<void>}
+     */
+    async _preClose(options = {}) {
+      this._mountedView?.persistUiState();
+      await super._preClose?.(options);
     }
 
     /**
@@ -1027,7 +1049,6 @@ export function createNeptuniumBrowserClass(deps) {
      * @returns {Promise<void>}
      */
     async _onClose(options = {}) {
-      this._mountedView?.persistUiState();
       this._mountedView = null;
       if (this._changeHookId !== null) {
         Hooks.off("neptuniumSnapshotChanged", this._changeHookId);

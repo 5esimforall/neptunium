@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createWorldRefreshTabController } from "../module/scripts/runtime/world-refresh-tab.mjs";
 import { createBusyState } from "../module/scripts/runtime/runtime-utils.mjs";
-import { findAll, hasClass, installDomStubs, StubDomElement } from "./helpers/dom-stub.mjs";
+import { findAll, hasClass, installDomStubs, scrollStubToEnd, StubDomElement } from "./helpers/dom-stub.mjs";
 
 function makeDocEnvelope(prop, entry, extra = {}) {
   return {
@@ -335,15 +335,14 @@ test("entity tabs preserve list scroll and row DOM nodes on row clicks, re-click
     assert.equal(listContainer.scrollTop, 420);
     assert.equal(detailPane.scrollTop, 260);
 
-    // 4. Pagination & filtering intentionally reset list scroll to 0
-    const nextBtn = findAll(spellView, n => hasClass(n, "np-pagination"))[0].children[2];
-    nextBtn.onclick();
-    assert.equal(listContainer.scrollTop, 0);
-
-    const prevBtn = findAll(spellView, n => hasClass(n, "np-pagination"))[0].children[0];
-    listContainer.scrollTop = 300;
-    prevBtn.onclick();
-    assert.equal(listContainer.scrollTop, 0);
+    // 4. Scrolling to the end appends the remaining rows in place; filtering intentionally resets list scroll to 0
+    const firstSpellRow = findAll(listContainer, n => hasClass(n, "np-row"))[0];
+    assert.equal(findAll(listContainer, n => hasClass(n, "np-row")).length, 50);
+    scrollStubToEnd(listContainer);
+    const endScrollTop = listContainer.scrollTop;
+    assert.equal(findAll(listContainer, n => hasClass(n, "np-row")).length, 65);
+    assert.equal(findAll(listContainer, n => hasClass(n, "np-row"))[0], firstSpellRow, "appending keeps the rendered rows");
+    assert.equal(listContainer.scrollTop, endScrollTop);
 
     listContainer.scrollTop = 310;
     const searchInput = findAll(spellView, n => hasClass(n, "np-search"))[0];
@@ -627,9 +626,19 @@ test("Snapshots tab preserves scroll positions across toggles, unrelated renders
     assert.equal(auditBody.scrollTop, 150);
     assert.equal(auditBody.replaceChildrenCount, auditReplaceBefore);
 
-    // Audit pagination resets auditBody.scrollTop to 0
-    const auditNextBtn = findAll(snapshotsView, n => hasClass(n, "np-audit-pagination"))[0].children[2];
-    auditNextBtn.onclick();
+    // Scrolling to the end of the audit table appends the remaining rows to the same table
+    const auditTable = findAll(auditBody, n => hasClass(n, "np-audit-table"))[0];
+    const auditRowCount = () => findAll(auditBody, n => n.tagName === "TR").length - 1;
+    assert.equal(auditRowCount(), 50);
+    scrollStubToEnd(auditBody);
+    assert.equal(auditRowCount(), 65);
+    assert.equal(findAll(auditBody, n => hasClass(n, "np-audit-table"))[0], auditTable);
+    assert.equal(auditBody.replaceChildrenCount, auditReplaceBefore);
+
+    // Filtering the audit table renders it again from its first batch with the scroll offset reset
+    const auditSearch = findAll(snapshotsView, n => hasClass(n, "np-audit-search"))[0];
+    auditSearch.value = "1";
+    auditSearch.oninput();
     assert.equal(auditBody.scrollTop, 0);
   } finally {
     restore();

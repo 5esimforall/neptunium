@@ -34,6 +34,11 @@ export class StubDomElement {
     /** @type {unknown} */
     this.files = null;
     this.scrollTop = 0;
+    /** Layout heights stay 0 (no layout) unless a test sets them to simulate a visible scrolling container. */
+    this.clientHeight = 0;
+    this._scrollHeight = 0;
+    /** When positive, `scrollHeight` follows the child count as rows of this height. */
+    this.layoutRowHeight = 0;
     this.replaceChildrenCount = 0;
     /** @type {Array<unknown>} */
     this.scrollIntoViewCalls = [];
@@ -82,6 +87,14 @@ export class StubDomElement {
   set textContent(val) {
     this._textContent = val === null || val === undefined ? "" : String(val);
     this.children = [];
+  }
+
+  get scrollHeight() {
+    return this.layoutRowHeight > 0 ? this.children.length * this.layoutRowHeight : this._scrollHeight;
+  }
+
+  set scrollHeight(val) {
+    this._scrollHeight = val;
   }
 
   get firstElementChild() {
@@ -233,14 +246,24 @@ export function hasClass(node, cls) {
 }
 
 /**
- * Read the first page navigator under `root` as "page / total" (the page field value and the page count).
+ * Count the entity list rows rendered under `root`.
  * @param {unknown} root
- * @returns {string | null}
+ * @returns {number}
  */
-export function readPageLabel(root) {
-  const input = findAll(root, n => hasClass(n, "np-page-input"))[0];
-  const total = findAll(root, n => hasClass(n, "np-page-total"))[0];
-  return input && total ? `${input.value} ${total.textContent}` : null;
+export function countRenderedRows(root) {
+  return findAll(root, n => hasClass(n, "np-row")).length;
+}
+
+/**
+ * Lay out `scroller` as a visible 400px container of 20px rows, scroll it to its end, and dispatch `scroll`, so a
+ * scroll feed watching it appends its next batch.
+ * @param {StubDomElement} scroller
+ */
+export function scrollStubToEnd(scroller) {
+  scroller.clientHeight = 400;
+  scroller.layoutRowHeight = 20;
+  scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  dispatchStubEvent(scroller, "scroll");
 }
 
 /**

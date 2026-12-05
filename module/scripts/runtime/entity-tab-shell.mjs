@@ -3,7 +3,7 @@
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";
-import { createPageNavigator } from "./page-navigator.mjs";
+import { createScrollFeed, sliceFeedBatch } from "../shared/scroll-feed.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -28,7 +28,10 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {(prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null} FindExistingWorldDocument */
 
-export const ENTITY_PAGE_SIZE = 50;
+/** Rows the list renders per batch; scrolling near the end of the list appends the next batch. */
+export const ENTITY_BATCH_SIZE = 50;
+/** PageUp / PageDown step when the list has no measurable layout yet. */
+const FALLBACK_PAGE_STEP = 10;
 
 /** Keys a focused listbox row swallows without acting, so Foundry keybindings (canvas pan, pause) stay idle. */
 const LISTBOX_INERT_KEYS = new Set(["ArrowLeft", "ArrowRight", " "]);
@@ -323,7 +326,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
 
 /**
  * Create a reusable master-detail browser tab shell: a filter bar generated from declarative facet
- * descriptors, a paginated rail of rows built around one "Chinese name · English name" title, race-safe
+ * descriptors, a continuously scrolling rail of rows built around one "Chinese name · English name" title, race-safe
  * async preview loading, the detail state ladder (no snapshot / index loading / empty snapshot / preview
  * loading / preview error / nothing selected), and cross-filter `focusKey` navigation. Tabs describe their
  * facets and row extras and render a loaded document.
@@ -331,10 +334,11 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * The selection stays inside the filtered results: a filter change that removes the selected entry selects
  * the first result instead, and a change that leaves no results clears the selection.
  *
- * The list is a single-select listbox with one tab stop (roving `tabindex`): arrow keys, Home / End, and
- * PageUp / PageDown move the selection across pages and focus the new row. Below the list, the page navigator
- * turns pages or jumps to a typed page without moving the selection. Search waits while an IME
- * composition is running and filters once it ends.
+ * The rail renders the filtered results in batches of `ENTITY_BATCH_SIZE` and appends the next batch as the reader
+ * scrolls near the end, so the whole result set reads as one list. It is a single-select listbox with one tab stop
+ * (roving `tabindex`): arrow keys, Home / End, and PageUp / PageDown (one visible screen of rows) move the selection,
+ * load the rows they reach, and focus the new row. Search waits while an IME composition is running and filters
+ * once it ends.
  *
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
  * disclosure whose toggle counts the active ones and whose open state persists with the view state, and Clear
@@ -379,14 +383,14 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   initialState?: {
  *     filters?: object | null,
  *     selectedKey?: string | null,
- *     page?: number,
+ *     listRowCount?: number,
  *     listScrollTop?: number,
  *     detailScrollTop?: number,
  *     moreFiltersOpen?: boolean,
  *   } | null,
  *   onStateChange?: ((viewState: {
  *     selectedKey: string | null,
- *     page: number,
+ *     listRowCount: number,
  *     listScrollTop: number,
  *     detailScrollTop: number,
  *     moreFiltersOpen: boolean,
@@ -491,15 +495,18 @@ export function createEntityTabShell(config) {
       if (resolvedMap === richHtmlResolved && richHtmlSource.get(node) === html) node.innerHTML = enriched;
     });
   };
-  let page = typeof initialState?.page === "number" && Number.isInteger(initialState.page) && initialState.page >= 0
-    ? initialState.page
+  /** Rows to render again when the persisted list scroll offset is restored. */
+  let savedListRowCount = typeof initialState?.listRowCount === "number"
+    && Number.isInteger(initialState.listRowCount)
+    && initialState.listRowCount >= 0
+    ? initialState.listRowCount
     : 0;
   /** @type {Map<string, HTMLElement>} */
   const renderedRowByKey = new Map();
   /** @type {TEntry[] | null} */
   let renderedEntriesRef = null;
-  /** @type {string[] | null} */
-  let renderedSliceKeys = null;
+  /** Keys of the filtered results the list was last rendered from, in order. @type {string[] | null} */
+  let renderedResultKeys = null;
   /** @type {string | null} */
   let renderedDetailKey = null;
   let savedListScrollTop = typeof initialState?.listScrollTop === "number"
@@ -594,18 +601,7 @@ export function createEntityTabShell(config) {
   const rail = el("aside", null, "np-rail");
   const listContainer = el("div", null, "np-list");
   listContainer.setAttribute("aria-label", listAriaLabel);
-  const pageNavigator = createPageNavigator({
-    el,
-    t,
-    tf,
-    onPageChange: nextPage => {
-      hasPendingInitialScroll = false;
-      page = nextPage;
-      renderList({ resetScroll: true });
-      emitStateChange();
-    },
-  });
-  rail.append(listContainer, pageNavigator.element);
+  rail.append(listContainer);
 
   const detailPane = el("section", null, "np-detail");
   detailPane.setAttribute("aria-label", detailAriaLabel);
@@ -684,13 +680,13 @@ export function createEntityTabShell(config) {
 
   /**
    * Synchronize option state on rendered rows without recreating DOM nodes: `aria-selected`, the position
-   * within all filtered results, and the single tab stop, which sits on the selected row when it is on this
-   * page and on the first row otherwise.
+   * within all filtered results (rows past the loaded ones count toward `aria-setsize`), and the single tab stop,
+   * which sits on the selected row when it is rendered and on the first row otherwise.
    */
   const syncSelectionState = () => {
     const firstKey = renderedRowByKey.keys().next().value ?? null;
     const tabStopKey = selectedKey && renderedRowByKey.has(selectedKey) ? selectedKey : firstKey;
-    let position = page * ENTITY_PAGE_SIZE;
+    let position = 0;
     for (const [key, rowEl] of renderedRowByKey.entries()) {
       position += 1;
       rowEl.setAttribute("aria-selected", String(key === selectedKey));
@@ -701,8 +697,8 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Snapshot the current selection, page, scroll offsets, and More Filters state whether active or hidden.
-   * @returns {{ selectedKey: string | null, page: number, listScrollTop: number, detailScrollTop: number, moreFiltersOpen: boolean }}
+   * Snapshot the current selection, rendered row count, scroll offsets, and More Filters state whether active or hidden.
+   * @returns {{ selectedKey: string | null, listRowCount: number, listScrollTop: number, detailScrollTop: number, moreFiltersOpen: boolean }}
    */
   const getViewState = () => {
     const liveList = readScrollTop(listContainer);
@@ -711,7 +707,7 @@ export function createEntityTabShell(config) {
     const useSavedScroll = view.hidden || (hasPendingInitialScroll && (detachedRealDom || (liveList === 0 && liveDetail === 0)));
     return {
       selectedKey,
-      page,
+      listRowCount: useSavedScroll ? Math.max(savedListRowCount, listFeed.loadedCount) : listFeed.loadedCount,
       listScrollTop: useSavedScroll ? savedListScrollTop : liveList,
       detailScrollTop: useSavedScroll ? savedDetailScrollTop : liveDetail,
       moreFiltersOpen,
@@ -888,28 +884,51 @@ export function createEntityTabShell(config) {
     return row;
   };
 
+  /** Renders the filtered results batch by batch: the first batch replaces the rail, later batches append. */
+  const listFeed = createScrollFeed({
+    scroller: listContainer,
+    batchSize: ENTITY_BATCH_SIZE,
+    load: (start, count) => sliceFeedBatch(filteredEntries, start, count),
+    render: ({ items, start }) => {
+      if (start === 0) {
+        renderedRowByKey.clear();
+        listContainer.replaceChildren();
+        if (items.length === 0) {
+          listContainer.removeAttribute("role");
+          listContainer.append(el("p", describeEmptyList(), "np-muted np-list-empty"));
+          return;
+        }
+        listContainer.setAttribute("role", "listbox");
+      }
+      for (const entry of items) {
+        const rowEl = buildRow(entry);
+        renderedRowByKey.set(entry.key, rowEl);
+        listContainer.append(rowEl);
+      }
+      syncSelectionState();
+    },
+  });
+
   /**
+   * Re-filter and render the list. Unchanged results keep their rows; otherwise the list renders again from the
+   * first row, keeping as many rows as before when the scroll offset is preserved.
    * @param {{ preserveScroll?: boolean, resetScroll?: boolean }} [options]
    */
   const renderList = (options = {}) => {
     syncFilterControls();
     filteredEntries = filterEntries();
-    const totalPages = Math.max(1, Math.ceil(filteredEntries.length / ENTITY_PAGE_SIZE));
-    page = Math.max(0, Math.min(page, totalPages - 1));
 
     countSummary.textContent = tf(countSummaryKey, {
       shown: filteredEntries.length,
       total: allEntries.length,
     });
-    pageNavigator.update(page, totalPages);
 
-    const slice = filteredEntries.slice(page * ENTITY_PAGE_SIZE, (page + 1) * ENTITY_PAGE_SIZE);
-    const prevKeys = renderedSliceKeys;
-    const canReuse = slice.length > 0
+    const prevKeys = renderedResultKeys;
+    const canReuse = filteredEntries.length > 0
       && renderedEntriesRef === allEntries
       && prevKeys !== null
-      && prevKeys.length === slice.length
-      && slice.every((entry, i) => entry.key === prevKeys[i]);
+      && prevKeys.length === filteredEntries.length
+      && filteredEntries.every((entry, i) => entry.key === prevKeys[i]);
 
     if (canReuse) {
       syncSelectionState();
@@ -925,15 +944,17 @@ export function createEntityTabShell(config) {
     const prevScrollTop = options.preserveScroll && !options.resetScroll
       ? readScrollTop(listContainer)
       : 0;
+    const keptRows = options.resetScroll
+      ? 0
+      : hasPendingInitialScroll
+        ? Math.max(savedListRowCount, listFeed.loadedCount)
+        : options.preserveScroll ? listFeed.loadedCount : 0;
 
-    renderedRowByKey.clear();
-    listContainer.replaceChildren();
+    void listFeed.reset({ minCount: keptRows });
 
-    if (slice.length === 0) {
+    if (filteredEntries.length === 0) {
       renderedEntriesRef = null;
-      renderedSliceKeys = null;
-      listContainer.removeAttribute("role");
-      listContainer.append(el("p", describeEmptyList(), "np-muted np-list-empty"));
+      renderedResultKeys = null;
       writeScrollTop(listContainer, 0);
       if (!hasPendingInitialScroll) {
         savedListScrollTop = 0;
@@ -941,15 +962,8 @@ export function createEntityTabShell(config) {
       return;
     }
 
-    for (const entry of slice) {
-      const rowEl = buildRow(entry);
-      renderedRowByKey.set(entry.key, rowEl);
-      listContainer.append(rowEl);
-    }
     renderedEntriesRef = allEntries;
-    renderedSliceKeys = slice.map(e => e.key);
-    listContainer.setAttribute("role", "listbox");
-    syncSelectionState();
+    renderedResultKeys = filteredEntries.map(e => e.key);
 
     if (options.resetScroll) {
       writeScrollTop(listContainer, 0);
@@ -994,10 +1008,9 @@ export function createEntityTabShell(config) {
     return true;
   };
 
-  /** Re-filter from page one after a search, facet, or sort change. */
+  /** Re-filter from the first result after a search, facet, or sort change. */
   function applyFilterChange() {
     hasPendingInitialScroll = false;
-    page = 0;
     renderList({ resetScroll: true });
     if (reconcileSelection()) return;
     renderDetail({ preserveScroll: true });
@@ -1026,19 +1039,16 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Select the filtered result at `index`, turning to its page when needed, and move focus to its row so the
-   * list's single tab stop follows the selection.
+   * Select the filtered result at `index`, rendering the rows up to it when needed, and move focus to its row so
+   * the list's single tab stop follows the selection.
    * @param {number} index
    */
   const moveSelectionTo = index => {
     const entry = filteredEntries[index];
     if (!entry) return;
-    const targetPage = Math.floor(index / ENTITY_PAGE_SIZE);
-    if (targetPage !== page) {
-      hasPendingInitialScroll = false;
-      page = targetPage;
-      renderList({ resetScroll: true });
-    }
+    hasPendingInitialScroll = false;
+    // The rows come from memory, so they are rendered before `ensureLoaded` returns.
+    void listFeed.ensureLoaded(index);
     selectEntry(entry.key);
     const row = renderedRowByKey.get(entry.key);
     row?.focus?.();
@@ -1046,9 +1056,22 @@ export function createEntityTabShell(config) {
   };
 
   /**
-   * Listbox keys: Up / Down step one row, PageUp / PageDown step one page, Home / End jump to the first or
-   * last result; all of them cross page boundaries. Steps start from the focused row, or from the selection
-   * when focus is elsewhere. Handled keys stop here so Foundry's canvas keybindings do not also act on them;
+   * Rows that fit in the visible list, measured from the first rendered row.
+   * @returns {number}
+   */
+  const visibleRowCount = () => {
+    const firstRow = renderedRowByKey.values().next().value;
+    const rowHeight = firstRow?.offsetHeight;
+    const viewport = listContainer.clientHeight;
+    return typeof rowHeight === "number" && rowHeight > 0 && typeof viewport === "number" && viewport > 0
+      ? Math.max(1, Math.floor(viewport / rowHeight))
+      : FALLBACK_PAGE_STEP;
+  };
+
+  /**
+   * Listbox keys: Up / Down step one row, PageUp / PageDown step one visible screen of rows, Home / End jump to
+   * the first or last result; rows past the rendered ones load as the selection reaches them. Steps start from the
+   * focused row, or from the selection when focus is elsewhere. Handled keys stop here so Foundry's canvas keybindings do not also act on them;
    * Left / Right and Space have no listbox action but stop as well, so they cannot pan the canvas or pause the game.
    * @param {KeyboardEvent} event
    */
@@ -1058,13 +1081,12 @@ export function createEntityTabShell(config) {
     const currentKey = focusedKey && renderedRowByKey.has(focusedKey) ? focusedKey : selectedKey;
     const current = filteredEntries.findIndex(e => e.key === currentKey);
     const last = filteredEntries.length - 1;
-    const pageStart = page * ENTITY_PAGE_SIZE;
     /** @type {Record<string, () => number>} */
     const targets = {
-      ArrowDown: () => (current < 0 ? pageStart : current + 1),
-      ArrowUp: () => (current < 0 ? pageStart : current - 1),
-      PageDown: () => (current < 0 ? pageStart : current + ENTITY_PAGE_SIZE),
-      PageUp: () => (current < 0 ? pageStart : current - ENTITY_PAGE_SIZE),
+      ArrowDown: () => (current < 0 ? 0 : current + 1),
+      ArrowUp: () => (current < 0 ? 0 : current - 1),
+      PageDown: () => (current < 0 ? 0 : current + visibleRowCount()),
+      PageUp: () => (current < 0 ? 0 : current - visibleRowCount()),
       Home: () => 0,
       End: () => last,
     };
@@ -1117,7 +1139,7 @@ export function createEntityTabShell(config) {
       previewError = null;
       renderedRowByKey.clear();
       renderedEntriesRef = null;
-      renderedSliceKeys = null;
+      renderedResultKeys = null;
       renderedDetailKey = null;
       if (!options.preserveSelection && !hasPendingInitialScroll && !hasPendingInitialDetailScroll) {
         savedListScrollTop = 0;
@@ -1129,11 +1151,11 @@ export function createEntityTabShell(config) {
       renderDetail({ scrollTop: hasPendingInitialDetailScroll ? savedDetailScrollTop : 0 });
     },
     /**
-     * Clear selection, page, and scroll offsets when switching entity subcategories.
+     * Clear selection, rendered rows, and scroll offsets when switching entity subcategories.
      */
     resetViewState() {
       selectedKey = null;
-      page = 0;
+      savedListRowCount = 0;
       savedListScrollTop = 0;
       savedDetailScrollTop = 0;
       hasPendingInitialScroll = false;
@@ -1188,11 +1210,9 @@ export function createEntityTabShell(config) {
       }
       const idx = currentFiltered.findIndex(e => e.key === key);
       if (idx < 0) return false;
-      const nextPage = Math.floor(idx / ENTITY_PAGE_SIZE);
-      const pageChanged = filtersReset || nextPage !== page;
-      page = nextPage;
       selectedKey = key;
-      renderList({ resetScroll: pageChanged, preserveScroll: !pageChanged });
+      renderList({ resetScroll: filtersReset, preserveScroll: !filtersReset });
+      void listFeed.ensureLoaded(idx);
       renderedRowByKey.get(key)?.scrollIntoView?.({ block: "nearest" });
       savedListScrollTop = readScrollTop(listContainer);
       await loadPreview(key, { resetDetailScroll: true });
@@ -1225,10 +1245,10 @@ export function createEntityTabShell(config) {
       writeScrollTop(detailPane, savedDetailScrollTop);
     },
     invalidateRows() {
-      renderedSliceKeys = null;
+      renderedResultKeys = null;
     },
     refreshList() {
-      renderedSliceKeys = null;
+      renderedResultKeys = null;
       renderList({ preserveScroll: true });
     },
     getViewState,

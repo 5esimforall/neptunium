@@ -6,7 +6,7 @@ import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import { assessSnapshotHealth } from "../domain/snapshot-health.mjs";
 import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
-import { createPageNavigator } from "./page-navigator.mjs";
+import { createScrollFeed, sliceFeedBatch } from "../shared/scroll-feed.mjs";
 import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
@@ -24,7 +24,8 @@ import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-uti
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotRegistryEntry} SnapshotRegistryEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceWarning} SourceWarning */
 
-const AUDIT_PAGE_SIZE = 50;
+/** Audit rows rendered per batch; scrolling near the end of the table appends the next batch. */
+const AUDIT_BATCH_SIZE = 50;
 
 /**
  * Localize a snapshot timestamp (ISO 8601) for the interface language as a medium date and short time.
@@ -140,7 +141,8 @@ export function createSnapshotsTabController(ctx) {
   let auditLoading = false;
   /** @type {string | null} */
   let auditTargetId = null;
-  let auditPage = 0;
+  /** Audit rows that pass the current filters, in table order. @type {PairingAuditRow[]} */
+  let auditVisibleRows = [];
   const auditFilter = {
     status: "",
     prop: "",
@@ -313,19 +315,45 @@ export function createSnapshotsTabController(ctx) {
   auditFilterBar.append(auditSearch, auditStatusSel, auditPropSel, auditCountSummary);
 
   const auditBody = el("div", null, "np-audit-body");
-  const auditPageNavigator = createPageNavigator({
-    el,
-    t,
-    tf,
-    className: "np-audit-pagination",
-    onPageChange: nextPage => {
-      auditPage = nextPage;
-      renderAuditInspector({ resetScroll: true });
+  /** @type {HTMLElement | null} */
+  let auditTableBody = null;
+  /** Renders the filtered audit rows batch by batch: the first batch rebuilds the table, later batches append rows. */
+  const auditFeed = createScrollFeed({
+    scroller: auditBody,
+    batchSize: AUDIT_BATCH_SIZE,
+    load: (start, count) => sliceFeedBatch(auditVisibleRows, start, count),
+    render: ({ items, start }) => {
+      if (start === 0) {
+        auditBody.replaceChildren();
+        auditTableBody = null;
+        if (items.length === 0) {
+          auditBody.append(el("p", t(auditLoading ? "Snapshot.Audit.Loading" : "Snapshot.Audit.Empty"), "np-muted"));
+          return;
+        }
+        const table = el("table", null, "np-audit-table");
+        const thead = el("thead");
+        const headRow = el("tr");
+        for (const colKey of [
+          "Snapshot.Audit.Col.Prop",
+          "Snapshot.Audit.Col.Library",
+          "Snapshot.Audit.Col.Source",
+          "Snapshot.Audit.Col.Chinese",
+          "Snapshot.Audit.Col.English",
+          "Snapshot.Audit.Col.Status",
+          "Snapshot.Audit.Col.Reason",
+        ]) {
+          headRow.append(el("th", t(colKey)));
+        }
+        thead.append(headRow);
+        auditTableBody = el("tbody");
+        table.append(thead, auditTableBody);
+        auditBody.append(table);
+      }
+      for (const row of items) auditTableBody?.append(buildAuditRow(row));
     },
   });
-  const auditPagination = auditPageNavigator.element;
 
-  auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody, auditPagination);
+  auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody);
 
   view.append(builderCard, listToolbar, snapshotsList, auditPanel, snapshotsNote);
 
@@ -766,7 +794,6 @@ export function createSnapshotsTabController(ctx) {
       auditFilter.status,
       auditFilter.prop,
       auditFilter.text,
-      String(auditPage),
     ].join("|");
 
     if (renderedAuditSig === nextSig && !options.resetScroll) {
@@ -774,12 +801,13 @@ export function createSnapshotsTabController(ctx) {
     }
 
     const prevAuditScroll = options.resetScroll ? 0 : readScrollTop(auditBody);
+    const keptAuditRows = options.resetScroll ? 0 : auditFeed.loadedCount;
 
     if (auditLoading) {
       auditSummaryPills.replaceChildren();
       auditCountSummary.textContent = "";
-      auditPagination.hidden = true;
-      auditBody.replaceChildren(el("p", t("Snapshot.Audit.Loading"), "np-muted"));
+      auditVisibleRows = [];
+      void auditFeed.reset();
       renderedAuditSig = nextSig;
       writeScrollTop(auditBody, prevAuditScroll);
       if (options.resetScroll) savedAuditScrollTop = 0;
@@ -834,67 +862,30 @@ export function createSnapshotsTabController(ctx) {
       total: auditSummary.rows.length,
     });
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / AUDIT_PAGE_SIZE));
-    auditPage = Math.max(0, Math.min(auditPage, totalPages - 1));
-    auditPagination.hidden = filtered.length <= AUDIT_PAGE_SIZE;
-    auditPageNavigator.update(auditPage, totalPages);
-
-    const finalSig = [
-      auditTargetId,
-      "ready",
-      `${auditSummary.snapshotId}:${auditSummary.rows.length}`,
-      auditFilter.status,
-      auditFilter.prop,
-      auditFilter.text,
-      String(auditPage),
-    ].join("|");
-
-    auditBody.replaceChildren();
-    if (filtered.length === 0) {
-      auditBody.append(el("p", t("Snapshot.Audit.Empty"), "np-muted"));
-      renderedAuditSig = finalSig;
-      writeScrollTop(auditBody, prevAuditScroll);
-      if (options.resetScroll) savedAuditScrollTop = 0;
-      return;
-    }
-
-    const slice = filtered.slice(auditPage * AUDIT_PAGE_SIZE, (auditPage + 1) * AUDIT_PAGE_SIZE);
-    const table = el("table", null, "np-audit-table");
-    const thead = el("thead");
-    const headRow = el("tr");
-    for (const colKey of [
-      "Snapshot.Audit.Col.Prop",
-      "Snapshot.Audit.Col.Library",
-      "Snapshot.Audit.Col.Source",
-      "Snapshot.Audit.Col.Chinese",
-      "Snapshot.Audit.Col.English",
-      "Snapshot.Audit.Col.Status",
-      "Snapshot.Audit.Col.Reason",
-    ]) {
-      headRow.append(el("th", t(colKey)));
-    }
-    thead.append(headRow);
-
-    const tbody = el("tbody");
-    for (const row of slice) {
-      const tr = el("tr");
-      tr.append(
-        el("td", entityLabel(row.prop)),
-        el("td", auditLibraryLabel(row.library)),
-        el("td", row.source || t("SourceField.Unknown")),
-        el("td", row.chineseName || "-"),
-        el("td", row.englishName || "-"),
-        el("td", auditStatusLabel(row.status), `np-audit-status-${row.status}`),
-        el("td", ["duplicate-canonical-key", "missing-name-or-source"].includes(row.reason)
-          ? t(`Snapshot.Audit.Reason.${row.reason}`) : row.reason || "-"),
-      );
-      tbody.append(tr);
-    }
-    table.append(thead, tbody);
-    auditBody.append(table);
-    renderedAuditSig = finalSig;
+    auditVisibleRows = filtered;
+    void auditFeed.reset({ minCount: keptAuditRows });
+    renderedAuditSig = nextSig;
     writeScrollTop(auditBody, prevAuditScroll);
     if (options.resetScroll) savedAuditScrollTop = 0;
+  }
+
+  /**
+   * @param {PairingAuditRow} row
+   * @returns {HTMLElement}
+   */
+  function buildAuditRow(row) {
+    const tr = el("tr");
+    tr.append(
+      el("td", entityLabel(row.prop)),
+      el("td", auditLibraryLabel(row.library)),
+      el("td", row.source || t("SourceField.Unknown")),
+      el("td", row.chineseName || "-"),
+      el("td", row.englishName || "-"),
+      el("td", auditStatusLabel(row.status), `np-audit-status-${row.status}`),
+      el("td", ["duplicate-canonical-key", "missing-name-or-source"].includes(row.reason)
+        ? t(`Snapshot.Audit.Reason.${row.reason}`) : row.reason || "-"),
+    );
+    return tr;
   }
 
   /** @param {string} snapshotId */
@@ -904,7 +895,6 @@ export function createSnapshotsTabController(ctx) {
     auditTargetId = snapshotId;
     auditSummary = null;
     auditLoading = true;
-    auditPage = 0;
     auditFilter.status = status;
     auditFilter.prop = "";
     auditFilter.text = "";
@@ -1037,17 +1027,14 @@ export function createSnapshotsTabController(ctx) {
 
   auditSearch.oninput = () => {
     auditFilter.text = auditSearch.value;
-    auditPage = 0;
     renderAuditInspector({ resetScroll: true });
   };
   auditStatusSel.onchange = () => {
     auditFilter.status = auditStatusSel.value;
-    auditPage = 0;
     renderAuditInspector({ resetScroll: true });
   };
   auditPropSel.onchange = () => {
     auditFilter.prop = auditPropSel.value;
-    auditPage = 0;
     renderAuditInspector({ resetScroll: true });
   };
 

@@ -13,7 +13,7 @@ import {
   parseBrowserUiState,
   serializeBrowserUiState,
 } from "../module/scripts/runtime/browser-ui-state.mjs";
-import { StubDomElement, findAll, hasClass, installDomStubs, readPageLabel } from "./helpers/dom-stub.mjs";
+import { StubDomElement, countRenderedRows, findAll, hasClass, installDomStubs, scrollStubToEnd } from "./helpers/dom-stub.mjs";
 
 function flushMicrotasks() {
   return new Promise(resolve => setTimeout(resolve, 10));
@@ -279,7 +279,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
     spells: {
       sortMode: "unknown-sort",
       reviewSortMode: "bad-review-sort",
-      page: -4,
+      listRowCount: -4,
       listScrollTop: -10,
       filters: { level: 1.5, rulesEdition: "3.5e", text: "fire" },
     },
@@ -292,7 +292,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
   assert.equal(normalizedInvalid.descLang, null);
   assert.equal(normalizedInvalid.spells.sortMode, "default");
   assert.equal(normalizedInvalid.spells.reviewSortMode, "curated");
-  assert.equal(normalizedInvalid.spells.page, 0);
+  assert.equal(normalizedInvalid.spells.listRowCount, 0);
   assert.equal(normalizedInvalid.spells.listScrollTop, 0);
   assert.equal(normalizedInvalid.spells.filters.level, null);
   assert.equal(normalizedInvalid.spells.filters.rulesEdition, null);
@@ -311,7 +311,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
       sortMode: "level-desc",
       reviewSortMode: "pending-first",
       selectedKey: "spell|phb|witch bolt",
-      page: 2,
+      listRowCount: 150,
       listScrollTop: 180,
       detailScrollTop: 65,
     },
@@ -319,7 +319,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
       filters: { spellcasterOnly: true, cr: "5" },
       sortMode: "cr-desc",
       selectedKey: "monster|mm|lich",
-      page: 1,
+      listRowCount: 100,
       listScrollTop: 90,
       detailScrollTop: 40,
     },
@@ -328,7 +328,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
       filters: { source: "XPHB" },
       sortMode: "name-desc",
       selectedKey: "class|xphb|wizard",
-      page: 1,
+      listRowCount: 50,
       listScrollTop: 50,
       detailScrollTop: 25,
     },
@@ -757,9 +757,10 @@ test("browser persists UI state across close/reopen on one instance and across r
     const app1 = new BrowserCls();
     const root1 = await app1._renderHTML();
     app1._replaceHTML(root1, host);
+    await app1._onRender({}, {});
     assert.equal(setCalls, 0);
 
-    // Mutate Spells UI state: Review Mode ON, pick review sort, general sort, filter, page 2, scroll, preview options
+    // Mutate Spells UI state: Review Mode ON, pick review sort, general sort, filter, rows past the first batch, scroll, preview options
     const spellView1 = findAll(root1, n => hasClass(n, "np-spells-view"))[0];
     const spellSort1 = findAll(spellView1, n => hasClass(n, "np-sort-select"))[0];
     spellSort1.value = "level-asc";
@@ -770,13 +771,14 @@ test("browser persists UI state across close/reopen on one instance and across r
     spellSort1.value = "pending-first";
     spellSort1.onchange();
 
-    const nextBtn1 = findAll(spellView1, n => hasClass(n, "np-pagination"))[0].children[2];
-    nextBtn1.onclick();
+    scrollStubToEnd(findAll(spellView1, n => hasClass(n, "np-list"))[0]);
     await flushMicrotasks();
 
-    const spellRowsP2 = findAll(spellView1, n => hasClass(n, "np-row"));
-    const targetSpellKey = spellRowsP2[3].dataset.key;
-    spellRowsP2[3].onclick();
+    const spellRowsLoaded = findAll(spellView1, n => hasClass(n, "np-row"));
+    const loadedSpellRows = spellRowsLoaded.length;
+    assert.ok(loadedSpellRows > 50, "scrolling to the end renders rows past the first batch");
+    const targetSpellKey = spellRowsLoaded[53].dataset.key;
+    spellRowsLoaded[53].onclick();
     await flushMicrotasks();
 
     const detailPane1 = findAll(spellView1, n => hasClass(n, "np-detail"))[0];
@@ -808,7 +810,11 @@ test("browser persists UI state across close/reopen on one instance and across r
     await flushMicrotasks();
     findAll(compView1, n => hasClass(n, "np-filter-more-toggle"))[0].onclick();
 
-    // Switch back to Spells and scroll list again? Actually leave Compendium active to test activeTab restoration!
+    // Leave Compendium active to test activeTab restoration. Foundry persists before the closing transition and
+    // removes the window before `_onClose`, so the detached list reads as unscrolled by then.
+    await app1._preClose();
+    spellList1.scrollTop = 0;
+    detailPane1.scrollTop = 0;
     await app1._onClose();
 
     const savedJson = settingsMap.get(`neptunium.${SETTING_BROWSER_UI_STATE_JSON}`);
@@ -821,7 +827,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal("targetId" in parsedSaved, false, "the browser no longer keeps an import target");
     assert.equal(parsedSaved.spells.sortMode, "level-asc");
     assert.equal(parsedSaved.spells.reviewSortMode, "pending-first");
-    assert.equal(parsedSaved.spells.page, 1);
+    assert.equal(parsedSaved.spells.listRowCount, loadedSpellRows);
     assert.equal(parsedSaved.spells.selectedKey, targetSpellKey);
     assert.equal(parsedSaved.spells.listScrollTop, 210);
     assert.equal(parsedSaved.spells.detailScrollTop, 140);
@@ -834,6 +840,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     // 2. Reopen SAME closed instance
     const rootReopen = await app1._renderHTML();
     app1._replaceHTML(rootReopen, host);
+    await app1._onRender({}, {});
     assert.equal(app1.tab, "compendium");
     const compViewReopen = findAll(rootReopen, n => hasClass(n, "np-compendium-view"))[0];
     assert.equal(compViewReopen.hidden, false);
@@ -844,7 +851,7 @@ test("browser persists UI state across close/reopen on one instance and across r
       "class|phb|bard",
     );
 
-    // Switch to Spells on reopened instance -> Review Mode, sort, page 2, selection, preview options, and scroll ALL preserved!
+    // Switch to Spells on reopened instance -> Review Mode, sort, rendered rows, selection, preview options, and scroll ALL preserved!
     const tabBtnsReopen = findAll(rootReopen, n => hasClass(n, "np-tab-btn"));
     tabBtnsReopen[0].onclick();
     await flushMicrotasks();
@@ -852,7 +859,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const spellViewReopen = findAll(rootReopen, n => hasClass(n, "np-spells-view"))[0];
     assert.equal(findAll(rootReopen, n => hasClass(n, "np-review-toggle-btn"))[0].getAttribute("aria-pressed"), "true");
     assert.equal(findAll(spellViewReopen, n => hasClass(n, "np-sort-select"))[0].value, "pending-first");
-    assert.equal(readPageLabel(spellViewReopen), "2 / 2");
+    assert.equal(countRenderedRows(spellViewReopen), loadedSpellRows);
     assert.equal(
       findAll(spellViewReopen, n => hasClass(n, "np-row") && n.getAttribute("aria-selected") === "true")[0]?.dataset.key,
       targetSpellKey,
@@ -876,7 +883,13 @@ test("browser persists UI state across close/reopen on one instance and across r
     const appReloaded = new BrowserCls();
     const rootReloaded = await appReloaded._renderHTML();
     appReloaded._replaceHTML(rootReloaded, host);
+    // Foundry inserts a first render only after `_replaceHTML`, so the browser drops scroll offsets written earlier.
+    const reloadedList = findAll(rootReloaded, n => hasClass(n, "np-spells-view"))
+      .flatMap(view => findAll(view, n => hasClass(n, "np-list")))[0];
+    reloadedList.scrollTop = 0;
+    await appReloaded._onRender({}, {});
     assert.equal(appReloaded.tab, "spells");
+    assert.equal(reloadedList.scrollTop, 210, "the active tab restores its list offset once the window is inserted");
 
     // Stale source facet recovered cleanly instead of getting stuck with 0 results
     const reloadedSpellView = findAll(rootReloaded, n => hasClass(n, "np-spells-view"))[0];
