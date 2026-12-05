@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceSpellLevel, UNKNOWN_FACET } from "../domain/source-facts.mjs";
+
 import {
   NEPTUNIUM_MEDKIT_SOURCE,
   formatExternalSourceShortLabel,
@@ -191,7 +193,8 @@ export function createSpellsTabController(ctx) {
     return lang === "cn" || lang.startsWith("zh");
   };
 
-  const levelLabel = (/** @type {number} */ lvl) => (lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl }));
+  const levelLabel = (/** @type {number | "unknown" | null} */ lvl) => typeof lvl !== "number" ? t("SourceField.Unknown")
+    : lvl === 0 ? t("Spell.Cantrip") : tf("Spell.LevelN", { level: lvl });
 
   /** Homebrew school names for labels that carry only a code; refreshed with each new index. */
   let brewSchoolNames = new Map();
@@ -204,7 +207,8 @@ export function createSpellsTabController(ctx) {
    * @returns {string}
    */
   const schoolLabel = (rawCode, source = null) => {
-    const code = rawCode.trim();
+    const code = rawCode?.trim();
+    if (!code || code === UNKNOWN_FACET) return t("SourceField.Unknown");
     const label = labels.spellSchool(code);
     if (label !== code) return label;
     return lookupBrewSpellSchoolName(getSourceCatalog(), source, code) ?? brewSchoolNames.get(code) ?? (code || "-");
@@ -236,7 +240,7 @@ export function createSpellsTabController(ctx) {
       key: "level",
       allLabel: t("Filter.LevelAll"),
       options: values => values.levels.map(lvl => ({ value: String(lvl), label: levelLabel(lvl) })),
-      parse: parseIntegerFacet,
+      parse: raw => raw === UNKNOWN_FACET ? UNKNOWN_FACET : parseIntegerFacet(raw),
     },
     {
       kind: "select",
@@ -326,7 +330,7 @@ export function createSpellsTabController(ctx) {
       }
       return {
         prop: "spell",
-        meta: [levelLabel(entry.level), schoolLabel(entry.school, entry.source), editionLabel(entry.rulesEdition)].join(" · "),
+        meta: [levelLabel(sourceSpellLevel(entry)), schoolLabel(entry.school, entry.source), editionLabel(entry.rulesEdition)].join(" · "),
         badges,
       };
     },
@@ -343,6 +347,8 @@ export function createSpellsTabController(ctx) {
     renderDocument: (detailPane, previewResult, { allEntries, loadPreview, setRichHtml }) => {
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
+      const sourceEntry = allEntries.find(e => e.key === npFlags.key);
+      const sourceLevel = sourceSpellLevel(sourceEntry);
 
       const detailHeader = el("div", null, "np-detail-header");
       const icon = /** @type {HTMLImageElement} */ (el("img", null, "np-detail-img"));
@@ -359,7 +365,7 @@ export function createSpellsTabController(ctx) {
       const titleH2 = el("h2", doc.name, "np-detail-title");
       const subtitle = el("p", npFlags.englishName && npFlags.englishName !== doc.name
         ? npFlags.englishName
-        : `${resolveSource(npFlags.source).abbreviation} · ${levelLabel(doc.system.level)}`, "np-detail-subtitle");
+        : `${resolveSource(npFlags.source).abbreviation} · ${levelLabel(sourceLevel)}`, "np-detail-subtitle");
       titleBlock.append(titleH2, subtitle);
       detailHeader.append(icon, titleBlock);
 
@@ -371,8 +377,8 @@ export function createSpellsTabController(ctx) {
           variant: "pill",
         }),
         el("span", editionLabel(npFlags.rulesEdition), `np-pill np-edition-${npFlags.rulesEdition}`),
-        el("span", levelLabel(doc.system.level), "np-pill"),
-        el("span", schoolLabel(allEntries.find(e => e.key === npFlags.key)?.school ?? doc.system.school, npFlags.source), "np-pill"),
+        el("span", levelLabel(sourceLevel), "np-pill"),
+        el("span", schoolLabel(sourceEntry?.school ?? "", npFlags.source), "np-pill"),
       );
 
       const deliveryBox = buildDeliverySummary({
@@ -381,6 +387,7 @@ export function createSpellsTabController(ctx) {
         tf,
         pairingLabel,
         pairingStatus: npFlags.pairingStatus,
+        missingSourceFields: npFlags.missingSourceFields,
         automationSource: npFlags.automationSource,
         delivery: previewResult.delivery,
         isMonster: false,

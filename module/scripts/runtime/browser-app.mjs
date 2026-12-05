@@ -22,7 +22,7 @@ import {
   writeStoredBrowserUiState,
 } from "./browser-ui-state.mjs";
 import { createDnd5eLabelResolver } from "./dnd5e-labels.mjs";
-import { createBusyState, selectPluralCategory } from "./runtime-utils.mjs";
+import { createBusyControls, createBusyState, selectPluralCategory } from "./runtime-utils.mjs";
 import { parseSpellReviewRecords, serializeSpellReviewRecords } from "./spell-review.mjs";
 import { createSpellsTabController } from "./spells-tab.mjs";
 import { createWorldRefreshTabController } from "./world-refresh-tab.mjs";
@@ -705,7 +705,19 @@ export function createNeptuniumBrowserClass(deps) {
         panel.setAttribute("aria-labelledby", tabButtons[tab].id);
       }
 
-      root.append(header, errorBanner, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
+      const conflictNote = el("div", null, "np-conflict-note");
+      const conflictButton = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.InspectAuditButton"), "np-btn np-btn-secondary"));
+      conflictButton.type = "button";
+      createBusyControls(busy).bind(conflictButton);
+      conflictButton.onclick = () => {
+        if (!resolvedSnapshotId || busy.active) return;
+        showTopTab("snapshots");
+        void snapshotsTab.openAuditInspector(resolvedSnapshotId, "excluded");
+      };
+      const conflictCount = el("span");
+      conflictNote.append(conflictCount, conflictButton);
+      conflictNote.hidden = true;
+      root.append(header, errorBanner, conflictNote, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
 
       const renderAll = () => {
         if (!isTabAvailable(this._activeTab)) this._activeTab = "spells";
@@ -803,6 +815,7 @@ export function createNeptuniumBrowserClass(deps) {
 
           registryState = nextRegistry;
           resolvedSnapshotId = ctx.snapshotId;
+          conflictNote.hidden = true;
           sourceCatalog = createSourceCatalogLookup([]);
           /** @type {SpellIndexEntry[]} */
           let spellEntries = [];
@@ -812,8 +825,19 @@ export function createNeptuniumBrowserClass(deps) {
           if (resolvedSnapshotId) {
             try {
               const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
+              if (currentLoadSeq !== loadSeq) return;
+              const conflicts = manifest.counts?.conflicts ?? 0;
+              const skipped = manifest.counts?.skipped ?? 0;
+              const legacy = manifest.indexFactsVersion !== 1;
+              conflictNote.hidden = !conflicts && !skipped && !(legacy && snapshotManager);
+              conflictCount.textContent = [
+                conflicts ? tf("Snapshot.ConflictNotice", { count: conflicts }) : "",
+                skipped ? tf("Snapshot.SkippedNotice", { count: skipped }) : "",
+                legacy && !skipped ? t("Snapshot.LegacyAuditHint") : "",
+              ].filter(Boolean).join(" ");
+              conflictButton.hidden = !snapshotManager;
               const targetId = manifest.id ?? resolvedSnapshotId;
-              const [entries, mEntries, sourceEntries] = await Promise.all([
+              const [entries, mEntries, sourceEntries] = await Promise.allSettled([
                 snapshotClient.fetchSpellIndex(ctx.storePath, targetId),
                 snapshotClient.fetchMonsterIndex(ctx.storePath, targetId),
                 typeof snapshotClient.fetchSourceCatalog === "function"
@@ -821,9 +845,12 @@ export function createNeptuniumBrowserClass(deps) {
                   : Promise.resolve([]),
               ]);
               if (currentLoadSeq !== loadSeq) return;
-              spellEntries = entries;
-              monsterEntries = mEntries;
-              sourceCatalog = createSourceCatalogLookup(sourceEntries);
+              if (entries.status === "fulfilled") spellEntries = entries.value;
+              if (mEntries.status === "fulfilled") monsterEntries = mEntries.value;
+              if (sourceEntries.status === "fulfilled") sourceCatalog = createSourceCatalogLookup(sourceEntries.value);
+              const errors = [entries, mEntries, sourceEntries].flatMap(result =>
+                result.status === "rejected" ? [String(result.reason)] : []);
+              if (errors.length) snapshotLoadFailure = showFailure(errors.join("; "));
             } catch (error) {
               if (currentLoadSeq !== loadSeq) return;
               snapshotLoadFailure = showFailure(error instanceof Error ? error.message : String(error));

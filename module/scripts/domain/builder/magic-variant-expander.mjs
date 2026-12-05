@@ -396,9 +396,7 @@ export function buildSpecificVariantRaw(baseItem, genericVariant, options = {}) 
       case "namePrefix": {
         if (typeof val === "string" && typeof specificVariant.name === "string") {
           const curName = specificVariant.name;
-          specificVariant.name = lang === "zh"
-            ? `${val}${curName.length === 1 && val === "警戒" ? "之" : ""}${curName}`
-            : `${val}${curName}`;
+          specificVariant.name = `${val}${curName}`;
         }
         break;
       }

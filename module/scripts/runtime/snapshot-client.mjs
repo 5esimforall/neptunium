@@ -1,7 +1,11 @@
 // @ts-check
 
+import { collectGenericIndexEvidence } from "../domain/virtual-index-evidence.mjs";
+
+import { sourceSpellLevel, sourceMonsterCr, sourceMonsterSize, sourceMaterialFacts } from "../domain/source-facts.mjs";
+
 import { parseAuditCsv } from "../domain/builder/audit-csv.mjs";
-import { ALL_ENTITY_TYPES } from "../domain/identity.mjs";
+import { ALL_ENTITY_TYPES, mapWithConcurrency } from "../domain/identity.mjs";
 import { isValidSnapshotId, validateSnapshotManifest } from "../domain/snapshot-contract.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/spell-index.mjs";
 import { createLruShardCache } from "../shared/lru-cache.mjs";
@@ -237,6 +241,46 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
+   * Old v1 writers stored an unmarked 0 or M for two different facts. The raw
+   * side in the same immutable snapshot is authoritative; never rewrite it.
+   * @param {string} base @param {string} id @param {EntityType} prop
+   * @param {Record<string, any>[]} rows
+   */
+  async function recoverLegacyFacts(base, id, prop, rows) {
+    const ambiguous = rows.filter(row => prop === "spell" ? (row.level === 0 && !row.levelUnknown) || row.materialCost === 0 || row.materialConsumed === false
+      : prop === "monster" ? row.size === "M" || row.cr === "" : prop === "race" && row.speciesType?.value === "humanoid");
+    if (!ambiguous.length || (await fetchManifest(base, id).catch(() => null))?.indexFactsVersion === 1) return;
+    /** @type {Map<string, typeof rows>} */
+    const buckets = new Map();
+    for (const row of ambiguous) {
+      if (!buckets.has(row.bucket)) buckets.set(row.bucket, []);
+      buckets.get(row.bucket)?.push(row);
+    }
+    await mapWithConcurrency([...buckets], 3, async ([bucket, group]) => {
+      const shard = await fetchShard(base, id, prop, bucket).catch(() => null);
+      for (const row of group) {
+        const record = /** @type {SpellShardRecord | MonsterShardRecord | undefined} */ (shard?.[row.key]);
+        const raw = record?.english ?? record?.chinese;
+        if (prop === "spell") {
+          if (row.level === 0 && !row.levelUnknown) row.level = sourceSpellLevel({ level: raw?.level });
+          if (row.materialCost === 0 || row.materialConsumed === false) {
+            const facts = sourceMaterialFacts(/** @type {{m?: unknown}|undefined} */ (raw?.components)?.m);
+            if (row.materialCost === 0) delete row.materialCost;
+            if (row.materialConsumed === false) delete row.materialConsumed;
+            Object.assign(row, facts);
+          }
+        } else if (prop === "race") {
+          delete row.speciesType;
+          if (raw) Object.assign(row, collectGenericIndexEvidence(/** @type {GenericEntityIndexEntry} */ (row), raw));
+        } else {
+          if (row.size === "M") row.size = sourceMonsterSize(raw?.size);
+          if (!row.cr) Object.assign(row, sourceMonsterCr(raw?.cr));
+        }
+      }
+    });
+  }
+
+  /**
    * Shared index fetcher across all 19 `EntityType`s (`[]` on HTTP 404).
    * @param {string} storePath
    * @param {string} snapshotId
@@ -252,7 +296,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
     const res = await getJson(`${base}/${snapshotId}/index/${entityType}.json`, { cache: "default" });
     if (!res.ok) {
-      if (res.status === 404) {
+      if (res.status === 404 && !manifestCache.get(`${base}|${snapshotId}`)?.entityTypes.includes(entityType)) {
         indexCache.set(cacheKey, []);
         return [];
       }
@@ -262,6 +306,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
       throw new Error(`${errorLabel} for "${snapshotId}" must be a JSON array.`);
     }
     const entries = /** @type {unknown[]} */ (res.data);
+    await recoverLegacyFacts(base, snapshotId, entityType, /** @type {Record<string, any>[]} */ (entries));
     indexCache.set(cacheKey, entries);
     return entries;
   }
@@ -277,6 +322,11 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
    */
   async function fetchRecordByEntityType(storePath, snapshotId, entityType, key, bucket) {
     const base = validateStoreAndSnapshot(storePath, snapshotId);
+    return (await fetchShard(base, snapshotId, entityType, bucket))[key] ?? null;
+  }
+
+  /** @param {string} base @param {string} snapshotId @param {EntityType} entityType @param {string} bucket */
+  async function fetchShard(base, snapshotId, entityType, bucket) {
     if (!BUCKET_RE.test(bucket)) {
       throw new Error(`Invalid shard bucket "${bucket}".`);
     }
@@ -293,7 +343,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
       shardMap = /** @type {Record<string, unknown>} */ (res.data);
       shardCache.set(shardKey, shardMap, estimatePayloadBytes(shardMap));
     }
-    return shardMap[key] ?? null;
+    return shardMap;
   }
 
   /**

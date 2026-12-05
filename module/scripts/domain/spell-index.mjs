@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceSpellLevel, UNKNOWN_FACET } from "./source-facts.mjs";
+
 import { normalizeKeyPart } from "./identity.mjs";
 import {
   compareCodePoints,
@@ -110,7 +112,7 @@ export function filterSpellIndex(entries, filter = {}, options = {}) {
   const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
   const levelFilter = typeof filter.level === "number" && Number.isInteger(filter.level)
     ? filter.level
-    : null;
+    : filter.level === UNKNOWN_FACET ? UNKNOWN_FACET : null;
   const schoolFilter = normalizeSchoolFilter(filter.school);
   const sourceFilter = normalizeKeyPart(filter.source ?? "");
   const editionFilter = filter.rulesEdition ?? null;
@@ -123,8 +125,8 @@ export function filterSpellIndex(entries, filter = {}, options = {}) {
   const out = [];
 
   for (const entry of entries) {
-    if (levelFilter !== null && entry.level !== levelFilter) continue;
-    if (schoolFilter && normalizeSchoolFilter(entry.school) !== schoolFilter) continue;
+    if (levelFilter !== null && (sourceSpellLevel(entry) ?? UNKNOWN_FACET) !== levelFilter) continue;
+    if (schoolFilter && (normalizeSchoolFilter(entry.school) || UNKNOWN_FACET.toUpperCase()) !== schoolFilter) continue;
     if (sourceFilter && normalizeKeyPart(entry.source) !== sourceFilter) continue;
     if (editionFilter && entry.rulesEdition !== editionFilter) continue;
     if (libraryFilter && entry.library !== libraryFilter) continue;
@@ -177,6 +179,7 @@ export function collectBrewSpellSchoolNames(entries, sourceCatalog) {
 export function extractSpellFacets(entries) {
   /** @type {Set<number>} */
   const levels = new Set();
+  let unknownLevel = false;
   /** @type {Set<string>} */
   const schools = new Set();
   /** @type {Set<string>} */
@@ -189,8 +192,10 @@ export function extractSpellFacets(entries) {
   const pairingStatuses = new Set();
 
   for (const entry of entries) {
-    if (typeof entry.level === "number") levels.add(entry.level);
-    if (entry.school) schools.add(entry.school);
+    const level = sourceSpellLevel(entry);
+    if (level === null) unknownLevel = true;
+    else levels.add(level);
+    schools.add(entry.school || UNKNOWN_FACET);
     if (entry.source) sources.add(entry.source);
     if (entry.rulesEdition) editions.add(entry.rulesEdition);
     if (entry.library) libraries.add(entry.library);
@@ -198,7 +203,7 @@ export function extractSpellFacets(entries) {
   }
 
   return {
-    levels: [...levels].sort((a, b) => a - b),
+    levels: [...[...levels].sort((a, b) => a - b), ...(unknownLevel ? /** @type {const} */ ([UNKNOWN_FACET]) : [])],
     schools: [...schools].sort(),
     sources: [...sources].sort(),
     editions: [...editions].sort(),
@@ -241,8 +246,11 @@ export function sortSpellIndex(entries, sortMode = "default", options = {}) {
     return schoolLabelFn(raw) || raw;
   };
 
-  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
-  const compareLevelAsc = (a, b) => (a.level ?? 0) - (b.level ?? 0);
+  /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b @param {number} [direction] */
+  const compareLevelAsc = (a, b, direction = 1) => {
+    const x = sourceSpellLevel(a), y = sourceSpellLevel(b);
+    return x === null || y === null ? Number(x === null) - Number(y === null) : direction * (x - y);
+  };
   /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
   const compareNameAsc = (a, b) => compareLocalizedText(getEntryDisplayName(a, lang), getEntryDisplayName(b, lang), lang);
   /** @param {SpellIndexEntry} a @param {SpellIndexEntry} b */
@@ -262,7 +270,7 @@ export function sortSpellIndex(entries, sortMode = "default", options = {}) {
         );
       case "level-desc":
         return (
-          -compareLevelAsc(a, b)
+          compareLevelAsc(a, b, -1)
           || compareNameAsc(a, b)
           || compareEditionDesc(a, b)
           || compareSourceAsc(a, b)

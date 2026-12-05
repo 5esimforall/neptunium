@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceSpellLevel, sourceLabel } from "./source-facts.mjs";
+
 import {
   BOOK_LABEL_MAP,
   DEFAULT_MONSTER_IMG,
@@ -237,9 +239,10 @@ export function reconstructSpellIndexShape(entry, options = {}) {
     englishName: entry.englishName,
     chineseName: entry.chineseName,
     nameMode,
-  }) || entry.key;
+  });
   const identifier = virtualIndexIdentifier(entry.englishName);
   const source = virtualIndexSource(entry);
+  const level = sourceSpellLevel(entry);
   const code = String(entry.school ?? "").trim();
   const school = SPELL_SCHOOL_MAP[code.toUpperCase()] ?? (NATIVE_SCHOOLS.has(code.toLowerCase()) ? code.toLowerCase() : "");
 
@@ -261,7 +264,7 @@ export function reconstructSpellIndexShape(entry, options = {}) {
   /** @type {VirtualSpellIndexDocument["system"]} */
   const system = {
     source,
-    ...(entry.levelUnknown ? {} : { level: entry.level }),
+    ...(level !== null ? { level } : {}),
     school,
   };
   if (identifier) system.identifier = identifier;
@@ -271,8 +274,8 @@ export function reconstructSpellIndexShape(entry, options = {}) {
   }
   if (entry.materialCost !== undefined || entry.materialConsumed !== undefined) {
     system.materials = {
-      cost: typeof entry.materialCost === "number" && Number.isFinite(entry.materialCost) ? entry.materialCost : 0,
-      consumed: Boolean(entry.materialConsumed),
+      ...(typeof entry.materialCost === "number" && Number.isFinite(entry.materialCost) ? { cost: entry.materialCost } : {}),
+      ...(typeof entry.materialConsumed === "boolean" ? { consumed: entry.materialConsumed } : {}),
     };
   }
 
@@ -305,11 +308,11 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
     englishName: entry.englishName,
     chineseName: entry.chineseName,
     nameMode,
-  }) || entry.key;
+  });
   const identifier = virtualIndexIdentifier(entry.englishName, RESERVED_MONSTER_IDENTIFIERS);
   const source = virtualIndexSource(entry);
   const size = SIZE_5ETOOLS_TO_DND5E[String(entry.size ?? "").trim().toUpperCase()] ?? "";
-  const creatureType = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "";
+  const creatureType = sourceLabel(entry.type).toLowerCase();
   const cr = typeof entry.crNumeric === "number" && Number.isFinite(entry.crNumeric) ? entry.crNumeric : null;
 
   /** @type {VirtualMonsterIndexDocument["system"]} */
@@ -320,9 +323,7 @@ export function reconstructMonsterIndexShape(entry, options = {}) {
       type: { value: creatureType },
     },
     traits: { size },
-    resources: {
-      legact: { max: entry.hasLegendary ? 3 : 0 },
-    },
+    ...(typeof entry.legendaryActions === "number" ? { resources: { legact: { max: entry.legendaryActions } } } : {}),
   };
   if (identifier) system.identifier = identifier;
 
@@ -420,7 +421,7 @@ export function reconstructGenericEntityIndexShape(entry, options = {}) {
     englishName: entry.englishName,
     chineseName: entry.chineseName,
     nameMode,
-  }) || entry.key;
+  });
   const identifier = virtualIndexIdentifier(entry.englishName);
 
   return {

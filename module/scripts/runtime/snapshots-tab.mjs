@@ -822,7 +822,7 @@ export function createSnapshotsTabController(ctx) {
     fillSelect(
       auditStatusSel,
       t("Snapshot.Audit.StatusAll"),
-      statuses.map(st => ({ value: st, label: `${auditStatusLabel(st)} (${auditSummary?.byStatus[st] ?? 0})` })),
+      [{ value: "excluded", label: t("Snapshot.Audit.Excluded") }, ...statuses.map(st => ({ value: st, label: `${auditStatusLabel(st)} (${auditSummary?.byStatus[st] ?? 0})` }))],
       auditFilter.status,
     );
 
@@ -836,7 +836,7 @@ export function createSnapshotsTabController(ctx) {
 
     const searchTokens = normalizeKeyPart(auditFilter.text).split(/\s+/).filter(Boolean);
     const filtered = auditSummary.rows.filter(row => {
-      if (auditFilter.status && row.status !== auditFilter.status) return false;
+      if (auditFilter.status === "excluded" ? !["skipped", "conflict"].includes(row.status) : auditFilter.status && row.status !== auditFilter.status) return false;
       if (auditFilter.prop && row.prop !== auditFilter.prop) return false;
       if (searchTokens.length > 0) {
         const hay = `${row.source} ${row.chineseName} ${row.englishName} ${row.reason} ${row.prop}`.toLowerCase();
@@ -897,11 +897,12 @@ export function createSnapshotsTabController(ctx) {
       tr.append(
         el("td", entityLabel(row.prop)),
         el("td", auditLibraryLabel(row.library)),
-        el("td", row.source || "-"),
+        el("td", row.source || t("SourceField.Unknown")),
         el("td", row.chineseName || "-"),
         el("td", row.englishName || "-"),
         el("td", auditStatusLabel(row.status), `np-audit-status-${row.status}`),
-        el("td", row.reason || "-"),
+        el("td", ["duplicate-canonical-key", "missing-name-or-source"].includes(row.reason)
+          ? t(`Snapshot.Audit.Reason.${row.reason}`) : row.reason || "-"),
       );
       tbody.append(tr);
     }
@@ -913,14 +914,14 @@ export function createSnapshotsTabController(ctx) {
   }
 
   /** @param {string} snapshotId */
-  async function openAuditInspector(snapshotId) {
+  async function openAuditInspector(snapshotId, status = "") {
     if (!snapshotManager) return;
     feedback.clear();
     auditTargetId = snapshotId;
     auditSummary = null;
     auditLoading = true;
     auditPage = 0;
-    auditFilter.status = "";
+    auditFilter.status = status;
     auditFilter.prop = "";
     auditFilter.text = "";
     auditSearch.value = "";
@@ -1088,6 +1089,7 @@ export function createSnapshotsTabController(ctx) {
   void getSettings;
 
   return {
+    openAuditInspector,
     element: view,
     setState,
     captureScroll() {

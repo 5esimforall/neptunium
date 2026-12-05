@@ -12,6 +12,8 @@ export const CONVERSION_NOTICE_I18N_PREFIX = "NEPTUNIUM.ConversionNotice.";
  * Runtime UIs prefer the localized template; offline tools and missing translations use these.
  */
 export const CONVERSION_NOTICE_TEMPLATES = Object.freeze(/** @satisfies {Record<ConversionNoticeCode, string>} */ ({
+  "spell-level-missing": "No source level. Foundry may apply its document default; no cantrip scaling or slot cost was inferred.",
+  "spell-school-missing": "No source school; left blank.",
   "spell-casting-time-missing": "Missing casting time; defaulted to special.",
   "spell-casting-time-unit-unknown": "Unrecognized casting time unit \"{unit}\"; defaulted to special.",
   "spell-range-missing": "Missing spell range; defaulted to special.",

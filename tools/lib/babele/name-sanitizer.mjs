@@ -8,7 +8,6 @@ const GLUED_RE = /^(.*[\u3400-\u9fff）])([A-Za-z][A-Za-z' ,-]*)$/s;
 const SPACED_RE = /^(.*[\u3400-\u9fff）]) ([a-z][A-Za-z0-9' ,\-()/]*)$/s;
 const GLUED_FULL_RE = /^(.*[\u3400-\u9fff）])([A-Za-z][A-Za-z0-9' ,\-()/]*)$/s;
 const JOINER_RE = /[和与及或、的]$/;
-const SHIELD_TAIL_RE = /护盾术(?:shield)?(?=$|[ ]*\+[0-9])/i;
 const FOUNDRY_ID_RE = /^[A-Za-z0-9]{16}$/;
 
 /**
@@ -40,7 +39,6 @@ export function resolveItemArmorKind(doc) {
  * 1. Strip glued trailing English suffixes (`光亮术light`, `法术卷轴：防护能量伤害protection from energy`)
  *    and duplicate lowercase parenthesized/slashed suffixes while preserving valid bilingual tails (`中文 English`)
  *    and capitalized proper nouns (`古代语Hurrock`) or joiner-linked phrases (`和Light`).
- * 2. Rewrite mistranslated shield armor names ending in `护盾术` to `盾牌` ONLY when `itemSubType === "shield"`.
  * @param {string} zh
  * @param {string} en
  * @param {string | null} [itemSubType]
@@ -73,10 +71,6 @@ export function fixTranslatedName(zh, en, itemSubType = null) {
     head = trimWs(match[1]);
   } else if ((match = head.match(SPACED_RE)) && !JOINER_RE.test(match[1]) && trimWs(match[2]).toLowerCase() === enL) {
     head = trimWs(match[1]);
-  }
-
-  if (itemSubType === "shield" && SHIELD_TAIL_RE.test(head)) {
-    head = head.replace(SHIELD_TAIL_RE, "盾牌");
   }
 
   return head + tail;

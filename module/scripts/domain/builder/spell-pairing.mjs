@@ -1,5 +1,6 @@
 // @ts-check
 
+import { sourceSpellLevel, sourceMaterialFacts } from "../source-facts.mjs";
 import { TIME_UNIT_MAP } from "../conversion-utils.mjs";
 import {
   buildSpellCanonicalKey,
@@ -210,17 +211,7 @@ export function pairSpellDataset({
       if (primary.components.v) components.push("vocal");
       if (primary.components.s) components.push("somatic");
       if (primary.components.m) components.push("material");
-      const rawMat = primary.components.m;
-      if (rawMat && typeof rawMat === "object" && !Array.isArray(rawMat)) {
-        const matObj = /** @type {Record<string, unknown>} */ (rawMat);
-        materialConsumed = Boolean(matObj.consume);
-        materialCost = typeof matObj.cost === "number" && Number.isFinite(matObj.cost) && matObj.cost > 0
-          ? Number((matObj.cost / 100).toFixed(2))
-          : 0;
-      } else {
-        materialCost = 0;
-        materialConsumed = false;
-      }
+      ({ materialCost, materialConsumed } = sourceMaterialFacts(primary.components.m));
     }
 
     /** @type {SpellIndexEntry} */
@@ -233,8 +224,7 @@ export function pairSpellDataset({
       pairingStatus,
       englishName,
       chineseName,
-      level: typeof primary.level === "number" ? primary.level : 0,
-      ...(typeof primary.level !== "number" ? { levelUnknown: true } : {}),
+      level: sourceSpellLevel(primary),
       school: typeof primary.school === "string" ? primary.school : "",
       ritual: isRitual(primary),
       concentration: hasConcentration(primary),
@@ -284,7 +274,7 @@ export function pairSpellDataset({
     }),
     pushAudit,
     checkConflict: (cnRec, enRec, lib) => {
-      if (cnRec.raw.level !== enRec.raw.level) return "level-mismatch";
+      if (sourceSpellLevel(cnRec.raw) !== null && sourceSpellLevel(enRec.raw) !== null && cnRec.raw.level !== enRec.raw.level) return "level-mismatch";
       if (lib === "official" && hasPageMismatch(cnRec.raw, enRec.raw)) return "page-mismatch";
       return null;
     },

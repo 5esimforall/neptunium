@@ -300,7 +300,7 @@ const SIDE_DATA_EFFECT_PHRASE_ZH = Object.freeze(/** @type {Readonly<Record<stri
 }));
 
 /**
- * Resolve `"zh"` vs `"en"` automation sub-label locale from user display `nameMode`.
+ * Resolve `"zh"` vs `"en"` automation sub-label locale from the language of the selected resource text.
  * `"zh"` and `"bilingual"` emit Chinese sub-labels; `"en"` emits English sub-labels.
  * @param {SpellDisplayNameMode | undefined | null} nameMode
  * @returns {AutomationLabelLocale}

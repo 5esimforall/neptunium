@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceSpellLevel, sourceLabel } from "../domain/source-facts.mjs";
+
 import {
   NEPTUNIUM_MONSTER_PACK_ID,
   NEPTUNIUM_SPELL_PACK_ID,
@@ -13,7 +15,7 @@ import {
   reconstructMonsterIndexShape,
   reconstructSpellIndexShape,
 } from "../domain/ecosystem.mjs";
-import { BROWSABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
+import { DELIVERABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
 import { createSourceCatalogLookup, resolveSourceDisplay } from "../domain/source-catalog.mjs";
 import { collectDocumentDropTargets, installDocumentDropInterceptor } from "../shared/drop-interceptor.mjs";
 import { createQuickInsertBridge } from "../shared/quick-insert-bridge.mjs";
@@ -304,19 +306,20 @@ export function createNeptuniumEcosystemBridge(deps) {
     const englishHint = nameMode === "zh" && entry.englishName && entry.englishName !== shaped.name
       ? entry.englishName
       : "";
-    const tagline = [packLabel, sourceInfo.abbreviation, englishHint].filter(Boolean).join(" · ");
+    const tagline = [packLabel, sourceInfo.abbreviation, localize(`NEPTUNIUM.Pairing.${entry.pairingStatus}`), englishHint].filter(Boolean).join(" · ");
 
     let detailTooltip;
     if (isMonster) {
       const mEntry = /** @type {MonsterIndexEntry} */ (entry);
-      detailTooltip = [mEntry.cr ? `CR ${mEntry.cr}` : "", mEntry.type, sourceInfo.tooltip]
+      detailTooltip = [`CR ${sourceLabel(mEntry.cr) || localize("NEPTUNIUM.SourceField.Unknown")}`, sourceLabel(mEntry.type), sourceInfo.tooltip]
         .filter(Boolean)
         .join(" · ");
     } else if (isSpell) {
       const sEntry = /** @type {SpellIndexEntry} */ (entry);
-      const levelText = sEntry.level === 0
+      const level = sourceSpellLevel(sEntry);
+      const levelText = level === null ? localize("NEPTUNIUM.SourceField.Unknown") : level === 0
         ? localize("NEPTUNIUM.Spell.Cantrip")
-        : localize("NEPTUNIUM.Spell.LevelN", { level: sEntry.level });
+        : localize("NEPTUNIUM.Spell.LevelN", { level });
       detailTooltip = [levelText, sourceInfo.tooltip].filter(Boolean).join(" · ");
     } else {
       const gEntry = /** @type {GenericEntityIndexEntry} */ (entry);
@@ -346,7 +349,7 @@ export function createNeptuniumEcosystemBridge(deps) {
       packLabel,
       system: shaped.system,
       flags: shaped.flags,
-      revisionKey: `${snapshotId}|${nameMode}|${shaped.name}|${shaped.img}`,
+      revisionKey: `${snapshotId}|${lang}|${nameMode}|${entry.pairingStatus}|${shaped.name}|${shaped.img}`,
       extraProps: {
         snapshotId,
         neptuniumKey: entry.key,
@@ -665,21 +668,31 @@ export function createNeptuniumEcosystemBridge(deps) {
         const lang = getLang();
         const nextKey = `${storePath}|${snapshotId}|${settings.defaultNameMode}|${scope.entitiesMode}|${scope.librariesMode}|${lang}`;
 
+        /** @type {string[]} */
+        const failedIndexes = [];
         if (preparedDatasetKey !== nextKey) {
+          /** @type {unknown} */
+          let firstError;
+          /** @template T @param {string} label @param {Promise<T[]>} request @returns {Promise<T[]>} */
+          const readIndex = (label, request) => request.catch(error => { failedIndexes.push(label); firstError ??= error; return []; });
           const includeGeneric = scope.entitiesMode === "all" && typeof snapshotClient.fetchEntityIndex === "function";
           const [spellEntries, monsterEntries, sourceCatalogEntries, ...genericEntryLists] = await Promise.all([
-            scope.includeSpells ? snapshotClient.fetchSpellIndex(storePath, snapshotId) : Promise.resolve([]),
-            scope.includeMonsters ? snapshotClient.fetchMonsterIndex(storePath, snapshotId) : Promise.resolve([]),
+            scope.includeSpells ? readIndex("spell", snapshotClient.fetchSpellIndex(storePath, snapshotId)) : Promise.resolve([]),
+            scope.includeMonsters ? readIndex("monster", snapshotClient.fetchMonsterIndex(storePath, snapshotId)) : Promise.resolve([]),
             typeof snapshotClient.fetchSourceCatalog === "function"
-              ? snapshotClient.fetchSourceCatalog(storePath, snapshotId)
+              ? readIndex("sources", snapshotClient.fetchSourceCatalog(storePath, snapshotId))
               : Promise.resolve([]),
             ...(includeGeneric
-              ? BROWSABLE_GENERIC_ENTITY_TYPES.map(prop =>
-                  snapshotClient.fetchEntityIndex?.(storePath, snapshotId, prop).catch(() => []) ?? Promise.resolve([]),
+              ? DELIVERABLE_GENERIC_ENTITY_TYPES.map(prop =>
+                  readIndex(prop, snapshotClient.fetchEntityIndex?.(storePath, snapshotId, prop) ?? Promise.resolve([])),
                 )
               : []),
           ]);
           if (seq !== syncSeq) return lastSummary;
+
+          failedIndexes.sort();
+          const requested = [...(scope.includeSpells ? ["spell"] : []), ...(scope.includeMonsters ? ["monster"] : []), ...(includeGeneric ? DELIVERABLE_GENERIC_ENTITY_TYPES : [])];
+          if (requested.length && requested.every(prop => failedIndexes.includes(prop))) throw firstError;
 
           const scopedSpells = spellEntries.filter(entry => scope.libraries.has(entry.library));
           const scopedMonsters = monsterEntries.filter(entry => scope.libraries.has(entry.library));
@@ -765,7 +778,8 @@ export function createNeptuniumEcosystemBridge(deps) {
             );
           }
 
-          preparedDatasetKey = nextKey;
+          preparedDatasetKey = failedIndexes.length ? "" : nextKey;
+          if (failedIndexes.length) notify("warn", localize("NEPTUNIUM.Ecosystem.PartialIndex", { indexes: failedIndexes.join(", ") }));
           preparedSnapshotId = snapshotId;
           preparedUuidMap = uuidMap;
           preparedSpellById = spellById;
@@ -788,6 +802,7 @@ export function createNeptuniumEcosystemBridge(deps) {
           entitiesMode: scope.entitiesMode,
           librariesMode: scope.librariesMode,
           quickInsertCount: qiCount,
+          ...(failedIndexes.length ? { failedIndexes } : {}),
           truesightRegistered: tsRes.registered,
           publicationCount: tsRes.publicationCount,
         };

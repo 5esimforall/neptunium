@@ -1850,7 +1850,7 @@ test("Batch 3 high-confidence buff ActiveEffect synthesis: single compound buffs
   assert.equal(slowDebuff.document.effects.length, 0);
 });
 
-test("Systematic nameMode localization covers condition effects, damage variants, repeat triggers, bilingual choices, and sideData with stable IDs", () => {
+test("Body-language localization covers condition effects, damage variants, repeat triggers, bilingual choices, and sideData with stable IDs", () => {
   // 1. Condition effects + on-hit save trigger + ongoing repeat trigger
   const stormRecord = makeRecord({
     source: "HB",
@@ -1884,7 +1884,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
   });
 
   const stormZh = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const stormEn = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const stormEn = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document;
   const stormBi = convertSpellRecord(stormRecord, { snapshotId: "snap-loc", nameMode: "bilingual" }).document;
 
   assert.equal(stormZh.effects[0].name, "麻痹");
@@ -1916,12 +1916,12 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const mvZh = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const mvEn = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const mvEn = convertSpellRecord(multiVariantRecord, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document;
   const mvZhActs = Object.values(mvZh.system.activities);
   const mvEnActs = Object.values(mvEn.system.activities);
   assert.equal(mvZhActs.length, 1);
   assert.equal(mvZh.effects[0].name, "目盲");
-  assert.equal(mvEn.effects[0].name, "Blinded");
+  assert.equal(mvEn.effects[0].name, "目盲");
   assert.equal(mvZhActs[0]._id, mvEnActs[0]._id);
 
   // Multi-variant damage block names + conditional damage block label localization
@@ -1946,11 +1946,11 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const mdZhActs = Object.values(convertSpellRecord(multiDmgRecord, { snapshotId: "snap-loc", nameMode: "zh" }).document.system.activities);
-  const mdEnActs = Object.values(convertSpellRecord(multiDmgRecord, { snapshotId: "snap-loc", nameMode: "en" }).document.system.activities);
+  const mdEnActs = Object.values(convertSpellRecord(multiDmgRecord, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document.system.activities);
   assert.equal(mdZhActs[0].name, "4d6 火焰");
-  assert.equal(mdEnActs[0].name, "4d6 fire");
+  assert.equal(mdEnActs[0].name, "4d6 火焰");
   assert.equal(mdZhActs[1].name, "2d8 寒冷");
-  assert.equal(mdEnActs[1].name, "2d8 cold");
+  assert.equal(mdEnActs[1].name, "2d8 寒冷");
 
   // 3. Choice resistance (*Protection from Energy*) + built-in showcase exclusive-modes recipes (*Guardian of Nature*, *Tasha*)
   const guardianRec = makeRecord({
@@ -1978,7 +1978,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const guardianZh = convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const guardianEn = convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const guardianEn = convertSpellRecord(guardianRec, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document;
   assert.equal(guardianZh.flags.neptunium.automationSource, "recipe");
   assert.equal(guardianZh.effects[0].name, "原始猛兽");
   assert.equal(guardianEn.effects[0].name, "Primal Beast");
@@ -2006,7 +2006,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const tashaZh = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const tashaEn = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const tashaEn = convertSpellRecord(tashaRec, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document;
   assert.equal(tashaZh.flags.neptunium.automationSource, "recipe");
   assert.equal(tashaZh.effects[0].name, "下层位面");
   assert.equal(tashaZh.effects[1].name, "上层位面");
@@ -2017,6 +2017,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
     source: "PHB",
     englishName: "Protection from Energy",
     chineseName: "防护能量",
+    chinese: {name: "防护能量", entries: ["选择一种伤害类型。"]},
     english: {
       name: "Protection from Energy",
       source: "PHB",
@@ -2029,7 +2030,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const protZh = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "zh" }).document;
-  const protEn = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "en" }).document;
+  const protEn = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en" }).document;
   const protBi = convertSpellRecord(protRec, { snapshotId: "snap-loc", nameMode: "bilingual" }).document;
   assert.equal(protZh.effects[0].name, "防护能量（强酸抗性）");
   assert.equal(protEn.effects[0].name, "Protection from Energy (Acid Resistance)");
@@ -2064,7 +2065,7 @@ test("Systematic nameMode localization covers condition effects, damage variants
     },
   });
   const sideZh = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "zh", useUpstreamSpellSideData: true }).document;
-  const sideEn = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "en", useUpstreamSpellSideData: true }).document;
+  const sideEn = convertSpellRecord(sideRec, { snapshotId: "snap-loc", nameMode: "en", descriptionLanguage: "en", useUpstreamSpellSideData: true }).document;
   const sideZhActs = Object.values(sideZh.system.activities);
   const sideEnActs = Object.values(sideEn.system.activities);
   assert.equal(sideZhActs[0].name, "施法与攻击");

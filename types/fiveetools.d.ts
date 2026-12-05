@@ -52,8 +52,8 @@ export interface Raw5etoolsSpell {
   ENG_name?: string;
   source: string;
   page?: number;
-  level: number;
-  school: string;
+  level?: number;
+  school?: string;
   time?: unknown[];
   range?: Record<string, unknown>;
   components?: Record<string, unknown>;

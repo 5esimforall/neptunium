@@ -53,6 +53,7 @@ export interface NeptuniumEcosystemSyncSummary {
   entitiesMode: NeptuniumGlobalSearchEntities;
   librariesMode: NeptuniumGlobalSearchLibraries;
   quickInsertCount: number;
+  failedIndexes?: string[];
   truesightRegistered: boolean;
   publicationCount: number;
 }
@@ -258,7 +259,7 @@ export interface Dnd5eSpellSystemData {
     chat: string;
   };
   source: Dnd5eSpellSource;
-  level: number;
+  level?: number;
   school: string;
   activation: {
     type: string;
@@ -295,8 +296,8 @@ export interface Dnd5eSpellSystemData {
   properties: string[];
   materials: {
     value: string;
-    consumed: boolean;
-    cost: number;
+    consumed?: boolean;
+    cost?: number;
     supply: number;
   };
   method: string;
@@ -333,6 +334,7 @@ export interface NeptuniumFlags {
   automationSource: SpellAutomationSource;
   degraded: boolean;
   degradationReasons: string[];
+  missingSourceFields?: string[];
   srdSourceUuid?: string | null;
   sourcePackId?: string | null;
   sourcePackLabel?: string | null;
@@ -363,6 +365,8 @@ export interface SpellConversionOptions {
 
 /** Stable codes for conversion notices emitted by domain converters (templates in `conversion-notice.mjs`). */
 export type ConversionNoticeCode =
+  | "spell-level-missing"
+  | "spell-school-missing"
   | "spell-casting-time-missing"
   | "spell-casting-time-unit-unknown"
   | "spell-range-missing"
@@ -428,7 +432,7 @@ export type SpellSortMode = "default" | "level-asc" | "level-desc" | "name-asc" 
 
 export interface SpellIndexFilter {
   text?: string;
-  level?: number | null;
+  level?: number | "unknown" | null;
   school?: string | null;
   source?: string | null;
   rulesEdition?: RulesEdition | null;
@@ -439,7 +443,7 @@ export interface SpellIndexFilter {
 }
 
 export interface SpellIndexFacets {
-  levels: number[];
+  levels: (number | "unknown")[];
   schools: string[];
   sources: string[];
   editions: RulesEdition[];
@@ -659,6 +663,7 @@ export type FacetDescriptor<TFacets> = SelectFacetDescriptor<TFacets> | Checkbox
  * "Chinese name · English name" title, these badges, the source badge, then the meta line.
  */
 export interface EntityRowDescription {
+  catalogOnly?: boolean;
   /** Entity type written into the row's drag payload. */
   prop: EntityType;
   /** Secondary line under the title (level, school, CR, rarity, …). */
@@ -888,7 +893,7 @@ export type VirtualSpellIndexDocument = {
     identifier?: string;
     properties?: string[];
     activation?: { type: string };
-    materials?: { cost: number; consumed: boolean };
+    materials?: { cost?: number; consumed?: boolean };
   };
 };
 
@@ -912,7 +917,7 @@ export type VirtualMonsterIndexDocument = {
       type: { value: string };
     };
     traits: { size: string };
-    resources: {
+    resources?: {
       legact: { max: number };
     };
   };

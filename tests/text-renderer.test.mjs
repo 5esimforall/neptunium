@@ -148,6 +148,6 @@ test("renderInlineText formats monster action tags in both EN and ZH modes", () 
   );
   assert.equal(
     stripTags("{@atk mw} {@hit 14} to hit. {@h}19 ({@damage 2d10 + 8}) piercing {@variantrule Bloodied|XPHB}"),
-    "mw +14 to hit. Hit: 19 (2d10 + 8) piercing Bloodied",
+    "Melee Weapon Attack: +14 to hit. Hit: 19 (2d10 + 8) piercing Bloodied",
   );
 });

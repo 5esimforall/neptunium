@@ -34,22 +34,6 @@ import { collectGenericIndexEvidence } from "../virtual-index-evidence.mjs";
 /** @typedef {import('../../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedGenericEntityDataset} PairedGenericEntityDataset */
 
-const DEFAULT_CLASS_ZH_TO_EN = Object.freeze({
-  "野蛮人": "barbarian",
-  "吟游诗人": "bard",
-  "牧师": "cleric",
-  "德鲁伊": "druid",
-  "战士": "fighter",
-  "武僧": "monk",
-  "圣武士": "paladin",
-  "游侠": "ranger",
-  "游荡者": "rogue",
-  "术士": "sorcerer",
-  "邪术师": "warlock",
-  "法师": "wizard",
-  "奇械师": "artificer",
-});
-
 /**
  * Resolve effective source code for a raw 5etools entity (`inherits.source` fallback for `magicvariant`).
  * @param {Record<string, unknown> | null | undefined} raw
@@ -175,8 +159,7 @@ export function buildEntityQualifierLookup({
     if (bySrc) return bySrc;
     const byName = classByNameOnly.get(clsNorm);
     if (byName && byName !== "__AMBIGUOUS__") return byName;
-    const fallback = DEFAULT_CLASS_ZH_TO_EN[/** @type {keyof typeof DEFAULT_CLASS_ZH_TO_EN} */ (clsNorm)];
-    return fallback || clsNorm;
+    return clsNorm;
   }
 
   /** @type {Map<string, string>} */
@@ -770,6 +753,7 @@ export function pairGenericEntityDataset({
       },
       ...(subprop && subprop !== prop ? { subprop } : {}),
       pairingStatus,
+      ...(featureOwner ? { featureOwner } : {}),
       english,
       chinese,
       ...(sideData ? { sideData } : {}),
@@ -932,7 +916,7 @@ export function pairGenericEntityDataset({
           chineseName: zhSpecName,
           qualifier: null,
         });
-        if (emitted.has(specKey)) continue;
+        // emitEntity records collisions with explicit items or another variant in the audit.
 
         const { lookupKey: specLookupKey } = buildQualifierAndLookup(
           "item",

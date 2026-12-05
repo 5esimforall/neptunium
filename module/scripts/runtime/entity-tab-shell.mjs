@@ -425,8 +425,8 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * toolbar actions (such as the GM spell review controls) follow Clear Filters in the same row. The import
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
- * @template {{ key: string, chineseName?: string | null, englishName?: string | null, source: string, library: string }} TEntry
- * @template {{ document: { flags: { neptunium: { key: string } } } }} TPreview
+ * @template {{ key: string, chineseName?: string | null, englishName?: string | null, pairingStatus?: string, source: string, library: string }} TEntry
+ * @template TPreview
  * @template {CommonIndexFacets} TFacets
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
@@ -526,6 +526,8 @@ export function createEntityTabShell(config) {
   /** @type {TPreview | null} */
   let previewResult = null;
   /** @type {string | null} */
+  let previewKey = null;
+  /** @type {string | null} */
   let previewError = null;
   let previewLoading = false;
   let previewSeq = 0;
@@ -594,7 +596,11 @@ export function createEntityTabShell(config) {
   let hasPendingInitialScroll = savedListScrollTop > 0 || savedDetailScrollTop > 0;
   let hasPendingInitialDetailScroll = savedDetailScrollTop > 0;
 
-  const filterEntries = () => filterEntriesImpl(allEntries, filters);
+  const filterEntries = () => {
+    const visibleFilters = { ...filters };
+    for (const facet of facets) if (facet.isVisible && !facet.isVisible()) delete visibleFilters[facet.key];
+    return filterEntriesImpl(allEntries, visibleFilters);
+  };
 
   const view = el("section", null, `np-view ${viewClass}`);
   const filterBar = el("div", null, "np-filter-bar");
@@ -708,7 +714,7 @@ export function createEntityTabShell(config) {
       }
       const current = formatSelectFacetValue(filters[facet.key]);
       select.value = options.some(option => option.value === current) ? current : "";
-      if (allEntries.length > 0) {
+      if (allEntries.length > 0 && (!facet.isVisible || facet.isVisible())) {
         filters[facet.key] = parseSelectFacet(facet, select.value);
       }
     }
@@ -818,6 +824,7 @@ export function createEntityTabShell(config) {
       const result = await fetchPreview(key, entry);
       if (currentSeq !== previewSeq) return;
       previewResult = result;
+      previewKey = key;
       richHtmlCache = new Map();
       richHtmlResolved = new Map();
     } catch (error) {
@@ -891,7 +898,7 @@ export function createEntityTabShell(config) {
     detailPane.replaceChildren();
     renderDetailContent();
     renderedDetailKey = !previewLoading && !previewError && previewResult
-      ? previewResult.document.flags.neptunium.key
+      ? previewKey
       : null;
     writeScrollTop(detailPane, targetScroll);
   };
@@ -924,7 +931,7 @@ export function createEntityTabShell(config) {
     }
     if (
       changed
-      || (!previewLoading && (!previewResult || Boolean(previewError) || previewResult.document.flags.neptunium.key !== key))
+      || (!previewLoading && (!previewResult || Boolean(previewError) || previewKey !== key))
     ) {
       void loadPreview(key, { resetDetailScroll: changed });
     }
@@ -943,15 +950,16 @@ export function createEntityTabShell(config) {
     row.type = "button";
     row.dataset.key = entry.key;
     row.setAttribute("role", "option");
-    attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument });
+    if (!description.catalogOnly) attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument });
 
     const { name, englishName } = getEntryRowTitle(entry);
     const title = el("strong", null, "np-row-title");
-    title.append(name);
+    title.append(entry.chineseName || entry.englishName ? name : tf("Browser.CanonicalKey", { key: entry.key }));
     if (englishName) title.append(el("span", ` · ${englishName}`, "np-row-title-english"));
     const head = el("span", null, "np-row-head");
     head.append(
       title,
+      ...(entry.pairingStatus ? [el("span", t(`Pairing.${entry.pairingStatus}`), `np-pill np-pairing-${entry.pairingStatus}`)] : []),
       ...(description.badges ?? []),
       createSourceBadge(entry.source, { library: entry.library, variant: "row" }),
     );
@@ -1217,7 +1225,7 @@ export function createEntityTabShell(config) {
      */
     async onActivate() {
       if (selectedKey && filteredEntries.some(e => e.key === selectedKey)) {
-        if (!previewResult || previewResult.document.flags.neptunium.key !== selectedKey) {
+        if (!previewResult || previewKey !== selectedKey) {
           const targetScroll = hasPendingInitialDetailScroll && savedDetailScrollTop > 0
             ? savedDetailScrollTop
             : undefined;

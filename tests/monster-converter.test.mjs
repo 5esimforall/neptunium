@@ -69,6 +69,7 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
         { name: "Bite", entries: ["{@atk mw} {@hit 14} to hit, reach 10 ft., one target. {@h}19 ({@damage 2d10 + 8}) piercing damage plus 7 ({@damage 2d6}) fire damage."] },
         { name: "Fire Breath {@recharge 5}", entries: ["The dragon exhales fire in a 60-foot cone. Each creature in that area must make a {@dc 21} Dexterity saving throw, taking 63 ({@damage 18d6}) fire damage on a failed save, or half as much damage on a successful one."] },
       ],
+      legendaryActions: 3,
       legendary: [
         { name: "Tail Attack", entries: ["{@atk mw} {@hit 14} to hit, reach 15 ft., one target. {@h}17 ({@damage 2d8 + 8}) bludgeoning damage."] },
         { name: "Wing Attack (Costs 2 Actions)", entries: ["The dragon beats its wings. Each creature within 10 feet must succeed on a {@dc 22} Dexterity saving throw or take 15 ({@damage 2d6 + 8}) bludgeoning damage and be knocked {@condition prone}."] },

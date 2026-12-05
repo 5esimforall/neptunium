@@ -14,7 +14,7 @@ import {
 } from "./conversion-utils.mjs";
 import { resolveMonsterFeatureDefaultIcon } from "./core-icon-resolver.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
-import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
+import { renderEntries, renderInlineText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
@@ -504,7 +504,7 @@ function renderSpellcastingBlockHtml(sc, lang) {
  * @returns {string}
  */
 function formatEmbeddedItemName(enName, zhName, nameMode) {
-  return formatDisplayName({ englishName: enName || null, chineseName: zhName || null, nameMode }) || "Feature";
+  return formatDisplayName({ englishName: enName || null, chineseName: zhName || null, nameMode });
 }
 
 /**
@@ -534,8 +534,6 @@ function pairFeatureLists(enList, zhList) {
 
   /** @type {Array<{ en: T, zh: T | null }>} */
   const prelim = [];
-  /** @type {number[]} */
-  const unmatchedEn = [];
   const matchedZh = new Set();
 
   for (let i = 0; i < enArr.length; i += 1) {
@@ -547,7 +545,6 @@ function pairFeatureLists(enList, zhList) {
       matchedZh.add(zhIdx);
       prelim.push({ en: enItem, zh: zhArr[zhIdx] });
     } else {
-      unmatchedEn.push(i);
       prelim.push({ en: enItem, zh: null });
     }
   }
@@ -558,17 +555,9 @@ function pairFeatureLists(enList, zhList) {
     if (!matchedZh.has(i)) unmatchedZh.push(i);
   }
 
-  if (unmatchedEn.length > 0 && unmatchedEn.length === unmatchedZh.length) {
-    for (let i = 0; i < unmatchedEn.length; i += 1) {
-      prelim[unmatchedEn[i]].zh = zhArr[unmatchedZh[i]];
-    }
-  }
-
   /** @type {Array<{ en: T | null, zh: T | null }>} */
   const out = [...prelim];
-  if (unmatchedEn.length !== unmatchedZh.length) {
-    for (const zi of unmatchedZh) out.push({ en: null, zh: zhArr[zi] });
-  }
+  for (const zi of unmatchedZh) out.push({ en: null, zh: zhArr[zi] });
   return out;
 }
 
@@ -635,11 +624,14 @@ function convertSingleCreatureFeature({
   const cleanEnName = stripTags(enUses.cleanName || stripRechargeTag(rawEnName)).trim();
   const cleanZhName = stripTags(zhUses.cleanName || stripRechargeTag(rawZhName)).trim();
   const featureIdentifier = buildAsciiIdentifier(cleanEnName);
-  const displayName = formatEmbeddedItemName(cleanEnName, cleanZhName, nameMode);
-
   const enHtml = enEntry?.entries ? renderEntries(enEntry.entries, { headingLevel: 4, lang: "en" }) : "";
   const zhHtml = zhEntry?.entries ? renderEntries(zhEntry.entries, { headingLevel: 4, lang: "zh" }) : "";
-  const { html: descriptionHtml } = selectBilingualHtml(enHtml, zhHtml, descriptionLanguage);
+  const requested = sourceLanguage({ english: enEntry, chinese: zhEntry }, descriptionLanguage);
+  const { html: descriptionHtml, usedLanguage } = selectBilingualHtml(enHtml, zhHtml, requested);
+  const locale = resolveAutomationLocale(usedLanguage);
+  // A nameless section still needs a sheet heading, but that heading is not original-name evidence.
+  const displayName = formatEmbeddedItemName(cleanEnName, cleanZhName, nameMode)
+    || (section === "lair" ? (locale === "zh" ? "巢穴动作" : "Lair Actions") : (locale === "zh" ? "（名称缺失）" : "(Name missing)"));
 
   const itemSeed = `${canonicalKey}|${section}|${index}|${cleanEnName || cleanZhName}`;
   const itemId = deterministicFoundryId(itemSeed);
@@ -719,7 +711,7 @@ function convertSingleCreatureFeature({
       consumptionTargets,
       includeTargetOnActivity: !hasEnglishMonster,
       emitUtilityFallback: needsUtil,
-      locale: resolveAutomationLocale(nameMode),
+      locale,
     });
     const resolvedZhAttack = mappedZhOnly.resolvedAttack;
     const activities = mappedZhOnly.activities;
@@ -845,7 +837,7 @@ function convertSingleCreatureFeature({
     consumptionTargets,
     includeTargetOnActivity: true,
     emitUtilityFallback: hasAnyAutomation,
-    locale: resolveAutomationLocale(nameMode),
+    locale,
   });
 
   const resolvedAttack = mapped.resolvedAttack;
@@ -950,18 +942,16 @@ function convertSingleCreatureFeature({
 /**
  * Normalize `legendaryGroup.lairActions` into discrete feature entries so lair actions appear as usable items.
  * @param {Raw5etoolsLegendaryGroup | null | undefined} lg
- * @param {"en" | "zh"} lang
  * @returns {Raw5etoolsMonsterEntry[]}
  */
-function extractLairActionEntries(lg, lang) {
+function extractLairActionEntries(lg) {
   if (!lg || !Array.isArray(lg.lairActions) || !lg.lairActions.length) return [];
   /** @type {Raw5etoolsMonsterEntry[]} */
   const out = [];
-  const defaultTitle = lang === "zh" ? "巢穴动作" : "Lair Actions";
 
   for (const node of lg.lairActions) {
     if (typeof node === "string" && node.trim()) {
-      out.push({ name: defaultTitle, entries: [node.trim()] });
+      out.push({ entries: [node.trim()] });
       continue;
     }
     if (!node || typeof node !== "object") continue;
@@ -970,22 +960,22 @@ function extractLairActionEntries(lg, lang) {
       for (let i = 0; i < obj.items.length; i += 1) {
         const it = obj.items[i];
         if (typeof it === "string" && it.trim()) {
-          out.push({ name: `${defaultTitle} ${i + 1}`, entries: [it.trim()] });
+          out.push({ entries: [it.trim()] });
         } else if (it && typeof it === "object") {
           const itemObj = /** @type {Record<string, unknown>} */ (it);
           const itemName = typeof itemObj.name === "string" && itemObj.name.trim()
             ? itemObj.name.trim()
-            : `${defaultTitle} ${i + 1}`;
+            : "";
           const entries = Array.isArray(itemObj.entries)
             ? itemObj.entries
             : (typeof itemObj.entry === "string" ? [itemObj.entry] : [it]);
-          out.push({ name: itemName, entries });
+          out.push({ ...itemObj, name: itemName, entries });
         }
       }
       continue;
     }
     if (typeof obj.name === "string" && Array.isArray(obj.entries)) {
-      out.push({ name: obj.name, entries: obj.entries });
+      out.push({ ...obj, name: obj.name, entries: obj.entries });
     }
   }
   return out;
@@ -1035,8 +1025,8 @@ export function buildMonsterEmbeddedItems(record, context) {
     { section: "mythic", enList: en?.mythic, zhList: zh?.mythic },
     {
       section: "lair",
-      enList: extractLairActionEntries(record.legendaryGroup?.english, "en"),
-      zhList: extractLairActionEntries(record.legendaryGroup?.chinese, "zh"),
+      enList: extractLairActionEntries(record.legendaryGroup?.english),
+      zhList: extractLairActionEntries(record.legendaryGroup?.chinese),
     },
   ];
 
@@ -1071,17 +1061,18 @@ export function buildMonsterEmbeddedItems(record, context) {
     const enSc = pair.en;
     const zhSc = pair.zh;
     const fallbackScEngName = !enSc && typeof zhSc?.ENG_name === "string" ? zhSc.ENG_name.trim() : "";
-    const hasEnScName = Boolean(enSc || fallbackScEngName);
-    const rawEnName = typeof enSc?.name === "string" ? enSc.name.trim() : (fallbackScEngName || "Spellcasting");
-    const rawZhName = typeof zhSc?.name === "string" ? zhSc.name.trim() : "施法";
+    const rawEnName = typeof enSc?.name === "string" ? enSc.name.trim() : fallbackScEngName;
+    const rawZhName = typeof zhSc?.name === "string" ? zhSc.name.trim() : "";
     const scUses = parseCreatureFeatureUses(rawEnName, false);
     const cleanScEnName = scUses.cleanName || stripRechargeTag(rawEnName);
     const scZhUses = parseCreatureFeatureUses(rawZhName, false);
     const cleanScZhName = scZhUses.cleanName || stripRechargeTag(rawZhName);
-    const displayName = formatEmbeddedItemName(hasEnScName ? cleanScEnName : "", zhSc ? cleanScZhName : "", context.nameMode);
     const enHtml = enSc ? renderSpellcastingBlockHtml(enSc, "en") : "";
     const zhHtml = zhSc ? renderSpellcastingBlockHtml(zhSc, "zh") : "";
-    const { html: descHtml } = selectBilingualHtml(enHtml, zhHtml, context.descriptionLanguage);
+    const requested = sourceLanguage({ english: enSc, chinese: zhSc }, context.descriptionLanguage);
+    const { html: descHtml, usedLanguage } = selectBilingualHtml(enHtml, zhHtml, requested);
+    const displayName = formatEmbeddedItemName(cleanScEnName, cleanScZhName, context.nameMode)
+      || (usedLanguage === "en" ? "Spellcasting" : "施法");
 
     items.push({
       _id: deterministicFoundryId(`${context.canonicalKey}|spellcasting|${idx}|${rawEnName || rawZhName}`),
@@ -1093,7 +1084,7 @@ export function buildMonsterEmbeddedItems(record, context) {
         section: "spellcasting",
       }),
       system: {
-        identifier: hasEnScName ? buildAsciiIdentifier(cleanScEnName) : "",
+        identifier: buildAsciiIdentifier(cleanScEnName),
         source: structuredClone(context.sourceMeta),
         description: { value: descHtml, chat: "" },
         type: { value: "monster", subtype: "" },
@@ -1108,8 +1099,8 @@ export function buildMonsterEmbeddedItems(record, context) {
       flags: {
         neptunium: {
           section: "spellcasting",
-          englishName: hasEnScName ? (cleanScEnName || null) : null,
-          ...(hasEnScName && rawEnName && rawEnName !== cleanScEnName ? { rawEnglishName: rawEnName } : {}),
+          englishName: cleanScEnName || null,
+          ...(rawEnName && rawEnName !== cleanScEnName ? { rawEnglishName: rawEnName } : {}),
           chineseName: zhSc ? (cleanScZhName || rawZhName || null) : null,
         },
       },

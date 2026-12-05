@@ -94,7 +94,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
     { snapshotId: "snap-m6" },
   ).document;
   assert.equal(wizard14.system.advancement.find(a => a.type === "Subclass").level, 2);
-  const wizProf = wizard14.system.advancement.find(a => a.type === "Trait" && a.title === "Class Proficiencies");
+  const wizProf = wizard14.system.advancement.find(a => a.type === "Trait" && ["Class Proficiencies", "职业熟练项"].includes(a.title));
   assert.ok(wizProf.configuration.grants.includes("weapon:sim:dagger"));
   assert.ok(wizProf.configuration.grants.includes("weapon:sim:lightcrossbow"));
   assert.ok(wizProf.configuration.grants.includes("weapon:sim:quarterstaff"));
@@ -155,13 +155,13 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
     .filter(a => a.type === "AbilityScoreImprovement")
     .map(a => ({ lv: a.level, title: a.title }));
   assert.deepEqual(asiLevels, [
-    { lv: 4, title: "Ability Score Improvement" },
-    { lv: 6, title: "Ability Score Improvement" },
-    { lv: 8, title: "Ability Score Improvement" },
-    { lv: 12, title: "Ability Score Improvement" },
-    { lv: 14, title: "Ability Score Improvement" },
-    { lv: 16, title: "Ability Score Improvement" },
-    { lv: 19, title: "Epic Boon" },
+    { lv: 4, title: "属性值提升" },
+    { lv: 6, title: "属性值提升" },
+    { lv: 8, title: "属性值提升" },
+    { lv: 12, title: "属性值提升" },
+    { lv: 14, title: "属性值提升" },
+    { lv: 16, title: "属性值提升" },
+    { lv: 19, title: "传奇恩惠" },
   ]);
   const scaleIds = fighter24.system.advancement
     .filter(a => a.type === "ScaleValue")
@@ -219,7 +219,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
     },
     { snapshotId: "snap-m6" },
   ).document;
-  const bardProf = bard24.system.advancement.find(a => a.type === "Trait" && a.title === "Class Proficiencies");
+  const bardProf = bard24.system.advancement.find(a => a.type === "Trait" && ["Class Proficiencies", "职业熟练项"].includes(a.title));
   assert.ok(bardProf.configuration.choices.some(c => c.count === 3 && c.pool.includes("tool:music:*")));
   const bardScale = bard24.system.advancement.find(a => a.type === "ScaleValue");
   assert.equal(bardScale.configuration.identifier, "inspiration");
@@ -588,7 +588,7 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   assert.equal(worldItems.length, 1);
   assert.equal(worldFolders.length, 0);
   // SRD Fireball spell UUID is STILL resolved even on preview (zero writes!)
-  const previewSpellGrant = chronoPreview.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  const previewSpellGrant = chronoPreview.document.system.advancement.find(a => a.type === "ItemGrant" && ["Spells", "法术"].includes(a.title));
   assert.ok(previewSpellGrant.configuration.items.some(i => i.uuid === "Compendium.dnd5e.spells24.Item.phbsplFireball00"));
 
   // 4. Importing homebrew Chronomancer materializes Chronal Shift (Features folder) + Chrono Bolt (Spells folder),
@@ -606,9 +606,9 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   assert.ok(createdSpell, "Missing homebrew spell must be materialized into World Items");
   assert.equal(createdSpell.folder, spellFolder.id);
 
-  const lv1Grant = chronoImport1.system.advancement.find(a => a.type === "ItemGrant" && a.level === 1 && a.title === "Class Features");
+  const lv1Grant = chronoImport1.system.advancement.find(a => a.type === "ItemGrant" && a.level === 1 && ["Class Features", "职业特性"].includes(a.title));
   assert.deepEqual(lv1Grant.configuration.items, [{ uuid: createdFeature.uuid, optional: false }]);
-  const spGrant = chronoImport1.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  const spGrant = chronoImport1.system.advancement.find(a => a.type === "ItemGrant" && ["Spells", "法术"].includes(a.title));
   const grantedSpellUuids = spGrant.configuration.items.map(i => i.uuid);
   assert.ok(grantedSpellUuids.includes("Compendium.dnd5e.spells24.Item.phbsplFireball00"), "Official SRD spell must bind real Compendium UUID");
   assert.ok(grantedSpellUuids.includes(createdSpell.uuid), "Custom spell must bind real persisted World Item UUID");
@@ -618,12 +618,12 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   const chronoImport2 = /** @type {any} */ (await importer.importEntityByKey("class", "class|ours|chronomancer", "world"));
   assert.equal(worldFolders.length, 2, "Re-import must reuse existing managed folders");
   assert.equal(worldItems.length, itemsBeforeReimport + 1, "Re-import must create only the parent class, reusing all materialized dependencies");
-  const lv1Grant2 = chronoImport2.system.advancement.find(a => a.type === "ItemGrant" && a.level === 1 && a.title === "Class Features");
+  const lv1Grant2 = chronoImport2.system.advancement.find(a => a.type === "ItemGrant" && a.level === 1 && ["Class Features", "职业特性"].includes(a.title));
   assert.deepEqual(lv1Grant2.configuration.items, [{ uuid: createdFeature.uuid, optional: false }]);
 
   // 6. Importing 2024 Homebrew Background binds SRD Alert + materializes custom Origin Feat Temporal Insight
   const bgImport = /** @type {any} */ (await importer.importEntityByKey("background", "background|ours|timekeeper", "world"));
-  const originFeatGrant = bgImport.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Origin Feat");
+  const originFeatGrant = bgImport.system.advancement.find(a => a.type === "ItemGrant" && ["Origin Feat", "起源专长"].includes(a.title));
   const createdFeat = worldItems.find(it => it.flags?.neptunium?.key === "feat|ours|temporal insight");
   assert.ok(createdFeat);
   assert.equal(createdFeat.folder, featFolder.id);
@@ -1052,8 +1052,8 @@ test("M6 dependencies bind only visible same-edition official members of snapsho
 
   // 2024 Background binds FRHoF Origin Feat & Arcana Unleashed Spell directly from official supplement packs
   const bg = /** @type {any} */ (await importer.importEntityByKey("background", "background|ours|spellfire-acolyte", "world"));
-  const featGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Origin Feat");
-  const spellGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  const featGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && ["Origin Feat", "起源专长"].includes(a.title));
+  const spellGrant = bg.system.advancement.find(a => a.type === "ItemGrant" && ["Spells", "法术"].includes(a.title));
   assert.deepEqual(featGrant.configuration.items, [
     { uuid: "Compendium.dnd-heroes-faerun.options.Item.frhofFeatSpellf0", optional: false },
   ]);
@@ -1066,7 +1066,7 @@ test("M6 dependencies bind only visible same-edition official members of snapsho
   const sub14 = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:phb|mindbender14"], {
     snapshotId: "snap-m6-supp",
   });
-  const sub14Spells = sub14.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  const sub14Spells = sub14.document.system.advancement.find(a => a.type === "ItemGrant" && ["Spells", "法术"].includes(a.title));
   assert.deepEqual(sub14Spells.configuration.items, [
     { uuid: "Compendium.dnd-tashas-cauldron.tcoe-character-options.Item.tcoeMindWhip0001", optional: false },
   ]);
@@ -1074,12 +1074,12 @@ test("M6 dependencies bind only visible same-edition official members of snapsho
   const sub24 = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:xphb|mindbender24"], {
     snapshotId: "snap-m6-supp",
   });
-  const sub24Spells = sub24.document.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Spells");
+  const sub24Spells = sub24.document.system.advancement.find(a => a.type === "ItemGrant" && ["Spells", "法术"].includes(a.title));
   assert.equal(sub24Spells, undefined, "2024 subclass must never bind 2014 TCE compendium spell UUID");
 
   const spellGrantUuids = async () => {
     const p = await importer.prepareEntityDocument("subclass", records.subclass["subclass|ours|wizard:phb|mindbender14"]);
-    return p.document.system.advancement.find(a => a.title === "Spells")?.configuration.items.map(i => i.uuid) ?? [];
+    return p.document.system.advancement.find(a => ["Spells", "法术"].includes(a.title))?.configuration.items.map(i => i.uuid) ?? [];
   };
   const tce = supplementPacks.find(p => p.collection === "dnd-tashas-cauldron.tcoe-character-options");
   tce.visible = false;

@@ -31,12 +31,12 @@ function base(documentName, converted) {
   return { documentName, entityType, rulesEdition, library, document: converted.document, overrideSrd: converted.overrideSrd };
 }
 
-function spellBase() {
+function spellBase(opts = options) {
   const r = record("spell", "Signal Flare", "信号火光", {
     level: 1, school: "V", time: [{ number: 1, unit: "action" }], range: { type: "self" },
     components: { v: true }, duration: [{ type: "instant" }], entries: ["Emit a flash."],
   });
-  return base("Item", convertSpellRecord(r, options));
+  return base("Item", convertSpellRecord(r, opts));
 }
 
 function actorBase() {
@@ -414,7 +414,7 @@ test("composition localizes reused spell and generic item labels, preserving bes
   assert.equal(zh.system.activities.cast.activation.condition, "命中时");
   assert.equal(zh.system.activities.bespoke.name, "Prismatic Arcane Surge");
   assert.deepEqual(zh.effects.map(e => e.name), ["强酸抗性", zh.name, "目盲"]);
-  const en = compose(b, [srd], { nameMode: "en" }).document;
+  const en = compose(spellBase({ ...options, descriptionLanguage: "en" }), [srd], { nameMode: "en" }).document;
   assert.equal(en.system.activities.cast.name, "Cast Spell");
   assert.equal(en.system.activities.cast.activation.condition, "on a hit");
   assert.equal(en.effects[0].name, "Acid Resistance");

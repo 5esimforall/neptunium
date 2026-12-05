@@ -329,7 +329,7 @@ test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, t
   ).document;
 
   assert.equal(hillDwarf.type, "race");
-  assert.equal(hillDwarf.name, "丘陵矮人");
+  assert.equal(hillDwarf.name, "丘陵");
   assert.equal(hillDwarf.system.movement.walk, 25);
   assert.equal(hillDwarf.system.movement.fly, 25, "fly: true must inherit walk speed");
   assert.equal(hillDwarf.system.senses.ranges.darkvision, 60);
@@ -337,10 +337,10 @@ test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, t
   assert.match(hillDwarf.system.description.value, /矮人坚韧/);
   const sizeAdv = hillDwarf.system.advancement.find(a => a.type === "Size");
   assert.deepEqual(sizeAdv.configuration.sizes, ["med"]);
-  const langAdv = hillDwarf.system.advancement.find(a => a.type === "Trait" && a.title === "Languages");
+  const langAdv = hillDwarf.system.advancement.find(a => a.type === "Trait" && a.title === "语言");
   assert.ok(langAdv.configuration.grants.includes("languages:standard:common"));
   assert.ok(langAdv.configuration.grants.includes("languages:standard:dwarvish"));
-  const resistAdv = hillDwarf.system.advancement.find(a => a.type === "Trait" && a.title === "Damage Resistance");
+  const resistAdv = hillDwarf.system.advancement.find(a => a.type === "Trait" && a.title === "伤害抗性");
   assert.ok(resistAdv.configuration.grants.includes("dr:poison"));
 
   const lint = lintConvertedCorpus([{ document: hillDwarf }]);
@@ -397,17 +397,17 @@ test("convertBackgroundRecord handles 2024 weighted ASI, Origin Feat ItemGrant, 
 
   assert.equal(acolyte24.type, "background");
   assert.equal(acolyte24.name, "侍僧");
-  assert.match(acolyte24.system.description.value, /起始装备/);
+  assert.match(acolyte24.system.description.value, /Starting Equipment/);
   assert.match(acolyte24.system.description.value, /50 GP/);
-  const skillAdv = acolyte24.system.advancement.find(a => a.title === "Skill Proficiencies");
+  const skillAdv = acolyte24.system.advancement.find(a => a.title === "技能熟练项");
   assert.deepEqual(skillAdv.configuration.grants, ["skills:ins", "skills:rel"]);
-  const toolAdv = acolyte24.system.advancement.find(a => a.title === "Tool Proficiencies");
+  const toolAdv = acolyte24.system.advancement.find(a => a.title === "工具熟练项");
   assert.deepEqual(toolAdv.configuration.grants, ["tool:art:calligrapher"]);
   const asiAdv = acolyte24.system.advancement.find(a => a.type === "AbilityScoreImprovement");
   assert.equal(asiAdv.configuration.points, 3);
   assert.equal(asiAdv.configuration.cap, 2);
   assert.deepEqual(asiAdv.configuration.locked, ["str", "dex", "con"]);
-  const featAdv = acolyte24.system.advancement.find(a => a.type === "ItemGrant" && a.title === "Origin Feat");
+  const featAdv = acolyte24.system.advancement.find(a => a.type === "ItemGrant" && a.title === "起源专长");
   assert.equal(featAdv.configuration.items[0].uuid, "Compendium.dnd5e.feats24.Item.phbftMagicInit00");
 
   const lint = lintConvertedCorpus([{ document: acolyte24 }]);
@@ -598,7 +598,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
   assert.equal(zhRace.degraded, false);
   assert.equal(zhRace.document.flags.neptunium.automationSource, "chinese-structured");
   assert.deepEqual(zhRace.document.flags.neptunium.degradationReasons, []);
-  const zhLangAdv = zhRace.document.system.advancement.find(a => a.title === "Languages");
+  const zhLangAdv = zhRace.document.system.advancement.find(a => a.title === "语言");
   assert.deepEqual(zhLangAdv.configuration.grants, ["languages:standard:common", "languages:standard:elvish"]);
 
   const zhBg = convertBackgroundRecord(

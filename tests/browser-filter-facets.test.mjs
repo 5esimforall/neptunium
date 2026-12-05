@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { buildParentDisplayNames, lookupParentDisplayName } from "../module/scripts/domain/entity-index.mjs";
+import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createDefaultBrowserUiState, normalizeBrowserUiState } from "../module/scripts/runtime/browser-ui-state.mjs";
 import { createDnd5eLabelResolver } from "../module/scripts/runtime/dnd5e-labels.mjs";
@@ -320,7 +321,7 @@ test("dnd5e label resolver reads advancement titles from CONFIG.DND5E and falls 
 /**
  * Browser harness whose snapshot can be missing and whose entity indexes and preview documents are fixtures.
  */
-function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}, failingIndexes = new Set() } = {}) {
+function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}, records = {}, audit = null, failingIndexes = new Set() } = {}) {
   const docFor = (prop, key) => {
     const entry = (indexes[prop] ?? []).find(e => e.key === key);
     const flags = { neptunium: { key, prop, source: "XPHB", rulesEdition: "2024", library: "official", pairingStatus: "bilingual", englishName: entry?.englishName ?? key, chineseName: entry?.chineseName ?? key } };
@@ -364,11 +365,11 @@ function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}
         return { ok: true, storePath: "store", registry: { schemaVersion: 1, activeSnapshotId: snapshotId, snapshots: [] } };
       },
       async fetchManifest() {
-        return { schemaVersion: 1, id: snapshotId, createdAt: "2026-12-01T00:00:00Z", entityTypes: [], contentHash: "f".repeat(64), counts: {} };
+        return { schemaVersion: 1, id: snapshotId, createdAt: "2026-12-01T00:00:00Z", entityTypes: [], contentHash: "f".repeat(64), indexFactsVersion: 1, counts: {conflicts: audit?.length ?? 0} };
       },
       async fetchSourceCatalog() { return []; },
-      async fetchSpellIndex() { return []; },
-      async fetchMonsterIndex() { return []; },
+      async fetchSpellIndex() { return indexes.spell ?? []; },
+      async fetchMonsterIndex() { if (failingIndexes.has("monster")) throw Error("monster index unavailable"); return indexes.monster ?? []; },
       async fetchEntityIndex(_store, _snap, prop) {
         if (failingIndexes.has(prop)) throw new Error(`index ${prop} unreadable`);
         return indexes[prop] ?? [];
@@ -378,7 +379,9 @@ function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}
       async resolveActiveContext() { return { snapshotId, storePath: "store" }; },
       listImportTargets() { return []; },
       listMonsterImportTargets() { return []; },
-      async loadEntityRecordForKey(prop, key) { return { record: { prop, key }, snapshotId }; },
+      async loadRecordForKey(key) { return { record: records[key], snapshotId }; },
+      async prepareSpellDocument(record, opts) { return convertSpellRecord(record, opts); },
+      async loadEntityRecordForKey(prop, key) { return { record: records[key] ?? { prop, key }, snapshotId }; },
       async prepareEntityDocument(prop, record) { return docFor(prop, record.key); },
       listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     },
@@ -390,6 +393,7 @@ function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}
       localMechanicsReuseMode: "all",
       allowPlayerBrowse: true,
     }),
+    ...(audit ? { snapshotManager: { suggestSnapshotId: () => "next", inspectSnapshotAudit: async () => ({ rows:audit, byProp:{spell:audit.length}, byStatus:{conflict:audit.length} }) } } : {}),
     activateSnapshot: async () => {},
     getUser: () => ({ isGM }),
     getDnd5eConfig: () => ({
@@ -732,12 +736,12 @@ test("shell rows share one title: the Chinese name, then the English name only w
   ]);
   const rows = findAll(shell.element, n => hasClass(n, "np-row"));
   const titles = rows.map(row => findAll(row, n => hasClass(n, "np-row-title"))[0].textContent);
-  assert.deepEqual(titles, ["火球术 · Fireball", "Shield", "Wish", "自制法术", "nameless"]);
+  assert.deepEqual(titles, ["火球术 · Fireball", "Shield", "Wish", "自制法术", 'NEPTUNIUM.Browser.CanonicalKey:{"key":"nameless"}']);
   const english = findAll(rows[0], n => hasClass(n, "np-row-title-english"))[0];
   assert.equal(english.textContent, " · Fireball", "the English part is its own muted span");
 
   const [head, meta] = rows[0].children;
-  assert.deepEqual(head.children.map(child => child.className), ["np-row-title", "np-source-badge np-source-official"]);
+  assert.deepEqual(head.children.map(child => child.className), ["np-row-title", "np-pill np-pairing-bilingual", "np-source-badge np-source-official"]);
   assert.equal(meta.textContent, "meta:fireball");
   assert.equal(rows[0].dataset.key, "fireball");
   assert.equal(rows[0].draggable, true, "rows carry the drag payload");
@@ -818,4 +822,58 @@ test("activating a tab whose restored selection the restored filters exclude sel
   assert.equal(empty.shell.getViewState().selectedKey, null);
   assert.equal(detailOf(empty.shell.element).textContent, "select");
   assert.deepEqual(empty.env.previewRequests, [], "nothing loads for an excluded selection");
+});
+
+test("browser shows unknown separately from a cantrip, even beside a failed monster index; source defaults never leak into the detail", async () => {
+  const restore = installDomStubs();
+  try {
+    const row = (key, level, extra={}) => ({key, level, source:"XPHB", school:"V", englishName:key, chineseName:null, pairingStatus:"en-only", rulesEdition:"2024", library:"official", ...extra});
+    const spell = [row("No Level",0,{levelUnknown:true}),row("True Zero",0)];
+    const records = Object.fromEntries(spell.map(entry => [entry.key,{ identity:{...entry,prop:"spell"}, pairingStatus:"en-only",
+      english:{name:entry.key,school:"V",source:"XPHB",entries:["A spark."],...(entry.levelUnknown?{}:{level:0})},chinese:null,auditNotes:[] }]));
+    const Browser = createBrowserHarness({indexes:{spell},records,failingIndexes:new Set(["monster"])});
+    const app = new Browser({initialTab:"spells"});
+    const root = await app._renderHTML(); await flush();
+    const view = viewOf(root,"np-spells-view"), select = facetControl(view,"level");
+    assert.deepEqual(select.children.map(x=>x.value),["","0","unknown"]);
+    assert.match(select.children.at(-1).textContent,/SourceField.Unknown/);
+    const keys = () => findAll(view,n=>hasClass(n,"np-row")).map(n=>n.dataset.key);
+    assert.deepEqual(keys(),["No Level","True Zero"]);
+    assert.ok(findAll(view,n=>hasClass(n,"np-pairing-en-only")).length >= 2);
+    select.value="unknown";select.onchange();await flush();assert.deepEqual(keys(),["No Level"]);
+    assert.ok(findAll(detailOf(view),n=>n.textContent === "NEPTUNIUM.SourceField.Unknown").length);
+    assert.ok(findAll(detailOf(view),n=>String(n.textContent).includes("Delivery.SourceMissing")).length);
+    select.value="0";select.onchange();assert.deepEqual(keys(),["True Zero"]);
+    clearButtonOf(view).onclick();assert.equal(keys().length,2);
+    const state = createDefaultBrowserUiState();state.spells.filters.level="unknown";
+    assert.equal(normalizeBrowserUiState(state).spells.filters.level,"unknown"); await flush();
+  } finally { restore(); }
+});
+
+test("catalog-only categories expose raw records without a fake native import or drag", async () => {
+  const restore = installDomStubs();
+  try {
+    const entry = {key:"vehicle|hb|coach",prop:"vehicle",source:"HB",rulesEdition:"unknown",library:"ours",englishName:"Coach",chineseName:null,pairingStatus:"en-only"};
+    const Browser = createBrowserHarness({indexes:{vehicle:[entry]},records:{[entry.key]:{identity:entry,pairingStatus:"en-only",english:{name:"Coach"},chinese:null}}});
+    const app = new Browser({initialTab:"compendium"});
+    const root = await app._renderHTML();await app.navigate({tab:"vehicle",key:entry.key});await flush();
+    const view = viewOf(root,"np-compendium-view");
+    assert.ok(findAll(view,n=>hasClass(n,"np-row")).some(row=>row.dataset.key===entry.key && !row.draggable));
+    assert.ok(findAll(detailOf(view),n=>n.tagName==="PRE")[0].textContent.includes("Coach"));
+    assert.equal(findAll(detailOf(view),n=>hasClass(n,"np-import-controls")).length,0);
+  } finally {restore();}
+});
+
+test("a catalog conflict opens the audit with the excluded row, its name and localized reason", async () => {
+  const restore = installDomStubs();
+  try {
+    const audit = [{ library:"official",prop:"spell",source:"PHB",status:"conflict",reason:"duplicate-canonical-key",englishName:"Same Key",chineseName:"" }];
+    const app = new (createBrowserHarness({audit}))({initialTab:"spells"});
+    const root = await app._renderHTML();const banner = viewOf(root,"np-conflict-note");
+    assert.equal(banner.hidden,false);
+    findAll(banner,n=>n.tagName==="BUTTON")[0].onclick();await flush();
+    assert.equal(app.tab,"snapshots");
+    assert.ok(findAll(root,n=>n.tagName==="TD" && n.textContent==="Same Key").length);
+    assert.ok(findAll(root,n=>n.tagName==="TD" && n.textContent.includes("Snapshot.Audit.Reason.duplicate-canonical-key")).length);
+  } finally {restore();}
 });

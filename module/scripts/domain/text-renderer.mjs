@@ -374,9 +374,11 @@ export function renderInlineText(input, options = {}) {
 /**
  * Strip 5etools `{@tag ...}` inline markup into plain readable text without HTML wrappers or inline roll brackets.
  * @param {unknown} input
+ * @param {{lang?: RenderLanguage}} [options]
  * @returns {string}
  */
-export function stripTags(input) {
+export function stripTags(input, options = {}) {
+  const zh = options.lang === "zh";
   const rawStr = typeof input === "string" ? input : String(input ?? "");
   if (!rawStr) return "";
   const text = rawStr.replace(
@@ -420,35 +422,43 @@ export function stripTags(input) {
       case "damage":
       case "dice":
       case "d20":
-        out += stripTags((parts[1] || parts[0] || "").trim());
+        out += stripTags((parts[1] || parts[0] || "").trim(), options);
         break;
       case "scaledamage":
       case "scaledice":
-        out += stripTags((parts[2] || parts[0] || "").trim());
+        out += stripTags((parts[2] || parts[0] || "").trim(), options);
+        break;
+      case "atk":
+      case "atkr":
+      case "actSave":
+      case "actSaveFail":
+      case "actSaveSuccess":
+        out += formatTag(tag, body, options).replace(/<[^>]+>/g, "");
         break;
       case "hit":
         out += formatSignedModifier((parts[0] || "").trim());
         break;
       case "hitYourSpellAttack":
-        out += (parts[0] || "your spell attack modifier").trim();
+        out += (parts[0] || (zh ? "你的法术攻击调整值" : "your spell attack modifier")).trim();
         break;
       case "dc":
         out += `DC ${(parts[0] || "").trim()}`.trim();
         break;
       case "dcYourSpellSave":
-        out += (parts[0] || "your spell save DC").trim();
+        out += (parts[0] || (zh ? "你的法术豁免 DC" : "your spell save DC")).trim();
         break;
       case "h":
-        out += "Hit: ";
+        out += zh ? "命中：" : "Hit: ";
         break;
       case "hom":
-        out += "Hit or Miss: ";
+        out += zh ? "命中或失手：" : "Hit or Miss: ";
         break;
       case "recharge": {
         const threshold = parts[0]?.trim() || "6";
         const minimal = (parts[1]?.trim() ?? "") === "m";
         const rangeText = threshold === "6" ? "6" : `${threshold}–6`;
-        out += minimal ? `Recharge ${rangeText}` : `(Recharge ${rangeText})`;
+        const label = `${zh ? "充能" : "Recharge"} ${rangeText}`;
+        out += minimal ? label : `(${label})`;
         break;
       }
       case "b":
@@ -461,22 +471,22 @@ export function stripTags(input) {
       case "underline":
       case "note":
       case "footnote":
-        out += stripTags(parts[0] ?? "");
+        out += stripTags(parts[0] ?? "", options);
         break;
       case "quickref":
-        out += stripTags((parts[4] || parts[0] || "").trim());
+        out += stripTags((parts[4] || parts[0] || "").trim(), options);
         break;
       case "book":
       case "adventure":
       case "filter":
-        out += stripTags((parts[0] || "").trim());
+        out += stripTags((parts[0] || "").trim(), options);
         break;
       case "classFeature":
       case "subclassFeature":
-        out += stripTags((parts[5] || parts[0] || "").trim());
+        out += stripTags((parts[5] || parts[0] || "").trim(), options);
         break;
       default:
-        out += stripTags((parts[2] || parts[0] || "").trim());
+        out += stripTags((parts[2] || parts[0] || "").trim(), options);
         break;
     }
 
@@ -727,6 +737,23 @@ function renderSingleSpellHtml(spell, lang) {
 }
 
 /**
+ * Limit a presentation preference to the sides that actually exist (also when both bodies are empty).
+ * @param {{ english?: unknown, chinese?: unknown }} sides
+ * @param {SpellDescriptionLanguage} [requested]
+ * @returns {SpellDescriptionLanguage}
+ */
+export function sourceLanguage({ english, chinese }, requested = "zh") {
+  return english && !chinese ? "en" : chinese && !english ? "zh" : requested;
+}
+
+/** Identify missing bodies on sides that exist; pairingStatus already explains an absent side.
+ * @param {{ english?: unknown, chinese?: unknown }} sides @param {string} en @param {string} zh
+ */
+export function missingSourceText(sides, en, zh) {
+  return [...(sides.english && !en ? ["englishText"] : []), ...(sides.chinese && !zh ? ["chineseText"] : [])];
+}
+
+/**
  * Select rendered HTML according to requested language preference with clean fallback.
  * @param {string} enHtml
  * @param {string} zhHtml
@@ -761,11 +788,11 @@ export function selectBilingualHtml(enHtml, zhHtml, requested = "zh") {
  * Render spell HTML description according to requested language preference with clean fallback.
  * @param {Pick<SpellShardRecord, "english" | "chinese">} record
  * @param {{ descriptionLanguage?: SpellDescriptionLanguage }} [options]
- * @returns {{ html: string, usedLanguage: SpellDescriptionLanguage }}
+ * @returns {{ html: string, usedLanguage: SpellDescriptionLanguage, missingText: string[] }}
  */
 export function renderSpellDescription(record, options = {}) {
-  const requested = options.descriptionLanguage ?? "zh";
+  const requested = sourceLanguage(record, options.descriptionLanguage);
   const zhHtml = renderSingleSpellHtml(record?.chinese, "zh");
   const enHtml = renderSingleSpellHtml(record?.english, "en");
-  return selectBilingualHtml(enHtml, zhHtml, requested);
+  return { ...selectBilingualHtml(enHtml, zhHtml, requested), missingText: missingSourceText(record, enHtml, zhHtml) };
 }

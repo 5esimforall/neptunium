@@ -304,7 +304,7 @@ export function applyItemMechanics(convertedDoc, donor, exclusions, nameMode) {
       reusedEffects = true;
     }
   }
-  if (nameMode && resolveAutomationLocale(nameMode) === "zh" && (reusedActivities || reusedEffects)) {
+  if (nameMode && convertedDoc.flags.neptunium.pairingStatus !== "en-only" && resolveAutomationLocale(convertedDoc.flags.neptunium.textLanguage) === "zh" && (reusedActivities || reusedEffects)) {
     localizeDocumentAutomationLabels(doc, {
       locale: "zh",
       parentEnglishName: doc.flags.neptunium.englishName,

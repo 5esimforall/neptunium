@@ -31,7 +31,7 @@ import {
 } from "./conversion-utils.mjs";
 import { fnv1a32 } from "./identity.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { escapeHtml, renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
+import { escapeHtml, renderEntries, renderInlineText, missingSourceText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
@@ -42,21 +42,6 @@ import { escapeHtml, renderEntries, renderInlineText, selectBilingualHtml, strip
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 
-export const ZH_CLASS_SLUG_MAP = Object.freeze({
-  "野蛮人": "barbarian",
-  "吟游诗人": "bard",
-  "牧师": "cleric",
-  "德鲁伊": "druid",
-  "战士": "fighter",
-  "武僧": "monk",
-  "圣武士": "paladin",
-  "游侠": "ranger",
-  "游荡者": "rogue",
-  "术士": "sorcerer",
-  "邪术师": "warlock",
-  "法师": "wizard",
-  "奇械师": "artificer",
-});
 
 export const ZH_SKILL_TO_CODE = Object.freeze({
   "特技": "acr",
@@ -125,25 +110,20 @@ export function renderEntityHtmlDescription(enRaw, zhRaw, language = "zh") {
   };
   const enHtml = renderEntries(extractBlocks(enRaw), { lang: "en" });
   const zhHtml = renderEntries(extractBlocks(zhRaw), { lang: "zh" });
-  return selectBilingualHtml(enHtml, zhHtml, language);
+  const sides = { english: enRaw, chinese: zhRaw };
+  return { ...selectBilingualHtml(enHtml, zhHtml, sourceLanguage(sides, language)), missingText: missingSourceText(sides, enHtml, zhHtml) };
 }
 
 /**
  * Derive a deterministic non-empty ASCII identifier for classes, subclasses, origins, and features (Rule 53).
  * @param {string | null | undefined} englishName
- * @param {string | null | undefined} chineseName
  * @param {string} fallbackPrefix
  * @param {string} seedKey
  * @returns {string}
  */
-export function resolveSafeAsciiIdentifier(englishName, chineseName, fallbackPrefix, seedKey) {
+export function resolveSafeAsciiIdentifier(englishName, fallbackPrefix, seedKey) {
   const fromEn = buildAsciiIdentifier(englishName);
   if (fromEn) return fromEn;
-  if (chineseName) {
-    const trimmedZh = chineseName.trim();
-    const mappedClass = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (trimmedZh)];
-    if (mappedClass) return mappedClass;
-  }
   return `${fallbackPrefix}-${fnv1a32(seedKey).toString(16).padStart(8, "0")}`;
 }
 
@@ -351,6 +331,7 @@ export function extractAdditionalSpellRefs(rawAdditionalSpells, rulesEdition) {
  *   defaultSource: string,
  *   rulesEdition: RulesEdition,
  *   spellcastingAbility: string,
+ *   language?: "zh" | "en" | "bilingual",
  *   resolveSpellUuid?: GenericItemConversionOptions["resolveSpellUuid"],
  * }} ctx
  * @returns {Record<string, unknown>[]}
@@ -383,7 +364,7 @@ export function buildAdditionalSpellGrants(rawAdditionalSpells, ctx) {
       _id: deterministicFoundryId(`${ctx.canonicalKey}|adv|spell-grant|${lv}`),
       type: "ItemGrant",
       level: lv,
-      title: "Spells",
+      title: ctx.language && ctx.language !== "en" ? "法术" : "Spells",
       hint: "",
       configuration: {
         items: [...uuidSet].map(uuid => ({ uuid, optional: false })),
@@ -592,13 +573,13 @@ function renderStartingEquipmentProse(rawEquip, lang) {
   }
   if (segments.length === 0) return "";
   const heading = lang === "zh" ? "起始装备" : "Starting Equipment";
-  return `<p><strong>${heading}：</strong>${segments.join(lang === "zh" ? "；" : "; ")}</p>`;
+  return `<p><strong>${heading}${lang === "zh" ? "：" : ": "}</strong>${segments.join(lang === "zh" ? "；" : "; ")}</p>`;
 }
 
 /**
  * Parse a numeric speed value from a race `speed` object/number (`true` inherits `walk`).
  * @param {unknown} val
- * @param {number} walk
+ * @param {number | null} walk
  * @returns {number | null}
  */
 function parseRaceSpeedValue(val, walk) {
@@ -629,8 +610,8 @@ export function convertRaceRecord(record, options) {
   const isSubrace = record.subprop === "subrace" || record.identity.subprop === "subrace";
   const parentEn = isSubrace ? (options.parentRace?.english ?? null) : null;
   const parentZh = isSubrace ? (options.parentRace?.chinese ?? null) : null;
-  const enMerged = isSubrace ? mergeSubraceRaw(parentEn, record.english) : record.english;
-  const zhMerged = isSubrace ? mergeSubraceRaw(parentZh, record.chinese) : record.chinese;
+  const enMerged = isSubrace && record.english ? mergeSubraceRaw(parentEn, record.english) : record.english;
+  const zhMerged = isSubrace && record.chinese ? mergeSubraceRaw(parentZh, record.chinese) : record.chinese;
   const structural = enMerged ?? zhMerged;
   if (!structural || typeof structural !== "object") {
     throw new Error(`Race "${record.identity.key}" has neither English nor Chinese data.`);
@@ -642,20 +623,12 @@ export function convertRaceRecord(record, options) {
   const degradationReasons = [];
   const degraded = false;
 
-  const rawEnName = record.identity.englishName;
-  const rawZhName = record.identity.chineseName;
-  const enRaceBase = typeof enMerged?.raceName === "string" ? enMerged.raceName.trim() : "";
-  const zhRaceBase = typeof zhMerged?.raceName === "string" ? zhMerged.raceName.trim() : "";
-  const fullEnName = isSubrace && rawEnName && enRaceBase && !rawEnName.toLowerCase().includes(enRaceBase.toLowerCase())
-    ? `${rawEnName} ${enRaceBase}`
-    : (rawEnName || enRaceBase || null);
-  const fullZhName = isSubrace && rawZhName && zhRaceBase && !rawZhName.includes(zhRaceBase)
-    ? `${rawZhName}${zhRaceBase}`
-    : (rawZhName || zhRaceBase || null);
+  const { englishName, chineseName } = record.identity;
+  const raceBase = enMerged?.raceName ?? zhMerged?.raceName;
 
   const displayName = stripTags(
-    formatDisplayName({ englishName: fullEnName, chineseName: fullZhName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? "Species"),
+    formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
+      || String(structural.name ?? ""),
   ).trim();
   const desc = renderEntityHtmlDescription(enMerged, zhMerged, options.descriptionLanguage ?? "zh");
 
@@ -676,9 +649,9 @@ export function convertRaceRecord(record, options) {
   const effectiveSideData = resolvedRaceAuto.sideData;
 
   const enrichedRaceImg = resolveRaceDefaultIcon({
-    englishName: fullEnName,
-    chineseName: fullZhName,
-    raceName: enRaceBase || zhRaceBase || null,
+    englishName,
+    chineseName,
+    raceName: typeof raceBase === "string" ? raceBase : null,
   });
   const img = resolveEntityIconWithPrecedence({
     sideDataImg: effectiveSideData?.img,
@@ -689,7 +662,7 @@ export function convertRaceRecord(record, options) {
     contextPrefix: `race "${displayName}"`,
   });
 
-  const identifier = resolveSafeAsciiIdentifier(fullEnName, fullZhName, "race", record.identity.key);
+  const identifier = resolveSafeAsciiIdentifier(englishName, "race", record.identity.key);
   const sourceMeta = convertSourceMeta(
     record.identity,
     { page: typeof structural.page === "number" ? structural.page : undefined },
@@ -702,7 +675,7 @@ export function convertRaceRecord(record, options) {
     : null;
   const walk = typeof rawSpd === "number" && Number.isFinite(rawSpd)
     ? rawSpd
-    : (spdObj && typeof spdObj.walk === "number" && Number.isFinite(spdObj.walk) ? spdObj.walk : 30);
+    : (spdObj && typeof spdObj.walk === "number" && Number.isFinite(spdObj.walk) ? spdObj.walk : null);
   const movement = {
     burrow: spdObj ? parseRaceSpeedValue(spdObj.burrow, walk) : null,
     climb: spdObj ? parseRaceSpeedValue(spdObj.climb, walk) : null,
@@ -729,24 +702,24 @@ export function convertRaceRecord(record, options) {
   // Creature type
   const rawCType = Array.isArray(structural.creatureTypes) && typeof structural.creatureTypes[0] === "string"
     ? structural.creatureTypes[0].trim().toLowerCase()
-    : "humanoid";
-  const creatureType = STANDARD_MONSTER_TYPES.has(rawCType) ? rawCType : "humanoid";
+    : "";
+  const creatureType = STANDARD_MONSTER_TYPES.has(rawCType) ? rawCType : "";
 
   // Advancements: Size + Languages/Skills/Tools/Resistances + Racial ASI + Spells
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [];
-  const rawSizes = Array.isArray(structural.size) ? structural.size : ["M"];
+  const rawSizes = Array.isArray(structural.size) ? structural.size : [];
   const validSizes = rawSizes
     .map(s => SIZE_CODE_TO_DND5E[/** @type {keyof typeof SIZE_CODE_TO_DND5E} */ (String(s).trim())] ?? String(s).trim().toLowerCase())
     .filter(s => VALID_ACTOR_SIZES.has(s));
-  generatedAdvancements.push({
+  if (validSizes.length) generatedAdvancements.push({
     _id: deterministicFoundryId(`${record.identity.key}|adv|size`),
     type: "Size",
     level: 0,
-    title: "Size",
+    title: desc.usedLanguage === "en" ? "Size" : "体型",
     hint: "",
     configuration: {
-      sizes: validSizes.length > 0 ? [...new Set(validSizes)] : ["med"],
+      sizes: [...new Set(validSizes)],
     },
     value: {},
   });
@@ -757,7 +730,7 @@ export function convertRaceRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|languages`),
       type: "Trait",
       level: 0,
-      title: "Languages",
+      title: desc.usedLanguage === "en" ? "Languages" : "语言",
       hint: "",
       configuration: {
         mode: "default",
@@ -778,7 +751,7 @@ export function convertRaceRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|proficiencies`),
       type: "Trait",
       level: 0,
-      title: "Proficiencies",
+      title: desc.usedLanguage === "en" ? "Proficiencies" : "熟练项",
       hint: "",
       configuration: {
         mode: "default",
@@ -814,7 +787,7 @@ export function convertRaceRecord(record, options) {
         _id: deterministicFoundryId(`${record.identity.key}|adv|resist`),
         type: "Trait",
         level: 0,
-        title: "Damage Resistance",
+        title: desc.usedLanguage === "en" ? "Damage Resistance" : "伤害抗性",
         hint: "",
         configuration: {
           mode: "default",
@@ -827,7 +800,7 @@ export function convertRaceRecord(record, options) {
     }
   }
 
-  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, "Ability Score Increase");
+  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Score Increase" : "属性值提升");
   if (asiAdv) generatedAdvancements.push(asiAdv);
 
   if (typeof options.resolveFeatureUuid === "function" && Array.isArray(structural.feats)) {
@@ -857,7 +830,7 @@ export function convertRaceRecord(record, options) {
         _id: deterministicFoundryId(`${record.identity.key}|adv|race-feat`),
         type: "ItemGrant",
         level: 0,
-        title: "Bonus Feat",
+        title: desc.usedLanguage === "en" ? "Bonus Feat" : "额外专长",
         hint: "",
         configuration: {
           items: featUuids.map(uuid => ({ uuid, optional: false })),
@@ -871,6 +844,7 @@ export function convertRaceRecord(record, options) {
 
   generatedAdvancements.push(
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
       rulesEdition: record.identity.rulesEdition,
@@ -886,7 +860,7 @@ export function convertRaceRecord(record, options) {
     source: sourceMeta,
     movement,
     senses,
-    type: { value: creatureType, subtype: "", custom: "" },
+    ...(rawCType ? { type: { value: creatureType || "custom", subtype: "", custom: creatureType ? "" : rawCType } } : {}),
     advancement: generatedAdvancements,
   };
 
@@ -905,8 +879,8 @@ export function convertRaceRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
-    parentEnglishName: fullEnName,
+    locale: resolveAutomationLocale(desc.usedLanguage),
+    parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
 
@@ -941,6 +915,7 @@ export function convertRaceRecord(record, options) {
         chineseName: record.identity.chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
+        missingSourceFields: [...desc.missingText, ...(!rawCType ? ["type"] : []), ...(!validSizes.length ? ["size"] : []), ...(walk === null ? ["speed"] : [])],
         automationSource,
         ...(usedRecipeAutomation && resolvedRaceAuto.recipeId ? { recipeId: resolvedRaceAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedRaceAuto.recipeOrigin ? { recipeOrigin: resolvedRaceAuto.recipeOrigin } : {}),
@@ -1000,14 +975,14 @@ export function convertBackgroundRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? "Background"),
+      || String(structural.name ?? ""),
   ).trim();
   const desc = renderEntityHtmlDescription(record.english, record.chinese, options.descriptionLanguage ?? "zh");
-  const equipLang = desc.usedLanguage === "en" ? "en" : "zh";
-  const equipProse = renderStartingEquipmentProse(
-    (equipLang === "zh" ? record.chinese?.startingEquipment : record.english?.startingEquipment) ?? structural.startingEquipment,
-    equipLang,
-  );
+  const equipProse = selectBilingualHtml(
+    renderStartingEquipmentProse(record.english?.startingEquipment, "en"),
+    renderStartingEquipmentProse(record.chinese?.startingEquipment, "zh"),
+    options.descriptionLanguage,
+  ).html;
   const fullDescHtml = equipProse && !desc.html.includes("起始装备") && !/Starting Equipment/i.test(desc.html)
     ? `${desc.html}${desc.html ? "\n" : ""}${equipProse}`
     : desc.html;
@@ -1041,7 +1016,7 @@ export function convertBackgroundRecord(record, options) {
     contextPrefix: `background "${displayName}"`,
   });
 
-  const identifier = resolveSafeAsciiIdentifier(englishName, chineseName, "background", record.identity.key);
+  const identifier = resolveSafeAsciiIdentifier(englishName, "background", record.identity.key);
   const sourceMeta = convertSourceMeta(
     record.identity,
     { page: typeof structural.page === "number" ? structural.page : undefined },
@@ -1056,7 +1031,7 @@ export function convertBackgroundRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|skills`),
       type: "Trait",
       level: 0,
-      title: "Skill Proficiencies",
+      title: desc.usedLanguage === "en" ? "Skill Proficiencies" : "技能熟练项",
       hint: "",
       configuration: {
         mode: "default",
@@ -1074,7 +1049,7 @@ export function convertBackgroundRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|tools`),
       type: "Trait",
       level: 0,
-      title: "Tool Proficiencies",
+      title: desc.usedLanguage === "en" ? "Tool Proficiencies" : "工具熟练项",
       hint: "",
       configuration: {
         mode: "default",
@@ -1092,7 +1067,7 @@ export function convertBackgroundRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|languages`),
       type: "Trait",
       level: 0,
-      title: "Languages",
+      title: desc.usedLanguage === "en" ? "Languages" : "语言",
       hint: "",
       configuration: {
         mode: "default",
@@ -1104,7 +1079,7 @@ export function convertBackgroundRecord(record, options) {
     });
   }
 
-  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, "Ability Scores");
+  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Scores" : "属性值");
   if (asiAdv) generatedAdvancements.push(asiAdv);
 
   // 2024 Origin Feat ItemGrant via resolveFeatureUuid
@@ -1135,7 +1110,7 @@ export function convertBackgroundRecord(record, options) {
         _id: deterministicFoundryId(`${record.identity.key}|adv|origin-feat`),
         type: "ItemGrant",
         level: 0,
-        title: "Origin Feat",
+        title: desc.usedLanguage === "en" ? "Origin Feat" : "起源专长",
         hint: "",
         configuration: {
           items: featUuids.map(uuid => ({ uuid, optional: false })),
@@ -1149,6 +1124,7 @@ export function convertBackgroundRecord(record, options) {
 
   generatedAdvancements.push(
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
       rulesEdition: record.identity.rulesEdition,
@@ -1182,7 +1158,7 @@ export function convertBackgroundRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
@@ -1218,6 +1194,7 @@ export function convertBackgroundRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
+        missingSourceFields: desc.missingText,
         automationSource,
         ...(usedRecipeAutomation && resolvedBgAuto.recipeId ? { recipeId: resolvedBgAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedBgAuto.recipeOrigin ? { recipeOrigin: resolvedBgAuto.recipeOrigin } : {}),

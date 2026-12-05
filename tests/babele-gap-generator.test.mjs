@@ -137,17 +137,13 @@ test("matchDocumentToSnapshotIndex handles strict source alias, edition, sanity 
   );
   assert.equal(wrongCr.matched, false);
 
-  // Same edition disambiguates Disagree Spell cleanly
+  // Same edition alone is not cross-book evidence.
   const edResolved = matchDocumentToSnapshotIndex(
     { id: "s3", name: "Disagree Spell", docType: "Item", subtype: "spell", rulesEdition: "2024", spellLevel: 2 },
     index,
     aliasMap,
   );
-  assert.equal(edResolved.matched, true);
-  if (edResolved.matched) {
-    assert.equal(edResolved.tier, "5etools-name-unique-same-edition");
-    assert.equal(edResolved.candidate.chineseName, "歧义译名乙");
-  }
+  assert.equal(edResolved.matched, false, "edition alone does not prove a source match");
 
   // Unknown edition refuses to guess when translations disagree
   const ambiguous = matchDocumentToSnapshotIndex(
@@ -173,7 +169,7 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
       library: "official",
       rulesEdition: "2014",
       pairingStatus: "bilingual",
-      english: {},
+      english: { name: "Goblin" },
       chinese: {
         name: "地精",
         entries: ["诡计多端的类人生物。"],
@@ -214,7 +210,7 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
       library: "official",
       rulesEdition: "2014",
       pairingStatus: "bilingual",
-      english: {},
+      english: { name: "Goblin" },
       chinese: {
         name: "地精",
         entries: ["诡计多端。"],
@@ -247,7 +243,7 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
       library: "official",
       rulesEdition: "2014",
       pairingStatus: "bilingual",
-      english: {},
+      english: { name: "Trinkets" },
       chinese: {
         name: "小饰品表",
         colLabels: ["d4", "物品"],
@@ -270,7 +266,7 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
     library: "official",
     rulesEdition: "2014",
     pairingStatus: "bilingual",
-    english: {},
+    english: { name: "Young Red Dragon" },
     chinese: {
       name: "青年红龙",
       entries: ["贪婪的红龙。"],
@@ -303,9 +299,7 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
     dragonShard,
     { id: "d2", name: "Young Red Dragon", docType: "Actor", subtype: "npc" },
   );
-  assert.equal(withoutEmbedded?.items?.["Fire Breath"]?.name, "火焰吐息");
-  assert.equal(withoutEmbedded?.items?.["Fire Breath (Recharge 5–6)"]?.name, "火焰吐息（充能 5–6）");
-  assert.equal(Object.keys(withoutEmbedded?.items ?? {}).some(k => k.includes("{@recharge")), false);
+  assert.equal(withoutEmbedded?.items, undefined, "do not fabricate target item keys without an exported counterpart");
 });
 
 test("generateStaticBabeleGapPack handles precedence, protection, cross-pack safety, and stale neutralization", async () => {
@@ -384,15 +378,19 @@ test("generateStaticBabeleGapPack handles precedence, protection, cross-pack saf
 
   const shardRecords = new Map([
     ["spell|phb|fireball", {
+      english: { name: "Fireball" }, pairingStatus: "bilingual",
       chinese: { name: "火球术fireball", entries: ["炽热火球爆炸。"] },
     }],
     ["spell|phb|shield", {
+      english: { name: "Shield" }, pairingStatus: "bilingual",
       chinese: { name: "护盾术", entries: ["隐形力场屏障保护你。"] },
     }],
     ["item|phb|kama", {
+      english: { name: "Kama" }, pairingStatus: "bilingual",
       chinese: { name: "镰刀", entries: ["弯刃轻型武器。"] },
     }],
     ["item|phb|light-shield", {
+      english: { name: "Tower Shield" }, pairingStatus: "bilingual",
       chinese: { name: "塔盾护盾术", entries: ["重型木盾。"] },
     }],
   ]);
@@ -431,9 +429,9 @@ test("generateStaticBabeleGapPack handles precedence, protection, cross-pack saf
           // Should NOT inherit Shield spell's "护盾术" via cross-pack Babele because subtype is Item:equipment!
           { id: "eq_shield", name: "Shield", docType: "Item", subtype: "equipment", itemSubType: "shield" },
           // Should drop non-CJK curated stub {"name":"Kama"} and match snapshot instead
-          { id: "eq_kama", name: "Kama", docType: "Item", subtype: "weapon" },
+          { id: "eq_kama", sourceBook: "PHB", name: "Kama", docType: "Item", subtype: "weapon" },
           // Should sanitize shield name when matched
-          { id: "eq_tower", name: "Tower Shield", docType: "Item", subtype: "equipment", itemSubType: "shield" },
+          { id: "eq_tower", sourceBook: "PHB", name: "Tower Shield", docType: "Item", subtype: "equipment", itemSubType: "shield" },
         ],
       },
     ],
@@ -531,7 +529,7 @@ test("generateStaticBabeleGapPack handles precedence, protection, cross-pack saf
   const customJson = JSON.parse(result.files.get("cn/custom.items.json"));
   assert.equal(customJson.entries.Shield, undefined); // Shield spell did not leak to Shield equipment
   assert.equal(customJson.entries.Kama.name, "镰刀"); // non-CJK curated stub bypassed cleanly
-  assert.equal(customJson.entries["Tower Shield"].name, "塔盾盾牌");
+  assert.equal(customJson.entries["Tower Shield"].name, "塔盾护盾术");
 
   // Unmounted curated collection preserved
   const unmountedJson = JSON.parse(result.files.get("cn/valda.unmounted.json"));

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { BROWSABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
+import { DELIVERABLE_GENERIC_ENTITY_TYPES, getEntityDocumentName } from "../domain/entity-index.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {"Item" | "Actor" | "JournalEntry" | "RollTable"} DirectoryDocumentName */
@@ -224,7 +224,7 @@ export function registerSidebarLayoutAction(options) {
 const DIRECTORY_BROWSER_TARGETS = /** @type {readonly DirectoryBrowserTarget[]} */ ([
   "spells",
   "monsters",
-  ...BROWSABLE_GENERIC_ENTITY_TYPES,
+  ...DELIVERABLE_GENERIC_ENTITY_TYPES,
 ]);
 
 /**

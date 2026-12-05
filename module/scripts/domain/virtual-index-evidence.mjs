@@ -156,8 +156,8 @@ export function collectGenericIndexEvidence(entry, raw) {
     };
   }
   if (entry.prop === "race") {
-    // Humanoid is the 5etools species default. A choice of types is not a single identity.
-    const types = raw.creatureTypes ?? ["humanoid"];
+    // Playable defaults and choices are not a single declared identity.
+    const types = raw.creatureTypes;
     const tags = raw.creatureTypeTags;
     if (!Array.isArray(types) || types.length !== 1 || !STANDARD_MONSTER_TYPES.has(types[0])
       || (tags != null && (!Array.isArray(tags) || tags.length > 1))) return {};

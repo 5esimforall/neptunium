@@ -13,6 +13,7 @@ import {
 import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
   GENERIC_ENTITY_SORT_MODES,
+  isCatalogOnly,
   buildParentDisplayNames,
   extractGenericEntityFacets,
   filterGenericEntityIndex,
@@ -54,6 +55,7 @@ import { buildDeliverySummary } from "./delivery-summary.mjs";
 /** @typedef {"rarity" | "itemType" | "className" | "subclassShortName" | "level" | "featureType" | "subprop"} GenericCategoryFacetKey */
 /** @typedef {ReturnType<typeof buildParentDisplayNames>} ParentDisplayNames */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
+/** @typedef {{ catalogRecord: import('../../../types/snapshot.d.ts').GenericEntityShardRecord }} CatalogPreview */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntitySortMode} GenericEntitySortMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
@@ -80,6 +82,11 @@ export const GENERIC_ENTITY_TAB_CONFIGS = Object.freeze({
   action: { facets: [] },
   condition: { facets: ["subprop"] },
   table: { facets: [] },
+  reward: { facets: [] },
+  object: { facets: [] },
+  vehicle: { facets: ["subprop"] },
+  bastion: { facets: [] },
+  deck: { facets: ["subprop"] },
 });
 
 /**
@@ -325,7 +332,7 @@ export function createGenericEntityTabController(ctx) {
 
   const importBusyControls = createBusyControls(ctx.busy);
 
-  /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult, GenericEntityFacets>>} */
+  /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult | CatalogPreview, GenericEntityFacets>>} */
   const shell = createEntityTabShell({
     el,
     t,
@@ -372,6 +379,8 @@ export function createGenericEntityTabController(ctx) {
     enrichHtml,
     describeRow: entry => ({
       prop: entry.prop,
+      catalogOnly: isCatalogOnly(entry.prop),
+      badges: isCatalogOnly(entry.prop) ? [el("span", t("Browser.CatalogOnly"), "np-pill")] : [],
       meta: [
         lookupParentDisplayName(parentNames.className, entry.className) ?? entry.className ?? "",
         lookupParentDisplayName(parentNames.subclassShortName, entry.subclassShortName) ?? entry.subclassShortName ?? "",
@@ -382,12 +391,15 @@ export function createGenericEntityTabController(ctx) {
       ].filter(Boolean).join(" · "),
     }),
     fetchPreview: async (key, entry) => {
-      if (typeof importer.loadEntityRecordForKey !== "function" || typeof importer.prepareEntityDocument !== "function") {
+      const prop = activeEntityType;
+      if (typeof importer.loadEntityRecordForKey !== "function") {
         throw new Error("Importer does not support generic entity previews.");
       }
-      const { record } = await importer.loadEntityRecordForKey(activeEntityType, key, entry);
-      const targetId = selectedImportTargetId(importer.listEntityImportTargets?.(activeEntityType) ?? [], ctx.getTargetId?.());
-      return importer.prepareEntityDocument(activeEntityType, record, {
+      const { record } = await importer.loadEntityRecordForKey(prop, key, entry);
+      if (isCatalogOnly(prop)) return { catalogRecord: record };
+      if (!importer.prepareEntityDocument) throw new Error("Importer does not support document previews.");
+      const targetId = selectedImportTargetId(importer.listEntityImportTargets?.(prop) ?? [], ctx.getTargetId?.());
+      return importer.prepareEntityDocument(prop, record, {
         targetId, ...(targetId ? {} : { preferExternalAutomation: false }),
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
@@ -396,6 +408,22 @@ export function createGenericEntityTabController(ctx) {
       });
     },
     renderDocument: (detailPane, previewResult, { loadPreview, setRichHtml }) => {
+      if ("catalogRecord" in previewResult) {
+        const { identity, english, chinese, pairingStatus } = previewResult.catalogRecord;
+        detailPane.append(
+          el("h2", identity.chineseName || identity.englishName || tf("Browser.CanonicalKey", { key: identity.key })),
+          createSourceBadge(identity.source, { library: identity.library }),
+          el("span", pairingLabel(pairingStatus), "np-pill"),
+          el("p", t("Browser.CatalogOnlyHint")),
+        );
+        for (const [label, raw] of [[t("DescLang.zh"), chinese], [t("DescLang.en"), english]]) {
+          if (!raw) continue;
+          const section = el("details");
+          section.append(el("summary", String(label)), el("pre", JSON.stringify(raw, null, 2)));
+          detailPane.append(section);
+        }
+        return null;
+      }
       const doc = previewResult.document;
       const npFlags = doc.flags.neptunium;
       const docName = previewResult.documentName;
@@ -440,6 +468,7 @@ export function createGenericEntityTabController(ctx) {
         tf,
         pairingLabel,
         pairingStatus: npFlags.pairingStatus,
+        missingSourceFields: npFlags.missingSourceFields,
         automationSource: npFlags.automationSource,
         delivery: previewResult.delivery,
         isMonster: false,

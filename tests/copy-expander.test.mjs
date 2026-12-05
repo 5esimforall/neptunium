@@ -502,7 +502,7 @@ test("canCombineMagicVariant and buildSpecificVariantRaw implement 5etools speci
   };
   const zhSpecSingle = buildSpecificVariantRaw(zhJian, zhWarning, { lang: "zh" });
   const zhSpecMulti = buildSpecificVariantRaw(zhChangJian, zhWarning, { lang: "zh" });
-  assert.equal(zhSpecSingle.name, "警戒之剑");
+  assert.equal(zhSpecSingle.name, "警戒剑");
   assert.equal(zhSpecMulti.name, "警戒长剑");
   assert.equal(zhSpecMulti.entries[0], "造成挥砍伤害。");
 });

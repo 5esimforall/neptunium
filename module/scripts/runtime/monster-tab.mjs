@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceLabel } from "../domain/source-facts.mjs";
+
 import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { computeProficiencyBonus } from "../domain/monster-converter.mjs";
 import {
@@ -188,18 +190,20 @@ export function createMonsterTabController(ctx) {
   sortSelect.value = sortMode;
 
   const typeLabel = (/** @type {string} */ rawType) => {
+    if (!sourceLabel(rawType)) return t("SourceField.Unknown");
     const clean = rawType.trim().toLowerCase();
     const localized = translateCode(t, "CreatureType", clean);
     return localized && localized !== clean ? localized : (rawType || "-");
   };
 
   const sizeLabel = (/** @type {string} */ rawSize) => {
+    if (!sourceLabel(rawSize)) return t("SourceField.Unknown");
     const code = rawSize.trim().toUpperCase();
     const localized = translateCode(t, "Size", code);
     return localized && localized !== code ? localized : (rawSize || "-");
   };
 
-  const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: cr ?? "—" });
+  const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: typeof cr === "number" ? cr : sourceLabel(cr) || t("SourceField.Unknown") });
 
   const importBusyControls = createBusyControls(ctx.busy);
 
@@ -270,7 +274,7 @@ export function createMonsterTabController(ctx) {
     enrichHtml,
     describeRow: entry => ({
       prop: "monster",
-      meta: [crLabel(entry.cr || null), typeLabel(entry.type), editionLabel(entry.rulesEdition)].join(" · "),
+      meta: [crLabel(entry.cr || null), typeLabel(entry.type), sizeLabel(entry.size), editionLabel(entry.rulesEdition)].join(" · "),
     }),
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadMonsterRecordForKey(key, entry);
@@ -308,8 +312,8 @@ export function createMonsterTabController(ctx) {
       const titleH2 = el("h2", doc.name, "np-detail-title");
       const subtitleParts = [
         npFlags.englishName && npFlags.englishName !== doc.name ? npFlags.englishName : null,
-        sizeLabel(entryMeta?.size ?? "M"),
-        typeLabel(doc.system.details.type.value || doc.system.details.type.custom),
+        sizeLabel(entryMeta?.size ?? ""),
+        typeLabel(entryMeta?.type ?? ""),
         doc.system.details.alignment || null,
       ].filter(Boolean);
       titleBlock.append(titleH2, el("p", subtitleParts.join(" · "), "np-detail-subtitle"));
@@ -332,6 +336,7 @@ export function createMonsterTabController(ctx) {
         tf,
         pairingLabel,
         pairingStatus: npFlags.pairingStatus,
+        missingSourceFields: npFlags.missingSourceFields,
         automationSource: npFlags.automationSource,
         delivery: previewResult.delivery ?? null,
         isMonster: true,
@@ -382,14 +387,16 @@ export function createMonsterTabController(ctx) {
         statGrid.append(el("dt", k), el("dd", v || "-"));
       };
 
-      addStat(t("Field.ArmorClass"), String(doc.system.attributes.ac.flat ?? "-"));
+      const lacks = (/** @type {string} */ field) => npFlags.missingSourceFields?.includes(field);
+      const unknown = t("SourceField.Unknown");
+      addStat(t("Field.ArmorClass"), lacks("ac") ? unknown : String(doc.system.attributes.ac.flat ?? "-"));
       const hpText = doc.system.attributes.hp.formula
         ? `${doc.system.attributes.hp.max} (${doc.system.attributes.hp.formula})`
         : String(doc.system.attributes.hp.max);
-      addStat(t("Field.HitPoints"), hpText);
+      addStat(t("Field.HitPoints"), lacks("hp") ? [unknown, doc.system.attributes.hp.formula].filter(Boolean).join(" · ") : hpText);
 
       const pb = computeProficiencyBonus(doc.system.details.cr);
-      addStat(t("Field.Challenge"), tf("Monster.ChallengeSummary", { cr: entryMeta?.cr ?? doc.system.details.cr ?? "—", pb }));
+      addStat(t("Field.Challenge"), doc.system.details.cr == null ? crLabel(entryMeta?.cr) : tf("Monster.ChallengeSummary", { cr: entryMeta?.cr || doc.system.details.cr, pb }));
 
       const mv = doc.system.attributes.movement;
       const moveUnit = labels.distanceUnit(typeof mv.units === "string" && mv.units ? mv.units : "ft");
@@ -466,7 +473,7 @@ export function createMonsterTabController(ctx) {
         const cell = el("div", null, "np-ability-card");
         cell.append(
           el("span", abilityLabel(labels, ab), "np-ability-label"),
-          el("strong", `${score} (${formatMod(score)})`, "np-ability-score"),
+          el("strong", lacks(ab) ? unknown : `${score} (${formatMod(score)})`, "np-ability-score"),
         );
         abGrid.append(cell);
       }

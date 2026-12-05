@@ -43,6 +43,7 @@ export function formatDeliveryBaseLabel({ delivery, automationSource, t, tf }) {
  *   tf: (suffix: string, data: Record<string, unknown>) => string,
  *   pairingLabel: (status: PairingStatus) => string,
  *   pairingStatus: PairingStatus,
+ *   missingSourceFields?: readonly string[],
  *   automationSource: SpellAutomationSource,
  *   delivery?: DeliverySummary | null,
  *   isMonster?: boolean,
@@ -55,6 +56,7 @@ export function buildDeliverySummary({
   tf,
   pairingLabel,
   pairingStatus,
+  missingSourceFields = [],
   automationSource,
   delivery = null,
   isMonster = false,
@@ -100,6 +102,11 @@ export function buildDeliverySummary({
     el("span", pairingLabel(pairingStatus), `np-delivery-item np-pairing-${pairingStatus}`),
   );
 
+  if (missingSourceFields.length) {
+    metaRow.append(el("span", tf("Delivery.SourceMissing", {
+      fields: missingSourceFields.map(key => t(`SourceField.${key}`)).join(" / "),
+    }), "np-delivery-item np-delivery-rejected"));
+  }
   if (delivery?.rejectedReason) {
     const rejChip = el("span", t("Delivery.HotPackRejected"), "np-delivery-item np-delivery-rejected");
     rejChip.title = t(`Delivery.HotPackRejectedReason.${delivery.rejectedReason}`);

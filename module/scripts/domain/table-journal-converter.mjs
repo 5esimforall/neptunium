@@ -15,7 +15,7 @@ import {
   escapeHtml,
   renderEntries,
   renderInlineText,
-  selectBilingualHtml,
+  selectBilingualHtml, sourceLanguage, missingSourceText,
   stripTags,
 } from "./text-renderer.mjs";
 
@@ -96,7 +96,7 @@ function renderTableCell(cell, lang) {
   if (typeof cell === "string") {
     return {
       html: renderInlineText(cell, { lang }),
-      plain: stripTags(cell).trim(),
+      plain: stripTags(cell, { lang }).trim(),
     };
   }
   if (typeof cell === "number" || typeof cell === "boolean") {
@@ -164,7 +164,7 @@ export function convertTableRecord(record, options) {
     throw new Error("convertTableRecord requires a non-empty options.snapshotId.");
   }
 
-  const descLang = options.descriptionLanguage ?? "zh";
+  const descLang = sourceLanguage(record, options.descriptionLanguage);
   const primary = descLang === "en"
     ? (record.english ?? record.chinese)
     : (record.chinese ?? record.english);
@@ -179,30 +179,26 @@ export function convertTableRecord(record, options) {
   const degradationReasons = [];
   const degraded = false;
 
-  const lang = descLang === "en" || (!record.chinese && Boolean(record.english)) ? "en" : "zh";
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(primary.name ?? "RollTable"),
+      || String(primary.name ?? ""),
   ).trim();
 
   const headerFormula = parseFormulaFromHeader(structural.colLabels) || parseFormulaFromHeader(primary.colLabels);
   const isD100 = /d100\b/i.test(headerFormula);
 
-  const rawRows = Array.isArray(primary.rows)
-    ? primary.rows
-    : (Array.isArray(structural.rows) ? structural.rows : []);
-  const enRows = Array.isArray(record.english?.rows) ? record.english.rows : null;
-  const colLabels = Array.isArray(primary.colLabels)
-    ? primary.colLabels.map(l => stripTags(String(l ?? "")).trim())
-    : [];
-
-  const parsedRows = rawRows.map((r, idx) => ({
-    cells: unwrapTableRow(r),
-    enCells: enRows && enRows[idx] ? unwrapTableRow(enRows[idx]) : null,
-  })).filter(r => r.cells && r.cells.length > 0);
-
+  // A partial translation must not shorten the table or move another row's range.
+  const enRows = Array.isArray(record.english?.rows) ? record.english.rows : [];
+  const zhRows = Array.isArray(record.chinese?.rows) ? record.chinese.rows : [];
+  const parsedRows = Array.from({ length: Math.max(enRows.length, zhRows.length) }, (_, idx) => {
+    const enCells = unwrapTableRow(enRows[idx]);
+    const zhCells = unwrapTableRow(zhRows[idx]);
+    const useEn = descLang === "en" ? Boolean(enCells?.length) || !zhCells?.length : !zhCells?.length && Boolean(enCells?.length);
+    return { enCells, cells: (useEn ? enCells : zhCells) ?? [], useEn };
+  });
+  const missingFields = new Set();
   // Detect whether column 0 carries roll ranges across the rows
   const parsedRanges = parsedRows.map(r => {
     const fromEn = r.enCells && r.enCells.length > 1 ? parseTableRollRange(r.enCells[0], isD100) : null;
@@ -220,6 +216,10 @@ export function convertTableRecord(record, options) {
 
   for (let idx = 0; idx < parsedRows.length; idx += 1) {
     const cells = /** @type {unknown[]} */ (parsedRows[idx].cells);
+    const lang = parsedRows[idx].useEn ? "en" : "zh";
+    const headers = (parsedRows[idx].useEn ? record.english : record.chinese)?.colLabels;
+    const colLabels = Array.isArray(headers) ? headers : [];
+    if (!firstColIsRange || !parsedRanges[idx]) missingFields.add("tableRange");
     const range = firstColIsRange && parsedRanges[idx]
       ? /** @type {[number, number]} */ (parsedRanges[idx])
       : /** @type {[number, number]} */ ([seqCursor, seqCursor]);
@@ -237,15 +237,16 @@ export function convertTableRecord(record, options) {
       if (!rendered.plain && !rendered.html) continue;
       const colIdx = firstColIsRange ? ci + 1 : ci;
       const headerPrefix = valueCells.length > 1 && colLabels[colIdx]
-        ? `<strong>${escapeHtml(colLabels[colIdx])}：</strong>`
+        ? `<strong>${escapeHtml(stripTags(colLabels[colIdx], { lang }))}${lang === "zh" ? "：" : ": "}</strong>`
         : "";
       htmlParts.push(`${headerPrefix}${rendered.html}`);
       plainParts.push(rendered.plain);
     }
 
-    const joinedPlain = plainParts.join(" — ").trim() || `#${idx + 1}`;
+    const joinedPlain = plainParts.join(" — ").trim();
+    if (!joinedPlain) missingFields.add("tableRow");
     const shortName = joinedPlain.length > 80 ? `${joinedPlain.slice(0, 77).trimEnd()}…` : joinedPlain;
-    const htmlDesc = htmlParts.length > 0 ? `<p>${htmlParts.join("<br>")}</p>` : `<p>${escapeHtml(shortName)}</p>`;
+    const htmlDesc = htmlParts.length > 0 ? `<p>${htmlParts.join("<br>")}</p>` : "";
 
     results.push({
       _id: deterministicFoundryId(`${record.identity.key}|row|${idx}|${range[0]}-${range[1]}`),
@@ -262,6 +263,7 @@ export function convertTableRecord(record, options) {
 
   let formula = headerFormula;
   if (!formula) {
+    missingFields.add("formula");
     if (results.length === 0) {
       formula = "1d1";
     } else if (minRoll === 1 && maxRoll > 0) {
@@ -317,6 +319,7 @@ export function convertTableRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: descSelected.usedLanguage,
+        missingSourceFields: [...missingFields],
         automationSource: record.english ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,
@@ -339,16 +342,20 @@ export function convertTableRecord(record, options) {
 /**
  * Format 5etools `action.time` array into concise display text.
  * @param {unknown} rawTime
+ * @param {"en"|"zh"} lang
  * @returns {string}
  */
-function formatActionTime(rawTime) {
+function formatActionTime(rawTime, lang) {
+  /** @type {Record<string,string>} */
+  const cnUnits = { action:"动作", bonus:"附赠动作", reaction:"反应", round:"轮", minute:"分钟", hour:"小时", day:"天" };
   if (!Array.isArray(rawTime) || rawTime.length === 0) return "";
   return rawTime
     .map(entry => {
       if (typeof entry === "string") return stripTags(entry).trim();
       if (entry && typeof entry === "object") {
         const obj = /** @type {Record<string, unknown>} */ (entry);
-        return [obj.number ?? "", obj.unit ?? "", obj.condition ? `(${stripTags(String(obj.condition))})` : ""]
+        const unit = typeof obj.unit === "string" ? obj.unit : "";
+        return [obj.number ?? "", lang === "zh" ? cnUnits[unit] ?? unit : unit, obj.condition ? `(${stripTags(String(obj.condition))})` : ""]
           .map(v => String(v).trim())
           .filter(Boolean)
           .join(" ");
@@ -391,35 +398,31 @@ export function convertJournalRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? "Rule Entry"),
+      || String(structural.name ?? ""),
   ).trim();
 
-  const descLang = options.descriptionLanguage ?? "zh";
-  const enBody = record.english && Array.isArray(record.english.entries)
-    ? renderEntries(record.english.entries, { lang: "en" })
-    : "";
-  const zhBody = record.chinese && Array.isArray(record.chinese.entries)
-    ? renderEntries(record.chinese.entries, { lang: "zh" })
-    : "";
-  const selected = selectBilingualHtml(enBody, zhBody, descLang);
-
-  const metaParts = [];
-  if (prop === "action") {
-    const timeText = formatActionTime(structural.time);
-    if (timeText) {
-      const label = selected.usedLanguage === "en" ? "Action Time" : "动作消耗";
-      metaParts.push(`<p><strong>${label}：</strong>${escapeHtml(timeText)}</p>`);
+  const descLang = sourceLanguage(record, options.descriptionLanguage);
+  /** @param {Record<string, unknown> | null} raw @param {"en" | "zh"} lang */
+  const renderPage = (raw, lang) => {
+    if (!raw) return "";
+    const parts = [];
+    const zh = lang === "zh";
+    if (prop === "action") {
+      const time = formatActionTime(raw.time, lang);
+      if (time) parts.push(`<p><strong>${zh ? "动作消耗：" : "Action Time: "}</strong>${escapeHtml(time)}</p>`);
+    } else if (prop === "condition") {
+      const sub = record.subprop || record.identity.subprop || "condition";
+      const category = sub === "disease" ? (zh ? "疾病" : "Disease") : sub === "status" ? (zh ? "状态效果" : "Status") : (zh ? "状态" : "Condition");
+      parts.push(`<p><strong>${zh ? "类别：" : "Category: "}</strong>${category}</p>`);
     }
-  } else if (prop === "condition") {
-    const sub = record.subprop || record.identity.subprop || "condition";
-    const subLabel = selected.usedLanguage === "en"
-      ? (sub === "disease" ? "Disease" : (sub === "status" ? "Status" : "Condition"))
-      : (sub === "disease" ? "疾病" : (sub === "status" ? "状态效果" : "状态"));
-    const catTitle = selected.usedLanguage === "en" ? "Category" : "类别";
-    metaParts.push(`<p><strong>${catTitle}：</strong>${escapeHtml(subLabel)}</p>`);
-  }
-
-  const pageContent = [...metaParts, selected.html].filter(Boolean).join("\n");
+    parts.push(renderEntries(raw.entries, { lang }));
+    return parts.filter(Boolean).join("\n");
+  };
+  const enBody = renderEntries(record.english?.entries, { lang: "en" });
+  const zhBody = renderEntries(record.chinese?.entries, { lang: "zh" });
+  const body = selectBilingualHtml(enBody, zhBody, descLang);
+  const selected = selectBilingualHtml(renderPage(record.english, "en"), renderPage(record.chinese, "zh"), body.html ? body.usedLanguage : descLang);
+  const pageContent = selected.html;
 
   /** @type {Dnd5eJournalDocumentData} */
   const document = {
@@ -430,7 +433,7 @@ export function convertJournalRecord(record, options) {
         name: displayName,
         type: "text",
         title: { show: true, level: 1 },
-        text: { format: 1, content: pageContent || `<p>${escapeHtml(displayName)}</p>` },
+        text: { format: 1, content: pageContent },
         sort: 100000,
         flags: {},
       },
@@ -449,6 +452,7 @@ export function convertJournalRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: selected.usedLanguage,
+        missingSourceFields: missingSourceText(record, enBody, zhBody),
         automationSource: record.english ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,

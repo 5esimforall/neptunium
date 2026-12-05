@@ -159,6 +159,7 @@ test("pairGenericEntityDataset isolates class/subclass features, subraces, decks
     books: BOOKS,
   });
   assert.deepEqual(itemRes.counts, {
+    skipped: 2,
     total: 4,
     bilingual: 2,
     enOnly: 1,
@@ -552,7 +553,8 @@ test("pairGenericEntityDataset synthesizes specific magic variants, inherits sid
     books: BOOKS,
   });
 
-  assert.equal(itemRes.counts.conflicts, 0);
+  assert.equal(itemRes.counts.conflicts, 1);
+  assert.ok(itemRes.audit.some(row => row.reason === "duplicate-canonical-key"));
 
   // Explicit +1 Longsword won over synthesized variant without conflict
   const plus1 = itemRes.index.find(e => e.key === "item|xdmg|+1 longsword");

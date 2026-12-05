@@ -539,19 +539,6 @@ function escapeMdCell(value) {
 }
 
 /**
- * Fallback name extraction from canonical key when an entry isn't in the active snapshot index.
- * @param {string} key
- * @returns {{ source: string, name: string }}
- */
-function fallbackNameFromKey(key) {
-  const parts = key.split("|");
-  return {
-    source: (parts[1] ?? "").toUpperCase() || "-",
-    name: parts[parts.length - 1] ?? key,
-  };
-}
-
-/**
  * Format all curated & additionally reviewed spells into a concise Markdown checklist report.
  * @param {{
  *   entries: readonly SpellIndexEntry[],
@@ -599,15 +586,15 @@ export function formatSpellReviewMarkdown({ entries, records, snapshotId = null,
     emitted.add(key);
     const entry = entryByKey.get(key);
     const rec = records?.[key];
-    const fallback = fallbackNameFromKey(key);
+    const keyLabel = `${isZh ? "规范键" : "Canonical key"}: ${key}`;
     const displayName = entry
       ? (entry.chineseName && entry.englishName && entry.chineseName !== entry.englishName
         ? `${entry.chineseName} (${entry.englishName})`
-        : entry.chineseName || entry.englishName || key)
-      : `${fallback.name} (${isZh ? "当前快照缺失" : "missing"})`;
+        : entry.chineseName || entry.englishName || keyLabel)
+      : `${keyLabel} (${isZh ? "当前快照缺失" : "missing"})`;
     const sourceEd = entry
-      ? `${entry.source} / ${entry.rulesEdition}`
-      : fallback.source;
+      ? `${entry.source || "—"} / ${entry.rulesEdition || (isZh ? "未知" : "unknown")}`
+      : "—";
     const verdict = rec?.verdict ? verdictNames[rec.verdict] : verdictNames.pending;
     const note = rec?.note?.trim() || "";
     lines.push(

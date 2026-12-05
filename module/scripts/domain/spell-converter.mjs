@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceSpellLevel, sourceMaterialFacts } from "./source-facts.mjs";
+
 import { converterComposeHints } from "./compose-base.mjs";
 import { conversionNotice } from "./conversion-notice.mjs";
 import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
@@ -32,7 +34,7 @@ import {
   normalizeDamageTypeToken,
   sanitizeInnateSpellActivities,
 } from "./dnd5e/dnd5e-rules.mjs";
-import { renderSpellDescription, stripTags } from "./text-renderer.mjs";
+import { renderSpellDescription, sourceLanguage, stripTags } from "./text-renderer.mjs";
 
 export {
   BOOK_LABEL_MAP,
@@ -344,7 +346,7 @@ function convertDuration(structuralSpell, warnings) {
  * @param {Raw5etoolsSpell} structuralSpell
  * @param {Raw5etoolsSpell | null} chineseSpell
  * @param {string} descriptionLanguage
- * @returns {{ value: string, consumed: boolean, cost: number, supply: number }}
+ * @returns {{ value: string, consumed?: boolean, cost?: number, supply: number }}
  */
 function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
   const rawMat = structuralSpell.components?.m;
@@ -360,29 +362,20 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
     return "";
   };
 
-  const rawValue = descriptionLanguage !== "en"
-    ? (readText(zhMat) || readText(rawMat))
-    : (readText(rawMat) || readText(zhMat));
-  const value = stripTags(rawValue);
-
-  let consumed = false;
-  let cost = 0;
-  if (rawMat && typeof rawMat === "object" && !Array.isArray(rawMat)) {
-    const obj = /** @type {Record<string, unknown>} */ (rawMat);
-    consumed = Boolean(obj.consume);
-    if (typeof obj.cost === "number" && Number.isFinite(obj.cost) && obj.cost > 0) {
-      cost = Number((obj.cost / 100).toFixed(2));
-    }
-  }
-
-  return { value, consumed, cost, supply: 0 };
+  const zhText = readText(zhMat);
+  const structuralText = readText(rawMat);
+  const useZh = Boolean(zhText) && (descriptionLanguage !== "en" || structuralSpell === chineseSpell || !structuralText);
+  const value = stripTags(useZh ? zhText : structuralText, { lang: useZh ? "zh" : "en" });
+  const { materialCost, materialConsumed } = sourceMaterialFacts(rawMat);
+  return { value, ...(materialCost !== undefined ? { cost: materialCost } : {}),
+    ...(materialConsumed !== undefined ? { consumed: materialConsumed } : {}), supply: 0 };
 }
 
 /**
  * Generate default structured activities & status ActiveEffects via Stage-2 mapper.
  * @param {RuleSemanticsIr} semantics
  * @param {{
- *   level: number,
+ *   level: number | null,
  *   activation: { type: string, value: number | null, condition: string },
  *   spellDurationSeconds: number | null,
  *   buffEffectBaseName?: string,
@@ -397,7 +390,7 @@ function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
  * }}
  */
 function buildGeneratedSpellAutomation(semantics, ctx) {
-  const spellSlot = ctx.level > 0 && ctx.activation.type !== "";
+  const spellSlot = ctx.level !== null && ctx.level > 0 && ctx.activation.type !== "";
   const mapped = mapSemanticsToActivities(semantics, {
     canonicalSeed: ctx.canonicalKey,
     activation: ctx.activation,
@@ -437,12 +430,8 @@ export function convertSpellRecord(record, options) {
   }
 
   const rawLevel = structuralSpell.level;
-  if (typeof rawLevel !== "number" || !Number.isInteger(rawLevel) || rawLevel < 0) {
+  if (rawLevel != null && sourceSpellLevel(structuralSpell) === null) {
     throw new Error(`Spell "${record.identity.key}" has invalid spell level "${String(rawLevel)}".`);
-  }
-
-  if (typeof structuralSpell.school !== "string" || !structuralSpell.school.trim()) {
-    throw new Error(`Spell "${record.identity.key}" is missing a valid school code.`);
   }
 
   /** @type {ConversionNotice[]} */
@@ -451,23 +440,30 @@ export function convertSpellRecord(record, options) {
   const degradationReasons = [];
   let degraded = false;
 
-  let level = rawLevel;
-  if (rawLevel > 9) {
+  let level = sourceSpellLevel(structuralSpell);
+  if (level === null) {
+    degraded = true;
+    degradationReasons.push("spell-level-missing");
+    warnings.push(conversionNotice("spell-level-missing"));
+  } else if (level > 9) {
+    warnings.push(conversionNotice("epic-level-clamped", { level }));
     level = 9;
     degraded = true;
     degradationReasons.push("epic-level-clamped");
-    warnings.push(conversionNotice("epic-level-clamped", { level: rawLevel }));
   }
 
-  const rawSchoolCode = structuralSpell.school.trim().toUpperCase();
+  const rawSchoolCode = (structuralSpell.school ?? "").trim().toUpperCase();
   const school = SPELL_SCHOOL_MAP[rawSchoolCode] ?? "";
-  if (!school) {
-    warnings.push(conversionNotice("spell-school-unknown", { school: structuralSpell.school }));
+  if (!rawSchoolCode) {
+    warnings.push(conversionNotice("spell-school-missing"));
+  } else if (!school) {
+    warnings.push(conversionNotice("spell-school-unknown", { school: structuralSpell.school ?? rawSchoolCode }));
   }
 
   const nameMode = options.nameMode ?? "zh";
-  const automationLocale = resolveAutomationLocale(nameMode);
-  const descriptionLanguage = options.descriptionLanguage ?? "zh";
+  const descriptionLanguage = sourceLanguage(record, options.descriptionLanguage);
+  const desc = renderSpellDescription(record, { descriptionLanguage });
+  const automationLocale = resolveAutomationLocale(desc.usedLanguage);
   const englishName = record.identity.englishName ?? record.english?.name ?? null;
   const chineseName = record.identity.chineseName ?? record.chinese?.name ?? null;
   const displayName = formatSpellDisplayName({ englishName, chineseName, nameMode });
@@ -485,7 +481,6 @@ export function convertSpellRecord(record, options) {
   const { duration, concentration, seconds } = convertDuration(structuralSpell, warnings);
   const materials = convertMaterials(structuralSpell, record.chinese, descriptionLanguage);
   const sourceMeta = convertSourceMeta(record.identity, structuralSpell);
-  const desc = renderSpellDescription(record, { descriptionLanguage });
 
   /** @type {string[]} */
   const properties = [];
@@ -511,7 +506,7 @@ export function convertSpellRecord(record, options) {
     extraRecipes: options.extraRecipes,
     useUpstreamSpellSideData: options.useUpstreamSpellSideData,
     context: {
-      level,
+      level: level ?? 0, // No inferred slot consumption without a source level.
       durationSeconds: seconds,
       isSpell: true,
       activation,
@@ -588,7 +583,7 @@ export function convertSpellRecord(record, options) {
       chat: "",
     },
     source: sourceMeta,
-    level,
+    ...(level !== null ? { level } : {}),
     school,
     activation,
     duration,
@@ -614,7 +609,7 @@ export function convertSpellRecord(record, options) {
     generatedEffects: generated.effects,
     sideData: effectiveSideData,
     canonicalKey: record.identity.key,
-    level,
+    level: level ?? undefined,
     activation,
     warnings,
     fallbackImg: img,
@@ -664,6 +659,9 @@ export function convertSpellRecord(record, options) {
       ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons: [...new Set(degradationReasons)],
+      missingSourceFields: [...(level === null ? ["level"] : []), ...(!rawSchoolCode ? ["school"] : []),
+        ...(structuralSpell.components?.m && materials.cost === undefined ? ["materialCost"] : []),
+        ...(structuralSpell.components?.m && materials.consumed === undefined ? ["materialConsumed"] : []), ...desc.missingText],
     },
   };
 

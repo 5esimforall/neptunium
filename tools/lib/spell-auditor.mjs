@@ -992,7 +992,7 @@ export function auditSingleSpell(entry) {
   }
 
   const isOneRoundDuration = sys.duration?.units === "round" && Number(sys.duration.value || 1) <= 1;
-  const isOngoingCombat = sys.level > 0
+  const isOngoingCombat = typeof sys.level === "number" && sys.level > 0
     && Boolean(sys.duration?.units)
     && sys.duration.units !== "inst"
     && !isOneRoundDuration
@@ -1014,7 +1014,7 @@ export function auditSingleSpell(entry) {
     );
   }
 
-  if (sys.level > 0 && acts.length >= 2 && acts.every(a => a.consumption?.spellSlot === true)) {
+  if (typeof sys.level === "number" && sys.level > 0 && acts.length >= 2 && acts.every(a => a.consumption?.spellSlot === true)) {
     const hasReplenishUse = acts.some(
       a => (a.consumption?.targets ?? []).some(t => t?.type === "itemUses" && String(t.value ?? "").trim().startsWith("-")),
     );
@@ -1161,7 +1161,7 @@ export function auditSingleSpell(entry) {
     rulesEdition: identity.rulesEdition,
     pairingStatus: record.pairingStatus,
     automationSource,
-    level: sys.level,
+    level: sys.level ?? null,
     archetype,
     passL0,
     passL1,

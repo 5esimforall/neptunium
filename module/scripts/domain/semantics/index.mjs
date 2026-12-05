@@ -94,7 +94,7 @@ export function createEmptySemantics(sourceKind) {
 /**
  * Extract Stage-1 `RuleSemanticsIr` once from a structural 5etools spell object (English or Chinese).
  * @param {Raw5etoolsSpell} structuralSpell
- * @param {{ level: number, isEnglishAuthoritative?: boolean, chineseSpell?: Raw5etoolsSpell | null }} opts
+ * @param {{ level: number | null, isEnglishAuthoritative?: boolean, chineseSpell?: Raw5etoolsSpell | null }} opts
  * @returns {RuleSemanticsIr}
  */
 export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false }) {
@@ -123,7 +123,7 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
       })
     : null;
 
-  const combinedHigher = level > 0
+  const combinedHigher = level !== null && level > 0
     ? [
         ...(Array.isArray(structuralSpell.entriesHigherLevel)
           ? structuralSpell.entriesHigherLevel

@@ -44,6 +44,7 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | `automationSource` | `"official-book" \| "srd-reuse" \| "installed-pack" \| "recipe" \| "side-data" \| "english-structured" \| "chinese-structured"` | 组装文档实际采用的本地规则机制来源，不含单次外部移交意向或图标来源。标明是否复用已安装官方规则书、官方 SRD、通过 5.3 安全校验的本地热合集、声明式规则配方、声明式侧载、英文结构推导或中文结构与规则文本推导。 |
 | `recipeId` | `string \| null \| undefined` | 当 `automationSource === "recipe"` 时记录命中的规则配方 ID；被更高或已让位复用取代时自动清理。 |
 | `recipeOrigin` | `"builtin" \| "ours" \| "inline" \| "world" \| "api" \| null \| undefined` | 当 `automationSource === "recipe"` 时记录最终生效的配方登记来源层。 |
+| `missingSourceFields` | `string[]`（可缺） | 这次转换未能从来源取得的字段，例如 `level`、`size` 或 `englishBiography`；供交付摘要使用，不参与配对、分组或写保护身份判定。 |
 | `degraded` | `boolean` | 是否发生实际结构截断或必要机制缺失（如超九环法术截断，而非仅因缺少英文上游）。 |
 | `degradationReasons` | `string[]` | 降级原因代码列表（无降级时为空数组）。 |
 | `srdSourceUuid` | `string \| null \| undefined` | Item 记录实际提供同代际机制的真实合集 UUID，仅借图时不填；Actor / RollTable 保留兼容语义，记录实际提供美术的一份合集文档。不写入世界副本或虚拟合集 UUID。 |
@@ -102,6 +103,11 @@ Bifrost 注册的是可见合集；身份由 Truesight 根据 `pack.index` 判�
 
 Truesight 在同一身份桶内核对英文键、规则代际和已解析书目交集：例如 SRD 5.1 可印证 `phb14`，SRD 5.2 可印证 `phb24`，两代不互通。没有警告且跨合集的兼容组合唯一时才能免审成组；同一合集的两个等价实现造成并列解时，保留两行等待审核。未解析书目、冲突或缺失的证据不由 Neptunium 补猜。已有不可变快照仍按原索引可用字段读取；新增的结构证据随用户显式构建新快照生效，不回写旧快照。
 
+**缺字段不构成证据。** 轻量虚拟行保持原 UUID、`prop/key` 与 `pairingStatus`。未知环阶无 `system.level`，0 只代表有来源的戏法。材料价与耗材标记各自可缺；传奇动作的存在不推出次数 3（或无动作即 0），只有显式数值才有 `system.resources.legact.max`。未知 CR/体型/类型为无值；种族不默认 humanoid。中文内部关联用的哈希不是英文名，不入原名 flags 或检索证据。Quick Insert 副标题标示配对状态；它仅发布受当前权限和显式范围允许且支持拖放的条目，不是完整快照目录。
+
+新快照用可选的 `indexFactsVersion: 1` 区分来源值。兼容旧快照时，读取器仅就未标记零环、可疑的材料默认值、中型、空 CR、默认 humanoid 在同快照分片核实；分片不可读不把未知变为肯定，也不移除该行。按类型读索引失败时，状态可附带 `failedIndexes`；其他已读类型仍发布，下次同步可重试。交付文档内的 `missingSourceFields` 是诊断，不是 Truesight 身份字段；不能用 Foundry 初始化后的默认值反填快照。
+
+
 ### 3. 瞬态虚拟 UUID 与持久化剥离规则
 
 运行期检索索引在内存中为每条未导入条目分配确定性虚拟 UUID：`Compendium.neptunium.<packName>.<DocumentName>.<16位ID>`。该 UUID **严禁落盘到任何持久化世界文档**：
@@ -121,10 +127,10 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | --- | --- | --- |
 | `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及 `localMechanicsReuseMode`、`allowPlayerBrowse` 等核心开关摘要。 |
 | `getCprMedkitStatus()` | 只读 | 返回桥接安装、激活和配置状态。`identificationIssues` 为本客户端最近至多 16 条 Medkit 识别失败（`{uuid, name, reason, memberStatus?}`，无 UUID 或名称时为 `null`）。同一 UUID 只保留最近一条；重新认定成功或缓存失效后清除。浏览器「本地快照」页显示本地化原因。 |
-| `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数。 |
+| `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数；部分索引不可读时包含 `failedIndexes`。 |
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
 | `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
-| `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量 `index/*.json` 离线检索，不加载正文分片。 |
+| `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量索引离线检索；旧快照歧义值仅按本节兼容规则核实。 |
 | `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 只读组装单条原生文档，同时返回逐维度出处 `provenance`（文本、机制、视觉、外部移交及拒绝原因）与投影 `delivery`（含 `visualSources`）；原单一候选诊断 `correspondence` 不再返回。Item 预览可传 `externalAutomation: "excluded"` 排除外部自动化；不探测，移交状态为 `not-applicable`。完整出处不写入 flags，预览不创建文档或移交。 |
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
 | `resolveSnapshotEntryForDocument(doc, {snapshotId?, includeUnclaimed?}?)` | 只读 | 用自身 `flags.neptunium` 或 Truesight 有效组内唯一的 Neptunium 虚拟 UUID 查快照。成功返回 `{resolved:true, via:"provenance"或"truesight", snapshotId, prop, key, entry}`；失败返回 `{resolved:false, reason, memberStatus?}`。未标记文档需传实时文档或含真实 `uuid` 的对象；此入口默认允许识别它们。 |

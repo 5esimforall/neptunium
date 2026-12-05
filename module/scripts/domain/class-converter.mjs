@@ -1,5 +1,7 @@
 // @ts-check
 
+import { selectBilingualHtml } from "./text-renderer.mjs";
+
 import { converterComposeHints } from "./compose-base.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
@@ -27,7 +29,6 @@ import {
 } from "./conversion-utils.mjs";
 import { fnv1a32, normalizeKeyPart } from "./identity.mjs";
 import {
-  ZH_CLASS_SLUG_MAP,
   buildAdditionalSpellGrants,
   convertBackgroundRecord,
   convertRaceRecord,
@@ -257,7 +258,7 @@ function buildOptionalFeatureChoiceAdvancements(rawProgressions, canonicalKey) {
 /**
  * Derive a deterministic ASCII class identifier shared identically by a `class` document
  * (`system.identifier`) and its `subclass` / `classFeature` / `subclassFeature` (`system.classIdentifier`),
- * including pure-Chinese (`zh-only`) custom classes not in `ZH_CLASS_SLUG_MAP`.
+ * without deriving an English identifier from a Chinese display name.
  * @param {string | null | undefined} englishName
  * @param {string | null | undefined} chineseName
  * @param {string} fallbackKey
@@ -266,50 +267,21 @@ function buildOptionalFeatureChoiceAdvancements(rawProgressions, canonicalKey) {
 export function resolveCanonicalClassIdentifier(englishName, chineseName, fallbackKey) {
   const fromEn = buildAsciiIdentifier(englishName);
   if (fromEn) return fromEn;
-  const trimmedZh = typeof chineseName === "string" ? chineseName.trim() : "";
-  if (trimmedZh) {
-    const mappedZh = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (trimmedZh)];
-    if (mappedZh) return mappedZh;
-    const fromZhAscii = buildAsciiIdentifier(trimmedZh);
-    if (fromZhAscii) return fromZhAscii;
-    const normZh = normalizeKeyPart(trimmedZh);
-    if (normZh) return `class-${fnv1a32(normZh).toString(16).padStart(8, "0")}`;
-  }
-  const normEn = normalizeKeyPart(englishName);
-  if (normEn) return `class-${fnv1a32(normEn).toString(16).padStart(8, "0")}`;
-  return `class-${fnv1a32(fallbackKey).toString(16).padStart(8, "0")}`;
+  const seed = normalizeKeyPart(chineseName) || normalizeKeyPart(englishName) || fallbackKey;
+  return `class-${fnv1a32(seed).toString(16).padStart(8, "0")}`;
 }
 
 /**
  * Resolve parent `classIdentifier` on a subclass or class/subclass feature into a clean ASCII identifier.
  * Guaranteed to match `resolveCanonicalClassIdentifier` on the parent `class` record, including `zh-only` classes.
- * @param {unknown} rawClassName
- * @param {string | null | undefined} qualifier
- * @param {string} fallbackKey
+ * @param {GenericEntityShardRecord} record
  * @returns {string}
  */
-export function resolveParentClassIdentifier(rawClassName, qualifier, fallbackKey) {
-  const clsFromQual = typeof qualifier === "string" && qualifier.trim()
-    ? (qualifier.split(/[/:@]/)[0]?.trim() ?? "")
-    : "";
-  const clsFromRaw = typeof rawClassName === "string" ? rawClassName.trim() : "";
-  if (clsFromQual) {
-    const mappedQual = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (clsFromQual)];
-    if (mappedQual) return mappedQual;
-    const fromQual = buildAsciiIdentifier(clsFromQual);
-    if (fromQual) return fromQual;
-  }
-  if (clsFromRaw) {
-    const mappedZh = ZH_CLASS_SLUG_MAP[/** @type {keyof typeof ZH_CLASS_SLUG_MAP} */ (clsFromRaw)];
-    if (mappedZh) return mappedZh;
-    const fromRaw = buildAsciiIdentifier(clsFromRaw);
-    if (fromRaw) return fromRaw;
-  }
-  const canonicalSeed = normalizeKeyPart(clsFromQual || clsFromRaw);
-  if (canonicalSeed) {
-    return `class-${fnv1a32(canonicalSeed).toString(16).padStart(8, "0")}`;
-  }
-  return `class-${fnv1a32(fallbackKey).toString(16).padStart(8, "0")}`;
+function resolveParentClassIdentifier(record) {
+  const parent = record.featureOwner ? record.featureOwner.className : (record.english ?? record.chinese)?.className;
+  if (typeof parent !== "string" || !parent.trim()) return "";
+  // Legacy qualifiers could contain a dictionary translation. Never parse a key as parent evidence.
+  return resolveCanonicalClassIdentifier(/\p{Script=Han}/u.test(parent) ? null : parent, parent, record.identity.key);
 }
 
 /**
@@ -337,8 +309,8 @@ function parseClassFeatureRef(entry, defaultSource) {
   const name = (parts[0] ?? "").trim();
   const className = (parts[1] ?? "").trim();
   const classSource = (parts[2] || defaultSource).trim();
-  const level = Number.parseInt((parts[3] ?? "1").trim(), 10);
-  if (!name || !Number.isFinite(level) || level < 1 || level > 20) return null;
+  const level = Number((parts[3] ?? "").trim());
+  if (!name || !Number.isInteger(level) || level < 1 || level > 20) return null;
   const gainSubclassFeature = isObj
     ? Boolean((/** @type {Record<string, unknown>} */ (entry)).gainSubclassFeature)
     : false;
@@ -372,8 +344,8 @@ function parseSubclassFeatureRef(entry, defaultSource) {
   const classSource = (parts[2] || defaultSource).trim();
   const subclassShortName = (parts[3] ?? "").trim();
   const subclassSource = (parts[4] || defaultSource).trim();
-  const level = Number.parseInt((parts[5] ?? "3").trim(), 10);
-  if (!name || !Number.isFinite(level) || level < 1 || level > 20) return null;
+  const level = Number((parts[5] ?? "").trim());
+  if (!name || !Number.isInteger(level) || level < 1 || level > 20) return null;
   return { name, className, classSource, subclassShortName, subclassSource, level };
 }
 
@@ -424,7 +396,7 @@ export function extractClassDependencyRefs(prop, record) {
   }
   const rulesEdition = record.identity.rulesEdition;
   const defaultSource = record.identity.source;
-  const fallbackClass = record.identity.englishName || String(structural.className ?? structural.name ?? "");
+  const fallbackClass = record.identity.englishName || record.identity.chineseName || "";
 
   if (prop === "class" && Array.isArray(structural.classFeatures)) {
     for (const rawCf of structural.classFeatures) {
@@ -441,11 +413,6 @@ export function extractClassDependencyRefs(prop, record) {
       });
     }
   } else if (prop === "subclass" && Array.isArray(structural.subclassFeatures)) {
-    const classIdentifier = resolveParentClassIdentifier(
-      structural.className,
-      record.identity.qualifier,
-      record.identity.key,
-    );
     for (const rawScf of structural.subclassFeatures) {
       const parsed = parseSubclassFeatureRef(rawScf, defaultSource);
       if (!parsed) continue;
@@ -453,7 +420,7 @@ export function extractClassDependencyRefs(prop, record) {
         prop: "subclassFeature",
         name: parsed.name,
         source: parsed.subclassSource,
-        className: parsed.className || classIdentifier,
+        className: parsed.className || String(structural.className ?? ""),
         classSource: parsed.classSource,
         subclassShortName: parsed.subclassShortName || String(structural.shortName ?? ""),
         subclassSource: parsed.subclassSource,
@@ -649,7 +616,7 @@ export function convertClassRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const nameMode = options.nameMode ?? "zh";
   const descriptionLanguage = options.descriptionLanguage ?? "zh";
-  const displayName = formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "Class");
+  const displayName = formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "");
   const desc = renderEntityHtmlDescription(record.english, record.chinese, descriptionLanguage);
 
   const resolvedAuto = resolveEffectiveAutomation({
@@ -696,7 +663,7 @@ export function convertClassRecord(record, options) {
     : {};
   const hdFaces = typeof hdObj.faces === "number" && [4, 6, 8, 10, 12, 20].includes(hdObj.faces)
     ? hdObj.faces
-    : 8;
+    : null;
 
   const rawProg = typeof structural.casterProgression === "string" ? structural.casterProgression.trim().toLowerCase() : "";
   /** @type {string} */
@@ -741,7 +708,7 @@ export function convertClassRecord(record, options) {
         _id: deterministicFoundryId(`${record.identity.key}|adv|saves`),
         type: "Trait",
         level: 1,
-        title: "Saving Throw Proficiencies",
+        title: desc.usedLanguage === "en" ? "Saving Throw Proficiencies" : "豁免熟练项",
         hint: "",
         configuration: {
           mode: "default",
@@ -839,7 +806,7 @@ export function convertClassRecord(record, options) {
         _id: deterministicFoundryId(`${record.identity.key}|adv|proficiencies`),
         type: "Trait",
         level: 1,
-        title: "Class Proficiencies",
+        title: desc.usedLanguage === "en" ? "Class Proficiencies" : "职业熟练项",
         hint: "",
         configuration: {
           mode: "default",
@@ -883,7 +850,7 @@ export function convertClassRecord(record, options) {
           prop: "classFeature",
           name: parsed.name,
           source: parsed.classSource,
-          className: parsed.className || englishName || String(structural.name ?? ""),
+          className: parsed.className || englishName || chineseName || "",
           classSource: parsed.classSource,
           level: parsed.level,
           rulesEdition: record.identity.rulesEdition,
@@ -898,23 +865,16 @@ export function convertClassRecord(record, options) {
     }
   }
 
-  if (subclassLevel === null) subclassLevel = 3;
-  generatedAdvancements.push({
+  if (subclassLevel !== null) generatedAdvancements.push({
     _id: deterministicFoundryId(`${record.identity.key}|adv|subclass`),
     type: "Subclass",
     level: subclassLevel,
-    title: typeof structural.subclassTitle === "string" ? structural.subclassTitle : "Subclass",
+    title: typeof structural.subclassTitle === "string" ? structural.subclassTitle : (desc.usedLanguage === "en" ? "Subclass" : "子职业"),
     hint: "",
     configuration: {},
     value: {},
   });
 
-  if (asiLevels.size === 0) {
-    for (const lv of [4, 8, 12, 16, 19]) {
-      asiLevels.add(lv);
-      if (record.identity.rulesEdition === "2024" && lv === 19) epicBoonLevels.add(lv);
-    }
-  }
   for (const lv of [...asiLevels].sort((a, b) => a - b)) {
     /** @type {Record<string, number>} */
     const fixed = {};
@@ -924,7 +884,7 @@ export function convertClassRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|asi|${lv}`),
       type: "AbilityScoreImprovement",
       level: lv,
-      title: isEpicBoon ? "Epic Boon" : "Ability Score Improvement",
+      title: desc.usedLanguage === "en" ? (isEpicBoon ? "Epic Boon" : "Ability Score Improvement") : (isEpicBoon ? "传奇恩惠" : "属性值提升"),
       hint: "",
       configuration: {
         points: 2,
@@ -941,7 +901,7 @@ export function convertClassRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|grant|${lv}`),
       type: "ItemGrant",
       level: lv,
-      title: "Class Features",
+      title: desc.usedLanguage === "en" ? "Class Features" : "职业特性",
       hint: "",
       configuration: {
         items: uuids.map(uuid => ({ uuid, optional: false })),
@@ -955,6 +915,7 @@ export function convertClassRecord(record, options) {
   generatedAdvancements.push(
     ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
       rulesEdition: record.identity.rulesEdition,
@@ -973,11 +934,11 @@ export function convertClassRecord(record, options) {
       value: primaryAbilities,
       all: false,
     },
-    hd: {
+    ...(hdFaces ? { hd: {
       denomination: `d${hdFaces}`,
       spent: 0,
       additional: "",
-    },
+    } } : {}),
     spellcasting: {
       progression,
       ability: spellAbility,
@@ -1007,7 +968,7 @@ export function convertClassRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
@@ -1043,6 +1004,8 @@ export function convertClassRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
+        missingSourceFields: [...desc.missingText, ...(!hdFaces ? ["hd"] : []),
+          ...(Array.isArray(structural.classFeatures) && structural.classFeatures.some(ref => !parseClassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : [])],
         automationSource,
         ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
@@ -1093,22 +1056,18 @@ export function convertSubclassRecord(record, options) {
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
   const displayName = formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-    || String(structural.name ?? "Subclass");
+    || String(structural.name ?? "");
   const desc = renderEntityHtmlDescription(
     record.english,
     record.chinese,
     options.descriptionLanguage ?? "zh",
   );
 
-  const classIdentifier = resolveParentClassIdentifier(
-    structural.className,
-    record.identity.qualifier,
-    record.identity.key,
-  );
+  const classIdentifier = resolveParentClassIdentifier(record);
   const rawShortEn = record.english && typeof record.english.shortName === "string"
     ? record.english.shortName
     : "";
-  const identifier = resolveSafeAsciiIdentifier(englishName || rawShortEn, chineseName, "sub", record.identity.key);
+  const identifier = resolveSafeAsciiIdentifier(englishName || rawShortEn, "sub", record.identity.key);
 
   const resolvedAuto = resolveEffectiveAutomation({
     prop: "subclass",
@@ -1171,7 +1130,7 @@ export function convertSubclassRecord(record, options) {
         prop: "subclassFeature",
         name: parsed.name,
         source: parsed.subclassSource,
-        className: parsed.className || classIdentifier,
+        className: parsed.className || String(structural.className ?? ""),
         classSource: parsed.classSource,
         subclassShortName: parsed.subclassShortName || String(structural.shortName ?? ""),
         subclassSource: parsed.subclassSource,
@@ -1192,7 +1151,7 @@ export function convertSubclassRecord(record, options) {
       _id: deterministicFoundryId(`${record.identity.key}|adv|sub-grant|${lv}`),
       type: "ItemGrant",
       level: lv,
-      title: "Subclass Features",
+      title: desc.usedLanguage === "en" ? "Subclass Features" : "子职业特性",
       hint: "",
       configuration: {
         items: uuids.map(uuid => ({ uuid, optional: false })),
@@ -1206,6 +1165,7 @@ export function convertSubclassRecord(record, options) {
   generatedAdvancements.push(
     ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
       rulesEdition: record.identity.rulesEdition,
@@ -1243,7 +1203,7 @@ export function convertSubclassRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
@@ -1279,6 +1239,7 @@ export function convertSubclassRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
+        missingSourceFields: [...desc.missingText, ...(Array.isArray(structural.subclassFeatures) && structural.subclassFeatures.some(ref => !parseSubclassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : [])],
         automationSource,
         ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
@@ -1335,7 +1296,7 @@ export function convertFeatureRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? "Feature"),
+      || String(structural.name ?? ""),
   ).trim();
   const desc = renderEntityHtmlDescription(
     record.english,
@@ -1345,7 +1306,7 @@ export function convertFeatureRecord(record, options) {
 
   const isClassFeature = prop === "classFeature" || prop === "subclassFeature";
   const parentClassSlug = isClassFeature
-    ? resolveParentClassIdentifier(structural.className, record.identity.qualifier, record.identity.key)
+    ? resolveParentClassIdentifier(record)
     : undefined;
 
   const resolvedAuto = resolveEffectiveAutomation({
@@ -1390,14 +1351,17 @@ export function convertFeatureRecord(record, options) {
     contextPrefix: `${prop} "${displayName}"`,
   });
 
-  const identifier = resolveSafeAsciiIdentifier(englishName, chineseName, "feat", record.identity.key);
+  const identifier = resolveSafeAsciiIdentifier(englishName, "feat", record.identity.key);
   const sourceMeta = convertSourceMeta(
     record.identity,
     { page: typeof structural.page === "number" ? structural.page : undefined },
   );
 
   const reqLang = desc.usedLanguage === "en" ? "en" : "zh";
-  let requirements = formatPrerequisiteText(structural.prerequisite, reqLang);
+  let requirements = selectBilingualHtml(
+    formatPrerequisiteText(record.english?.prerequisite, "en"),
+    formatPrerequisiteText(record.chinese?.prerequisite, "zh"), reqLang,
+  ).html;
   if (!requirements && isClassFeature) {
     const clsLabel = (reqLang === "zh" ? record.chinese?.className : record.english?.className) ?? structural.className;
     const subLabel = (reqLang === "zh" ? record.chinese?.subclassShortName : record.english?.subclassShortName) ?? structural.subclassShortName;
@@ -1414,6 +1378,7 @@ export function convertFeatureRecord(record, options) {
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [
     ...buildAdditionalSpellGrants(structural.additionalSpells, {
+      language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
       rulesEdition: record.identity.rulesEdition,
@@ -1444,7 +1409,7 @@ export function convertFeatureRecord(record, options) {
         spellSlot: false,
         fallbackEffectImg: img,
         emitUtilityFallback: Boolean(usesMax),
-        locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+        locale: resolveAutomationLocale(desc.usedLanguage),
         consumptionTargets: usesMax
           ? [{ type: "itemUses", target: "", value: "1", scaling: { mode: "", formula: "" } }]
           : [],
@@ -1496,7 +1461,7 @@ export function convertFeatureRecord(record, options) {
     isClassOrSubclassFeature: isClassFeature,
     defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(options.nameMode ?? "zh"),
+    locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
@@ -1531,6 +1496,7 @@ export function convertFeatureRecord(record, options) {
       chineseName,
       conversionHash: "",
       textLanguage: desc.usedLanguage,
+      missingSourceFields: desc.missingText,
       automationSource,
       ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
       ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),

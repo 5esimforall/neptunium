@@ -71,6 +71,7 @@ function sumCounts(list) {
     total.enOnly += item.enOnly;
     total.zhOnly += item.zhOnly;
     total.conflicts += item.conflicts;
+    if (item.skipped) total.skipped = (total.skipped ?? 0) + item.skipped;
     total.withSideData += item.withSideData;
   }
   return total;
@@ -314,6 +315,7 @@ export async function buildSnapshotArtifacts({
   /** @type {SnapshotManifest} */
   const manifest = {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    indexFactsVersion: 1,
     id: snapshotId,
     createdAt,
     entityTypes: emittedTypes,

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { normalizeKeyPart } from "./identity.mjs";
+import { GENERIC_ENTITY_TYPES, normalizeKeyPart } from "./identity.mjs";
 import {
   compareCodePoints,
   compareLocalizedText,
@@ -45,7 +45,7 @@ export function isGenericEntitySortMode(value) {
  * Ordered list of M5 & M6 generic entity types supported by the config-driven browser, importer, and ecosystem bridge.
  * @type {readonly GenericEntityType[]}
  */
-export const BROWSABLE_GENERIC_ENTITY_TYPES = Object.freeze([
+export const DELIVERABLE_GENERIC_ENTITY_TYPES = Object.freeze([
   "item",
   "class",
   "subclass",
@@ -59,6 +59,14 @@ export const BROWSABLE_GENERIC_ENTITY_TYPES = Object.freeze([
   "condition",
   "table",
 ]);
+
+export const BROWSABLE_GENERIC_ENTITY_TYPES = Object.freeze([
+  ...DELIVERABLE_GENERIC_ENTITY_TYPES,
+  ...GENERIC_ENTITY_TYPES.filter(prop => !DELIVERABLE_GENERIC_ENTITY_TYPES.includes(prop)),
+]);
+
+/** @param {GenericEntityType} prop */
+export const isCatalogOnly = prop => !DELIVERABLE_GENERIC_ENTITY_TYPES.includes(prop);
 
 /** @type {ReadonlySet<string>} */
 export const BROWSABLE_GENERIC_ENTITY_SET = Object.freeze(new Set(BROWSABLE_GENERIC_ENTITY_TYPES));

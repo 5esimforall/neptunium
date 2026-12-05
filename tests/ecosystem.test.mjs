@@ -194,7 +194,7 @@ function makeFixtureData() {
     type: "humanoid",
     size: "S",
     hasSpellcasting: false,
-    hasLegendary: false,
+    hasLegendary: false, legendaryActions: 0,
     hasSideData: false,
   };
   const dragonEntry = {
@@ -211,7 +211,7 @@ function makeFixtureData() {
     type: "construct",
     size: "H",
     hasSpellcasting: true,
-    hasLegendary: true,
+    hasLegendary: true, legendaryActions: 3,
     hasSideData: false,
   };
   const sourceCatalogEntries = [
@@ -700,6 +700,7 @@ test("createNeptuniumEcosystemBridge syncs Quick Insert & Truesight cleanly and 
   assert.equal(fireballQiItem.journalLink, "火球术");
   assert.ok(fireballQiItem.tagline.includes("PHB'14"));
   assert.ok(fireballQiItem.tagline.includes("Fireball"));
+  assert.ok(fireballQiItem.tagline.includes("bilingual") || fireballQiItem.tagline.includes("双语"));
   await fireballQiItem.show();
   assert.deepEqual(openedBrowsers.pop(), { tab: "spells", key: "spell|phb|fireball" });
 
@@ -809,13 +810,14 @@ test("createNeptuniumEcosystemBridge performs atomic in-place snapshot switch an
 
   let activeSnapshotId = "snap-v1";
   let shouldFailFetch = false;
+  let failAll = false;
   const bridge = createNeptuniumEcosystemBridge({
     snapshotClient: /** @type {any} */ ({
       async fetchSpellIndex(_store, id) {
         if (shouldFailFetch) throw new Error(`fetch failed for ${id}`);
         return id === "snap-v1" ? [spellEntries[0]] : spellEntries;
       },
-      async fetchMonsterIndex() { return monsterEntries; },
+      async fetchMonsterIndex() { if (failAll) throw new Error("monster unavailable"); return monsterEntries; },
       async fetchSourceCatalog() { return sourceCatalogEntries; },
     }),
     importer: /** @type {any} */ ({
@@ -860,6 +862,10 @@ test("createNeptuniumEcosystemBridge performs atomic in-place snapshot switch an
   bridge.invalidateCache();
   activeSnapshotId = "snap-broken";
   shouldFailFetch = true;
+  const partial = await bridge.syncEcosystem();
+  assert.deepEqual(partial.failedIndexes, ["spell"]);
+  assert.equal(partial.quickInsertCount, monsterEntries.length);
+  failAll = true;
   await assert.rejects(() => bridge.syncEcosystem(), /fetch failed for snap-broken/);
   assert.equal(unregisterPackCalls, 1);
   assert.equal(fakeTs.packs.has("neptunium"), false);

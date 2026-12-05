@@ -127,28 +127,13 @@ function toSnapshotTranslationCandidate(desc) {
  * @param {BabeleSourceDocument} doc
  * @param {SnapshotCorrespondenceIndex} snapshotIndex
  * @param {Map<string, Set<string>>} [sourceAliasMap]
- * @returns {{ matched: true, tier: "5etools-strict" | "5etools-name-unique-same-edition" | "5etools-name-unique-cross-source", candidate: SnapshotTranslationCandidate } | { matched: false, reason: "ambiguous" | "unmatched", candidates?: string[] }}
+ * @returns {{ matched: true, tier: "5etools-strict", candidate: SnapshotTranslationCandidate } | { matched: false, reason: "ambiguous" | "unmatched", candidates?: string[] }}
  */
 export function matchDocumentToSnapshotIndex(doc, snapshotIndex, sourceAliasMap = buildSourceAliasLookup()) {
-  /** @param {SnapshotEntryDescriptor} cand */
-  const agreementKeyFn = cand => {
-    const cleaned = fixTranslatedName(cand.chineseName ?? "", doc.name, doc.itemSubType ?? null);
-    return normalizeChineseKey(cleaned);
-  };
-
-  const res = matchSnapshotReference(describeBabeleReference(doc, sourceAliasMap), snapshotIndex, { agreementKeyFn });
-
+  const res = matchSnapshotReference(describeBabeleReference(doc, sourceAliasMap), snapshotIndex);
   if (res.matched) {
-    const tier = res.tier === "strict-identity"
-      ? "5etools-strict"
-      : (res.tier === "same-edition-reprint"
-        ? "5etools-name-unique-same-edition"
-        : "5etools-name-unique-cross-source");
-    return {
-      matched: true,
-      tier,
-      candidate: toSnapshotTranslationCandidate(res.candidate),
-    };
+    if (res.tier !== "strict-identity") return { matched: false, reason: "unmatched" };
+    return { matched: true, tier: "5etools-strict", candidate: toSnapshotTranslationCandidate(res.candidate) };
   }
 
   if (res.reason === "ambiguous") {
@@ -171,128 +156,4 @@ export function matchDocumentToSnapshotIndex(doc, snapshotIndex, sourceAliasMap 
   }
 
   return { matched: false, reason: "unmatched" };
-}
-
-/**
- * @typedef {{
- *   collection: string,
- *   engName: string,
- *   zhName: string,
- *   entry: BabeleEntryPayload,
- *   subtypeBucket: string,
- *   rulesEdition: "2014" | "2024" | "unknown",
- * }} CrossPackBabeleRecord
- */
-
-/**
- * Build cross-pack Babele lookup tables across already-loaded valid CJK collections.
- * @param {ReadonlyMap<string, BabeleCollectionFile>} babeleMap
- * @param {ReadonlyMap<string, { docType: string, docsById: ReadonlyMap<string, BabeleSourceDocument> }>} [packDocsByCollection]
- */
-export function buildCrossPackBabeleIndex(babeleMap, packDocsByCollection = new Map()) {
-  /** @type {Map<string, CrossPackBabeleRecord[]>} */
-  const bySubtypeAndName = new Map();
-  /** @type {Map<string, CrossPackBabeleRecord[]>} */
-  const byDocTypeAndName = new Map();
-  let indexedEntries = 0;
-
-  /** @param {Map<string, CrossPackBabeleRecord[]>} map @param {string} k @param {CrossPackBabeleRecord} rec */
-  function push(map, k, rec) {
-    if (!k) return;
-    let list = map.get(k);
-    if (!list) {
-      list = [];
-      map.set(k, list);
-    }
-    list.push(rec);
-  }
-
-  for (const [collection, payload] of babeleMap.entries()) {
-    const packMeta = packDocsByCollection.get(collection);
-    const docType = packMeta?.docType ?? "";
-    const entries = payload?.entries;
-    if (!entries || typeof entries !== "object") continue;
-
-    for (const [rawKey, entry] of Object.entries(entries)) {
-      if (!entry || typeof entry !== "object" || !objHasCjk(entry)) continue;
-      let engName = rawKey;
-      let subtypeBucket = docType;
-      /** @type {"2014" | "2024" | "unknown"} */
-      let rulesEdition = "unknown";
-
-      const matchedDoc = packMeta?.docsById.get(rawKey);
-      if (matchedDoc) {
-        engName = matchedDoc.name;
-        subtypeBucket = getDocumentSubtypeBucket(matchedDoc);
-        rulesEdition = matchedDoc.rulesEdition ?? "unknown";
-      } else if (FOUNDRY_ID_RE.test(rawKey)) {
-        continue;
-      }
-
-      const normName = normalizeEnglishKey(engName);
-      if (!normName || hasCjk(normName)) continue;
-
-      const zhName = typeof entry.name === "string" ? entry.name.trim() : "";
-      const rec = {
-        collection,
-        engName,
-        zhName,
-        entry,
-        subtypeBucket,
-        rulesEdition,
-      };
-      indexedEntries += 1;
-
-      if (subtypeBucket) {
-        push(bySubtypeAndName, `${subtypeBucket}|${normName}`, rec);
-      }
-      if (docType) {
-        push(byDocTypeAndName, `${docType}|${normName}`, rec);
-      }
-    }
-  }
-
-  return { bySubtypeAndName, byDocTypeAndName, indexedEntries };
-}
-
-/**
- * Pick an unambiguous cross-pack Babele match for `doc`.
- * @param {BabeleSourceDocument} doc
- * @param {ReturnType<typeof buildCrossPackBabeleIndex>} crossPackIndex
- * @returns {CrossPackBabeleRecord | null}
- */
-export function matchDocumentToCrossPackBabele(doc, crossPackIndex) {
-  const normName = normalizeEnglishKey(doc.name);
-  if (!normName || hasCjk(normName)) return null;
-
-  const subtypeBucket = getDocumentSubtypeBucket(doc);
-  let candidates = crossPackIndex.bySubtypeAndName.get(`${subtypeBucket}|${normName}`) ?? [];
-  if (candidates.length === 0) {
-    const fallback = crossPackIndex.byDocTypeAndName.get(`${doc.docType}|${normName}`) ?? [];
-    if (fallback.length > 0 && doc.docType !== "Item") {
-      candidates = fallback;
-    }
-  }
-  if (candidates.length === 0) return null;
-
-  let pool = candidates;
-  if (doc.rulesEdition === "2014" || doc.rulesEdition === "2024") {
-    const edMatch = pool.filter(c => c.rulesEdition === doc.rulesEdition);
-    if (edMatch.length > 0) pool = edMatch;
-  }
-
-  /** @type {Set<string>} */
-  const zhNames = new Set();
-  for (const item of pool) {
-    if (!item.zhName) continue;
-    const cleaned = fixTranslatedName(item.zhName, doc.name, doc.itemSubType ?? null);
-    const norm = normalizeChineseKey(cleaned);
-    if (norm) zhNames.add(norm);
-  }
-  if (zhNames.size > 1) return null;
-
-  const withDesc = pool.find(item => typeof item.entry.description === "string" && hasCjk(item.entry.description));
-  if (withDesc) return withDesc;
-  const withName = pool.find(item => Boolean(item.zhName) && hasCjk(item.zhName));
-  return withName ?? pool[0];
 }

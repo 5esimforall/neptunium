@@ -38,6 +38,7 @@ export interface SnapshotCounts {
   enOnly: number;
   zhOnly: number;
   conflicts: number;
+  skipped?: number;
   withSideData: number;
 }
 
@@ -65,6 +66,8 @@ export interface SnapshotHealthFinding {
 }
 
 export interface SnapshotManifest {
+  /** Index facts distinguish absent values from playable defaults. */
+  indexFactsVersion?: 1;
   schemaVersion: 1;
   id: string;
   createdAt: string;
@@ -89,8 +92,8 @@ export interface SpellIndexEntry {
   pairingStatus: PairingStatus;
   englishName: string | null;
   chineseName: string | null;
-  level: number;
-  /** The browser's level-zero fallback is not evidence of a cantrip. */
+  level?: number | null;
+  /** Legacy indexes encoded a missing level as 0 with this marker. */
   levelUnknown?: true;
   school: string;
   ritual: boolean;
@@ -167,6 +170,7 @@ export interface MonsterIndexEntry {
   size: string;
   hasSpellcasting: boolean;
   hasLegendary: boolean;
+  legendaryActions?: number;
   hasSideData: boolean;
   hasRecipe?: boolean;
 }
@@ -237,6 +241,7 @@ export interface GenericEntityIndexEntry {
 }
 
 export interface GenericEntityShardRecord {
+  featureOwner?: GenericEntityIndexEntry["featureOwner"];
   identity: EntityCanonicalIdentity;
   subprop?: string | null;
   pairingStatus: PairingStatus;

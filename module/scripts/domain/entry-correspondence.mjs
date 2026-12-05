@@ -253,25 +253,6 @@ const equipmentPatterns = names => names.map(name => new RegExp(`(?:^|[^a-z])${n
 const STANDARD_WEAPON_REGEXES = equipmentPatterns(STANDARD_BASE_WEAPON_NAMES);
 const STANDARD_ARMOR_REGEXES = equipmentPatterns(STANDARD_BASE_ARMOR_NAMES);
 
-/** @type {Readonly<Record<string, string>>} */
-const ZH_CLASS_TO_SLUG = Object.freeze({
-  "野蛮人": "barbarian",
-  "吟游诗人": "bard",
-  "牧师": "cleric",
-  "德鲁伊": "druid",
-  "战士": "fighter",
-  "武僧": "monk",
-  "圣武士": "paladin",
-  "游侠": "ranger",
-  "游荡者": "rogue",
-  "术士": "sorcerer",
-  "邪术师": "warlock",
-  "法师": "wizard",
-  "奇械师": "artificer",
-  "血猎手": "blood-hunter",
-  "拳师": "pugilist",
-});
-
 /**
  * Test whether text contains CJK Unified Ideographs.
  * @param {unknown} value
@@ -718,7 +699,7 @@ function parseNumericCr(crVal) {
 }
 
 /**
- * Normalize a class name (English or Chinese) into a canonical ASCII class identifier (`"fighter"`, `"paladin"`).
+ * Normalize a supplied Latin-script class name into an ASCII class identifier (`"fighter"`, `"paladin"`).
  * @param {unknown} rawClass
  * @returns {string | null}
  */
@@ -726,8 +707,7 @@ function normalizeClassIdentifier(rawClass) {
   if (typeof rawClass !== "string") return null;
   const trimmed = rawClass.trim();
   if (!trimmed) return null;
-  const zhMapped = ZH_CLASS_TO_SLUG[trimmed];
-  if (zhMapped) return zhMapped;
+  if (hasCjk(trimmed)) return null;
   const ident = buildAsciiIdentifier(trimmed);
   return ident || null;
 }
@@ -962,7 +942,7 @@ export function describeSnapshotEntry(input, options = {}) {
 
   const englishNameCandidate = identity?.englishName
     ?? rec.englishName
-    ?? (typeof rec.name === "string" && !hasCjk(rec.name) ? rec.name : null)
+    ?? (rec.pairingStatus !== "zh-only" && !(chineseRaw && !englishRaw) && typeof rec.name === "string" && !hasCjk(rec.name) ? rec.name : null)
     ?? (typeof englishRaw?.name === "string" ? englishRaw.name : null)
     ?? (typeof chineseRaw?.ENG_name === "string" ? chineseRaw.ENG_name : null);
   const englishName = typeof englishNameCandidate === "string" && englishNameCandidate.trim()
@@ -999,7 +979,10 @@ export function describeSnapshotEntry(input, options = {}) {
 
   // Owner context (`classIdentifier`, `subclassShortName`, `level`)
   const qualCtx = parseSnapshotQualifierContext(prop, qualifier);
-  const directClass = normalizeClassIdentifier(rec.classIdentifier ?? rec.className ?? structuralRaw?.className);
+  const owner = rec.featureOwner && typeof rec.featureOwner === "object" ? /** @type {Record<string,unknown>} */ (rec.featureOwner) : null;
+  const directClass = normalizeClassIdentifier(owner ? owner.className : rec.classIdentifier ?? rec.className ?? structuralRaw?.className);
+  // Old qualifiers can encode a translated slug. A single Chinese side or explicit owner is authoritative.
+  const allowQualifierName = !owner && rec.pairingStatus !== "zh-only" && !(chineseRaw && !englishRaw);
   const directSub = prop === "subclassFeature"
     ? normalizeSubclassShortKey(rec.subclassShortName ?? structuralRaw?.subclassShortName)
     : null;
@@ -1012,18 +995,18 @@ export function describeSnapshotEntry(input, options = {}) {
 
   /** @type {EntryOwnerContext} */
   const ownerContext = {
-    classIdentifier: directClass ?? qualCtx.classIdentifier,
-    subclassShortName: directSub ?? qualCtx.subclassShortName,
+    classIdentifier: directClass ?? (allowQualifierName ? qualCtx.classIdentifier : null),
+    subclassShortName: directSub ?? (allowQualifierName ? qualCtx.subclassShortName : null),
     level: featLevel,
   };
 
   // Invariants for spell and monster references.
-  const rawSpellLevel = prop === "spell"
+  const rawSpellLevel = prop === "spell" && !rec.levelUnknown
     ? (typeof rec.spellLevel === "number"
       ? rec.spellLevel
       : (typeof rec.level === "number" ? rec.level : (typeof structuralRaw?.level === "number" ? structuralRaw.level : null)))
     : null;
-  const spellLevel = typeof rawSpellLevel === "number" && Number.isInteger(rawSpellLevel) ? rawSpellLevel : null;
+  const spellLevel = typeof rawSpellLevel === "number" && Number.isInteger(rawSpellLevel) && rawSpellLevel >= 0 ? rawSpellLevel : null;
 
   const crNumeric = prop === "monster"
     ? (typeof rec.crNumeric === "number" && Number.isFinite(rec.crNumeric)
@@ -1330,7 +1313,7 @@ export function buildSnapshotCorrespondenceIndex(indexes = {}, options = {}) {
     if (!rawInput || typeof rawInput !== "object") return;
     const desc = describeSnapshotEntry(rawInput, { sourceAliasMap: options.sourceAliasMap });
     if (requireBilingualCjk) {
-      if (!desc.englishNameNorm || hasCjk(desc.englishNameNorm) || !hasCjk(desc.chineseName)) {
+      if ((!("pairingStatus" in rawInput) || rawInput.pairingStatus !== "bilingual") || !desc.englishNameNorm || hasCjk(desc.englishNameNorm) || !hasCjk(desc.chineseName)) {
         return;
       }
     }

@@ -1,5 +1,7 @@
 // @ts-check
 
+import { UNKNOWN_FACET, sourceLabel } from "./source-facts.mjs";
+
 import { normalizeKeyPart } from "./identity.mjs";
 import {
   compareCodePoints,
@@ -91,11 +93,11 @@ export function filterMonsterIndex(entries, filter = {}, options = {}) {
   const legendaryOnly = Boolean(filter.legendaryOnly);
 
   return entries.filter(entry => {
-    if (crFilter !== null && (entry.cr ?? "") !== crFilter) return false;
-    if (minCr !== null && (entry.crNumeric === null || entry.crNumeric < minCr)) return false;
-    if (maxCr !== null && (entry.crNumeric === null || entry.crNumeric > maxCr)) return false;
-    if (typeFilter !== null && entry.type.toLowerCase() !== typeFilter) return false;
-    if (sizeFilter !== null && entry.size.toUpperCase() !== sizeFilter) return false;
+    if (crFilter !== null && (sourceLabel(entry.cr) || UNKNOWN_FACET) !== crFilter) return false;
+    if (minCr !== null && (entry.crNumeric == null || entry.crNumeric < minCr)) return false;
+    if (maxCr !== null && (entry.crNumeric == null || entry.crNumeric > maxCr)) return false;
+    if (typeFilter !== null && (sourceLabel(entry.type) || UNKNOWN_FACET).toLowerCase() !== typeFilter) return false;
+    if (sizeFilter !== null && (sourceLabel(entry.size) || UNKNOWN_FACET).toUpperCase() !== sizeFilter) return false;
     if (sourceFilter !== null && entry.source.toUpperCase() !== sourceFilter) return false;
     if (editionFilter !== null && entry.rulesEdition !== editionFilter) return false;
     if (libraryFilter !== null && entry.library !== libraryFilter) return false;
@@ -148,9 +150,9 @@ export function extractMonsterFacets(entries) {
   const pairingStatuses = new Set();
 
   for (const entry of entries) {
-    if (entry.cr) crs.add(entry.cr);
-    if (entry.type) types.add(entry.type);
-    if (entry.size) sizes.add(entry.size);
+    crs.add(sourceLabel(entry.cr) || UNKNOWN_FACET);
+    types.add(sourceLabel(entry.type) || UNKNOWN_FACET);
+    sizes.add(sourceLabel(entry.size) || UNKNOWN_FACET);
     if (entry.source) sources.add(entry.source);
     editions.add(entry.rulesEdition);
     libraries.add(entry.library);

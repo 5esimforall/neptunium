@@ -4,13 +4,11 @@ import { compareCodePoints } from "../../../module/scripts/domain/identity.mjs";
 import { parseRechargeFromName, stripRechargeTag } from "../../../module/scripts/domain/monster-features.mjs";
 import { renderEntries } from "../../../module/scripts/domain/text-renderer.mjs";
 import {
-  buildCrossPackBabeleIndex,
   buildSnapshotTranslationIndex,
   buildSourceAliasLookup,
   classifyBabeleEntryCoverage,
   hasCjk,
   isAutomationProtectedPackage,
-  matchDocumentToCrossPackBabele,
   matchDocumentToSnapshotIndex,
   normalizeEnglishKey,
   objHasCjk,
@@ -138,15 +136,17 @@ function extractChineseMonsterItems(zhRaw) {
       const rawChinese = typeof obj.name === "string" ? obj.name.trim() : "";
       const rawEnglish = typeof obj.ENG_name === "string" && obj.ENG_name.trim()
         ? obj.ENG_name.trim()
-        : rawChinese;
-      const rechargeMin = parseRechargeFromName(rawEnglish) || parseRechargeFromName(rawChinese);
+        : "";
+      const zhRecharge = parseRechargeFromName(rawChinese);
+      const rechargeMin = parseRechargeFromName(rawEnglish) || zhRecharge;
       const cleanChinese = stripRechargeTag(rawChinese);
       const cleanEnglish = stripRechargeTag(rawEnglish);
       const description = obj.entries ? renderEntries(obj.entries, { headingLevel: 4, lang: "zh" }) : "";
       if (!cleanChinese && !description) continue;
-      const baseChinese = cleanChinese || cleanEnglish;
-      const chineseWithRecharge = rechargeMin && baseChinese && !/充能/.test(baseChinese)
-        ? `${baseChinese}${formatRechargeBadges(rechargeMin).zhBadge}`
+      if (!cleanEnglish) continue;
+      const baseChinese = cleanChinese;
+      const chineseWithRecharge = zhRecharge && baseChinese && !/充能/.test(baseChinese)
+        ? `${baseChinese}${formatRechargeBadges(zhRecharge).zhBadge}`
         : baseChinese;
       items.push({
         englishName: cleanEnglish,
@@ -163,15 +163,17 @@ function extractChineseMonsterItems(zhRaw) {
     for (const sc of zhRaw.spellcasting) {
       if (!sc || typeof sc !== "object") continue;
       const obj = /** @type {Record<string, unknown>} */ (sc);
-      const chineseName = stripRechargeTag(typeof obj.name === "string" ? obj.name.trim() : "施法") || "施法";
+      const chineseName = stripRechargeTag(typeof obj.name === "string" ? obj.name.trim() : "");
       const englishRaw = stripRechargeTag(
         typeof obj.ENG_name === "string" && obj.ENG_name.trim()
           ? obj.ENG_name.trim()
-          : "Spellcasting",
-      ) || "Spellcasting";
+          : "",
+      );
+      if (!englishRaw) continue;
       const scParts = [];
       if (obj.headerEntries) scParts.push(renderEntries(obj.headerEntries, { headingLevel: 4, lang: "zh" }));
       if (obj.footerEntries) scParts.push(renderEntries(obj.footerEntries, { headingLevel: 4, lang: "zh" }));
+      if (!chineseName && !scParts.join("")) continue;
       items.push({
         englishName: englishRaw,
         strippedEnglish: englishRaw.replace(TRAILING_PAREN_RE, "").trim(),
@@ -198,6 +200,7 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
   protectName = false,
   includeMonsterItems = true,
 } = {}) {
+  if (typeof shardRecord?.english?.name !== "string" || !shardRecord.english.name.trim() || (shardRecord.pairingStatus && shardRecord.pairingStatus !== "bilingual")) return null;
   const zh = /** @type {Record<string, unknown> | null | undefined} */ (shardRecord?.chinese);
   if (!zh || typeof zh !== "object") return null;
 
@@ -226,21 +229,23 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
   if (includeMonsterItems && (prop === "monster" || prop === "object")) {
     const zhItems = extractChineseMonsterItems(zh);
     if (zhItems.length > 0) {
-      /** @type {Map<string, typeof zhItems[number]>} */
+      /** @type {Map<string, typeof zhItems[number] | null>} */
       const byExact = new Map();
-      /** @type {Map<string, typeof zhItems[number]>} */
+      /** @type {Map<string, typeof zhItems[number] | null>} */
       const byStripped = new Map();
+      /** A duplicate alias is not evidence that identifies either item.
+       * @param {typeof byExact} map @param {string} key @param {typeof zhItems[number]} item */
+      const add = (map, key, item) => {
+        if (key) map.set(key, map.has(key) && map.get(key) !== item ? null : item);
+      };
       for (const zi of zhItems) {
-        const kExact = normalizeEnglishKey(zi.englishName);
-        const kStrip = normalizeEnglishKey(zi.strippedEnglish);
-        if (kExact && !byExact.has(kExact)) byExact.set(kExact, zi);
-        if (kStrip && !byStripped.has(kStrip)) byStripped.set(kStrip, zi);
+        add(byExact, normalizeEnglishKey(zi.englishName), zi);
+        add(byStripped, normalizeEnglishKey(zi.strippedEnglish), zi);
         if (zi.rechargeMin && zi.strippedEnglish) {
           const badges = formatRechargeBadges(zi.rechargeMin);
-          const kRechUnicode = normalizeEnglishKey(`${zi.strippedEnglish} ${badges.enUnicode}`);
-          const kRechAscii = normalizeEnglishKey(`${zi.strippedEnglish} ${badges.enAscii}`);
-          if (kRechUnicode && !byExact.has(kRechUnicode)) byExact.set(kRechUnicode, zi);
-          if (kRechAscii && !byExact.has(kRechAscii)) byExact.set(kRechAscii, zi);
+          for (const badge of [badges.enUnicode, badges.enAscii]) {
+            add(byExact, normalizeEnglishKey(`${zi.strippedEnglish} ${badge}`), zi);
+          }
         }
       }
 
@@ -251,37 +256,13 @@ export function renderEntityRecordToBabeleEntry(prop, shardRecord, doc, {
           if (!embedded?.name) continue;
           const kExact = normalizeEnglishKey(embedded.name);
           const kStrip = normalizeEnglishKey(embedded.name.replace(TRAILING_PAREN_RE, ""));
-          const matched = byExact.get(kExact) ?? byStripped.get(kStrip);
+          const matched = byExact.has(kExact) ? byExact.get(kExact) : byStripped.get(kStrip);
           if (matched) {
             const wantsRechargeBadge = Boolean(matched.rechargeMin && /\brecharge\b/i.test(embedded.name));
             itemsObj[embedded.name] = {
-              name: wantsRechargeBadge ? matched.chineseWithRecharge : matched.chineseName,
+              ...(matched.chineseName ? { name: wantsRechargeBadge ? matched.chineseWithRecharge : matched.chineseName } : {}),
               ...(matched.description ? { description: matched.description } : {}),
             };
-          }
-        }
-      }
-      if (Object.keys(itemsObj).length === 0) {
-        for (const zi of zhItems) {
-          if (!zi.englishName || hasCjk(zi.englishName)) continue;
-          itemsObj[zi.englishName] = {
-            name: zi.chineseName,
-            ...(zi.description ? { description: zi.description } : {}),
-          };
-          if (zi.rechargeMin && zi.strippedEnglish && !hasCjk(zi.strippedEnglish)) {
-            const badges = formatRechargeBadges(zi.rechargeMin);
-            const unicodeKey = `${zi.strippedEnglish} ${badges.enUnicode}`;
-            const asciiKey = `${zi.strippedEnglish} ${badges.enAscii}`;
-            itemsObj[unicodeKey] = {
-              name: zi.chineseWithRecharge,
-              ...(zi.description ? { description: zi.description } : {}),
-            };
-            if (asciiKey !== unicodeKey) {
-              itemsObj[asciiKey] = {
-                name: zi.chineseWithRecharge,
-                ...(zi.description ? { description: zi.description } : {}),
-              };
-            }
           }
         }
       }
@@ -340,29 +321,6 @@ export async function generateStaticBabeleGapPack({
   const protectAutomationNames = options.protectAutomationNames ?? true;
   const includeMonsterItems = options.includeMonsterItems ?? true;
   const preserveUnmatchedCurated = options.preserveUnmatchedCurated ?? true;
-
-  /** @type {Map<string, { docType: string, docsById: Map<string, BabeleSourceDocument> }>} */
-  const packDocsByCollection = new Map();
-  for (const pack of packs) {
-    const docsById = new Map();
-    for (const doc of pack.docs) {
-      if (doc.id) docsById.set(doc.id, doc);
-    }
-    packDocsByCollection.set(pack.collection, { docType: pack.docType, docsById });
-  }
-
-  /** @type {Map<string, BabeleCollectionFile>} */
-  const crossPackCorpus = new Map();
-  for (const sourceMap of [referenceBabeleByCollection, existingBabeleByCollection, curatedOverridesByCollection]) {
-    for (const [col, file] of sourceMap.entries()) {
-      const prev = crossPackCorpus.get(col) ?? { entries: {} };
-      crossPackCorpus.set(col, {
-        ...(file.label ? { label: file.label } : prev.label ? { label: prev.label } : {}),
-        entries: { ...prev.entries, ...(file.entries ?? {}) },
-      });
-    }
-  }
-  const crossPackIndex = buildCrossPackBabeleIndex(crossPackCorpus, packDocsByCollection);
 
   const effectiveSnapshotIndex = snapshotIndex ?? buildSnapshotTranslationIndex();
   const effectiveAliases = sourceAliasMap ?? buildSourceAliasLookup();
@@ -494,7 +452,7 @@ export async function generateStaticBabeleGapPack({
 
       /** @type {BabeleEntryPayload | null} */
       let resolvedEntry = null;
-      /** @type {"snapshot-strict" | "snapshot-name" | "cross-pack" | "reference" | null} */
+      /** @type {"snapshot-strict" | "reference" | null} */
       let matchKind = null;
       /** @type {string[] | undefined} */
       let ambiguousCandidates;
@@ -515,25 +473,13 @@ export async function generateStaticBabeleGapPack({
         );
         if (rendered) {
           resolvedEntry = rendered;
-          matchKind = snapMatch.tier === "5etools-strict" ? "snapshot-strict" : "snapshot-name";
+          matchKind = "snapshot-strict";
         }
       } else if (snapMatch.reason === "ambiguous") {
         ambiguousCandidates = snapMatch.candidates;
       }
 
-      // Attempt 2: Cross-pack Babele reuse (only when not blocked by 5etools ambiguity)
-      if (!resolvedEntry && !ambiguousCandidates) {
-        const crossHit = matchDocumentToCrossPackBabele(doc, crossPackIndex);
-        if (crossHit) {
-          const prepared = prepareEmittedEntry(crossHit.entry, doc, doc.name, protectName);
-          if (prepared) {
-            resolvedEntry = prepared;
-            matchKind = "cross-pack";
-          }
-        }
-      }
-
-      // Attempt 3: Reference Babele corpus for exact collection+doc (e.g., library-zh)
+      // An exact collection/document reference is source evidence; a bare name in a different pack is not.
       if (!resolvedEntry && refCol?.entries) {
         const refHit = refCol.entries[doc.name] ?? (doc.id ? refCol.entries[doc.id] : undefined);
         if (refHit && typeof refHit === "object" && objHasCjk(refHit)) {
@@ -554,12 +500,6 @@ export async function generateStaticBabeleGapPack({
         if (matchKind === "snapshot-strict") {
           packSummary.filledFromSnapshot += 1;
           stats.filledFromSnapshotStrict += 1;
-        } else if (matchKind === "snapshot-name") {
-          packSummary.filledFromSnapshot += 1;
-          stats.filledFromSnapshotName += 1;
-        } else if (matchKind === "cross-pack") {
-          packSummary.filledFromCrossPack += 1;
-          stats.filledFromCrossPack += 1;
         } else {
           packSummary.filledFromReference += 1;
           stats.filledFromReference += 1;

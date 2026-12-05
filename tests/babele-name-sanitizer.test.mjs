@@ -46,11 +46,11 @@ test("fixTranslatedName strips glued/duplicate English suffixes while preserving
   assert.equal(fixTranslatedName("冰霜、cold", "Cold"), "冰霜、cold");
 });
 
-test("fixTranslatedName applies shield-armor suffix rewrite only when itemSubType is shield", () => {
-  assert.equal(fixTranslatedName("木质护盾术", "Wooden Shield", "shield"), "木质盾牌");
-  assert.equal(fixTranslatedName("守护护盾术 +1", "Shield +1", "shield"), "守护盾牌 +1");
-  assert.equal(fixTranslatedName("魔法护盾术shield +2", "Magic Shield +2", "shield"), "魔法盾牌 +2");
-  assert.equal(fixTranslatedName("活化护盾术animated shield", "Animated Shield", "shield"), "活化盾牌");
+test("fixTranslatedName never replaces a supplied shield name with a predicted translation", () => {
+  assert.equal(fixTranslatedName("木质护盾术", "Wooden Shield", "shield"), "木质护盾术");
+  assert.equal(fixTranslatedName("守护护盾术 +1", "Shield +1", "shield"), "守护护盾术 +1");
+  assert.equal(fixTranslatedName("魔法护盾术shield +2", "Magic Shield +2", "shield"), "魔法护盾术shield +2");
+  assert.equal(fixTranslatedName("活化护盾术animated shield", "Animated Shield", "shield"), "活化护盾术");
 
   // Spells keep 护盾术 intact
   assert.equal(fixTranslatedName("护盾术", "Shield", null), "护盾术");
@@ -82,9 +82,9 @@ test("sanitizeBabeleEntry cleans top-level, tokenName, and nested items non-dest
 
   // Input untouched
   assert.deepEqual(input, snapshotCopy);
-  assert.equal(sanitized.name, "活化盾牌");
+  assert.equal(sanitized.name, "活化护盾术");
   assert.equal(sanitized.tokenName, "守护者guardian"); // sourceInfo.name is Animated Shield, not Guardian
-  assert.equal(sanitized.items["Wooden Shield"].name, "木质盾牌");
+  assert.equal(sanitized.items["Wooden Shield"].name, "木质护盾术");
   assert.equal(sanitized.items.AbCdEf1234567890.name, "火球术fireball"); // 16-char ID skipped
   assert.equal(sanitized.items.Light.name, "光亮术");
 

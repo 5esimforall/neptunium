@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceMonsterSize } from "./source-facts.mjs";
+
 import { converterComposeHints } from "./compose-base.mjs";
 import { conversionNotice } from "./conversion-notice.mjs";
 import {
@@ -31,7 +33,7 @@ import {
 import { applyMonsterSideData } from "./side-data.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
 import { resolveEffectiveAutomation } from "./recipes/index.mjs";
-import { renderEntries, renderInlineText, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
+import { renderEntries, renderInlineText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
 
 export { computeProficiencyBonus };
 
@@ -915,7 +917,7 @@ export function convertMonsterRecord(record, options) {
   }
 
   const nameMode = options.nameMode ?? "zh";
-  const descriptionLanguage = options.descriptionLanguage ?? "zh";
+  const descriptionLanguage = sourceLanguage(record, options.descriptionLanguage);
   const defaultImg = typeof options.defaultImg === "string" && options.defaultImg.trim()
     ? options.defaultImg.trim()
     : DEFAULT_MONSTER_IMG;
@@ -930,7 +932,7 @@ export function convertMonsterRecord(record, options) {
     englishName: record.identity.englishName,
     chineseName: record.identity.chineseName,
     nameMode,
-  }) || structuralMonster.name || "Unnamed Monster";
+  }) || structuralMonster.name || "";
 
   const sourceMeta = convertSourceMeta(record.identity, structuralMonster);
   const cr = parseChallengeRating(structuralMonster.cr, warnings);
@@ -1000,7 +1002,7 @@ export function convertMonsterRecord(record, options) {
   const hasExplicitLegActions = typeof structuralMonster.legendaryActions === "number" && Number.isFinite(structuralMonster.legendaryActions);
   const legActMax = hasExplicitLegActions
     ? Math.max(0, Math.trunc(/** @type {number} */ (structuralMonster.legendaryActions)))
-    : (Array.isArray(structuralMonster.legendary) && structuralMonster.legendary.length > 0 ? 3 : 0);
+    : 0;
   const legResMax = embedded.legendaryResistanceMax;
 
   const rawCrObj = structuralMonster.cr && typeof structuralMonster.cr === "object" && !Array.isArray(structuralMonster.cr)
@@ -1096,7 +1098,7 @@ export function convertMonsterRecord(record, options) {
     items: embedded.items,
     warnings,
     rulesEdition: record.identity.rulesEdition,
-    locale: resolveAutomationLocale(nameMode),
+    locale: resolveAutomationLocale(usedLanguage),
     parentEnglishName: record.identity.englishName,
     parentDisplayName: displayName,
   });
@@ -1133,7 +1135,18 @@ export function convertMonsterRecord(record, options) {
       englishName: record.identity.englishName,
       chineseName: record.identity.chineseName,
       conversionHash: "",
-      textLanguage: biographyHtml ? usedLanguage : descriptionLanguage,
+      textLanguage: usedLanguage,
+      missingSourceFields: [
+        ...(record.english && !enBioHtml ? ["englishBiography"] : []),
+        ...(record.chinese && !zhBioHtml ? ["chineseBiography"] : []),
+        ...(!hasExplicitLegActions && structuralMonster.legendary?.length ? ["legendaryActions"] : []),
+        ...(cr === null ? ["cr"] : []),
+        ...(!sourceMonsterSize(structuralMonster.size) ? ["size"] : []),
+        ...(!creatureType.value && !creatureType.custom ? ["type"] : []),
+        ...ABILITY_KEYS.filter(ab => !Number.isFinite(Number(structuralMonster[ab])) || Number(structuralMonster[ab]) < 1),
+        ...(!hpObj || hpObj.average == null ? ["hp"] : []),
+        ...(structuralMonster.ac == null ? ["ac"] : []),
+      ],
       automationSource,
       ...(usedRecipeAutomation && resolvedMonsterAuto.recipeId ? { recipeId: resolvedMonsterAuto.recipeId } : {}),
       ...(usedRecipeAutomation && resolvedMonsterAuto.recipeOrigin ? { recipeOrigin: resolvedMonsterAuto.recipeOrigin } : {}),

@@ -289,7 +289,7 @@ export function normalizeBrowserUiState(raw) {
     spells: {
       filters: {
         text: normalizeTextString(spellsFilters?.text),
-        level: normalizeNullableInt(spellsFilters?.level),
+        level: spellsFilters?.level === "unknown" ? "unknown" : normalizeNullableInt(spellsFilters?.level),
         school: normalizeNullableString(spellsFilters?.school),
         source: normalizeNullableString(spellsFilters?.source),
         rulesEdition: normalizeEdition(spellsFilters?.rulesEdition),

@@ -38,7 +38,7 @@ flowchart TD
     end
 
     subgraph SG_DOM["3. 纯领域核心引擎 (零 Node/Foundry 依赖)"]
-        P_CLI["按需懒加载索引与 LRU 分片缓存"]
+        P_CLI["轻量索引；旧版歧义字段按桶回查同快照分片（LRU）"]
         P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
         P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
         P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
@@ -81,7 +81,7 @@ flowchart TD
     P_LAYER -->|"base"| P_COMPOSE
     P_MED -.->|"仅可移交的 Item：只读探测结果与目标偏好"| P_COMPOSE
     P_WORLD -->|"同一快照、prop、key 的可见副本"| P_CAT
-    P_CLI -->|"轻量索引，无需分片"| P_ID
+    P_CLI -->|"只投影来源事实，未知不作识别证据"| P_ID
     P_ID --> P_SEARCH
     P_SEARCH -->|"候选证据，Truesight 判定成员"| P_ECO_FIND
     P_ECO_FIND -.->|"catalog.read(seeds)：确定性 + 已审核；不读冷库"| P_CAT
@@ -102,6 +102,18 @@ flowchart TD
 
 ---
 
+### 从快照事实到可见条目
+
+| 阶段 | 来源、缺失及失败的处理 |
+| --- | --- |
+| 建索引 | [source-facts](module/scripts/domain/source-facts.mjs)、[法术配对](module/scripts/domain/builder/spell-pairing.mjs)、[怪物配对](module/scripts/domain/builder/monster-pairing.mjs) 区分零值和未声明值。未给环阶写 `null`；缺 CR/类型/体型无数值证据。魔法变体只展开上游声明的名称模板；显式条目与派生条目撞键也写[配对审计](module/scripts/domain/builder/pairing-core.mjs)。无法建立唯一键的记录保留在审计，不创建第二个同键文档。 |
+| 读旧快照 | [snapshot-client](module/scripts/runtime/snapshot-client.mjs) 识别可选 `manifest.indexFactsVersion: 1`。旧的 `levelUnknown` 优先于数字；对旧写入器可能代填的未标记零环、材料零价/未消耗、中型、空 CR 或 humanoid 种族证据，只回查同快照相关桶，并发上限 3，复用 LRU，不落盘；读不到就保留目录行并撤去不确定值。新索引不需为这些字段读取分片。 |
+| 浏览与检索 | [通用页壳](module/scripts/runtime/entity-tab-shell.mjs)、[综合目录](module/scripts/runtime/generic-entity-tab.mjs)、[快照审计](module/scripts/runtime/snapshots-tab.mjs)：默认单语/双语均可见，行、详情与交付摘要说明配对状态；未知环阶不匹配戏法，数值正反序均排在已知值之后。已保存的可用筛选仍会恢复，隐藏控件不参与过滤。无专用交付规格的 reward/object/vehicle/bastion/deck 可查原始两侧，不提供误导性的原生拖放。审核报告缺名称时明确显示整条规范键。 |
+| 转换与交付 | [文本选择与标签](module/scripts/domain/text-renderer.mjs) 先渲染各自语言侧再选正文；回退不是翻译。职业/子职业没有英文原名时只用稳定内部标识，不由中文名或旧键造英文出处。未提供法术环阶不写 `system.level`、不生成戏法/升环缩放；原生文档所需的默认值不是来源事实。[交付摘要](module/scripts/runtime/delivery-summary.mjs) 从 `flags.neptunium.missingSourceFields` 显示缺哪些来源字段；读取或转换失败留在原行就地报错。 |
+| 外部消费者 | [生态桥](module/scripts/runtime/ecosystem-bridge.mjs) 只发布可交付类型；索引部分不可读时发布其余可用类型、返回 `failedIndexes` 并允许重试，全部请求的实体索引失败则撤下旧注册。共享 Quick Insert 中的去重、范围及权限门槛不是本地目录过滤器。 |
+| 离线翻译 | [gap-matcher](tools/lib/babele/gap-matcher.mjs) 严格核对来源、类型和英文名；[gap-generator](tools/lib/babele/gap-generator.mjs) 复核分片实际具有英、中两侧，仅输出已有译文字段。保留精确到本合集/文档的精选或参考译文；不再用异书或跨合集同名传播译文；受保护包不写名称。 |
+
+
 ## 三、子系统管线拆解
 
 ### 子系统一：离线快照构建与版本生命周期
@@ -117,7 +129,8 @@ flowchart TD
     S1_EXP["展开 _copy 继承链与 magicvariant 魔法变体"] --> S1_PAIR
     S1_REC --> S1_PAIR
     S1_PAIR["严格三轨配对 (pairing-core · spell/monster/entity)"] --> S1_AUDIT["生成 audit/skipped.csv (冲突与缺漏)"]
-    S1_PAIR --> S1_PACK["组装 19 类 index/*.json (含 hasRecipe 与虚拟行身份证据)、自适应分片与 index/sources.json"]
+    S1_PAIR --> S1_PACK["19 类来源事实索引（indexFactsVersion: 1）、自适应分片与来源目录"]
+    S1_PAIR --> S1_EXCLUDE["无法建键或键冲突 → 快照审计、计数与浏览器入口"]
     S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json (含 recipeIndexCount)"]
     S1_HASH -->|"浏览器: FilePicker.upload"| S1_FSTORE["foundry-file-store (manifest 最后写入)"]
     S1_HASH -->|"CLI: 原子落盘"| S1_NSTORE["tools/lib/snapshot-store"]
@@ -265,7 +278,7 @@ flowchart TD
 
     subgraph SG_BAB["C. 离线静态 Babele 补缺 CLI (tools/babele-gap-pack.mjs + tools/lib/babele/)"]
         S4_PACK["导出合集 JSON (--packs)"] --> S4_SEED["读取 --existing / --curated / --reference 词库"]
-        S4_SNAP[("快照索引 --store / --snapshot")] --> S4_MATCH["gap-matcher 对齐缺口 (严守 CPR/GPS/MISC 合集英文原名不翻译)"]
+        S4_SNAP[("快照索引 --store / --snapshot")] --> S4_MATCH["gap-matcher：同书、类型、原名的真实中英配对；保留自动化合集原名"]
         S4_SEED --> S4_MATCH
         S4_MATCH --> S4_GEN["gap-generator 输出 <out>/<lang>/<col>.json + manifest"]
         S4_SAN["name-sanitizer 静态净化译名"] --> S4_GEN
@@ -280,7 +293,7 @@ flowchart TD
 | 阶段 | 源码与职责 |
 | --- | --- |
 | 构建轻量索引 | [spell-pairing.mjs](module/scripts/domain/builder/spell-pairing.mjs) 区分缺失环阶与戏法；[entity-pairing.mjs](module/scripts/domain/builder/entity-pairing.mjs) 通过母项与来源解析子职全名，并调用 [virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs) 从结构轨提取物品分类、基础物品及加值、种族类型、专长类别与前置条件。字段定义见 [snapshot.d.ts](types/snapshot.d.ts)；不改双语配对键。 |
-| 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`。旧快照不加载正文补证、不自动迁移。 |
+| 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`。不补造身份；旧索引歧义值按上文“从快照事实到可见条目”核对，不自动迁移。 |
 | 注册与验证 | [ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs) 以同一行构造 Quick Insert 检索项和 Bifrost `pack.index`，先注册有效补充书目，再注册 `delivery: "fallback"` 合集。[消费者回归测试](tests/truesight-identity.test.mjs) 让同级 Truesight 直接描述并投影这些索引，验证免审成员与拒绝原因；[契约第三节](ECOSYSTEM_CONTRACT.md#三虚拟合集与-bifrost-桥接契约) 列出逐类型字段。 |
 
 **世界刷新怎样使用同一份组装结果**：

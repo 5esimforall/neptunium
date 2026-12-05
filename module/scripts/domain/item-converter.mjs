@@ -28,7 +28,7 @@ import { fnv1a32 } from "./identity.mjs";
 import { formatPrerequisiteText } from "./prerequisite-renderer.mjs";
 import { detectSaveDamageMode, extractPlayerFeatureSemantics } from "./semantics/index.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { renderEntries, selectBilingualHtml, stripTags } from "./text-renderer.mjs";
+import { renderEntries, missingSourceText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -388,10 +388,10 @@ export function convertItemRecord(record, options) {
   const degraded = false;
 
   const nameMode = options.nameMode ?? "zh";
-  const descriptionLanguage = options.descriptionLanguage ?? "zh";
+  const descriptionLanguage = sourceLanguage(record, options.descriptionLanguage);
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
-  const displayName = stripTags(formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "Item")).trim();
+  const displayName = stripTags(formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "")).trim();
   const enHtml = enFlat && Array.isArray(enFlat.entries) ? renderEntries(enFlat.entries, { lang: "en" }) : "";
   const zhHtml = zhFlat && Array.isArray(zhFlat.entries) ? renderEntries(zhFlat.entries, { lang: "zh" }) : "";
   const desc = selectBilingualHtml(enHtml, zhHtml, descriptionLanguage);
@@ -506,14 +506,12 @@ export function convertItemRecord(record, options) {
     }
   }
 
-  const reqLang = desc.usedLanguage === "en" ? "en" : "zh";
-  const localizedAttune = reqLang === "zh"
-    ? (zhFlat?.reqAttune ?? enFlat?.reqAttune)
-    : (enFlat?.reqAttune ?? zhFlat?.reqAttune);
-  const localizedPrereq = reqLang === "zh"
-    ? (zhFlat?.prerequisite ?? enFlat?.prerequisite)
-    : (enFlat?.prerequisite ?? zhFlat?.prerequisite);
-  const requirements = formatPrerequisiteText(localizedAttune ?? localizedPrereq, reqLang);
+  // Render each source's field before selecting; a missing translation never changes its labels.
+  const requirements = selectBilingualHtml(
+    formatPrerequisiteText(enFlat?.reqAttune ?? enFlat?.prerequisite, "en"),
+    formatPrerequisiteText(zhFlat?.reqAttune ?? zhFlat?.prerequisite, "zh"),
+    descriptionLanguage === "en" ? "en" : "zh",
+  ).html;
   const rawAttune = structural.reqAttune ?? zhFlat?.reqAttune ?? enFlat?.reqAttune;
   const attunement = rawAttune === "optional" ? "optional" : (rawAttune ? "required" : "");
 
@@ -728,7 +726,7 @@ export function convertItemRecord(record, options) {
         activation: { type: "action", value: 1, condition: "" },
         spellSlot: false,
         fallbackEffectImg: img,
-        locale: resolveAutomationLocale(nameMode),
+        locale: resolveAutomationLocale(desc.usedLanguage),
         consumptionTargets: usesMax
           ? [{ type: "itemUses", target: "", value: "1", scaling: { mode: "", formula: "" } }]
           : [],
@@ -811,7 +809,7 @@ export function convertItemRecord(record, options) {
     isSpell: false,
     defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
     resolveSpellUuid: options.resolveSpellUuid,
-    locale: resolveAutomationLocale(nameMode),
+    locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
     parentDisplayName: displayName,
   });
@@ -859,6 +857,7 @@ export function convertItemRecord(record, options) {
       chineseName,
       conversionHash: "",
       textLanguage: desc.usedLanguage,
+      missingSourceFields: missingSourceText(record, enHtml, zhHtml),
       automationSource,
       ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
       ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),

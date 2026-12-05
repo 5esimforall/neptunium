@@ -478,19 +478,16 @@ export function expandEntityCopies(records, options = {}) {
         raw: outcome.raw,
       });
     } else {
-      const copyFallback = rec.raw?._copy && typeof rec.raw._copy === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.raw._copy)
-        : null;
       skipped.push({
         library: rec.library,
-        source: extractCopyRecordSource(rec.raw) || String(copyFallback?.source ?? ""),
+        source: extractCopyRecordSource(rec.raw),
         prop: entityProp,
         chineseName: rec.library === "english"
           ? ""
-          : String(rec.raw?.name ?? copyFallback?.name ?? ""),
+          : String(rec.raw?.name ?? ""),
         englishName: rec.library === "english"
-          ? String(rec.raw?.name ?? copyFallback?.name ?? "")
-          : String(rec.raw?.ENG_name ?? copyFallback?.ENG_name ?? ""),
+          ? String(rec.raw?.name ?? "")
+          : String(rec.raw?.ENG_name ?? ""),
         status: "skipped",
         reason: outcome.reason,
       });

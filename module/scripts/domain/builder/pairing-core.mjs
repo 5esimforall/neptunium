@@ -390,7 +390,7 @@ export function runThreeTrackPairing({
           source: cnMeta.source,
           prop,
           chineseName: cnMeta.chineseName,
-          englishName: cnMeta.englishNameFallback || cnMeta.chineseName,
+          englishName: cnMeta.englishNameFallback,
           status: "conflict",
           reason: "english-identity-not-unique",
         });
@@ -518,6 +518,7 @@ export function finalizePairedDataset({
   }
 
   audit.sort(compareAuditRows);
+  const skipped = audit.filter(row => row.status === "skipped").length;
 
   return {
     bucketCount: resolvedBucketCount,
@@ -530,6 +531,7 @@ export function finalizePairedDataset({
       enOnly,
       zhOnly,
       conflicts: conflictCount,
+      ...(skipped ? { skipped } : {}),
       withSideData,
     },
   };

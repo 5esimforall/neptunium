@@ -1,5 +1,7 @@
 // @ts-check
 
+import { sourceMonsterCr, sourceMonsterSize } from "../source-facts.mjs";
+
 import {
   buildMonsterCanonicalKey,
   normalizeKeyPart,
@@ -32,30 +34,6 @@ import {
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
 /** @typedef {import('../../../../types/snapshot.d.ts').PairedMonsterDataset} PairedMonsterDataset */
-
-/**
- * Normalize 5etools CR value (`string` or `{ cr }`) into display string and numeric value.
- * @param {unknown} rawCr
- * @returns {{ label: string, numeric: number | null }}
- */
-function extractCrSummary(rawCr) {
-  const str = typeof rawCr === "string"
-    ? rawCr.trim()
-    : (rawCr && typeof rawCr === "object" && typeof (/** @type {Record<string, unknown>} */ (rawCr)).cr === "string"
-      ? String((/** @type {Record<string, unknown>} */ (rawCr)).cr).trim()
-      : "");
-  if (!str) return { label: "", numeric: null };
-  if (str.includes("/")) {
-    const [numStr, denStr] = str.split("/");
-    const num = Number(numStr);
-    const den = Number(denStr);
-    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
-      return { label: str, numeric: num / den };
-    }
-  }
-  const n = Number(str);
-  return { label: str, numeric: Number.isFinite(n) ? n : null };
-}
 
 /**
  * Normalize 5etools creature `type` (`string` or `{ type, ... }`) into primary lowercase string.
@@ -265,7 +243,7 @@ export function pairMonsterDataset({
     });
     const hasRecipe = Boolean(recipe || extractInlineRecipe(english) || extractInlineRecipe(chinese));
 
-    const cr = extractCrSummary(primary.cr);
+    const cr = sourceMonsterCr(primary.cr);
     const legendaryGroup = resolveMonsterLegendaryGroup(english, chinese, enLegMap, cnLegMap);
     const bucket = "";
 
@@ -279,10 +257,10 @@ export function pairMonsterDataset({
       pairingStatus,
       englishName,
       chineseName,
-      cr: cr.label,
-      crNumeric: cr.numeric,
+      ...cr,
       type: extractCreatureType(primary.type),
-      size: Array.isArray(primary.size) && typeof primary.size[0] === "string" ? primary.size[0] : "M",
+      size: sourceMonsterSize(primary.size),
+      ...(typeof primary.legendaryActions === "number" && Number.isFinite(primary.legendaryActions) ? { legendaryActions: primary.legendaryActions } : {}),
       hasSpellcasting: Array.isArray(primary.spellcasting) && primary.spellcasting.length > 0,
       hasLegendary: (Array.isArray(primary.legendary) && primary.legendary.length > 0)
         || (Array.isArray(primary.mythic) && primary.mythic.length > 0)
@@ -330,8 +308,8 @@ export function pairMonsterDataset({
     }),
     pushAudit,
     checkConflict: (cnRec, enRec, lib) => {
-      const cnCr = extractCrSummary(cnRec.raw.cr).label;
-      const enCr = extractCrSummary(enRec.raw.cr).label;
+      const cnCr = sourceMonsterCr(cnRec.raw.cr).cr;
+      const enCr = sourceMonsterCr(enRec.raw.cr).cr;
       if (cnCr && enCr && cnCr !== enCr) return "cr-mismatch";
       if (lib === "official" && hasPageMismatch(cnRec.raw, enRec.raw)) return "page-mismatch";
       return null;
