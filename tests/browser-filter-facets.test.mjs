@@ -712,7 +712,7 @@ test("stylesheet pins the drag bar, keeps captions on one line, and collapses hi
     .map(match => match[1])
     .join("");
   assert.match(rule(".np-drag-controls"), /position: sticky;[\s\S]*bottom: 0;/);
-  assert.match(rule(".np-drag-controls"), /background: var\(--np-sticky-background\);/);
+  assert.match(rule(".np-drag-controls"), /background: var\(--bf-menu-bg\);/, "the pinned bar is opaque over scrolled rows");
   assert.match(rule(".np-drag-handle"), /cursor: grab;/);
   assert.match(rule(".np-tabs[data-management-open=\"true\"] > .np-tab-btn"), /opacity: 0\.5;/);
   assert.match(rule(".np-control-label"), /white-space: nowrap;/);

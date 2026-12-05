@@ -486,17 +486,19 @@ test("world refresh tab reports scan and apply outcomes through the shared feedb
   }
 });
 
-test("browser stylesheet derives every colour from Foundry theme variables and styles the shared UI classes", async () => {
-  const css = await readFile(new URL("../module/styles/neptunium.css", import.meta.url), "utf8");
+test("browser stylesheet takes every colour from the shared Bifrost theme and styles the shared UI classes", async () => {
+  const read = path => readFile(new URL(`../module/${path}`, import.meta.url), "utf8");
+  const css = await read("styles/neptunium.css");
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
   assert.doesNotMatch(withoutComments, /#[0-9a-f]{3,8}\b/i, "no hard-coded hex colours");
   assert.doesNotMatch(withoutComments, /\brgba?\(|\bhsla?\(/i, "no hard-coded rgb/hsl colours");
-
-  const definedTokens = new Set([...withoutComments.matchAll(/(--np-[a-z-]+)\s*:/g)].map(match => match[1]));
-  const usedTokens = new Set([...withoutComments.matchAll(/var\((--np-[a-z-]+)\)/g)].map(match => match[1]));
-  for (const token of usedTokens) {
-    assert.ok(definedTokens.has(token), `${token} is used but never defined`);
+  assert.doesNotMatch(withoutComments, /--np-|--bf-[\w-]+\s*:/, "no local palette; tokens are defined only by the shared theme");
+  assert.doesNotMatch(withoutComments, /var\(--color-|var\(--background\)|url\(|theme-(?:light|dark)/, "no per-theme rules or Foundry palette reads");
+  assert.match(await read("styles/shared/theme.css"), /^\/\* Generated from bifrost\/src\/theme\.css\. /);
+  assert.match(await read("scripts/runtime/browser-app.mjs"), /classes: \["neptunium-app", "bifrost-theme"\]/);
+  for (const status of ["danger", "warning", "success", "info"]) {
+    assert.ok(withoutComments.includes(`color-mix(in srgb, var(--bf-${status}) 12%, transparent)`), `${status} tint`);
   }
 
   for (const selector of [
@@ -513,29 +515,12 @@ test("browser stylesheet derives every colour from Foundry theme variables and s
   assert.doesNotMatch(withoutComments, /np-status-banner/, "the removed status banner has no leftover rule");
   assert.match(
     withoutComments,
-    /\.neptunium-app \.np-props-grid dt \{[^}]*color: var\(--color-text-primary\)/,
+    /\.neptunium-app \.np-props-grid dt \{[^}]*color: var\(--bf-text\)/,
     "detail property labels override Foundry's fixed light `dl dt` colour with the theme text colour",
   );
+  assert.match(withoutComments, /\.neptunium-app :is\(button, a, input, select, textarea, summary, \[tabindex\]\):focus-visible \{\s*outline: 2px solid var\(--bf-focus\);/);
+  assert.match(withoutComments, /\.neptunium-app \.np-row:focus-visible \{\s*outline-offset: -2px;/);
 
-  // A `url()` reached through `var(--background)` resolves against this stylesheet, so the light theme's
-  // `../ui/parchment.jpg` would point into the module and leave the sticky import bar transparent.
-  const backgroundUses = [...withoutComments.matchAll(/^\s*([\w-]+)\s*:\s*var\(--background\)/gm)].map(match => match[1]);
-  assert.deepEqual(backgroundUses, ["--np-sticky-background"], "only the sticky backdrop token reads Foundry's --background");
-  const parchmentUrls = [...withoutComments.matchAll(/url\("([^"]*parchment\.jpg)"\)/g)].map(match => match[1]);
-  assert.ok(parchmentUrls.length > 0, "the light theme names the parchment explicitly");
-
-  // Status text keeps at least 4.5:1 on the darker parchment patches under its tint only with a darker mix.
-  const lightBlocks = [...withoutComments.matchAll(/body\.theme-light \.neptunium-app:not\(\.theme-dark\),\s*\.neptunium-app\.theme-light \{([^}]*)\}/g)]
-    .map(match => match[1]).join("\n");
-  for (const level of ["error", "warning", "success", "info"]) {
-    assert.match(
-      lightBlocks,
-      new RegExp(`--np-${level}-text: color-mix\\(in oklab, var\\(--color-level-${level}\\) 30%, var\\(--color-text-primary\\)\\)`),
-      `the light theme darkens --np-${level}-text`,
-    );
-  }
-  for (const relative of parchmentUrls) {
-    const resolved = new URL(relative, "http://localhost:30000/prefix/modules/neptunium/styles/neptunium.css");
-    assert.equal(resolved.pathname, "/prefix/ui/parchment.jpg", `${relative} resolves to Foundry's parchment`);
-  }
+  const sizes = new Set([...withoutComments.matchAll(/font-size: ([^;]+);/g)].map(match => match[1]));
+  assert.deepEqual([...sizes].sort(), ["11px", "12px", "13px", "14px", "16px"], "type stays on the shared steps");
 });

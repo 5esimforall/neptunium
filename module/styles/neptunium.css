@@ -1,66 +1,9 @@
 /*
- * Theme tokens. Every colour derives from Foundry V13 theme variables so the browser reads correctly
- * under both the light and the dark interface theme:
- * - neutral lines and surfaces mix the theme text colour toward transparent;
- * - status text mixes the notification level colour 45% into the theme text colour, keeping at least
- *   4.5:1 contrast on the light parchment and on the dark window background;
- * - status tints lay the level colour at low opacity under the theme text colour;
- * - accent and status fills carry `--color-light-1` text.
+ * Layout and components only. Bifrost's synced `styles/shared/theme.css` owns the palette (`--bf-*`), the
+ * window frame and native control colors; the window opts in with the `bifrost-theme` class.
+ * Status surfaces lay a 12% tint of the status token under the text and outline it at 45%.
+ * Type scale: 11px meta, 12px secondary and controls, 13px body, 14px headings, 16px detail titles.
  */
-.neptunium-app {
-  --np-line: color-mix(in srgb, var(--color-text-primary) 22%, transparent);
-  --np-surface: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
-  --np-accent-fill: color-mix(in oklab, var(--color-warm-2) 75%, var(--color-warm-3));
-  --np-accent-tint: color-mix(in srgb, var(--color-warm-2) 18%, transparent);
-  --np-on-fill: var(--color-light-1);
-
-  --np-error-text: color-mix(in oklab, var(--color-level-error) 45%, var(--color-text-primary));
-  --np-error-tint: color-mix(in srgb, var(--color-level-error) 14%, transparent);
-  --np-error-line: color-mix(in srgb, var(--color-level-error) 60%, transparent);
-  --np-error-fill: var(--color-level-error-border);
-
-  --np-warning-text: color-mix(in oklab, var(--color-level-warning) 45%, var(--color-text-primary));
-  --np-warning-tint: color-mix(in srgb, var(--color-level-warning) 16%, transparent);
-  --np-warning-line: color-mix(in srgb, var(--color-level-warning) 60%, transparent);
-
-  --np-success-text: color-mix(in oklab, var(--color-level-success) 45%, var(--color-text-primary));
-  --np-success-tint: color-mix(in srgb, var(--color-level-success) 16%, transparent);
-  --np-success-line: color-mix(in srgb, var(--color-level-success) 60%, transparent);
-  --np-success-fill: color-mix(in oklab, var(--color-level-success-border) 70%, var(--color-dark-1));
-
-  --np-info-text: color-mix(in oklab, var(--color-level-info) 45%, var(--color-text-primary));
-  --np-info-tint: color-mix(in srgb, var(--color-level-info) 16%, transparent);
-  --np-info-line: color-mix(in srgb, var(--color-level-info) 60%, transparent);
-
-  /* Foundry has no fifth notification level; the cool accent marks combined text + mechanics changes. */
-  --np-mixed-text: color-mix(in oklab, var(--color-cool-3) 45%, var(--color-text-primary));
-  --np-neutral-fill: var(--color-dark-5);
-
-  /* Opaque backdrop for pinned bars, matching the window background. */
-  --np-sticky-background: var(--background);
-}
-
-/*
- * The light theme's `--background` is `url("../ui/parchment.jpg")`, and a `url()` reached through `var()`
- * resolves against the stylesheet that uses it, which here points into this module and 404s. The sticky
- * bars therefore name Foundry's parchment relative to this file.
- */
-body.theme-light .neptunium-app:not(.theme-dark),
-.neptunium-app.theme-light {
-  --np-sticky-background: url("../../../ui/parchment.jpg") repeat;
-}
-
-/*
- * Status text over the light parchment needs a darker mix: at 45% the success, info and warning hues fall to
- * about 3.7–4.6:1 on the darker parchment patches under their tints; 30% keeps every level at 5:1 or more.
- */
-body.theme-light .neptunium-app:not(.theme-dark),
-.neptunium-app.theme-light {
-  --np-error-text: color-mix(in oklab, var(--color-level-error) 30%, var(--color-text-primary));
-  --np-warning-text: color-mix(in oklab, var(--color-level-warning) 30%, var(--color-text-primary));
-  --np-success-text: color-mix(in oklab, var(--color-level-success) 30%, var(--color-text-primary));
-  --np-info-text: color-mix(in oklab, var(--color-level-info) 30%, var(--color-text-primary));
-}
 
 .neptunium-app .window-content {
   padding: 0.5rem;
@@ -71,6 +14,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-root {
+  color: var(--bf-text);
+  font: 13px/1.45 var(--font-body, sans-serif);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -86,7 +31,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  border-bottom: 1px solid var(--color-tabs-border);
+  border-bottom: 1px solid var(--bf-line);
   padding-bottom: 0.4rem;
 }
 
@@ -96,6 +41,11 @@ body.theme-light .neptunium-app:not(.theme-dark),
   display: flex;
   align-items: center;
   gap: 0.4rem;
+}
+
+.neptunium-app :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--bf-focus);
+  outline-offset: 2px;
 }
 
 /* Hidden header parts (closed management tabs, World Refresh for players) stay out of the layout. */
@@ -127,7 +77,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-tabs-management {
   margin-left: 0.2rem;
   padding-left: 0.6rem;
-  border-left: 1px solid var(--np-line);
+  border-left: 1px solid var(--bf-line);
 }
 
 .neptunium-app .np-tabs-management:not([hidden]),
@@ -156,8 +106,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-more-btn[aria-expanded="true"] {
-  background: var(--np-accent-tint);
-  border-color: var(--color-warm-2);
+  background: var(--bf-selected);
+  border-color: var(--bf-accent);
 }
 
 /* Snapshot state that needs attention marks the closed More toggle; its tooltip names the state. */
@@ -169,7 +119,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   width: 0.4rem;
   height: 0.4rem;
   border-radius: 50%;
-  background: var(--color-level-warning);
+  background: var(--bf-warning);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -187,8 +137,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-tab-btn[aria-selected="true"],
 .neptunium-app .np-cat-btn[aria-pressed="true"],
 .neptunium-app .np-review-toggle-btn[aria-pressed="true"] {
-  background: var(--np-accent-fill);
-  color: var(--np-on-fill);
+  background: var(--bf-accent);
+  color: var(--bf-primary-text);
   border-color: transparent;
 }
 
@@ -203,12 +153,12 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-btn-primary:not(:disabled) {
-  --button-background-color: var(--np-accent-fill);
-  --button-border-color: var(--color-warm-2);
-  --button-text-color: var(--np-on-fill);
-  --button-hover-background-color: var(--color-warm-3);
-  --button-hover-border-color: var(--color-warm-1);
-  --button-hover-text-color: var(--np-on-fill);
+  --button-background-color: var(--bf-accent);
+  --button-border-color: var(--bf-accent);
+  --button-text-color: var(--bf-primary-text);
+  --button-hover-background-color: color-mix(in srgb, var(--bf-accent) 85%, var(--bf-primary-text));
+  --button-hover-border-color: var(--bf-accent);
+  --button-hover-text-color: var(--bf-primary-text);
   font-weight: 600;
 }
 
@@ -218,8 +168,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
-  font-size: 0.78rem;
-  border: 1px solid var(--np-line);
+  font-size: 12px;
+  border: 1px solid var(--bf-line);
 }
 
 /* The header snapshot pill is a button that opens the Snapshots tab; it keeps the pill shape. */
@@ -236,40 +186,40 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app button.np-snapshot-pill:hover,
 .neptunium-app button.np-snapshot-pill:focus-visible {
-  background: var(--np-accent-tint);
-  border-color: var(--color-warm-2);
+  background: var(--bf-selected);
+  border-color: var(--bf-accent);
 }
 
 .neptunium-app .np-pill-active {
-  background: var(--np-success-tint);
-  border-color: var(--np-success-line);
+  background: color-mix(in srgb, var(--bf-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-success) 45%, transparent);
   font-weight: 600;
 }
 
 .neptunium-app .np-pill-external {
-  background: var(--np-info-tint);
-  border-color: var(--np-info-line);
+  background: color-mix(in srgb, var(--bf-info) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-info) 45%, transparent);
   font-weight: 600;
 }
 
 .neptunium-app .np-pill-warn {
-  background: var(--np-warning-tint);
-  border-color: var(--np-warning-line);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-warning) 45%, transparent);
   font-weight: 600;
 }
 
-/* The failure banner mirrors Foundry's error notification so it reads the same in both themes. */
+/* The failure banner is a solid danger fill so it stands apart from status tints in both themes. */
 .neptunium-app .np-error-banner {
   flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.3rem 0.3rem 0.3rem 0.6rem;
-  border: 1px solid var(--color-level-error-border);
+  border: 1px solid var(--bf-danger);
   border-radius: 4px;
-  background: var(--color-level-error-bg);
-  color: var(--np-on-fill);
-  font-size: 0.85rem;
+  background: var(--bf-danger);
+  color: var(--bf-primary-text);
+  font-size: 13px;
 }
 
 .neptunium-app .np-error-banner-text {
@@ -285,11 +235,11 @@ body.theme-light .neptunium-app:not(.theme-dark),
   --button-size: 1.6rem;
   --button-background-color: transparent;
   --button-border-color: transparent;
-  --button-text-color: var(--np-on-fill);
-  --button-hover-background-color: var(--color-level-error-border);
-  --button-hover-border-color: var(--np-on-fill);
-  --button-hover-text-color: var(--np-on-fill);
-  --button-focus-outline-color: var(--np-on-fill);
+  --button-text-color: var(--bf-primary-text);
+  --button-hover-background-color: color-mix(in srgb, var(--bf-primary-text) 18%, transparent);
+  --button-hover-border-color: var(--bf-primary-text);
+  --button-hover-text-color: var(--bf-primary-text);
+  --button-focus-outline-color: var(--bf-primary-text);
   flex: 0 0 auto;
   width: var(--button-size);
   padding: 0;
@@ -300,17 +250,17 @@ body.theme-light .neptunium-app:not(.theme-dark),
   margin: 0;
   padding: 0.4rem 0.6rem;
   border-radius: 4px;
-  font-size: 0.85rem;
+  font-size: 13px;
 }
 
 .neptunium-app .np-error-inline {
-  background: var(--np-error-tint);
-  border: 1px solid var(--np-error-line);
+  background: color-mix(in srgb, var(--bf-danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bf-danger) 45%, transparent);
 }
 
 .neptunium-app .np-warning-box {
-  background: var(--np-warning-tint);
-  border: 1px solid var(--np-warning-line);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bf-warning) 45%, transparent);
 }
 
 /* Empty and missing-snapshot states inside list, detail, and snapshot panes. */
@@ -321,20 +271,20 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.5rem;
   max-width: 40rem;
   padding: 1rem 1.25rem;
-  border: 1px dashed var(--np-line);
+  border: 1px dashed var(--bf-line);
   border-radius: 6px;
-  background: var(--np-surface);
+  background: var(--bf-field);
 }
 
 .neptunium-app .np-empty-state h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 14px;
 }
 
 .neptunium-app .np-empty-state p {
   margin: 0;
   line-height: 1.45;
-  color: var(--color-text-secondary);
+  color: var(--bf-muted);
 }
 
 .neptunium-app .np-empty-state code {
@@ -376,9 +326,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-filter-more {
   padding: 0.35rem 0.45rem;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 4px;
-  background: var(--np-surface);
+  background: var(--bf-field);
 }
 
 /* Facets outside the active category and the closed disclosure stay out of the layout. */
@@ -401,7 +351,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-count-summary {
   margin-left: auto;
-  font-size: 0.8rem;
+  font-size: 12px;
   white-space: nowrap;
   opacity: 0.85;
 }
@@ -423,7 +373,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.35rem;
   min-height: 0;
   overflow: hidden;
-  border-right: 1px solid var(--np-line);
+  border-right: 1px solid var(--bf-line);
   padding-right: 0.5rem;
 }
 
@@ -454,11 +404,16 @@ body.theme-light .neptunium-app:not(.theme-dark),
   cursor: pointer;
 }
 
+/* Rows sit flush in a scrolling list, so their focus ring is drawn inside the row. */
+.neptunium-app .np-row:focus-visible {
+  outline-offset: -2px;
+}
+
 /* The selected row keeps an accent bar on its leading edge, so it stays findable while the list scrolls. */
 .neptunium-app .np-row[aria-selected="true"] {
-  background: var(--np-accent-tint);
-  border-color: var(--color-warm-2);
-  box-shadow: inset 3px 0 0 var(--color-warm-2);
+  background: var(--bf-selected);
+  border-color: var(--bf-accent);
+  box-shadow: inset 3px 0 0 var(--bf-accent);
 }
 
 .neptunium-app .np-row-head {
@@ -486,8 +441,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
   max-width: 7.5rem;
   padding: 0.06rem 0.36rem;
   border-radius: 999px;
-  border: 1px solid var(--np-line);
-  font-size: 0.72rem;
+  border: 1px solid var(--bf-line);
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
   white-space: nowrap;
@@ -499,14 +454,14 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-pill-source {
   cursor: help;
-  text-decoration: underline dotted var(--np-line);
+  text-decoration: underline dotted var(--bf-line);
   text-underline-offset: 2px;
 }
 
 .neptunium-app .np-source-badge:hover,
 .neptunium-app .np-pill-source:hover {
   opacity: 1;
-  border-color: var(--color-warm-2);
+  border-color: var(--bf-accent);
 }
 
 .neptunium-app .np-source-third-party {
@@ -514,7 +469,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-source-ours {
-  border-color: var(--np-info-line);
+  border-color: color-mix(in srgb, var(--bf-info) 45%, transparent);
 }
 
 /* The foot pairs the meta line with the pairing tag; the tag never wraps, the meta line yields width. */
@@ -530,7 +485,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-row-meta {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.76rem;
+  font-size: 11px;
   opacity: 0.8;
 }
 
@@ -541,7 +496,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   padding: 0 0.38rem;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 11px;
   line-height: 1.45;
   white-space: nowrap;
 }
@@ -552,9 +507,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-pairing-zh-only,
 .neptunium-app .np-pairing-en-only {
-  color: var(--np-info-text);
-  background: var(--np-info-tint);
-  border-color: var(--np-info-line);
+  color: var(--bf-info);
+  background: color-mix(in srgb, var(--bf-info) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-info) 45%, transparent);
 }
 
 .neptunium-app .np-detail {
@@ -579,9 +534,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
   width: 52px;
   height: 52px;
   object-fit: cover;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 6px;
-  background: var(--np-surface);
+  background: var(--bf-field);
 }
 
 .neptunium-app .np-detail-title-block {
@@ -591,13 +546,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-detail-title {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 16px;
   overflow-wrap: anywhere;
 }
 
 .neptunium-app .np-detail-subtitle {
   margin: 0.15rem 0 0;
-  font-size: 0.85rem;
+  font-size: 12px;
   opacity: 0.8;
 }
 
@@ -619,8 +574,8 @@ body.theme-light .neptunium-app:not(.theme-dark),
   z-index: 1;
   margin-top: auto;
   padding: 0.4rem 0 0.1rem;
-  border-top: 1px solid var(--np-line);
-  background: var(--np-sticky-background);
+  border-top: 1px solid var(--bf-line);
+  background: var(--bf-menu-bg);
 }
 
 /*
@@ -633,10 +588,10 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.4rem;
   margin-left: auto;
   padding: 0.25rem 0.7rem 0.25rem 0.55rem;
-  border: 1px dashed var(--color-warm-2);
+  border: 1px dashed var(--bf-accent);
   border-radius: 999px;
-  background: var(--np-accent-tint);
-  font-size: 0.82rem;
+  background: var(--bf-selected);
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: grab;
@@ -645,7 +600,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-drag-handle:hover {
   border-style: solid;
-  background: color-mix(in srgb, var(--color-warm-2) 28%, transparent);
+  background: var(--bf-selected-hover);
 }
 
 .neptunium-app .np-drag-handle:active {
@@ -667,7 +622,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   gap: 0.3rem;
   min-width: 0;
-  font-size: 0.82rem;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -681,13 +636,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
   grid-template-columns: 110px 1fr;
   gap: 0.2rem 0.6rem;
   margin: 0;
-  font-size: 0.86rem;
+  font-size: 13px;
 }
 
-/* Foundry core colours every `dl dt` with the fixed `--color-light-2`, which vanishes on light parchment. */
+/* Foundry core colours every `dl dt` with the fixed `--color-light-2`, which vanishes on the light theme. */
 .neptunium-app .np-props-grid dt {
   font-weight: 600;
-  color: var(--color-text-primary);
+  color: var(--bf-text);
   opacity: 0.85;
 }
 
@@ -696,7 +651,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-description {
-  border-top: 1px solid var(--np-line);
+  border-top: 1px solid var(--bf-line);
   padding-top: 0.5rem;
   line-height: 1.55;
 }
@@ -710,14 +665,14 @@ body.theme-light .neptunium-app:not(.theme-dark),
   margin: 0.9em 0 0.3em;
   padding: 0;
   border: none;
-  font-size: 0.95rem;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.35;
-  color: var(--color-text-primary);
+  color: var(--bf-text);
 }
 
 .neptunium-app .np-description :is(h1, h2, h3) {
-  font-size: 1.05rem;
+  font-size: 14px;
 }
 
 .neptunium-app .np-description > :first-child {
@@ -733,13 +688,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-snapshot-card {
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 5px;
   padding: 0.6rem 0.75rem;
 }
 
 .neptunium-app .np-snapshot-card.is-active {
-  border-color: var(--np-success-line);
+  border-color: color-mix(in srgb, var(--bf-success) 45%, transparent);
 }
 
 .neptunium-app .np-snapshot-card-head {
@@ -758,7 +713,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-snapshot-time {
-  font-size: 0.82rem;
+  font-size: 12px;
   opacity: 0.85;
   white-space: nowrap;
 }
@@ -770,9 +725,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.5rem;
   margin-top: 0.4rem;
   padding: 0.35rem 0.5rem;
-  border: 1px solid var(--np-warning-line);
+  border: 1px solid color-mix(in srgb, var(--bf-warning) 45%, transparent);
   border-radius: 4px;
-  background: var(--np-warning-tint);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
 }
 
 .neptunium-app .np-snapshot-health .np-pill {
@@ -781,9 +736,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-snapshot-health-detail {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: 12px;
   line-height: 1.4;
-  color: var(--np-warning-text);
+  color: var(--bf-warning);
 }
 
 .neptunium-app .np-snapshot-meta,
@@ -791,7 +746,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-cli-hint,
 .neptunium-app .np-muted {
   margin: 0.25rem 0 0;
-  font-size: 0.84rem;
+  font-size: 12px;
   opacity: 0.85;
 }
 
@@ -806,7 +761,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  font-size: 0.82rem;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -821,20 +776,20 @@ body.theme-light .neptunium-app:not(.theme-dark),
   flex-direction: column;
   align-items: center;
   padding: 0.35rem 0.25rem;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 4px;
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-ability-label {
-  font-size: 0.72rem;
+  font-size: 11px;
   opacity: 0.75;
 }
 
 .neptunium-app .np-section-heading {
   margin: 0.35rem 0 0.25rem;
-  font-size: 0.96rem;
-  border-bottom: 1px solid var(--np-line);
+  font-size: 14px;
+  border-bottom: 1px solid var(--bf-line);
   padding-bottom: 0.2rem;
 }
 
@@ -845,7 +800,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-monster-item {
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 4px;
   padding: 0.45rem 0.6rem;
 }
@@ -860,14 +815,14 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-monster-item-desc p {
   margin: 0.2rem 0;
-  font-size: 0.85rem;
+  font-size: 13px;
   line-height: 1.4;
 }
 
 .neptunium-app .np-spell-ref-list {
   margin: 0.2rem 0 0;
   padding-left: 1.2rem;
-  font-size: 0.85rem;
+  font-size: 13px;
 }
 
 .neptunium-app .np-snapshots-view {
@@ -881,7 +836,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-builder-card {
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 5px;
   padding: 0.55rem 0.75rem;
 }
@@ -889,7 +844,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-builder-summary {
   cursor: pointer;
   font-weight: 600;
-  font-size: 0.94rem;
+  font-size: 14px;
 }
 
 .neptunium-app .np-builder-body {
@@ -909,7 +864,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  font-size: 0.84rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-builder-field-wide {
@@ -941,11 +896,11 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-snapshot-heading,
 .neptunium-app .np-audit-title {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: 14px;
 }
 
 .neptunium-app .np-picker-status {
-  font-size: 0.82rem;
+  font-size: 12px;
   opacity: 0.86;
 }
 
@@ -963,12 +918,12 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.25rem;
   padding: 0.45rem 0.6rem;
   border-radius: 4px;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
 }
 
 .neptunium-app .np-progress-text {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-progress-bar {
@@ -982,12 +937,12 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-pill-archived {
-  background: var(--np-surface);
+  background: var(--bf-field);
 }
 
 .neptunium-app .np-entity-breakdown {
   margin-top: 0.35rem;
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-entity-breakdown summary {
@@ -1000,7 +955,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
   width: 100%;
   border-collapse: collapse;
   margin-top: 0.35rem;
-  font-size: 0.8rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-entity-table th,
@@ -1008,13 +963,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-audit-table th,
 .neptunium-app .np-audit-table td {
   padding: 0.25rem 0.4rem;
-  border-bottom: 1px solid var(--np-line);
+  border-bottom: 1px solid var(--bf-line);
   text-align: left;
   vertical-align: top;
 }
 
 .neptunium-app .np-audit-panel {
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 5px;
   padding: 0.6rem 0.75rem;
   display: flex;
@@ -1028,12 +983,12 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-audit-status-conflict {
-  color: var(--np-error-text);
+  color: var(--bf-danger);
   font-weight: 600;
 }
 
 .neptunium-app .np-audit-status-skipped {
-  color: var(--np-warning-text);
+  color: var(--bf-warning);
 }
 
 .neptunium-app .np-entity-switcher {
@@ -1043,25 +998,25 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   gap: 0.3rem;
   padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--np-line);
+  border-bottom: 1px solid var(--bf-line);
 }
 
 .neptunium-app .np-cat-btn {
   padding: 0.18rem 0.5rem;
-  font-size: 0.78rem;
+  font-size: 12px;
   border-radius: 999px;
   cursor: pointer;
 }
 
 .neptunium-app .np-progression-preview {
-  border-top: 1px solid var(--np-line);
+  border-top: 1px solid var(--bf-line);
   padding-top: 0.3rem;
 }
 
 .neptunium-app .np-progression-list {
   margin: 0.2rem 0 0;
   padding-left: 1.2rem;
-  font-size: 0.83rem;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -1076,7 +1031,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-refresh-heading {
   margin: 0;
-  font-size: 0.94rem;
+  font-size: 14px;
 }
 
 .neptunium-app .np-refresh-toolbar,
@@ -1098,27 +1053,27 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-refresh-doc-meta {
-  font-size: 0.75rem;
+  font-size: 11px;
 }
 
 .neptunium-app .np-refresh-status-visual-changed,
 .neptunium-app .np-refresh-status-text-changed {
-  color: var(--np-info-text);
+  color: var(--bf-info);
 }
 
 .neptunium-app .np-refresh-status-mechanics-changed {
-  color: var(--np-warning-text);
+  color: var(--bf-warning);
 }
 
 .neptunium-app .np-refresh-status-multiple-changed {
-  color: var(--np-mixed-text);
+  color: var(--bf-accent);
   font-weight: 600;
 }
 
 .neptunium-app .np-refresh-status-missing-in-snapshot,
 .neptunium-app .np-refresh-status-unidentified,
 .neptunium-app .np-refresh-status-error {
-  color: var(--np-error-text);
+  color: var(--bf-danger);
 }
 
 .neptunium-app .np-recovery-diff {
@@ -1131,14 +1086,14 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-refresh-report {
   padding: 0.35rem 0.55rem;
   border-radius: 4px;
-  background: var(--np-surface);
-  font-size: 0.82rem;
+  background: var(--bf-field);
+  font-size: 12px;
 }
 
 .neptunium-app .np-refresh-failed-list {
   margin: 0.25rem 0 0;
   padding-left: 1.2rem;
-  color: var(--np-error-text);
+  color: var(--bf-danger);
 }
 
 .neptunium-app .np-review-badge {
@@ -1147,32 +1102,32 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   padding: 0.05rem 0.35rem;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 11px;
   line-height: 1.3;
   font-weight: 600;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
 }
 
 .neptunium-app .np-review-pass {
-  background: var(--np-success-tint);
-  border-color: var(--np-success-line);
-  color: var(--np-success-text);
+  background: color-mix(in srgb, var(--bf-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-success) 45%, transparent);
+  color: var(--bf-success);
 }
 
 .neptunium-app .np-review-fail {
-  background: var(--np-error-tint);
-  border-color: var(--np-error-line);
-  color: var(--np-error-text);
+  background: color-mix(in srgb, var(--bf-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-danger) 45%, transparent);
+  color: var(--bf-danger);
 }
 
 .neptunium-app .np-review-skip {
-  background: var(--np-surface);
+  background: var(--bf-field);
   opacity: 0.85;
 }
 
 .neptunium-app .np-review-curated {
-  background: var(--np-warning-tint);
-  border-color: var(--np-warning-line);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-warning) 45%, transparent);
 }
 
 .neptunium-app .np-review-bar {
@@ -1181,13 +1136,13 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.35rem;
   padding: 0.45rem 0.6rem;
   border-radius: 4px;
-  border: 1px dashed var(--np-line);
-  background: var(--np-surface);
+  border: 1px dashed var(--bf-line);
+  background: var(--bf-field);
 }
 
 .neptunium-app .np-review-hint {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 12px;
   opacity: 0.92;
 }
 
@@ -1200,42 +1155,42 @@ body.theme-light .neptunium-app:not(.theme-dark),
 
 .neptunium-app .np-review-btn {
   padding: 0.18rem 0.5rem;
-  font-size: 0.78rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-review-btn-pass[aria-pressed="true"],
 .neptunium-app .np-review-btn-fail[aria-pressed="true"],
 .neptunium-app .np-review-btn-skip[aria-pressed="true"] {
-  color: var(--np-on-fill);
+  color: var(--bf-primary-text);
   border-color: transparent;
 }
 
 .neptunium-app .np-review-btn-pass[aria-pressed="true"] {
-  background: var(--np-success-fill);
+  background: var(--bf-success);
 }
 
 .neptunium-app .np-review-btn-fail[aria-pressed="true"] {
-  background: var(--np-error-fill);
+  background: var(--bf-danger);
 }
 
 .neptunium-app .np-review-btn-skip[aria-pressed="true"] {
-  background: var(--np-neutral-fill);
+  background: var(--bf-muted);
 }
 
 .neptunium-app .np-review-note {
   flex: 1 1 180px;
   min-width: 140px;
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 
 .neptunium-app .np-review-progress {
-  font-size: 0.78rem;
+  font-size: 12px;
   opacity: 0.82;
 }
 
 .neptunium-app .np-review-pending {
-  background: var(--np-warning-tint);
-  border-color: var(--np-warning-line);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-warning) 45%, transparent);
 }
 
 .neptunium-app .np-delivery-summary {
@@ -1244,9 +1199,9 @@ body.theme-light .neptunium-app:not(.theme-dark),
   gap: 0.25rem;
   padding: 0.35rem 0.55rem;
   border-radius: 4px;
-  border: 1px solid var(--np-line);
-  background: var(--np-surface);
-  font-size: 0.78rem;
+  border: 1px solid var(--bf-line);
+  background: var(--bf-field);
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -1263,7 +1218,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-delivery-external-handover {
-  color: var(--np-info-text);
+  color: var(--bf-info);
 }
 
 .neptunium-app .np-delivery-chip {
@@ -1271,35 +1226,35 @@ body.theme-light .neptunium-app:not(.theme-dark),
   align-items: center;
   padding: 0.05rem 0.38rem;
   border-radius: 999px;
-  font-size: 0.72rem;
-  border: 1px solid var(--np-line);
+  font-size: 11px;
+  border: 1px solid var(--bf-line);
 }
 
 .neptunium-app .np-delivery-external-optin {
-  background: var(--np-info-tint);
-  border-color: var(--np-info-line);
-  color: var(--np-info-text);
+  background: color-mix(in srgb, var(--bf-info) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-info) 45%, transparent);
+  color: var(--bf-info);
 }
 
 .neptunium-app .np-delivery-world {
-  background: var(--np-success-tint);
-  border-color: var(--np-success-line);
-  color: var(--np-success-text);
+  background: color-mix(in srgb, var(--bf-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bf-success) 45%, transparent);
+  color: var(--bf-success);
 }
 
 .neptunium-app .np-delivery-meta {
   opacity: 0.9;
-  font-size: 0.74rem;
+  font-size: 11px;
 }
 
 .neptunium-app .np-delivery-item {
   padding: 0 0.38rem;
-  border: 1px solid var(--np-line);
+  border: 1px solid var(--bf-line);
   border-radius: 999px;
 }
 
 .neptunium-app .np-delivery-rejected {
-  color: var(--np-warning-text);
+  color: var(--bf-warning);
   text-decoration: underline dotted;
   cursor: help;
 }

@@ -258,7 +258,7 @@ export function createNeptuniumBrowserClass(deps) {
   return class NeptuniumBrowserApp extends BaseApp {
     static DEFAULT_OPTIONS = {
       id: "neptunium-browser",
-      classes: ["neptunium-app"],
+      classes: ["neptunium-app", "bifrost-theme"],
       window: {
         title: "NEPTUNIUM.Browser.Title",
         resizable: true,
