@@ -111,14 +111,24 @@ test("inspectSelectedChineseFiles normalizes direct and wrapper folder selection
   });
 
   const wrapped = inspectSelectedChineseFiles([
-    makeFakeFile("README.md", "KuroNeko-local-5etools/README.md", "doc"),
-    makeFakeFile("site.zip", "KuroNeko-local-5etools/5etools-local/site.zip", "zip"),
-    makeFakeFile("manifest.json", "KuroNeko-local-5etools/5etools-local/brew/manifest.json", "{}"),
+    makeFakeFile("README.md", "local-5etools/README.md", "doc"),
+    makeFakeFile("site.zip", "local-5etools/5etools-local/site.zip", "zip"),
+    makeFakeFile("manifest.json", "local-5etools/5etools-local/brew/manifest.json", "{}"),
   ]);
   assert.equal(wrapped.valid, true);
   assert.equal(wrapped.label, "5etools-local");
-  assert.equal(wrapped.rootPrefix, "KuroNeko-local-5etools/5etools-local/");
+  assert.equal(wrapped.rootPrefix, "local-5etools/5etools-local/");
   assert.equal(wrapped.totalFiles, 2);
+
+  const groupedWrapped = inspectSelectedChineseFiles([
+    makeFakeFile("README.md", "KuroNeko/local-5etools/README.md", "doc"),
+    makeFakeFile("site.zip", "KuroNeko/local-5etools/5etools-local/site.zip", "zip"),
+    makeFakeFile("manifest.json", "KuroNeko/local-5etools/5etools-local/brew/manifest.json", "{}"),
+  ]);
+  assert.equal(groupedWrapped.valid, true);
+  assert.equal(groupedWrapped.label, "5etools-local");
+  assert.equal(groupedWrapped.rootPrefix, "KuroNeko/local-5etools/5etools-local/");
+  assert.equal(groupedWrapped.totalFiles, 2);
 
   const missing = inspectSelectedChineseFiles([
     makeFakeFile("manifest.json", "broken-folder/brew/manifest.json", "{}"),
@@ -136,12 +146,12 @@ test("createBrowserFileListFS interoperates cleanly with loadChineseDatasetFromF
   ]);
 
   const files = [
-    makeFakeFile("site.zip", "KuroNeko-local-5etools/5etools-local/site.zip", siteZip),
-    makeFakeFile("manifest.json", "KuroNeko-local-5etools/5etools-local/brew/manifest.json", JSON.stringify({
+    makeFakeFile("site.zip", "local-5etools/5etools-local/site.zip", siteZip),
+    makeFakeFile("manifest.json", "local-5etools/5etools-local/brew/manifest.json", JSON.stringify({
       files: [{ id: "TP.json", ours: false, groups: ["spell"], sources: [{ json: "TP", full: "三方" }] }],
     })),
-    makeFakeFile("TP.json", "KuroNeko-local-5etools/5etools-local/brew/spell/TP.json", '"spell":[{"name":"三方法术","ENG_name":"Third Spell","source":"TP","level":1,"school":"A"}]'),
-    makeFakeFile("Ours.json", "KuroNeko-local-5etools/5etools-local/ours/brew/Ours.json", JSON.stringify({
+    makeFakeFile("TP.json", "local-5etools/5etools-local/brew/spell/TP.json", '"spell":[{"name":"三方法术","ENG_name":"Third Spell","source":"TP","level":1,"school":"A"}]'),
+    makeFakeFile("Ours.json", "local-5etools/5etools-local/ours/brew/Ours.json", JSON.stringify({
       _meta: { sources: [{ json: "Ours", full: "自制" }] },
       spell: [{ name: "自家戏法", source: "Ours", level: 0, school: "V" }],
     })),
@@ -204,7 +214,7 @@ function createMockDirHandle(name, tree) {
 }
 
 test("createDirectoryHandleFS drills into nested 5etools-local folder and readBrowserFileBytes reads ZIP bytes", async () => {
-  const rootHandle = createMockDirHandle("KuroNeko-local-5etools", {
+  const rootHandle = createMockDirHandle("local-5etools", {
     "5etools-local": {
       "site.zip": new Uint8Array([80, 75, 5, 6]),
       ours: {
@@ -222,6 +232,28 @@ test("createDirectoryHandleFS drills into nested 5etools-local folder and readBr
   assert.deepEqual(Array.from(await fs.readBytes("site.zip")), [80, 75, 5, 6]);
   assert.deepEqual(await fs.listJsonFiles("ours/brew"), ["ours/brew/a.json"]);
   assert.equal(fs.label, "5etools-local");
+
+  const outerGroupHandle = createMockDirHandle("KuroNeko", {
+    "local-5etools": {
+      "5etools-local": {
+        "site.zip": new Uint8Array([80, 75, 5, 6]),
+      },
+    },
+  });
+  const outerFs = createDirectoryHandleFS(outerGroupHandle);
+  assert.equal(await outerFs.hasFile("site.zip"), true);
+  assert.equal(outerFs.label, "5etools-local");
+
+  const missingOuterHandle = createMockDirHandle("KuroNeko", {
+    "local-5etools": {
+      "5etools-local": {
+        "README.md": "no site zip",
+      },
+    },
+  });
+  const missingOuterFs = createDirectoryHandleFS(missingOuterHandle);
+  assert.equal(await missingOuterFs.hasFile("site.zip"), false);
+  assert.equal(missingOuterFs.label, "KuroNeko");
 
   const zipData = await readBrowserFileBytes(makeFakeFile("english.zip", "english.zip", new Uint8Array([1, 2, 3])));
   assert.equal(zipData.name, "english.zip");

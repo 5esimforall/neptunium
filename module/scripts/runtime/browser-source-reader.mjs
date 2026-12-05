@@ -187,7 +187,7 @@ function isNotFoundHandleError(error) {
 
 /**
  * Wrap a Chromium File System Access API `FileSystemDirectoryHandle` as a `VirtualSourceFS`.
- * Automatically drills into `5etools-local/` if the user picked the outer wrapper folder.
+ * Automatically drills into `5etools-local/` (or `local-5etools/5etools-local/`) if the user picked an outer wrapper folder.
  * @param {DirectoryHandleLike} dirHandle
  * @returns {VirtualSourceFS}
  */
@@ -207,15 +207,26 @@ export function createDirectoryHandleFS(dirHandle) {
         if (!isNotFoundHandleError(error)) throw error;
       }
       if (typeof dirHandle.getDirectoryHandle === "function") {
-        try {
-          const nested = await dirHandle.getDirectoryHandle("5etools-local");
-          if (typeof nested.getFileHandle === "function") {
-            await nested.getFileHandle("site.zip");
-            effectiveRoot = nested;
-            effectiveLabel = nested.name || effectiveLabel;
+        for (const segments of [["5etools-local"], ["local-5etools", "5etools-local"]]) {
+          try {
+            /** @type {DirectoryHandleLike | null} */
+            let nested = dirHandle;
+            for (const seg of segments) {
+              if (!nested || typeof nested.getDirectoryHandle !== "function") {
+                nested = null;
+                break;
+              }
+              nested = await nested.getDirectoryHandle(seg);
+            }
+            if (nested && typeof nested.getFileHandle === "function") {
+              await nested.getFileHandle("site.zip");
+              effectiveRoot = nested;
+              effectiveLabel = nested.name || effectiveLabel;
+              return effectiveRoot;
+            }
+          } catch (error) {
+            if (!isNotFoundHandleError(error)) throw error;
           }
-        } catch (error) {
-          if (!isNotFoundHandleError(error)) throw error;
         }
       }
     }

@@ -143,7 +143,7 @@ export function normalizeKeyPart(value) {
 
 /**
  * Compute 32-bit FNV-1a hash over UTF-8 bytes of `text`.
- * Matches `KuroNeko-local-5etools` shard bucketing byte-for-byte.
+ * Matches `KuroNeko/local-5etools` shard bucketing byte-for-byte.
  * @param {string} text
  * @returns {number}
  */
