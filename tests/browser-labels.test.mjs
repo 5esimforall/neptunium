@@ -276,7 +276,6 @@ function makeHarness({
       async resolveActiveContext() { return { snapshotId: "snap-labels", storePath: "neptunium-snapshots" }; },
       async loadRecordForKey(key) { return { record: { key }, snapshotId: "snap-labels" }; },
       async prepareSpellDocument() { return preview(spellDoc); },
-      listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
       async importSpellData() { return null; },
       async loadMonsterRecordForKey(key) { return { record: { key }, snapshotId: "snap-labels" }; },
       async prepareMonsterDocument() {
@@ -295,11 +294,9 @@ function makeHarness({
           ? { key: "spell|xphb|fireball", englishName: "Fireball", chineseName: "火球术" }
           : null));
       },
-      listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
       async importMonsterData() { return null; },
       async loadEntityRecordForKey(_prop, key) { return { record: { key }, snapshotId: "snap-labels" }; },
       async prepareEntityDocument(prop) { return { prop, documentName: "Item", ...preview(itemDoc) }; },
-      listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
       async importEntityData() { return null; },
     },
     getSettings: () => ({

@@ -1,6 +1,5 @@
 // @ts-check
 
-import { formatExternalSourceShortLabel } from "../domain/external-automation.mjs";
 import { buildNeptuniumDragData, buildVirtualCompendiumUuid } from "../domain/ecosystem.mjs";
 import { getEntryRowTitle } from "../domain/index-sort.mjs";
 import { LIBRARY_KINDS, PAIRING_STATUSES, RULES_EDITIONS } from "./browser-ui-state.mjs";
@@ -8,9 +7,6 @@ import { createPageNavigator } from "./page-navigator.mjs";
 import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyControls} BrowserBusyControls */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RichHtmlSetter} RichHtmlSetter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CheckboxFacetDescriptor} CheckboxFacetDescriptor */
@@ -28,9 +24,6 @@ import { readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
  * @typedef {import('../../../types/foundry-dnd5e.d.ts').SelectFacetDescriptor<TFacets>} SelectFacetDescriptor
  */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
-/** @typedef {import('../../../types/correspondence.d.ts').DeliverySummary} DeliverySummary */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {(prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null} FindExistingWorldDocument */
@@ -56,17 +49,24 @@ export function translateCode(t, group, code) {
 }
 
 /**
- * Bind Foundry drag-and-drop payload serialization onto a list row or detail portrait/icon.
+ * Text choices a drag carries so the dropped document reads like the preview.
+ * @typedef {{ nameMode: SpellDisplayNameMode, descriptionLanguage: SpellDescriptionLanguage }} EntityTextChoices
+ */
+
+/**
+ * Bind Foundry drag-and-drop payload serialization onto a list row, detail portrait/icon, or drag handle.
+ * With `getTextChoices` the payload carries the browser's current name and description language.
  * @param {HTMLElement} node
  * @param {{
  *   prop: EntityType,
  *   key: string,
  *   getSnapshotId: () => string | null,
  *   findExistingWorldDocument?: FindExistingWorldDocument | null,
+ *   getTextChoices?: (() => EntityTextChoices) | null,
  * }} options
  */
 export function attachEntityDragPayload(node, options) {
-  const { prop, key, getSnapshotId, findExistingWorldDocument = null } = options;
+  const { prop, key, getSnapshotId, findExistingWorldDocument = null, getTextChoices = null } = options;
   node.draggable = true;
   node.ondragstart = event => {
     const snapId = getSnapshotId();
@@ -79,14 +79,15 @@ export function attachEntityDragPayload(node, options) {
       uuid: buildVirtualCompendiumUuid(prop, key),
       snapshotId: snapId,
       existingWorldActorUuid: existing?.uuid ?? null,
+      ...(getTextChoices?.() ?? {}),
     });
     event?.dataTransfer?.setData("text/plain", JSON.stringify(dragData));
   };
 }
 
-/** Name display modes offered by the import controls, in menu order. */
+/** Name display modes offered by the drag bar, in menu order. */
 const NAME_MODES = /** @type {const} */ (["zh", "bilingual", "en"]);
-/** Description languages offered by the import controls, in menu order. */
+/** Description languages offered by the drag bar, in menu order. */
 const DESCRIPTION_LANGUAGES = /** @type {const} */ (["zh", "en", "bilingual"]);
 
 /**
@@ -112,7 +113,7 @@ function buildOptionSelect(el, className, options, currentValue) {
 }
 
 /**
- * Build an import-bar `<label>` whose caption stays on one line next to the control appended after it.
+ * Build a drag-bar `<label>` whose caption stays on one line next to the control appended after it.
  * @param {(tag: string, text?: string | null, cls?: string | null) => HTMLElement} el
  * @param {string} caption
  * @returns {HTMLElement}
@@ -123,71 +124,49 @@ function buildControlLabel(el, caption) {
   return label;
 }
 
-/** Match the destination that the import select will actually display.
- * @param {ImportTargetDescriptor[]} targets @param {string | null | undefined} preferred */
-export function selectedImportTargetId(targets, preferred) {
-  return targets.find(target => target.id === preferred)?.id ?? targets[0]?.id;
-}
-
 /**
- * Build the shared NameMode / DescriptionLanguage / Target / Import control bar for entity detail panes.
- * Tabs return it from `renderDocument`; the shell appends it last so it stays pinned to the pane bottom.
- * `importBusyControls` belongs to the tab's detail pane: each new bar replaces the previous bar's binding, and an
- * action started anywhere in the browser disables the import button currently shown.
+ * Build the bar pinned to the bottom of an entity detail pane: the name and description language that the preview
+ * and every drag of this entry use, and a drag handle that carries the entry. Dragging is how entries enter the
+ * world: the handle, the list row, and the detail image all carry the same payload, and where the drop lands
+ * (a sidebar directory, an actor sheet, a compendium, or the canvas) decides the destination.
+ * Tabs return the bar from `renderDocument`; the shell appends it last.
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   t: (suffix: string) => string,
- *   tf: (suffix: string, data: Record<string, unknown>) => string,
- *   targets: ImportTargetDescriptor[],
- *   noTargetsHint: string,
- *   importButtonLabel: string,
- *   delivery?: DeliverySummary | null,
- *   getNameMode: () => SpellDisplayNameMode,
+ *   prop: EntityType,
+ *   key: string,
+ *   getSnapshotId: () => string | null,
+ *   findExistingWorldDocument?: FindExistingWorldDocument | null,
+ *   getTextChoices: () => EntityTextChoices,
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
- *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
- *   getTargetId?: (() => string | null) | null,
- *   setTargetId?: ((targetId: string) => void) | null,
  *   onPreviewOptionChange: () => void,
- *   busy: BrowserBusyState,
- *   importBusyControls: BrowserBusyControls,
- *   feedback: BrowserFeedback,
- *   onMutationComplete: () => void,
- *   runImport: (targetId: string, importOptions?: ItemImportOptions) => Promise<string>,
  * }} options
  * @returns {HTMLElement}
  */
-export function buildEntityImportControls(options) {
+export function buildEntityDragControls(options) {
   const {
     el,
     t,
-    tf,
-    targets,
-    noTargetsHint,
-    importButtonLabel,
-    delivery = null,
-    getNameMode,
+    prop,
+    key,
+    getSnapshotId,
+    findExistingWorldDocument = null,
+    getTextChoices,
     setNameMode,
-    getDescLang,
     setDescLang,
-    getTargetId = null,
-    setTargetId = null,
     onPreviewOptionChange,
-    busy,
-    importBusyControls,
-    feedback,
-    onMutationComplete,
-    runImport,
   } = options;
 
-  const controls = el("div", null, "np-import-controls");
+  const controls = el("div", null, "np-drag-controls");
+  const current = getTextChoices();
 
   const nameModeLabel = buildControlLabel(el, t("Controls.NameMode"));
   const nameModeSel = buildOptionSelect(
     el,
     "np-select",
     NAME_MODES.map(mode => ({ value: mode, label: t(`NameMode.${mode}`) })),
-    getNameMode(),
+    current.nameMode,
   );
   nameModeSel.onchange = () => {
     const mode = NAME_MODES.find(candidate => candidate === nameModeSel.value);
@@ -202,7 +181,7 @@ export function buildEntityImportControls(options) {
     el,
     "np-select",
     DESCRIPTION_LANGUAGES.map(lang => ({ value: lang, label: t(`DescLang.${lang}`) })),
-    getDescLang(),
+    current.descriptionLanguage,
   );
   descLangSel.onchange = () => {
     const lang = DESCRIPTION_LANGUAGES.find(candidate => candidate === descLangSel.value);
@@ -212,76 +191,14 @@ export function buildEntityImportControls(options) {
   };
   descLangLabel.append(descLangSel);
 
-  // Without a destination the bar explains why instead of showing an empty target list and a dead button.
-  if (targets.length === 0) {
-    importBusyControls.reset();
-    controls.append(nameModeLabel, descLangLabel, el("p", noTargetsHint, "np-import-unavailable"));
-    return controls;
-  }
+  const handle = el("span", null, "np-drag-handle");
+  const grip = el("i", null, "fa-solid fa-grip-vertical");
+  grip.setAttribute("aria-hidden", "true");
+  handle.append(grip, el("span", t("Drag.Handle")));
+  handle.dataset.tooltip = t("Drag.HandleHint");
+  attachEntityDragPayload(handle, { prop, key, getSnapshotId, findExistingWorldDocument, getTextChoices });
 
-  const targetLabel = buildControlLabel(el, t("Controls.Target"));
-  const targetSel = buildOptionSelect(
-    el,
-    "np-select np-target-select",
-    targets.map(target => ({ value: target.id, label: target.label })),
-    selectedImportTargetId(targets, getTargetId?.()),
-  );
-  targetSel.onchange = () => {
-    setTargetId?.(targetSel.value);
-    if (delivery) onPreviewOptionChange();
-  };
-  targetLabel.append(targetSel);
-
-  /** @type {HTMLElement | null} */
-  let externalToggleLabel = null;
-  /** @type {() => boolean | undefined} */
-  let readPreferExternalOverride = () => undefined;
-  const externalAutomation = delivery?.externalAutomation;
-  const pending = delivery?.externalHandoverStatus === "pending";
-  if (externalAutomation && (pending || delivery?.externalHandoverStatus === "available")) {
-    const toggleLabel = el("label", null, "np-control-label np-external-toggle");
-    const toggleInput = /** @type {HTMLInputElement} */ (el("input"));
-    toggleInput.type = "checkbox";
-    toggleInput.checked = false;
-    const preferredLabel = formatExternalSourceShortLabel(externalAutomation.preferredSource) || "CPR";
-    const toggleText = pending
-      ? tf("ExternalAutomation.KeepBase", { source: preferredLabel })
-      : tf("ExternalAutomation.UseExternal", { source: preferredLabel });
-    toggleLabel.append(toggleInput, el("span", toggleText));
-    externalToggleLabel = toggleLabel;
-    readPreferExternalOverride = () => (
-      pending
-        ? (toggleInput.checked ? false : undefined)
-        : (toggleInput.checked ? true : undefined)
-    );
-  }
-
-  const importBtn = /** @type {HTMLButtonElement} */ (el("button", importButtonLabel, "np-btn np-btn-primary"));
-  importBtn.type = "button";
-  importBusyControls.reset();
-  importBusyControls.bind(importBtn);
-  importBtn.onclick = async () => {
-    if (busy.active) return;
-    busy.set(true);
-    feedback.clear();
-    try {
-      const preferExternalAutomation = readPreferExternalOverride();
-      const okMsg = await runImport(
-        targetSel.value,
-        preferExternalAutomation === undefined ? {} : { preferExternalAutomation },
-      );
-      feedback.success(okMsg);
-    } catch (error) {
-      feedback.failure(tf("Error.ImportFailed", { message: error instanceof Error ? error.message : String(error) }));
-    } finally {
-      busy.set(false);
-      onMutationComplete();
-    }
-  };
-
-  controls.append(nameModeLabel, descLangLabel, targetLabel);
-  if (externalToggleLabel) controls.append(externalToggleLabel);
-  controls.append(importBtn);
+  controls.append(nameModeLabel, descLangLabel, handle);
   return controls;
 }
 
@@ -422,7 +339,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  * The filter bar keeps search, `primary` facets, and sort in one row; `more` facets sit behind a More Filters
  * disclosure whose toggle counts the active ones and whose open state persists with the view state, and Clear
  * Filters resets search and every facet. Tab-specific
- * toolbar actions (such as the GM spell review controls) follow Clear Filters in the same row. The import
+ * toolbar actions (such as the GM spell review controls) follow Clear Filters in the same row. The drag
  * bar that `renderDocument` returns is appended last so it can stay pinned to the bottom of the detail pane.
  *
  * @template {{ key: string, chineseName?: string | null, englishName?: string | null, pairingStatus?: string, source: string, library: string }} TEntry
@@ -451,6 +368,7 @@ export function createCommonFacets({ t, editionLabel, libraryLabel, pairingLabel
  *   describeRow: (entry: TEntry) => EntityRowDescription,
  *   createSourceBadge: (rawSource: string, options?: { library?: string, variant?: "row" | "pill" }) => HTMLElement,
  *   findExistingWorldDocument?: FindExistingWorldDocument | null,
+ *   getTextChoices?: (() => EntityTextChoices) | null,
  *   enrichHtml?: HtmlEnricher | null,
  *   fetchPreview: (key: string, entry: TEntry | null) => Promise<TPreview>,
  *   renderDocument: (detailPane: HTMLElement, previewResult: TPreview, state: {
@@ -499,6 +417,7 @@ export function createEntityTabShell(config) {
     describeRow,
     createSourceBadge,
     findExistingWorldDocument = null,
+    getTextChoices = null,
     enrichHtml = null,
     fetchPreview,
     renderDocument,
@@ -950,7 +869,9 @@ export function createEntityTabShell(config) {
     row.type = "button";
     row.dataset.key = entry.key;
     row.setAttribute("role", "option");
-    if (!description.catalogOnly) attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument });
+    if (!description.catalogOnly) {
+      attachEntityDragPayload(row, { prop: description.prop, key: entry.key, getSnapshotId, findExistingWorldDocument, getTextChoices });
+    }
 
     const { name, englishName } = getEntryRowTitle(entry);
     const title = el("strong", null, "np-row-title");

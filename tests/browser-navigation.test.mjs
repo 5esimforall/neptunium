@@ -160,23 +160,23 @@ function makeMonsterPreview(entry) {
 }
 
 /**
- * Browser harness whose registry fetch, spell import, and snapshot activation can be held open by gates.
+ * Browser harness whose registry fetch and snapshot activation can be held open by gates.
  * @param {{
- *   monsterTargets?: Array<{ id: string, kind: string, label: string }>,
  *   isGM?: boolean,
  *   worldRefreshService?: object | null,
+ *   conflicts?: number,
+ *   activeSnapshotId?: string | null,
  * }} [options]
  */
 function createNavigationHarness(options = {}) {
   const {
-    monsterTargets = [{ id: "world", kind: "world", label: "World" }],
     isGM = true,
     worldRefreshService = null,
+    conflicts = 0,
+    activeSnapshotId = "snap-nav",
   } = options;
-  /** @type {{ registry: Promise<unknown> | null, spellImport: Promise<unknown> | null, activation: Promise<unknown> | null }} */
-  const gates = { registry: null, spellImport: null, activation: null };
-  /** @type {string[]} */
-  const imports = [];
+  /** @type {{ registry: Promise<unknown> | null, activation: Promise<unknown> | null }} */
+  const gates = { registry: null, activation: null };
 
   const BrowserCls = createNeptuniumBrowserClass({
     snapshotClient: {
@@ -188,7 +188,7 @@ function createNavigationHarness(options = {}) {
           storePath: "neptunium-snapshots",
           registry: {
             schemaVersion: 1,
-            activeSnapshotId: "snap-nav",
+            activeSnapshotId,
             snapshots: [
               { id: "snap-nav", createdAt: "2026-12-01T00:00:00Z", contentHash: "a".repeat(64), counts: { total: 5, bilingual: 5, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 } },
               { id: "snap-old", createdAt: "2026-11-01T00:00:00Z", contentHash: "b".repeat(64), counts: { total: 5, bilingual: 5, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 } },
@@ -204,7 +204,8 @@ function createNavigationHarness(options = {}) {
           entityTypes: ["spell", "monster"],
           contentHash: "a".repeat(64),
           sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
-          counts: { total: 5, bilingual: 5, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+          counts: { total: 5, bilingual: 5, enOnly: 0, zhOnly: 0, conflicts, withSideData: 0 },
+          indexFactsVersion: 1,
         };
       },
       async fetchSourceCatalog() { return []; },
@@ -216,28 +217,16 @@ function createNavigationHarness(options = {}) {
       async fetchEntityRecord() { return null; },
     },
     importer: {
-      async resolveActiveContext() { return { snapshotId: "snap-nav", storePath: "neptunium-snapshots" }; },
+      async resolveActiveContext() { return { snapshotId: activeSnapshotId, storePath: "neptunium-snapshots" }; },
       async loadRecordForKey(key) { return { record: { key }, snapshotId: "snap-nav" }; },
       async prepareSpellDocument(record) { return makeSpellPreview(SPELLS.find(e => e.key === record.key)); },
-      listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
-      async importSpellData(doc) {
-        imports.push(doc.name);
-        if (gates.spellImport) await gates.spellImport;
-        return { flags: {} };
-      },
       async loadMonsterRecordForKey(key) { return { record: { key }, snapshotId: "snap-nav" }; },
       async prepareMonsterDocument(record) { return makeMonsterPreview(MONSTERS.find(e => e.key === record.key)); },
-      listMonsterImportTargets() { return monsterTargets; },
-      async importMonsterData(doc) {
-        imports.push(doc.name);
-        return null;
-      },
-      listEntityImportTargets() { return []; },
     },
     worldRefreshService,
     getUser: () => ({ isGM }),
     getSettings: () => ({
-      activeSnapshotId: "snap-nav",
+      activeSnapshotId,
       snapshotStorePath: "neptunium-snapshots",
       defaultNameMode: "zh",
       defaultDescriptionLanguage: "zh",
@@ -252,7 +241,7 @@ function createNavigationHarness(options = {}) {
     notify: () => {},
   });
 
-  return { BrowserCls, gates, imports };
+  return { BrowserCls, gates };
 }
 
 /** @param {unknown} view */
@@ -353,98 +342,25 @@ test("a failed first load keeps pending navigation for the next render", async (
   }
 });
 
-test("busy changes reach every tab's import button, including actions started on the snapshots tab", async () => {
-  const restore = installDomStubs();
-  try {
-    const { BrowserCls, gates, imports } = createNavigationHarness();
-    const app = new BrowserCls({ initialTab: "monsters", initialKey: MONSTERS[0].key });
-    const root = await app._renderHTML();
-    await app.navigate({ tab: "spells", key: SPELLS[0].key });
-
-    const spellImport = () => findAll(viewOf(root, "np-spells-view"), n => hasClass(n, "np-btn-primary"))[0];
-    const monsterImport = () => findAll(viewOf(root, "np-monsters-view"), n => hasClass(n, "np-btn-primary"))[0];
-    assert.equal(spellImport().disabled, false);
-    assert.equal(monsterImport().disabled, false);
-
-    // A running spell import disables the hidden monster tab's import button as well
-    const importGate = deferred();
-    gates.spellImport = importGate.promise;
-    const runningImport = spellImport().onclick();
-    assert.equal(spellImport().disabled, true);
-    assert.equal(monsterImport().disabled, true);
-
-    // A click on another tab's import button while busy is rejected
-    await monsterImport().onclick();
-    assert.deepEqual(imports, ["法术0"]);
-
-    importGate.resolve();
-    gates.spellImport = null;
-    await runningImport;
-    assert.equal(spellImport().disabled, false);
-    assert.equal(monsterImport().disabled, false);
-
-    // Snapshot activation shares the busy flag
-    const activationGate = deferred();
-    gates.activation = activationGate.promise;
-    await app.navigate({ tab: "snapshots" });
-    const activateButton = findAll(root, n => hasClass(n, "np-activate-btn"))[0];
-    const runningActivation = activateButton.onclick();
-    assert.equal(spellImport().disabled, true);
-    assert.equal(monsterImport().disabled, true);
-    activationGate.resolve();
-    gates.activation = null;
-    await runningActivation;
-    await app.navigate({ tab: "spells", key: SPELLS[0].key });
-    assert.equal(spellImport().disabled, false, "the reloaded spell preview mounts an enabled import button");
-  } finally {
-    restore();
-  }
-});
-
-test("an import bar without targets explains the missing permission and gains no button when the busy flag clears", async () => {
-  const restore = installDomStubs();
-  try {
-    const { BrowserCls, gates } = createNavigationHarness({ monsterTargets: [] });
-    const app = new BrowserCls({ initialTab: "monsters", initialKey: MONSTERS[0].key });
-    const root = await app._renderHTML();
-    const monsterImport = () => findAll(viewOf(root, "np-monsters-view"), n => hasClass(n, "np-btn-primary"))[0];
-    const monsterHint = () => findAll(viewOf(root, "np-monsters-view"), n => hasClass(n, "np-import-unavailable"))[0];
-    assert.equal(monsterImport(), undefined);
-    assert.equal(monsterHint()?.textContent, "NEPTUNIUM.ImportTargets.None.Actor");
-
-    await app.navigate({ tab: "spells", key: SPELLS[0].key });
-    const importGate = deferred();
-    gates.spellImport = importGate.promise;
-    const spellImport = findAll(viewOf(root, "np-spells-view"), n => hasClass(n, "np-btn-primary"))[0];
-    const runningImport = spellImport.onclick();
-    importGate.resolve();
-    await runningImport;
-    assert.equal(monsterImport(), undefined);
-    assert.ok(monsterHint());
-  } finally {
-    restore();
-  }
-});
-
-test("import controls build name and text selects from their option lists and reject unknown values", async () => {
+test("drag controls build name and text selects from their option lists and reject unknown values", async () => {
   const restore = installDomStubs();
   try {
     const { BrowserCls } = createNavigationHarness();
     const app = new BrowserCls({ initialTab: "spells", initialKey: SPELLS[0].key });
     const root = await app._renderHTML();
-    const controls = () => findAll(viewOf(root, "np-spells-view"), n => hasClass(n, "np-import-controls"))[0];
+    const controls = () => findAll(viewOf(root, "np-spells-view"), n => hasClass(n, "np-drag-controls"))[0];
     const selects = () => findAll(controls(), n => n.tagName === "SELECT");
     const optionValues = select => select.children.map(option => option.value);
     const optionLabels = select => select.children.map(option => option.textContent);
 
-    const [nameSelect, textSelect, targetSelect] = selects();
+    assert.equal(selects().length, 2, "the drag bar has no import target list");
+    const [nameSelect, textSelect] = selects();
     assert.deepEqual(optionValues(nameSelect), ["zh", "bilingual", "en"]);
     assert.deepEqual(optionLabels(nameSelect), ["NEPTUNIUM.NameMode.zh", "NEPTUNIUM.NameMode.bilingual", "NEPTUNIUM.NameMode.en"]);
     assert.equal(nameSelect.value, "zh");
     assert.deepEqual(optionValues(textSelect), ["zh", "en", "bilingual"]);
     assert.deepEqual(optionLabels(textSelect), ["NEPTUNIUM.DescLang.zh", "NEPTUNIUM.DescLang.en", "NEPTUNIUM.DescLang.bilingual"]);
     assert.equal(textSelect.value, "zh");
-    assert.deepEqual(optionValues(targetSelect), ["world"]);
 
     // A valid choice updates the shared preview option once and is remembered across re-renders
     nameSelect.value = "en";
@@ -562,7 +478,7 @@ test("the GM-only World Refresh tab opens for a GM with the service and falls ba
   }
 });
 
-test("the header holds tabs, the snapshot pill, and Reload; the pill opens the Snapshots tab", async () => {
+test("the header keeps browsing tabs on the everyday path and puts management behind More", async () => {
   const restore = installDomStubs();
   try {
     const { BrowserCls } = createNavigationHarness();
@@ -570,23 +486,125 @@ test("the header holds tabs, the snapshot pill, and Reload; the pill opens the S
     const root = await app._renderHTML();
     const header = findAll(root, n => hasClass(n, "np-header"))[0];
     assert.equal(findAll(header, n => hasClass(n, "np-review-toggle-btn")).length, 0, "review controls left the header");
+    const tablist = findAll(header, n => n.getAttribute("role") === "tablist")[0];
+    const management = findAll(header, n => hasClass(n, "np-tabs-management"))[0];
+    const headerRight = findAll(header, n => hasClass(n, "np-header-right"))[0];
+    const more = findAll(header, n => hasClass(n, "np-more-btn"))[0];
+    const pill = findAll(headerRight, n => hasClass(n, "np-snapshot-pill"))[0];
+    const reload = findAll(headerRight, n => hasClass(n, "np-reload-btn"))[0];
+    assert.equal(headerRight.children.at(-1), more, "More holds the right edge of the header");
+    const tab = name => findAll(header, n => hasClass(n, "np-tab-btn") && n.dataset.tab === name)[0];
 
-    const pill = findAll(header, n => hasClass(n, "np-snapshot-pill"))[0];
+    // Closed: the browsing tabs stand alone; management tabs, the snapshot pill, and Reload wait behind More
+    assert.deepEqual(findAll(management, n => hasClass(n, "np-tab-btn")).map(n => n.dataset.tab), ["snapshots", "worldRefresh"]);
+    assert.equal(management.getAttribute("role"), "none");
+    assert.equal(management.hidden, true);
+    assert.equal(pill.hidden, true);
+    assert.equal(reload.hidden, true);
+    assert.equal(tablist.dataset.managementOpen, "false");
+    assert.equal(more.tagName, "BUTTON");
+    assert.equal(more.getAttribute("aria-label"), "NEPTUNIUM.Browser.More");
+    assert.equal(more.getAttribute("aria-controls"), management.id);
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+    assert.equal(more.dataset.tooltip, "NEPTUNIUM.Browser.More");
+    assert.equal(more.dataset.attention, undefined, "a healthy snapshot needs no attention");
+
+    // Opening More keeps the current tab and recedes the browsing tabs
+    more.onclick();
+    assert.equal(app.tab, "spells");
+    assert.equal(management.hidden, false);
+    assert.equal(pill.hidden, false);
+    assert.equal(reload.hidden, false);
+    assert.equal(tablist.dataset.managementOpen, "true");
+    assert.equal(more.getAttribute("aria-expanded"), "true");
+    assert.equal(more.dataset.tooltip, "NEPTUNIUM.Browser.MoreClose");
+
     assert.equal(pill.tagName, "BUTTON");
     assert.equal(pill.textContent, 'NEPTUNIUM.Snapshot.ActiveLabel:{"id":"snap-nav"}');
     assert.equal(pill.dataset.tooltip, "NEPTUNIUM.Snapshot.PillTooltip");
-    pill.onclick();
-    await flush();
-    assert.equal(app.tab, "snapshots");
-    assert.equal(viewOf(root, "np-snapshots-view").hidden, false);
-
-    const reload = findAll(header, n => hasClass(n, "np-reload-btn"))[0];
     assert.equal(reload.textContent, "NEPTUNIUM.Actions.Reload");
     assert.equal(reload.dataset.tooltip, "NEPTUNIUM.Actions.ReloadHint");
 
-    // The browser reports the category it shows so directory buttons can keep it
+    // Closing More from a browsing tab only hides the management tabs
+    more.onclick();
+    assert.equal(app.tab, "spells");
+    assert.equal(management.hidden, true);
+
+    // Clicking a browsing tab while open returns to browsing
     await app.navigate({ tab: "monsters" });
-    assert.equal(app.target, "monsters");
+    more.onclick();
+    tab("compendium").onclick();
+    await flush();
+    assert.equal(app.tab, "compendium");
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+
+    // Navigating to a management tab opens More; closing it returns to the last browsing tab
+    await app.navigate({ tab: "snapshots" });
+    assert.equal(more.getAttribute("aria-expanded"), "true");
+    assert.equal(viewOf(root, "np-snapshots-view").hidden, false);
+    more.onclick();
+    await flush();
+    assert.equal(app.tab, "compendium");
+    assert.equal(management.hidden, true);
+
+    // The pill opens the Snapshots tab
+    more.onclick();
+    pill.onclick();
+    await flush();
+    assert.equal(app.tab, "snapshots");
+
+    // A programmatic navigation to a browsing tab leaves the open state alone
+    await app.navigate({ tab: "monsters" });
+    assert.equal(app.target, "monsters", "directory buttons read the category the browser shows");
+    assert.equal(more.getAttribute("aria-expanded"), "true");
+  } finally {
+    restore();
+  }
+});
+
+test("the closed More toggle marks snapshot state that needs attention, and the audit note shows only with management", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls } = createNavigationHarness({ conflicts: 2 });
+    const app = new BrowserCls({ initialTab: "spells" });
+    const root = await app._renderHTML();
+    const more = findAll(root, n => hasClass(n, "np-more-btn"))[0];
+    const note = viewOf(root, "np-conflict-note");
+    const notice = 'NEPTUNIUM.Snapshot.ConflictNotice:{"count":2}';
+
+    assert.equal(more.dataset.attention, "true");
+    assert.equal(more.dataset.tooltip, notice);
+    assert.equal(note.hidden, true, "browsing tabs stay free of the audit note");
+
+    more.onclick();
+    assert.equal(more.dataset.attention, undefined, "the open management view shows the note itself");
+    assert.equal(note.hidden, false);
+    assert.ok(findAll(note, n => n.textContent === notice).length > 0);
+
+    // The audit button opens the Snapshots tab with management still open
+    findAll(note, n => n.tagName === "BUTTON")[0].onclick();
+    await flush();
+    assert.equal(app.tab, "snapshots");
+    assert.equal(note.hidden, false);
+
+    // A stored management tab reopens with management open
+    const reopened = new BrowserCls({ initialTab: "snapshots" });
+    const reopenedRoot = await reopened._renderHTML();
+    assert.equal(findAll(reopenedRoot, n => hasClass(n, "np-more-btn"))[0].getAttribute("aria-expanded"), "true");
+  } finally {
+    restore();
+  }
+});
+
+test("without an active snapshot the closed More toggle says so", async () => {
+  const restore = installDomStubs();
+  try {
+    const { BrowserCls } = createNavigationHarness({ activeSnapshotId: null });
+    const app = new BrowserCls({ initialTab: "spells" });
+    const root = await app._renderHTML();
+    const more = findAll(root, n => hasClass(n, "np-more-btn"))[0];
+    assert.equal(more.dataset.attention, "true");
+    assert.equal(more.dataset.tooltip, "NEPTUNIUM.Snapshot.None");
   } finally {
     restore();
   }

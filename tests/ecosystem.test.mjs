@@ -334,12 +334,41 @@ test("domain ecosystem helpers construct deterministic virtual IDs, index shapes
     key: fireballEntry.key,
     uuid: fireballShape.uuid,
     snapshotId: "snap-1",
+    nameMode: null,
+    descriptionLanguage: null,
   });
+
+  // Browser drags carry the previewed text choices; unknown values are dropped on both ends
+  const choiceDrag = buildNeptuniumDragData({
+    prop: "spell",
+    key: fireballEntry.key,
+    uuid: fireballShape.uuid,
+    nameMode: "en",
+    descriptionLanguage: "bilingual",
+  });
+  assert.equal(choiceDrag.nameMode, "en");
+  assert.equal(choiceDrag.descriptionLanguage, "bilingual");
+  assert.deepEqual(
+    (({ nameMode, descriptionLanguage }) => ({ nameMode, descriptionLanguage }))(parseNeptuniumDropPayload(choiceDrag, null) ?? {}),
+    { nameMode: "en", descriptionLanguage: "bilingual" },
+  );
+  assert.equal(
+    "nameMode" in buildNeptuniumDragData({
+      prop: "spell", key: fireballEntry.key, uuid: fireballShape.uuid, nameMode: /** @type {any} */ ("fr"),
+    }),
+    false,
+  );
+  assert.deepEqual(
+    (({ nameMode, descriptionLanguage }) => ({ nameMode, descriptionLanguage }))(
+      parseNeptuniumDropPayload({ ...choiceDrag, nameMode: "fr", descriptionLanguage: 3 }, null) ?? {},
+    ),
+    { nameMode: null, descriptionLanguage: null },
+  );
 
   const uuidMap = new Map([[fireballShape.uuid, { prop: /** @type {const} */ ("spell"), key: fireballEntry.key }]]);
   assert.deepEqual(
     parseNeptuniumDropPayload({ type: "Item", uuid: fireballShape.uuid }, uuidMap),
-    { prop: "spell", key: fireballEntry.key, uuid: fireballShape.uuid, snapshotId: null },
+    { prop: "spell", key: fireballEntry.key, uuid: fireballShape.uuid, snapshotId: null, nameMode: null, descriptionLanguage: null },
   );
   assert.deepEqual(
     buildNeptuniumDragData({
@@ -1308,6 +1337,16 @@ test("drop interceptors resolve adaptive (<256) shard buckets via manifest when 
   assert.equal(droppedSpell.name, "火球术");
   assert.equal(droppedSpell.data.flags.neptunium.snapshotId, "snap-adaptive");
   assert.ok(fetchedUrls.includes("/neptunium-snapshots/snap-adaptive/shards/spell/00.json"));
+
+  // A drag from the browser converts with the name mode its preview showed instead of the default setting
+  const droppedEnglishSpell = await AdaptiveItem.fromDropData(buildNeptuniumDragData({
+    prop: "spell",
+    key: spellKey,
+    uuid: buildVirtualCompendiumUuid("spell", spellKey),
+    snapshotId: "snap-adaptive",
+    nameMode: "en",
+  }));
+  assert.equal(droppedEnglishSpell.name, "Fireball");
 
   const droppedMonster = await AdaptiveActor.fromDropData(buildNeptuniumDragData({
     prop: "monster",

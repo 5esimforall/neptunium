@@ -220,15 +220,12 @@ function createBrowserHarness() {
       return { record: { entry: spellByKey.get(key) }, snapshotId: "snap-scroll" };
     },
     async prepareSpellDocument(record) { return makeDocEnvelope("spell", record.entry); },
-    listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importSpellData() { return null; },
     async loadMonsterRecordForKey(key) { return { record: { entry: monsterByKey.get(key) }, snapshotId: "snap-scroll" }; },
     async prepareMonsterDocument(record) { return makeDocEnvelope("monster", record.entry); },
-    listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importMonsterData() { return null; },
     async loadEntityRecordForKey(_prop, key) { return { record: { entry: itemByKey.get(key) }, snapshotId: "snap-scroll" }; },
     async prepareEntityDocument(prop, record) { return makeDocEnvelope(prop, record.entry); },
-    listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importEntityByKey() { return null; },
   };
 
@@ -315,9 +312,9 @@ test("entity tabs preserve list scroll and row DOM nodes on row clicks, re-click
     assert.equal(detailPane.scrollTop, 260);
     assert.equal(listContainer.replaceChildrenCount, replaceBeforeRowClick);
 
-    // 3. Clicking Import and changing NameMode / DescriptionLanguage preserve BOTH list and detail scroll
-    const importBtn = findAll(detailPane, n => hasClass(n, "np-btn-primary"))[0];
-    await importBtn.onclick();
+    // 3. Dragging out and changing NameMode / DescriptionLanguage preserve BOTH list and detail scroll
+    const dragHandle = findAll(detailPane, n => hasClass(n, "np-drag-handle"))[0];
+    dragHandle.ondragstart({ dataTransfer: { setData() {} } });
     assert.equal(listContainer.scrollTop, 420);
     assert.equal(detailPane.scrollTop, 260);
     assert.equal(listContainer.replaceChildrenCount, replaceBeforeRowClick);

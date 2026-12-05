@@ -501,14 +501,6 @@ export type SnapshotEntryResolution =
 export type ResolveSnapshotEntryForDocument =
   (doc: unknown, options?: ResolveSnapshotEntryOptions) => Promise<SnapshotEntryResolution>;
 
-export interface ImportTargetDescriptor {
-  id: string;
-  kind: "world" | "actor" | "pack";
-  label: string;
-  documentId?: string;
-  packId?: string;
-}
-
 /**
  * Outcome feedback for user actions in the Neptunium browser.
  * Completed actions announce through Foundry toasts; failures stay in one dismissible `role="alert"` banner
@@ -1094,7 +1086,6 @@ export interface SpellImporter {
     options?: { snapshotId?: string | null },
   ): Promise<{ record: SpellShardRecord; snapshotId: string }>;
   prepareSpellDocument(record: SpellShardRecord, overrides?: Partial<SpellConversionOptions> & ItemPreparationOptions): Promise<SpellPreviewResult>;
-  listImportTargets(): ImportTargetDescriptor[];
   importSpellData(
     documentData: Dnd5eSpellDocumentData | Dnd5eGenericItemDocumentData,
     targetId?: string,
@@ -1111,7 +1102,6 @@ export interface SpellImporter {
     spellReferences: readonly MonsterSpellReference[],
     options?: { snapshotId?: string | null; rulesEdition?: RulesEdition },
   ): Promise<Array<MonsterSpellReferenceName | null>>;
-  listMonsterImportTargets(): ImportTargetDescriptor[];
   importMonsterData(
     documentData: Dnd5eNpcDocumentData,
     targetId?: string,
@@ -1134,7 +1124,6 @@ export interface SpellImporter {
     record: GenericEntityShardRecord,
     overrides?: Partial<GenericItemConversionOptions> & ItemPreparationOptions & { materializeDependencies?: boolean },
   ): Promise<GenericEntityPreviewResult>;
-  listEntityImportTargets?(entityType: EntityType): ImportTargetDescriptor[];
   importEntityData?(
     entityType: EntityType,
     documentData: GenericEntityDocumentData,

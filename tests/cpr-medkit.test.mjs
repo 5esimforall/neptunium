@@ -177,7 +177,7 @@ test("one-way handover policy, edition and provider priority", () => {
   });
 });
 
-test("import handover, drag-drop createItem hook, and browser preview UI toggle keep CPR/GPS one-way", async () => {
+test("import handover, drag-drop createItem hook, and the browser preview summary keep CPR/GPS one-way", async () => {
   const settings = {
     activeSnapshotId: "snap-1",
     snapshotStorePath: "neptunium-snapshots",
@@ -431,14 +431,11 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
     assert.ok(handoverSummary, "Expected external automation handover summary in detail view");
     assert.ok(handoverSummary.textContent.includes("GPS"));
 
-    const extToggleLabel = allNodes.find(n => n.className.includes("np-external-toggle"));
-    assert.ok(extToggleLabel, "Expected external automation toggle control in detail view");
-    const checkbox = extToggleLabel.children.find(c => c.tagName === "INPUT");
-    checkbox.checked = true; // Opt out of external handover
-    const importBtn = allNodes.find(n => n.tagName === "BUTTON" && n.className.includes("np-btn-primary") && n.textContent === "NEPTUNIUM.Actions.Import");
-    await importBtn.onclick();
-    const latestImported = createdItems.at(-1);
-    assert.equal(getAppliedAutomationSource(latestImported), null, "Checked keep-Neptunium toggle must prevent handover");
+    // Drops decide handover by the world policy and where they land, so the drag bar offers no per-import toggle
+    const dragBar = allNodes.find(n => n.className.includes("np-drag-controls"));
+    assert.ok(dragBar, "Expected the drag bar in the detail view");
+    assert.equal(walk(dragBar).some(n => n.tagName === "INPUT" || n.tagName === "BUTTON"), false);
+    assert.ok(walk(dragBar).some(n => n.className.includes("np-drag-handle")));
   } finally {
     globalThis.document = prevDoc;
     globalThis.HTMLElement = prevHtml;

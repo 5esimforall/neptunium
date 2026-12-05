@@ -333,6 +333,7 @@ test("browser UI state normalization and JSON round-trip handle valid and invali
       detailScrollTop: 25,
     },
   });
+  assert.equal("targetId" in valid, false, "a stored import target from an older version is dropped");
   const roundTripped = parseBrowserUiState(serializeBrowserUiState(valid));
   assert.deepEqual(roundTripped, valid);
 });
@@ -531,12 +532,6 @@ function createSortAndPersistenceHarness({ isGM = true, lang = "en" } = {}) {
         srdSourceUuid: null,
       };
     },
-    listImportTargets() {
-      return [
-        { id: "world", kind: "world", label: "World" },
-        { id: "Actor.mage1", kind: "actor", label: "Actor: Mage" },
-      ];
-    },
     async importSpellData() { return null; },
     async loadMonsterRecordForKey(key) { return { record: monsterByKey.get(key), snapshotId: "snap-ui" }; },
     async prepareMonsterDocument(entry) {
@@ -586,7 +581,6 @@ function createSortAndPersistenceHarness({ isGM = true, lang = "en" } = {}) {
         srdSourceUuid: null,
       };
     },
-    listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importMonsterData() { return null; },
     async loadEntityRecordForKey(_prop, key) { return { record: classByKey.get(key) ?? activeClasses[0], snapshotId: "snap-ui" }; },
     async prepareEntityDocument(_prop, entry) {
@@ -630,7 +624,6 @@ function createSortAndPersistenceHarness({ isGM = true, lang = "en" } = {}) {
         srdSourceUuid: null,
       };
     },
-    listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
   };
 
   const BrowserCls = createNeptuniumBrowserClass({
@@ -792,8 +785,6 @@ test("browser persists UI state across close/reopen on one instance and across r
     spellDetailSelects[0].onchange();
     spellDetailSelects[1].value = "en";
     spellDetailSelects[1].onchange();
-    spellDetailSelects[2].value = "Actor.mage1";
-    spellDetailSelects[2].onchange();
     await flushMicrotasks();
 
     const spellList1 = findAll(spellView1, n => hasClass(n, "np-list"))[0];
@@ -827,7 +818,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     assert.equal(parsedSaved.reviewMode, true);
     assert.equal(parsedSaved.nameMode, "bilingual");
     assert.equal(parsedSaved.descLang, "en");
-    assert.equal(parsedSaved.targetId, "Actor.mage1");
+    assert.equal("targetId" in parsedSaved, false, "the browser no longer keeps an import target");
     assert.equal(parsedSaved.spells.sortMode, "level-asc");
     assert.equal(parsedSaved.spells.reviewSortMode, "pending-first");
     assert.equal(parsedSaved.spells.page, 1);
@@ -871,7 +862,7 @@ test("browser persists UI state across close/reopen on one instance and across r
     const reopenedDetailSelects = findAll(findAll(spellViewReopen, n => hasClass(n, "np-detail"))[0], n => n.tagName === "SELECT");
     assert.equal(reopenedDetailSelects[0].value, "bilingual");
     assert.equal(reopenedDetailSelects[1].value, "en");
-    assert.equal(reopenedDetailSelects[2].value, "Actor.mage1");
+    assert.equal(reopenedDetailSelects.length, 2);
 
     // 3. Brand new BrowserCls instance (simulating full page reload) with Spells tab saved active
     settingsMap.set(`neptunium.${SETTING_BROWSER_UI_STATE_JSON}`, serializeBrowserUiState({

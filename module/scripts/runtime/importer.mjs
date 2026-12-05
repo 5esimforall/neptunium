@@ -53,7 +53,6 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityDocumentData} GenericEntityDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericEntityPreviewResult} GenericEntityPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemAssemblyOptions} ItemAssemblyOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
@@ -595,62 +594,6 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Enumerate unlocked GM compendium pack targets for a given Foundry `documentName`.
-   * @param {"Item" | "Actor" | "RollTable" | "JournalEntry"} documentName
-   * @returns {ImportTargetDescriptor[]}
-   */
-  function listUnlockedPackTargets(documentName) {
-    if (!getUser()?.isGM) return [];
-    const packs = /** @type {FoundryPackLike[]} */ (collectionValues(getPacks()));
-    return packs
-      .filter(pack => pack?.collection && pack.documentName === documentName && !pack.locked)
-      .sort((a, b) => String(a.metadata?.label ?? a.title ?? a.collection)
-        .localeCompare(String(b.metadata?.label ?? b.title ?? b.collection)))
-      .map(pack => {
-        const packLabel = pack.metadata?.label ?? pack.title ?? pack.collection;
-        return {
-          id: `pack:${pack.collection}`,
-          kind: "pack",
-          packId: pack.collection,
-          label: `${localize("NEPTUNIUM.Target.PackPrefix")}: ${packLabel}`,
-        };
-      });
-  }
-
-  /**
-   * Enumerate available Item import destinations (`world`, owned Actors, unlocked GM Item packs).
-   * @returns {ImportTargetDescriptor[]}
-   */
-  function listImportTargets() {
-    /** @type {ImportTargetDescriptor[]} */
-    const targets = [];
-
-    if (canCreateWorldItem()) {
-      targets.push({
-        id: "world",
-        kind: "world",
-        label: localize("NEPTUNIUM.Target.WorldItems"),
-      });
-    }
-
-    const actors = /** @type {FoundryActorLike[]} */ (collectionValues(getActors()));
-    const sortedActors = [...actors]
-      .filter(actor => actor?.id && actor.isOwner)
-      .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
-    for (const actor of sortedActors) {
-      targets.push({
-        id: `actor:${actor.id}`,
-        kind: "actor",
-        documentId: actor.id,
-        label: `${localize("NEPTUNIUM.Target.ActorPrefix")}: ${actor.name}`,
-      });
-    }
-
-    targets.push(...listUnlockedPackTargets("Item"));
-    return targets;
-  }
-
-  /**
    * Wrap DB creation calls cleanly when `externalHandover` is active to suppress duplicate `createItem` hooks.
    * @template T
    * @param {() => Promise<T>} fn
@@ -811,26 +754,6 @@ export function createSpellImporter(deps) {
       warnings: converted.warnings,
       degraded: converted.degraded,
     };
-  }
-
-  /**
-   * Enumerate available monster Actor import destinations (`world` Actors and unlocked GM Actor packs).
-   * @returns {ImportTargetDescriptor[]}
-   */
-  function listMonsterImportTargets() {
-    /** @type {ImportTargetDescriptor[]} */
-    const targets = [];
-
-    if (canCreateWorldActor()) {
-      targets.push({
-        id: "world",
-        kind: "world",
-        label: localize("NEPTUNIUM.Target.WorldActors"),
-      });
-    }
-
-    targets.push(...listUnlockedPackTargets("Actor"));
-    return targets;
   }
 
   /** @type {Map<string, string>} */
@@ -1253,33 +1176,6 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Enumerate available import targets for any M5/M6 entity type (`Item`, `RollTable`, or `JournalEntry`).
-   * @param {EntityType} entityType
-   * @returns {ImportTargetDescriptor[]}
-   */
-  function listEntityImportTargets(entityType) {
-    const docName = getEntityDocumentName(entityType);
-    if (docName === "Actor") return listMonsterImportTargets();
-    if (docName === "Item") return listImportTargets();
-
-    /** @type {ImportTargetDescriptor[]} */
-    const targets = [];
-    if (docName === "RollTable") {
-      if (canCreateWorldTable()) {
-        targets.push({ id: "world", kind: "world", label: localize("NEPTUNIUM.Target.WorldTables") });
-      }
-      targets.push(...listUnlockedPackTargets("RollTable"));
-      return targets;
-    }
-
-    if (canCreateWorldJournal()) {
-      targets.push({ id: "world", kind: "world", label: localize("NEPTUNIUM.Target.WorldJournals") });
-    }
-    targets.push(...listUnlockedPackTargets("JournalEntry"));
-    return targets;
-  }
-
-  /**
    * Materialize converted generic entity data into World Directory, owned Actor (Item only), or unlocked Compendium.
    * @param {EntityType} entityType
    * @param {GenericEntityDocumentData} documentData
@@ -1513,17 +1409,14 @@ export function createSpellImporter(deps) {
     findExistingWorldDocument: entryCatalog.findExistingWorldDocument,
     loadRecordForKey,
     prepareSpellDocument,
-    listImportTargets,
     importSpellData,
     loadMonsterRecordForKey,
     prepareMonsterDocument,
     describeMonsterSpellReferences,
-    listMonsterImportTargets,
     resolveMonsterSpellItems,
     importMonsterData,
     loadEntityRecordForKey,
     prepareEntityDocument,
-    listEntityImportTargets,
     importEntityData,
     importEntityByKey,
     resolveSnapshotEntryForDocument: entryCatalog.resolveSnapshotEntryForDocument,

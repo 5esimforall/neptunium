@@ -94,7 +94,7 @@ function makeShell(options = {}) {
     },
     renderDocument: (pane, previewResult) => {
       pane.append(el("p", `doc:${previewResult.document.flags.neptunium.key}`, "np-test-doc"));
-      return options.withImportBar ? el("div", "import", "np-import-controls") : null;
+      return options.withDragBar ? el("div", "drag", "np-drag-controls") : null;
     },
     initialState: options.initialState ?? (options.initialFilters ? { filters: options.initialFilters } : null),
     onStateChange: () => { env.states += 1; },
@@ -377,13 +377,10 @@ function createBrowserHarness({ snapshotId = "snap-f", isGM = true, indexes = {}
     },
     importer: {
       async resolveActiveContext() { return { snapshotId, storePath: "store" }; },
-      listImportTargets() { return []; },
-      listMonsterImportTargets() { return []; },
       async loadRecordForKey(key) { return { record: records[key], snapshotId }; },
       async prepareSpellDocument(record, opts) { return convertSpellRecord(record, opts); },
       async loadEntityRecordForKey(prop, key) { return { record: records[key] ?? { prop, key }, snapshotId }; },
       async prepareEntityDocument(prop, record) { return docFor(prop, record.key); },
-      listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     },
     getSettings: () => ({
       activeSnapshotId: snapshotId,
@@ -674,15 +671,15 @@ test("restored filters show in the active count while rejected or hidden ones do
   assert.equal(clearButtonOf(primaryOnly.element).disabled, false);
 });
 
-test("the shell appends the tab's import bar after the document so it can pin to the pane bottom", async () => {
-  const { shell } = makeShell({ withImportBar: true });
+test("the shell appends the tab's drag bar after the document so it can pin to the pane bottom", async () => {
+  const { shell } = makeShell({ withDragBar: true });
   shell.setEntries(ENTRIES);
   await shell.loadPreview("a");
   const pane = detailOf(shell.element);
-  assert.deepEqual(pane.children.map(child => child.className), ["np-test-doc", "np-import-controls"]);
+  assert.deepEqual(pane.children.map(child => child.className), ["np-test-doc", "np-drag-controls"]);
 });
 
-test("compendium documents end with the import bar and its captions sit in single-line spans", async () => {
+test("compendium documents end with the drag bar and its captions sit in single-line spans", async () => {
   const restore = installDomStubs();
   try {
     const BrowserCls = createBrowserHarness({
@@ -694,28 +691,30 @@ test("compendium documents end with the import bar and its captions sit in singl
     const pane = () => findAll(view, n => hasClass(n, "np-detail"))[0];
     const lastChild = () => pane().children.at(-1);
 
-    assert.ok(hasClass(lastChild(), "np-import-controls"), "journal previews end with the import bar");
+    assert.ok(hasClass(lastChild(), "np-drag-controls"), "journal previews end with the drag bar");
     assert.deepEqual(
       findAll(lastChild(), n => hasClass(n, "np-control-label-text")).map(n => n.textContent),
-      ["NEPTUNIUM.Controls.NameMode", "NEPTUNIUM.Controls.DescriptionLanguage", "NEPTUNIUM.Controls.Target"],
+      ["NEPTUNIUM.Controls.NameMode", "NEPTUNIUM.Controls.DescriptionLanguage"],
     );
 
     await app.navigate({ tab: "class", key: "class|xphb|fighter" });
-    assert.ok(hasClass(lastChild(), "np-import-controls"), "item previews end with the import bar");
+    assert.ok(hasClass(lastChild(), "np-drag-controls"), "item previews end with the drag bar");
     assert.ok(findAll(pane(), n => hasClass(n, "np-progression-list")).length === 1);
   } finally {
     restore();
   }
 });
 
-test("stylesheet pins the import bar, keeps captions on one line, and collapses hidden filter controls", async () => {
+test("stylesheet pins the drag bar, keeps captions on one line, and collapses hidden filter controls", async () => {
   const css = (await readFile(new URL("../module/styles/neptunium.css", import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
   /** Concatenate the declarations of every rule whose selector list ends with `selector`. */
   const rule = selector => [...css.matchAll(new RegExp(`\\.neptunium-app ${selector.replace(/[.[\]()]/g, "\\$&")} \\{([^}]*)\\}`, "g"))]
     .map(match => match[1])
     .join("");
-  assert.match(rule(".np-import-controls"), /position: sticky;[\s\S]*bottom: 0;/);
-  assert.match(rule(".np-import-controls"), /background: var\(--np-sticky-background\);/);
+  assert.match(rule(".np-drag-controls"), /position: sticky;[\s\S]*bottom: 0;/);
+  assert.match(rule(".np-drag-controls"), /background: var\(--np-sticky-background\);/);
+  assert.match(rule(".np-drag-handle"), /cursor: grab;/);
+  assert.match(rule(".np-tabs[data-management-open=\"true\"] > .np-tab-btn"), /opacity: 0\.5;/);
   assert.match(rule(".np-control-label"), /white-space: nowrap;/);
   assert.match(rule(".np-control-label-text"), /white-space: nowrap;/);
   assert.match(rule(".np-filter-bar [hidden]"), /display: none;/);
@@ -860,7 +859,7 @@ test("catalog-only categories expose raw records without a fake native import or
     const view = viewOf(root,"np-compendium-view");
     assert.ok(findAll(view,n=>hasClass(n,"np-row")).some(row=>row.dataset.key===entry.key && !row.draggable));
     assert.ok(findAll(detailOf(view),n=>n.tagName==="PRE")[0].textContent.includes("Coach"));
-    assert.equal(findAll(detailOf(view),n=>hasClass(n,"np-import-controls")).length,0);
+    assert.equal(findAll(detailOf(view),n=>hasClass(n,"np-drag-controls")).length,0);
   } finally {restore();}
 });
 
@@ -870,6 +869,8 @@ test("a catalog conflict opens the audit with the excluded row, its name and loc
     const audit = [{ library:"official",prop:"spell",source:"PHB",status:"conflict",reason:"duplicate-canonical-key",englishName:"Same Key",chineseName:"" }];
     const app = new (createBrowserHarness({audit}))({initialTab:"spells"});
     const root = await app._renderHTML();const banner = viewOf(root,"np-conflict-note");
+    assert.equal(banner.hidden,true,"the audit note waits behind More on browsing tabs");
+    findAll(root,n=>hasClass(n,"np-more-btn"))[0].onclick();
     assert.equal(banner.hidden,false);
     findAll(banner,n=>n.tagName==="BUTTON")[0].onclick();await flush();
     assert.equal(app.tab,"snapshots");

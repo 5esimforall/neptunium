@@ -28,6 +28,7 @@ import { physicalItemIndexIdentity, virtualIndexIdentifier, virtualIndexSource }
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchEntities} NeptuniumGlobalSearchEntities */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').NeptuniumGlobalSearchLibraries} NeptuniumGlobalSearchLibraries */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualGenericIndexDocument} VirtualGenericIndexDocument */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').VirtualMonsterIndexDocument} VirtualMonsterIndexDocument */
@@ -440,14 +441,35 @@ export function reconstructGenericEntityIndexShape(entry, options = {}) {
 }
 
 /**
+ * A Neptunium drop payload: the dropped entry, the snapshot it came from, and the text choices it was previewed with.
+ * @typedef {{
+ *   prop: EntityType,
+ *   key: string,
+ *   uuid: string,
+ *   snapshotId: string | null,
+ *   nameMode: SpellDisplayNameMode | null,
+ *   descriptionLanguage: SpellDescriptionLanguage | null,
+ * }} NeptuniumDropPayload
+ */
+
+/** Name display modes a drag payload may request. */
+const DRAG_NAME_MODES = /** @type {ReadonlySet<string>} */ (new Set(["zh", "bilingual", "en"]));
+/** Description languages a drag payload may request. */
+const DRAG_DESCRIPTION_LANGUAGES = /** @type {ReadonlySet<string>} */ (new Set(["zh", "en", "bilingual"]));
+
+/**
  * Build drag/drop payload for a virtual Neptunium search item.
  * Reuses an existing visible world Actor directly for monsters when available.
+ * `nameMode` and `descriptionLanguage` carry the text choices the browser previewed, so the dropped document
+ * matches the preview; payloads without them convert with the user's default settings.
  * @param {{
  *   prop: EntityType,
  *   key: string,
  *   uuid: string,
  *   snapshotId?: string | null,
  *   existingWorldActorUuid?: string | null,
+ *   nameMode?: SpellDisplayNameMode | null,
+ *   descriptionLanguage?: SpellDescriptionLanguage | null,
  * }} params
  * @returns {Record<string, unknown>}
  */
@@ -457,6 +479,8 @@ export function buildNeptuniumDragData({
   uuid,
   snapshotId = null,
   existingWorldActorUuid = null,
+  nameMode = null,
+  descriptionLanguage = null,
 }) {
   if (prop === "monster" && typeof existingWorldActorUuid === "string" && existingWorldActorUuid.trim()) {
     return {
@@ -471,20 +495,29 @@ export function buildNeptuniumDragData({
     prop,
     key,
     ...(snapshotId ? { snapshotId } : {}),
+    ...(nameMode && DRAG_NAME_MODES.has(nameMode) ? { nameMode } : {}),
+    ...(descriptionLanguage && DRAG_DESCRIPTION_LANGUAGES.has(descriptionLanguage) ? { descriptionLanguage } : {}),
   };
 }
 
 /**
  * Parse and validate an incoming Foundry `fromDropData` payload for any virtual Neptunium document.
  * Supports both explicit `{ neptunium: true, prop, key }` payloads and stripped `{ type, uuid }` payloads.
+ * Payloads may also carry the previewed `nameMode` and `descriptionLanguage`; missing or unknown values read as `null`.
  * @param {unknown} data
  * @param {ReadonlyMap<string, { prop: EntityType, key: string }> | ((uuid: string) => { prop: EntityType, key: string } | null | undefined) | null | undefined} uuidLookup
- * @returns {{ prop: EntityType, key: string, uuid: string, snapshotId: string | null } | null}
+ * @returns {NeptuniumDropPayload | null}
  */
 export function parseNeptuniumDropPayload(data, uuidLookup) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const obj = /** @type {Record<string, unknown>} */ (data);
   const snapshotId = typeof obj.snapshotId === "string" && obj.snapshotId.trim() ? obj.snapshotId.trim() : null;
+  const nameMode = typeof obj.nameMode === "string" && DRAG_NAME_MODES.has(obj.nameMode)
+    ? /** @type {SpellDisplayNameMode} */ (obj.nameMode)
+    : null;
+  const descriptionLanguage = typeof obj.descriptionLanguage === "string" && DRAG_DESCRIPTION_LANGUAGES.has(obj.descriptionLanguage)
+    ? /** @type {SpellDescriptionLanguage} */ (obj.descriptionLanguage)
+    : null;
 
   if (obj.neptunium === true && typeof obj.prop === "string" && obj.prop in VIRTUAL_PACK_BY_PROP) {
     const prop = /** @type {EntityType} */ (obj.prop);
@@ -495,7 +528,7 @@ export function parseNeptuniumDropPayload(data, uuidLookup) {
     const uuid = typeof obj.uuid === "string" && obj.uuid.trim()
       ? obj.uuid.trim()
       : buildVirtualCompendiumUuid(prop, key);
-    return { prop, key, uuid, snapshotId };
+    return { prop, key, uuid, snapshotId, nameMode, descriptionLanguage };
   }
 
   const parsed = parseVirtualCompendiumUuid(obj.uuid);
@@ -517,6 +550,8 @@ export function parseNeptuniumDropPayload(data, uuidLookup) {
     key: entry.key,
     uuid: canonical,
     snapshotId,
+    nameMode,
+    descriptionLanguage,
   };
 }
 

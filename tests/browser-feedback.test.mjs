@@ -86,11 +86,11 @@ const SNAPSHOT_COUNTS = { total: 1, bilingual: 1, enOnly: 0, zhOnly: 0, conflict
 /**
  * Browser harness whose snapshot, import, and activation outcomes are switched through `failures`.
  */
-function createFeedbackHarness({ targets = [{ id: "world", kind: "world", label: "World" }] } = {}) {
+function createFeedbackHarness() {
   /** @type {Array<{ level: string, msg: string }>} */
   const toasts = [];
-  /** @type {{ manifest: string | null, spellImport: string | null, activation: string | null, tableIndex: string | null }} */
-  const failures = { manifest: null, spellImport: null, activation: null, tableIndex: null };
+  /** @type {{ manifest: string | null, activation: string | null, tableIndex: string | null }} */
+  const failures = { manifest: null, activation: null, tableIndex: null };
 
   const BrowserCls = createNeptuniumBrowserClass({
     snapshotClient: {
@@ -136,16 +136,8 @@ function createFeedbackHarness({ targets = [{ id: "world", kind: "world", label:
       async resolveActiveContext() { return { snapshotId: "snap-a", storePath: "neptunium-snapshots" }; },
       async loadRecordForKey(key) { return { record: { key }, snapshotId: "snap-a" }; },
       async prepareSpellDocument() { return makeSpellPreview(); },
-      listImportTargets() { return targets; },
-      async importSpellData() {
-        if (failures.spellImport) throw new Error(failures.spellImport);
-        return { flags: {} };
-      },
       async loadMonsterRecordForKey() { throw new Error("unused"); },
       async prepareMonsterDocument() { throw new Error("unused"); },
-      listMonsterImportTargets() { return []; },
-      async importMonsterData() { return null; },
-      listEntityImportTargets() { return []; },
     },
     getUser: () => ({ isGM: true }),
     getSettings: () => ({
@@ -181,7 +173,7 @@ test("browser announces success through toasts only and keeps one dismissible al
   const restore = installDomStubs();
   try {
     const { BrowserCls, toasts, failures } = createFeedbackHarness();
-    const app = new BrowserCls({ initialTab: "spells", initialKey: SPELL.key });
+    const app = new BrowserCls({ initialTab: "snapshots" });
     const root = await app._renderHTML();
 
     const banner = getErrorBanner(root);
@@ -189,82 +181,109 @@ test("browser announces success through toasts only and keeps one dismissible al
     assert.equal(banner.hidden, true);
     assert.equal(findAll(root, n => hasClass(n, "np-status-banner")).length, 0, "success has no status banner");
 
-    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
-    const importButton = () => findAll(spellView, n => hasClass(n, "np-btn-primary"))[0];
+    const activateButton = () => findAll(root, n => hasClass(n, "np-activate-btn"))[0];
     const tabButtons = findAll(root, n => hasClass(n, "np-tab-btn"));
+    const snapshotsTab = tabButtons.find(button => button.dataset.tab === "snapshots");
+    const spellsTab = tabButtons.find(button => button.dataset.tab === "spells");
 
     // Success: one info toast, no banner
-    await importButton().onclick();
-    assert.deepEqual(toasts, [{ level: "info", msg: 'NEPTUNIUM.Notice.Imported:{"name":"火球术"}' }]);
+    await activateButton().onclick();
+    assert.deepEqual(toasts, [{ level: "info", msg: 'NEPTUNIUM.Notice.SnapshotActivated:{"id":"snap-b"}' }]);
     assert.equal(banner.hidden, true);
 
     // Failure: banner only, no duplicate error toast
-    failures.spellImport = "Compendium is locked";
-    await importButton().onclick();
+    failures.activation = "Snapshot snap-b is missing its manifest";
+    await activateButton().onclick();
     assert.equal(banner.hidden, false);
-    assert.equal(bannerMessage(banner), 'NEPTUNIUM.Error.ImportFailed:{"message":"Compendium is locked"}',
-      "import failures are framed by a localized prefix");
+    assert.equal(bannerMessage(banner), "Snapshot snap-b is missing its manifest");
     assert.equal(toasts.length, 1, "failures stay in the banner without a toast");
 
     // Browsing without starting an action keeps the failure visible
-    tabButtons[0].onclick();
+    snapshotsTab.onclick();
     await flush();
-    findAll(spellView, n => hasClass(n, "np-row"))[0].onclick();
-    await flush();
-    assert.equal(banner.hidden, false, "re-selecting the current tab or a row is not an action");
+    assert.equal(banner.hidden, false, "re-selecting the current tab is not an action");
 
     // Dismiss hides the banner and returns focus to the active tab button
     const dismissButton = findAll(banner, n => hasClass(n, "np-error-banner-dismiss"))[0];
     assert.equal(dismissButton.getAttribute("aria-label"), "NEPTUNIUM.Actions.DismissError");
-    const focusBefore = tabButtons[0].focusCount;
+    const focusBefore = snapshotsTab.focusCount;
     dismissButton.onclick();
     assert.equal(banner.hidden, true);
     assert.equal(bannerMessage(banner), "");
-    assert.equal(tabButtons[0].focusCount, focusBefore + 1);
+    assert.equal(snapshotsTab.focusCount, focusBefore + 1);
 
     // Switching tab clears the failure
-    await importButton().onclick();
+    await activateButton().onclick();
     assert.equal(banner.hidden, false);
-    tabButtons[1].onclick();
+    spellsTab.onclick();
     await flush();
     assert.equal(banner.hidden, true);
 
     // The next action clears the failure as it starts, then reports its own outcome
-    tabButtons[0].onclick();
+    snapshotsTab.onclick();
     await flush();
-    await importButton().onclick();
+    await activateButton().onclick();
     assert.equal(banner.hidden, false);
-    failures.spellImport = null;
-    const pendingImport = importButton().onclick();
+    failures.activation = null;
+    const pendingActivation = activateButton().onclick();
     assert.equal(banner.hidden, true, "failure clears when the next action starts");
-    await pendingImport;
+    await pendingActivation;
     assert.equal(banner.hidden, true);
     assert.deepEqual(toasts.map(toast => toast.level), ["info", "info"]);
 
     // A new failure replaces the previous message instead of stacking banners
-    failures.spellImport = "first";
-    await importButton().onclick();
-    failures.spellImport = "second";
-    await importButton().onclick();
+    failures.activation = "first";
+    await activateButton().onclick();
+    failures.activation = "second";
+    await activateButton().onclick();
     assert.equal(findAll(root, n => hasClass(n, "np-error-banner")).length, 1);
-    assert.equal(bannerMessage(banner), 'NEPTUNIUM.Error.ImportFailed:{"message":"second"}');
+    assert.equal(bannerMessage(banner), "second");
   } finally {
     restore();
   }
 });
 
-test("an import bar without destinations explains why instead of offering an empty list and a dead button", async () => {
+test("the drag bar offers name and text choices and every drag carries the choices the preview shows", async () => {
   const restore = installDomStubs();
   try {
-    const { BrowserCls } = createFeedbackHarness({ targets: [] });
+    const { BrowserCls } = createFeedbackHarness();
     const app = new BrowserCls({ initialTab: "spells", initialKey: SPELL.key });
     const root = await app._renderHTML();
-    const bar = findAll(root, n => hasClass(n, "np-import-controls"))[0];
-    assert.ok(bar, "the import bar still offers the name and description options");
-    assert.equal(findAll(bar, n => hasClass(n, "np-target-select")).length, 0);
-    assert.equal(findAll(bar, n => n.tagName === "BUTTON").length, 0);
-    assert.equal(findAll(bar, n => hasClass(n, "np-import-unavailable"))[0]?.textContent, "NEPTUNIUM.ImportTargets.None.Item");
-    assert.equal(findAll(bar, n => n.tagName === "SELECT").length, 2);
+    const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
+    const bar = () => findAll(spellView, n => hasClass(n, "np-drag-controls"))[0];
+    assert.ok(bar(), "the detail pane ends with the drag bar");
+    assert.equal(findAll(bar(), n => n.tagName === "BUTTON").length, 0, "the bar has no import button");
+    assert.equal(findAll(bar(), n => n.tagName === "SELECT").length, 2);
+    const handle = findAll(bar(), n => hasClass(n, "np-drag-handle"))[0];
+    assert.equal(handle.draggable, true);
+    assert.equal(handle.dataset.tooltip, "NEPTUNIUM.Drag.HandleHint");
+    assert.ok(findAll(handle, n => n.textContent === "NEPTUNIUM.Drag.Handle").length > 0);
+
+    /** @param {{ ondragstart: (event: unknown) => void }} node */
+    const dragPayload = node => {
+      let payload = "";
+      node.ondragstart({ dataTransfer: { setData: (_type, value) => { payload = value; } } });
+      return JSON.parse(payload);
+    };
+    assert.deepEqual(
+      { nameMode: dragPayload(handle).nameMode, descriptionLanguage: dragPayload(handle).descriptionLanguage },
+      { nameMode: "zh", descriptionLanguage: "zh" },
+    );
+
+    const [nameSelect, textSelect] = findAll(bar(), n => n.tagName === "SELECT");
+    nameSelect.value = "en";
+    nameSelect.onchange();
+    textSelect.value = "bilingual";
+    textSelect.onchange();
+    await flush();
+
+    const row = findAll(spellView, n => hasClass(n, "np-row"))[0];
+    const rowPayload = dragPayload(row);
+    assert.equal(rowPayload.key, SPELL.key);
+    assert.equal(rowPayload.nameMode, "en", "a list row drags the name mode chosen in the bar");
+    assert.equal(rowPayload.descriptionLanguage, "bilingual");
+    const newHandle = findAll(bar(), n => hasClass(n, "np-drag-handle"))[0];
+    assert.equal(dragPayload(newHandle).nameMode, "en", "the re-rendered handle keeps the choice");
   } finally {
     restore();
   }

@@ -278,7 +278,6 @@ function buildTestBrowser({ sourceCatalogEntries = [], lang = "cn" } = {}) {
         rulesEdition: "2024",
       });
     },
-    listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importSpellData() { return null; },
     async loadMonsterRecordForKey(key) {
       return { record: { key }, snapshotId: "snap-1" };
@@ -305,7 +304,6 @@ function buildTestBrowser({ sourceCatalogEntries = [], lang = "cn" } = {}) {
         rulesEdition: "2024",
       });
     },
-    listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
     async importMonsterData() { return null; },
   };
 

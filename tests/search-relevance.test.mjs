@@ -237,9 +237,7 @@ function createRelevanceBrowser({ preferredEdition = "2024" } = {}) {
       async resolveActiveContext() { return { snapshotId: "snap-r", storePath: "store" }; },
       async loadRecordForKey(key) { return { record: FIREBALL_SPELLS.find(entry => entry.key === key), snapshotId: "snap-r" }; },
       async prepareSpellDocument(record) { return spellDoc(record); },
-      listImportTargets() { return []; },
       async loadMonsterRecordForKey() { throw new Error("no monster preview"); },
-      listMonsterImportTargets() { return []; },
     },
     getSettings: () => ({
       activeSnapshotId: "snap-r",

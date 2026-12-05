@@ -276,15 +276,12 @@ test("config-driven generic entity browser switches categories, focuses entries,
         async resolveActiveContext() { return { snapshotId: "snap-m5", storePath: "neptunium-snapshots" }; },
         async loadRecordForKey() { throw new Error("unused"); },
         async prepareSpellDocument() { throw new Error("unused"); },
-        listImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
         async importSpellData() { return null; },
         async loadMonsterRecordForKey() { throw new Error("unused"); },
         async prepareMonsterDocument() { throw new Error("unused"); },
-        listMonsterImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
         async importMonsterData() { return null; },
         async loadEntityRecordForKey(_prop, key) { return { record: { key }, snapshotId: "snap-m5" }; },
         async prepareEntityDocument(_prop, record) { return previewDocs[record.key]; },
-        listEntityImportTargets() { return [{ id: "world", kind: "world", label: "World" }]; },
         async importEntityData(prop, doc, targetId) {
           importedCalls.push({ prop, name: doc.name, targetId });
           return { name: doc.name };
@@ -335,12 +332,15 @@ test("config-driven generic entity browser switches categories, focuses entries,
     const levelAllOption = findAll(compendiumView, n => n.tagName === "OPTION" && n.textContent === "NEPTUNIUM.Filter.ClassLevelAll");
     assert.ok(levelAllOption.length >= 1, "Generic entity level filter must use NEPTUNIUM.Filter.ClassLevelAll");
 
-    // Clicking import imports using importEntityData
-    const importBtn = findAll(compendiumView, n => hasClass(n, "np-btn-primary"))[0];
-    await importBtn.onclick();
-    assert.equal(importedCalls.length, 1);
-    assert.equal(importedCalls[0].prop, "class");
-    assert.equal(importedCalls[0].name, "战士");
+    // The drag handle carries the class entry with the previewed text choices; the browser imports nothing itself
+    const dragHandle = findAll(compendiumView, n => hasClass(n, "np-drag-handle"))[0];
+    dragHandle.ondragstart({ dataTransfer: { setData(_m, v) { dragStr = v; } } });
+    assert.deepEqual(
+      (({ type, prop, key, nameMode, descriptionLanguage }) => ({ type, prop, key, nameMode, descriptionLanguage }))(JSON.parse(dragStr)),
+      { type: "Item", prop: "class", key: "class|xphb|fighter", nameMode: "zh", descriptionLanguage: "zh" },
+    );
+    assert.equal(findAll(compendiumView, n => hasClass(n, "np-btn-primary")).length, 0);
+    assert.equal(importedCalls.length, 0);
   } finally {
     restore();
   }

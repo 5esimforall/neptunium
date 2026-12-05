@@ -32,6 +32,13 @@ export const SETTING_BROWSER_UI_STATE_JSON = "browserUiStateJson";
 
 /** @type {readonly BrowserTopTab[]} */
 export const BROWSER_TOP_TABS = Object.freeze(["spells", "monsters", "compendium", "snapshots", "worldRefresh"]);
+
+/**
+ * Tabs that manage the snapshot store and world documents rather than browse entries. The header keeps them behind
+ * its More toggle so the browsing tabs form the everyday path.
+ * @type {ReadonlySet<BrowserTopTab>}
+ */
+export const BROWSER_MANAGEMENT_TABS = new Set(["snapshots", "worldRefresh"]);
 const ACTIVE_TABS = /** @type {ReadonlySet<string>} */ (new Set(BROWSER_TOP_TABS));
 const NAME_MODES = new Set(["zh", "bilingual", "en"]);
 const DESC_LANGS = new Set(["zh", "en", "bilingual"]);
@@ -80,7 +87,6 @@ export const PAIRING_STATUSES = /** @type {ReadonlySet<string>} */ (new Set(["bi
  *   reviewMode: boolean,
  *   nameMode: SpellDisplayNameMode | null,
  *   descLang: SpellDescriptionLanguage | null,
- *   targetId: string | null,
  *   spells: BrowserSpellsTabState,
  *   monsters: BrowserMonstersTabState,
  *   compendium: BrowserCompendiumTabState,
@@ -182,7 +188,6 @@ export function createDefaultBrowserUiState() {
     reviewMode: false,
     nameMode: null,
     descLang: null,
-    targetId: null,
     spells: {
       filters: {
         text: "",
@@ -285,7 +290,6 @@ export function normalizeBrowserUiState(raw) {
     descLang: typeof obj.descLang === "string" && DESC_LANGS.has(obj.descLang)
       ? /** @type {SpellDescriptionLanguage} */ (obj.descLang)
       : null,
-    targetId: normalizeNullableString(obj.targetId),
     spells: {
       filters: {
         text: normalizeTextString(spellsFilters?.text),

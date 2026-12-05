@@ -875,11 +875,16 @@ export function createNeptuniumEcosystemBridge(deps) {
           if (!targetSnapshotId) {
             throw new Error(localize("NEPTUNIUM.Snapshot.None"));
           }
+          // Text choices the browser previewed; payloads without them convert with the default settings.
+          const textOptions = {
+            ...(matched.nameMode ? { nameMode: matched.nameMode } : {}),
+            ...(matched.descriptionLanguage ? { descriptionLanguage: matched.descriptionLanguage } : {}),
+          };
 
           if (matched.prop === "spell") {
             const indexEntry = preparedSpellById.get(buildVirtualEntryId(matched.key)) ?? null;
             const { record } = await importer.loadRecordForKey(matched.key, indexEntry, { snapshotId: targetSnapshotId });
-            const prepared = await importer.prepareSpellDocument(record, { snapshotId: targetSnapshotId });
+            const prepared = await importer.prepareSpellDocument(record, { snapshotId: targetSnapshotId, ...textOptions });
             sanitizeVirtualProvenance(prepared.document);
             if (typeof DocumentClass === "function") {
               const Ctor = /** @type {new (data: Record<string, unknown>) => unknown} */ (DocumentClass);
@@ -916,6 +921,7 @@ export function createNeptuniumEcosystemBridge(deps) {
                   const prepared = await prepareEntity(matched.prop, record, {
                     snapshotId: targetSnapshotId,
                     materializeDependencies: false,
+                    ...textOptions,
                   });
                   sanitizeVirtualProvenance(prepared.document);
                   if (typeof importer.importEntityData === "function") {
@@ -945,6 +951,7 @@ export function createNeptuniumEcosystemBridge(deps) {
             const prepared = await prepareEntity(matched.prop, record, {
               snapshotId: targetSnapshotId,
               materializeDependencies: true,
+              ...textOptions,
             });
             sanitizeVirtualProvenance(prepared.document);
             if (typeof DocumentClass === "function") {
@@ -974,13 +981,13 @@ export function createNeptuniumEcosystemBridge(deps) {
               }
               const indexEntry = preparedMonsterById.get(buildVirtualEntryId(matched.key)) ?? null;
               const { record } = await importer.loadMonsterRecordForKey(matched.key, indexEntry, { snapshotId: targetSnapshotId });
-              const prepared = await importer.prepareMonsterDocument(record, { snapshotId: targetSnapshotId });
+              const prepared = await importer.prepareMonsterDocument(record, { snapshotId: targetSnapshotId, ...textOptions });
               sanitizeVirtualProvenance(prepared.document);
               return importer.importMonsterData(
                 prepared.document,
                 "world",
                 prepared.spellReferences,
-                { snapshotId: targetSnapshotId },
+                { snapshotId: targetSnapshotId, ...textOptions },
               );
             })();
             inflightMonsterImports.set(dedupeKey, pending);

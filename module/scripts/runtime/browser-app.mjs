@@ -13,6 +13,7 @@ import { createGenericEntityTabController } from "./generic-entity-tab.mjs";
 import { createMonsterTabController } from "./monster-tab.mjs";
 import { createSnapshotsTabController } from "./snapshots-tab.mjs";
 import {
+  BROWSER_MANAGEMENT_TABS,
   BROWSER_TOP_TABS,
   createDefaultBrowserUiState,
   getBrowserUiStateTarget,
@@ -291,6 +292,17 @@ export function createNeptuniumBrowserClass(deps) {
       /** @type {BrowserTopTab} */
       this._activeTab = this._pendingNavigation?.topTab
         ?? createNavigationIntent(this._uiState.activeTab, null, isTabAvailable).topTab;
+      /**
+       * Whether the header shows the management tabs. The More toggle opens and closes them, showing a management
+       * tab opens them, and clicking a browsing tab closes them.
+       * @type {boolean}
+       */
+      this._managementOpen = BROWSER_MANAGEMENT_TABS.has(this._activeTab);
+      /**
+       * Browsing tab that closing the management tabs returns to.
+       * @type {BrowserTopTab}
+       */
+      this._lastBrowsingTab = BROWSER_MANAGEMENT_TABS.has(this._activeTab) ? "spells" : this._activeTab;
       /** @type {number | null} */
       this._changeHookId = null;
       /** @type {BrowserMountedView | null} */
@@ -321,6 +333,7 @@ export function createNeptuniumBrowserClass(deps) {
      */
     async navigate({ tab, key = null }) {
       this._pendingNavigation = createNavigationIntent(tab, key, isTabAvailable);
+      if (BROWSER_MANAGEMENT_TABS.has(this._pendingNavigation.topTab)) this._managementOpen = true;
       if (this._mountedView) {
         await this._mountedView.applyPendingNavigation();
       } else {
@@ -363,13 +376,15 @@ export function createNeptuniumBrowserClass(deps) {
       let descLang = this._uiState.descLang ?? initSettings.defaultDescriptionLanguage;
       /** @type {SpellReviewRecordMap} */
       let spellReviewRecords = readStoredSpellReviewRecords();
-      /** @type {string | null} */
-      let selectedImportTargetId = this._uiState.targetId;
 
       const header = el("header", null, "np-header");
       const tabsNav = el("div", null, "np-tabs");
       tabsNav.setAttribute("role", "tablist");
       tabsNav.setAttribute("aria-label", t("Browser.TabsLabel"));
+      // Management tabs sit in their own group after the browsing tabs; the More toggle reveals the group.
+      const managementGroup = el("div", null, "np-tabs-management");
+      managementGroup.id = `${BROWSER_TAB_ID_PREFIX}-management`;
+      managementGroup.setAttribute("role", "none");
       /** @type {Record<BrowserTopTab, string>} */
       const tabCaptionKeys = {
         spells: "Tabs.Spells",
@@ -387,11 +402,24 @@ export function createNeptuniumBrowserClass(deps) {
         button.dataset.tab = tab;
         button.setAttribute("role", "tab");
         button.setAttribute("aria-controls", `${BROWSER_TAB_ID_PREFIX}-panel-${tab}`);
-        button.onclick = () => void this.navigate({ tab });
+        button.onclick = () => {
+          if (!BROWSER_MANAGEMENT_TABS.has(tab)) this._managementOpen = false;
+          void this.navigate({ tab });
+        };
         tabButtons[tab] = button;
-        tabsNav.append(button);
+        (BROWSER_MANAGEMENT_TABS.has(tab) ? managementGroup : tabsNav).append(button);
       }
+      tabsNav.append(managementGroup);
 
+      const moreBtn = /** @type {HTMLButtonElement} */ (el("button", null, "np-more-btn"));
+      moreBtn.type = "button";
+      moreBtn.setAttribute("aria-label", t("Browser.More"));
+      moreBtn.setAttribute("aria-controls", managementGroup.id);
+      const moreIcon = el("i", null, "fa-solid fa-ellipsis");
+      moreIcon.setAttribute("aria-hidden", "true");
+      moreBtn.append(moreIcon);
+
+      // More stays at the right edge so opening it never moves it or puts a new control under the pointer.
       const headerRight = el("div", null, "np-header-right");
       const snapshotPill = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.None"), "np-snapshot-pill"));
       snapshotPill.type = "button";
@@ -399,7 +427,7 @@ export function createNeptuniumBrowserClass(deps) {
       const reloadBtn = /** @type {HTMLButtonElement} */ (el("button", t("Actions.Reload"), "np-btn np-btn-secondary np-reload-btn"));
       reloadBtn.type = "button";
       reloadBtn.dataset.tooltip = t("Actions.ReloadHint");
-      headerRight.append(snapshotPill, reloadBtn);
+      headerRight.append(snapshotPill, reloadBtn, moreBtn);
       header.append(tabsNav, headerRight);
 
       const errorBanner = el("div", null, "np-error-banner");
@@ -517,7 +545,6 @@ export function createNeptuniumBrowserClass(deps) {
           reviewMode: spellsTab.isReviewMode(),
           nameMode: hasCustomNameMode ? nameMode : null,
           descLang: hasCustomDescLang ? descLang : null,
-          targetId: selectedImportTargetId,
           spells: spellsTab.getState(),
           monsters: monsterTab.getState(),
           compendium: compendiumTab.getState(),
@@ -570,15 +597,6 @@ export function createNeptuniumBrowserClass(deps) {
           hasCustomDescLang = true;
           descLang = lang;
           captureUiState();
-        },
-        getTargetId: () => selectedImportTargetId,
-        setTargetId: (/** @type {string} */ targetId) => {
-          selectedImportTargetId = targetId || null;
-          captureUiState();
-        },
-        busy,
-        onMutationComplete: () => {
-          renderAll();
         },
       };
 
@@ -714,11 +732,31 @@ export function createNeptuniumBrowserClass(deps) {
       const conflictCount = el("span");
       conflictNote.append(conflictCount, conflictButton);
       conflictNote.hidden = true;
+      /**
+       * Audit summary of the active snapshot (conflicting, skipped, or uncounted records), or `null` when its audit
+       * has nothing to report. It belongs to the management view: the note shows only with the management tabs.
+       * @type {string | null}
+       */
+      let auditNotice = null;
       root.append(header, errorBanner, conflictNote, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
 
       const renderAll = () => {
         if (!isTabAvailable(this._activeTab)) this._activeTab = "spells";
         const activeTab = this._activeTab;
+        if (BROWSER_MANAGEMENT_TABS.has(activeTab)) this._managementOpen = true;
+        const managementOpen = this._managementOpen;
+
+        tabsNav.dataset.managementOpen = String(managementOpen);
+        managementGroup.hidden = !managementOpen;
+        snapshotPill.hidden = !managementOpen;
+        reloadBtn.hidden = !managementOpen;
+        conflictNote.hidden = !managementOpen || auditNotice === null;
+        // While the management tabs are closed, the More toggle marks snapshot state that needs attention.
+        const managementNotice = resolvedSnapshotId ? auditNotice : t("Snapshot.None");
+        moreBtn.setAttribute("aria-expanded", String(managementOpen));
+        moreBtn.dataset.tooltip = managementOpen ? t("Browser.MoreClose") : (managementNotice ?? t("Browser.More"));
+        if (managementNotice && !managementOpen) moreBtn.dataset.attention = "true";
+        else delete moreBtn.dataset.attention;
 
         /** @type {Array<{ restoreScroll?: () => void }>} */
         const revealedTabs = [];
@@ -763,7 +801,20 @@ export function createNeptuniumBrowserClass(deps) {
       const showTopTab = next => {
         if (next !== this._activeTab) feedback.clear();
         this._activeTab = next;
+        if (!BROWSER_MANAGEMENT_TABS.has(next)) this._lastBrowsingTab = next;
         renderAll();
+      };
+
+      /**
+       * Close the management tabs. A management tab that was showing gives way to the last browsing tab.
+       */
+      const closeManagement = () => {
+        this._managementOpen = false;
+        if (BROWSER_MANAGEMENT_TABS.has(this._activeTab)) {
+          void this.navigate({ tab: this._lastBrowsingTab });
+        } else {
+          renderAll();
+        }
       };
 
       /**
@@ -812,7 +863,7 @@ export function createNeptuniumBrowserClass(deps) {
 
           registryState = nextRegistry;
           resolvedSnapshotId = ctx.snapshotId;
-          conflictNote.hidden = true;
+          auditNotice = null;
           sourceCatalog = createSourceCatalogLookup([]);
           /** @type {SpellIndexEntry[]} */
           let spellEntries = [];
@@ -826,12 +877,14 @@ export function createNeptuniumBrowserClass(deps) {
               const conflicts = manifest.counts?.conflicts ?? 0;
               const skipped = manifest.counts?.skipped ?? 0;
               const legacy = manifest.indexFactsVersion !== 1;
-              conflictNote.hidden = !conflicts && !skipped && !(legacy && snapshotManager);
-              conflictCount.textContent = [
-                conflicts ? tf("Snapshot.ConflictNotice", { count: conflicts }) : "",
-                skipped ? tf("Snapshot.SkippedNotice", { count: skipped }) : "",
-                legacy && !skipped ? t("Snapshot.LegacyAuditHint") : "",
-              ].filter(Boolean).join(" ");
+              auditNotice = conflicts || skipped || (legacy && snapshotManager)
+                ? [
+                  conflicts ? tf("Snapshot.ConflictNotice", { count: conflicts }) : "",
+                  skipped ? tf("Snapshot.SkippedNotice", { count: skipped }) : "",
+                  legacy && !skipped ? t("Snapshot.LegacyAuditHint") : "",
+                ].filter(Boolean).join(" ")
+                : null;
+              conflictCount.textContent = auditNotice ?? "";
               conflictButton.hidden = !snapshotManager;
               const targetId = manifest.id ?? resolvedSnapshotId;
               const [entries, mEntries, sourceEntries] = await Promise.allSettled([
@@ -868,14 +921,16 @@ export function createNeptuniumBrowserClass(deps) {
       };
 
       /**
-       * Tab list keys: Left / Right move to the previous or next available tab (wrapping), Home / End to the
-       * first or last; the focused tab is shown at once. Handled keys stop here so Foundry's canvas keybindings
-       * do not also act on them.
+       * Tab list keys: Left / Right move to the previous or next shown tab (wrapping), Home / End to the
+       * first or last; the focused tab is shown at once. Management tabs take part only while they are open.
+       * Handled keys stop here so Foundry's canvas keybindings do not also act on them.
        * @param {KeyboardEvent} event
        */
       tabsNav.onkeydown = event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
-        const tabs = BROWSER_TOP_TABS.filter(isTabAvailable);
+        const tabs = BROWSER_TOP_TABS.filter(tab => (
+          isTabAvailable(tab) && (this._managementOpen || !BROWSER_MANAGEMENT_TABS.has(tab))
+        ));
         const focusedTab = /** @type {HTMLElement | null} */ (event.target)?.dataset?.tab;
         const current = tabs.indexOf(tabs.find(tab => tab === focusedTab) ?? this._activeTab);
         const count = tabs.length;
@@ -892,6 +947,25 @@ export function createNeptuniumBrowserClass(deps) {
         const next = tabs[targets[event.key]];
         tabButtons[next].focus?.();
         void this.navigate({ tab: next });
+      };
+      moreBtn.onclick = () => {
+        if (this._managementOpen) {
+          closeManagement();
+        } else {
+          this._managementOpen = true;
+          renderAll();
+        }
+      };
+      /**
+       * Escape anywhere in the header closes the open management tabs and returns focus to More.
+       * @param {KeyboardEvent} event
+       */
+      header.onkeydown = event => {
+        if (event.key !== "Escape" || !this._managementOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeManagement();
+        moreBtn.focus?.();
       };
       snapshotPill.onclick = () => {
         void this.navigate({ tab: "snapshots" });

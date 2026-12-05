@@ -6,11 +6,6 @@ import {
   DEFAULT_TABLE_IMG,
 } from "../domain/conversion-utils.mjs";
 import {
-  LEGACY_MEDKIT_SOURCE,
-  formatExternalSourceShortLabel,
-  getAppliedAutomationSource,
-} from "../domain/external-automation.mjs";
-import {
   BROWSABLE_GENERIC_ENTITY_TYPES,
   GENERIC_ENTITY_SORT_MODES,
   isCatalogOnly,
@@ -24,14 +19,12 @@ import {
 import {
   attachEntityDragPayload,
   buildConversionWarningBox,
-  buildEntityImportControls,
+  buildEntityDragControls,
   createCommonFacets,
   createEntityTabShell,
-  selectedImportTargetId,
   parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
-import { createBusyControls } from "./runtime-utils.mjs";
 import { buildDeliverySummary } from "./delivery-summary.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
@@ -39,7 +32,6 @@ import { buildDeliverySummary } from "./delivery-summary.mjs";
 /** @typedef {import('../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
@@ -204,11 +196,7 @@ function buildProgressionPreview(el, t, tf, labels, doc) {
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
- *   getTargetId?: (() => string | null) | null,
- *   setTargetId?: ((targetId: string) => void) | null,
- *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
- *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserCompendiumTabState> | null,
  *   onStateChange?: ((state: BrowserCompendiumTabState) => void) | null,
  * }} ctx
@@ -330,7 +318,8 @@ export function createGenericEntityTabController(ctx) {
     categoryFacet("subprop", t("Filter.SubtypeAll"), values => buildCodeSelectItems(t, "Subprop", values.subprops)),
   ];
 
-  const importBusyControls = createBusyControls(ctx.busy);
+  /** @returns {import('./entity-tab-shell.mjs').EntityTextChoices} */
+  const getTextChoices = () => ({ nameMode: ctx.getNameMode(), descriptionLanguage: ctx.getDescLang() });
 
   /** @type {ReturnType<typeof createEntityTabShell<GenericEntityIndexEntry, GenericEntityPreviewResult | CatalogPreview, GenericEntityFacets>>} */
   const shell = createEntityTabShell({
@@ -353,6 +342,7 @@ export function createGenericEntityTabController(ctx) {
     }),
     getSnapshotId: ctx.getSnapshotId,
     getLoadError: () => indexLoadError ?? ctx.getSnapshotLoadError(),
+    getTextChoices,
     isIndexLoading: () => indexLoading,
     isGM: () => Boolean(ctx.getUser()?.isGM),
     openSnapshotsTab: ctx.openSnapshotsTab,
@@ -398,9 +388,7 @@ export function createGenericEntityTabController(ctx) {
       const { record } = await importer.loadEntityRecordForKey(prop, key, entry);
       if (isCatalogOnly(prop)) return { catalogRecord: record };
       if (!importer.prepareEntityDocument) throw new Error("Importer does not support document previews.");
-      const targetId = selectedImportTargetId(importer.listEntityImportTargets?.(prop) ?? [], ctx.getTargetId?.());
       return importer.prepareEntityDocument(prop, record, {
-        targetId, ...(targetId ? {} : { preferExternalAutomation: false }),
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
@@ -440,6 +428,7 @@ export function createGenericEntityTabController(ctx) {
         key: npFlags.key,
         getSnapshotId: ctx.getSnapshotId,
         findExistingWorldDocument,
+        getTextChoices,
       });
 
       const titleBlock = el("div", null, "np-detail-title-block");
@@ -474,55 +463,18 @@ export function createGenericEntityTabController(ctx) {
         isMonster: false,
       });
 
-      const targets = typeof importer.listEntityImportTargets === "function"
-        ? importer.listEntityImportTargets(npFlags.prop)
-        : [];
-      const controls = buildEntityImportControls({
+      const controls = buildEntityDragControls({
         el,
         t,
-        tf,
-        noTargetsHint: t(`ImportTargets.None.${docName}`),
-        targets,
-        importButtonLabel: t("Actions.ImportEntity"),
-        delivery: docName === "Item" ? previewResult.delivery : null,
-        getNameMode: ctx.getNameMode,
+        prop: npFlags.prop,
+        key: npFlags.key,
+        getSnapshotId: ctx.getSnapshotId,
+        findExistingWorldDocument,
+        getTextChoices,
         setNameMode: ctx.setNameMode,
-        getDescLang: ctx.getDescLang,
         setDescLang: ctx.setDescLang,
-        getTargetId: ctx.getTargetId,
-        setTargetId: ctx.setTargetId,
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
-        },
-        busy: ctx.busy,
-        importBusyControls,
-        feedback: ctx.feedback,
-        onMutationComplete: ctx.onMutationComplete,
-        runImport: async (targetId, importOptions) => {
-          /** @type {unknown} */
-          let imported = null;
-          if (typeof importer.importEntityByKey === "function") {
-            imported = await importer.importEntityByKey(npFlags.prop, npFlags.key, targetId, {
-              snapshotId: ctx.getSnapshotId() ?? undefined,
-              nameMode: ctx.getNameMode(),
-              descriptionLanguage: ctx.getDescLang(),
-              ...(importOptions?.preferExternalAutomation !== undefined
-                ? { preferExternalAutomation: importOptions.preferExternalAutomation }
-                : {}),
-            });
-          } else if (typeof importer.importEntityData === "function") {
-            imported = await importer.importEntityData(npFlags.prop, doc, targetId, {
-              ...importOptions, externalHandover: previewResult.provenance?.externalHandover,
-            });
-          }
-          const appliedSource = getAppliedAutomationSource(/** @type {any} */ (imported)?.flags ?? imported);
-          if (appliedSource && appliedSource !== LEGACY_MEDKIT_SOURCE) {
-            return tf("Notice.ImportedWithExternal", {
-              name: doc.name,
-              source: formatExternalSourceShortLabel(appliedSource) || appliedSource,
-            });
-          }
-          return tf("Notice.ImportedEntity", { name: doc.name });
         },
       });
 

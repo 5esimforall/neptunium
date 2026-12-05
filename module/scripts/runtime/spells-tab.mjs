@@ -2,11 +2,6 @@
 
 import { sourceSpellLevel, UNKNOWN_FACET } from "../domain/source-facts.mjs";
 
-import {
-  LEGACY_MEDKIT_SOURCE,
-  formatExternalSourceShortLabel,
-  getAppliedAutomationSource,
-} from "../domain/external-automation.mjs";
 import { lookupBrewSpellSchoolName } from "../domain/source-catalog.mjs";
 import {
   SPELL_SORT_MODES,
@@ -19,13 +14,11 @@ import {
 import {
   attachEntityDragPayload,
   buildConversionWarningBox,
-  buildEntityImportControls,
+  buildEntityDragControls,
   createCommonFacets,
   createEntityTabShell,
-  selectedImportTargetId,
   parseIntegerFacet,
 } from "./entity-tab-shell.mjs";
-import { createBusyControls } from "./runtime-utils.mjs";
 import { buildDeliverySummary } from "./delivery-summary.mjs";
 import {
   SPELL_REVIEW_SORT_MODES,
@@ -45,7 +38,6 @@ import {
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
@@ -99,11 +91,7 @@ import {
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
- *   getTargetId?: (() => string | null) | null,
- *   setTargetId?: ((targetId: string) => void) | null,
- *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
- *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserSpellsTabState> | null,
  *   onStateChange?: ((state: BrowserSpellsTabState) => void) | null,
  * }} ctx
@@ -214,7 +202,8 @@ export function createSpellsTabController(ctx) {
     return lookupBrewSpellSchoolName(getSourceCatalog(), source, code) ?? brewSchoolNames.get(code) ?? (code || "-");
   };
 
-  const importBusyControls = createBusyControls(ctx.busy);
+  /** @returns {import('./entity-tab-shell.mjs').EntityTextChoices} */
+  const getTextChoices = () => ({ nameMode: ctx.getNameMode(), descriptionLanguage: ctx.getDescLang() });
 
   const reviewToggleBtn = /** @type {HTMLButtonElement} */ (
     el("button", t("Review.Toggle"), "np-btn np-btn-secondary np-review-toggle-btn")
@@ -273,6 +262,7 @@ export function createSpellsTabController(ctx) {
     }),
     getSnapshotId: ctx.getSnapshotId,
     getLoadError: ctx.getSnapshotLoadError,
+    getTextChoices,
     isGM,
     openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
@@ -336,9 +326,7 @@ export function createSpellsTabController(ctx) {
     },
     fetchPreview: async (key, entry) => {
       const { record } = await importer.loadRecordForKey(key, entry);
-      const targetId = selectedImportTargetId(importer.listImportTargets(), ctx.getTargetId?.());
       return importer.prepareSpellDocument(record, {
-        targetId, ...(targetId ? {} : { preferExternalAutomation: false }),
         snapshotId: ctx.getSnapshotId() ?? undefined,
         nameMode: ctx.getNameMode(),
         descriptionLanguage: ctx.getDescLang(),
@@ -359,6 +347,7 @@ export function createSpellsTabController(ctx) {
         key: npFlags.key,
         getSnapshotId: ctx.getSnapshotId,
         findExistingWorldDocument,
+        getTextChoices,
       });
 
       const titleBlock = el("div", null, "np-detail-title-block");
@@ -393,39 +382,18 @@ export function createSpellsTabController(ctx) {
         isMonster: false,
       });
 
-      const controls = buildEntityImportControls({
+      const controls = buildEntityDragControls({
         el,
         t,
-        tf,
-        noTargetsHint: t("ImportTargets.None.Item"),
-        targets: importer.listImportTargets(),
-        importButtonLabel: t("Actions.Import"),
-        delivery: previewResult.delivery,
-        getNameMode: ctx.getNameMode,
+        prop: "spell",
+        key: npFlags.key,
+        getSnapshotId: ctx.getSnapshotId,
+        findExistingWorldDocument,
+        getTextChoices,
         setNameMode: ctx.setNameMode,
-        getDescLang: ctx.getDescLang,
         setDescLang: ctx.setDescLang,
-        getTargetId: ctx.getTargetId,
-        setTargetId: ctx.setTargetId,
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
-        },
-        busy: ctx.busy,
-        importBusyControls,
-        feedback: ctx.feedback,
-        onMutationComplete: ctx.onMutationComplete,
-        runImport: async (targetId, importOptions) => {
-          const imported = await importer.importSpellData(previewResult.document, targetId, {
-            ...importOptions, externalHandover: previewResult.provenance?.externalHandover,
-          });
-          const appliedSource = getAppliedAutomationSource(/** @type {any} */ (imported)?.flags ?? imported);
-          if (appliedSource && appliedSource !== LEGACY_MEDKIT_SOURCE) {
-            return tf("Notice.ImportedWithExternal", {
-              name: previewResult.document.name,
-              source: formatExternalSourceShortLabel(appliedSource) || appliedSource,
-            });
-          }
-          return tf("Notice.Imported", { name: previewResult.document.name });
         },
       });
 

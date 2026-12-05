@@ -356,8 +356,6 @@ function createEmptyBrowser() {
     },
     importer: {
       async resolveActiveContext() { return { snapshotId: "snap-k", storePath: "store" }; },
-      listImportTargets() { return []; },
-      listMonsterImportTargets() { return []; },
     },
     getSettings: () => ({
       activeSnapshotId: "snap-k",
@@ -424,22 +422,46 @@ test("arrow keys, Home, and End switch header tabs and move focus with them", as
     assert.equal(globalThis.document.activeElement, byTab.monsters);
     assert.deepEqual(tabs.map(tab => tab.getAttribute("tabindex")), ["-1", "0", "-1", "-1", "-1"]);
 
-    // The hidden World Refresh tab is skipped: End and wrapping stop at Snapshots for a player
+    // With the management tabs closed, End and wrapping stay on the browsing tabs
+    press("End");
+    await flush();
+    assert.equal(app.tab, "compendium");
+    press("ArrowRight");
+    await flush();
+    assert.equal(app.tab, "spells", "ArrowRight wraps to the first tab");
+    press("ArrowLeft");
+    await flush();
+    assert.equal(app.tab, "compendium", "ArrowLeft wraps to the last browsing tab");
+    press("Home");
+    await flush();
+    assert.equal(app.tab, "spells");
+    assert.equal(globalThis.document.activeElement, byTab.spells);
+
+    // Open management tabs join the cycle; the hidden World Refresh tab is skipped for a player
+    const moreButton = findAll(root, n => hasClass(n, "np-more-btn"))[0];
+    moreButton.onclick();
     press("End");
     await flush();
     assert.equal(app.tab, "snapshots");
     press("ArrowRight");
     await flush();
     assert.equal(app.tab, "spells", "ArrowRight wraps to the first tab");
+    assert.equal(moreButton.getAttribute("aria-expanded"), "true", "arrowing onto a browsing tab keeps management open");
     press("ArrowLeft");
     await flush();
-    assert.equal(app.tab, "snapshots", "ArrowLeft wraps to the last tab");
-    press("Home");
-    await flush();
-    assert.equal(app.tab, "spells");
-    assert.equal(globalThis.document.activeElement, byTab.spells);
+    assert.equal(app.tab, "snapshots", "ArrowLeft wraps to the last shown tab");
 
-    for (const init of [{ key: "ArrowRight", altKey: true }, { key: "ArrowDown" }, { key: "Enter" }]) {
+    // Escape closes the management tabs, returns to the last browsing tab, and focuses More
+    const escape = press("Escape");
+    await flush();
+    assert.equal(escape.defaultPrevented, true);
+    assert.equal(escape.propagationStopped, true);
+    assert.equal(app.tab, "spells");
+    assert.equal(moreButton.getAttribute("aria-expanded"), "false");
+    assert.equal(globalThis.document.activeElement, moreButton);
+    byTab.spells.focus();
+
+    for (const init of [{ key: "ArrowRight", altKey: true }, { key: "ArrowDown" }, { key: "Enter" }, { key: "Escape" }]) {
       const event = press(init.key, init);
       await flush();
       assert.equal(event.defaultPrevented, false, `${init.key} passes through`);

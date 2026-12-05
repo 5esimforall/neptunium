@@ -91,15 +91,97 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-tabs,
+.neptunium-app .np-tabs-management,
 .neptunium-app .np-header-right {
   display: flex;
   align-items: center;
   gap: 0.4rem;
 }
 
-/* Tabs the user cannot open (World Refresh for players) stay out of the header. */
+/* Hidden header parts (closed management tabs, World Refresh for players) stay out of the layout. */
 .neptunium-app .np-header [hidden] {
   display: none;
+}
+
+/*
+ * Header navigation has two tiers. The browsing tabs are the everyday path; the management tabs (Snapshots,
+ * World Refresh), the snapshot pill and Reload wait behind the More toggle at the right edge. Opening them
+ * recedes the browsing tabs, which stay readable and clickable, and slides the management group in beside
+ * them; hovering or focusing a receded tab brings it back to full strength.
+ */
+.neptunium-app .np-tab-btn {
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+
+.neptunium-app .np-tabs[data-management-open="true"] > .np-tab-btn {
+  opacity: 0.5;
+  filter: saturate(0.4);
+}
+
+.neptunium-app .np-tabs[data-management-open="true"] > .np-tab-btn:hover,
+.neptunium-app .np-tabs[data-management-open="true"] > .np-tab-btn:focus-visible {
+  opacity: 1;
+  filter: none;
+}
+
+.neptunium-app .np-tabs-management {
+  margin-left: 0.2rem;
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--np-line);
+}
+
+.neptunium-app .np-tabs-management:not([hidden]),
+.neptunium-app .np-snapshot-pill:not([hidden]),
+.neptunium-app .np-reload-btn:not([hidden]) {
+  animation: np-reveal 180ms ease-out;
+}
+
+@keyframes np-reveal {
+  from {
+    opacity: 0;
+    transform: translateX(-0.4rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.neptunium-app .np-more-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: 2rem;
+  min-width: 2rem;
+  padding: 0;
+}
+
+.neptunium-app .np-more-btn[aria-expanded="true"] {
+  background: var(--np-accent-tint);
+  border-color: var(--color-warm-2);
+}
+
+/* Snapshot state that needs attention marks the closed More toggle; its tooltip names the state. */
+.neptunium-app .np-more-btn[data-attention="true"]::after {
+  content: "";
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--color-level-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neptunium-app .np-tab-btn {
+    transition: none;
+  }
+
+  .neptunium-app .np-tabs-management:not([hidden]),
+  .neptunium-app .np-snapshot-pill:not([hidden]),
+  .neptunium-app .np-reload-btn:not([hidden]) {
+    animation: none;
+  }
 }
 
 .neptunium-app .np-tab-btn[aria-selected="true"],
@@ -174,10 +256,6 @@ body.theme-light .neptunium-app:not(.theme-dark),
   background: var(--np-warning-tint);
   border-color: var(--np-warning-line);
   font-weight: 600;
-}
-
-.neptunium-app .np-external-toggle {
-  cursor: pointer;
 }
 
 /* The failure banner mirrors Foundry's error notification so it reads the same in both themes. */
@@ -511,7 +589,7 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 .neptunium-app .np-pills,
-.neptunium-app .np-import-controls {
+.neptunium-app .np-drag-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -519,10 +597,10 @@ body.theme-light .neptunium-app:not(.theme-dark),
 }
 
 /*
- * The import bar is the last child of the detail pane and stays pinned to its bottom edge while the
+ * The drag bar is the last child of the detail pane and stays pinned to its bottom edge while the
  * description scrolls; `margin-top: auto` also seats it at the bottom of short documents.
  */
-.neptunium-app .np-import-controls {
+.neptunium-app .np-drag-controls {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -532,13 +610,42 @@ body.theme-light .neptunium-app:not(.theme-dark),
   background: var(--np-sticky-background);
 }
 
-/* Shown in place of the target list and import button when the user has nowhere to import. */
-.neptunium-app .np-import-unavailable {
-  flex: 1 1 16rem;
-  margin: 0;
-  font-size: 0.85rem;
-  line-height: 1.4;
-  color: var(--color-text-secondary);
+/*
+ * The drag handle takes the trailing slot of the bar: a dashed accent chip with a grip, so it reads as
+ * something to pick up rather than a button to press.
+ */
+.neptunium-app .np-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  padding: 0.25rem 0.7rem 0.25rem 0.55rem;
+  border: 1px dashed var(--color-warm-2);
+  border-radius: 999px;
+  background: var(--np-accent-tint);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+}
+
+.neptunium-app .np-drag-handle:hover {
+  border-style: solid;
+  background: color-mix(in srgb, var(--color-warm-2) 28%, transparent);
+}
+
+.neptunium-app .np-drag-handle:active {
+  cursor: grabbing;
+}
+
+.neptunium-app .np-drag-handle .fa-grip-vertical {
+  opacity: 0.7;
+}
+
+/* The detail image carries the same payload as the handle; list rows keep the pointer of a selectable row. */
+.neptunium-app .np-detail-img[draggable="true"] {
+  cursor: grab;
 }
 
 /* Captions never wrap per character; whole controls wrap onto the next line instead. */
@@ -554,10 +661,6 @@ body.theme-light .neptunium-app:not(.theme-dark),
 .neptunium-app .np-control-label-text {
   flex: 0 0 auto;
   white-space: nowrap;
-}
-
-.neptunium-app .np-target-select {
-  max-width: 220px;
 }
 
 .neptunium-app .np-props-grid {

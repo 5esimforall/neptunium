@@ -14,19 +14,16 @@ import {
 import {
   attachEntityDragPayload,
   buildConversionWarningBox,
-  buildEntityImportControls,
+  buildEntityDragControls,
   createCommonFacets,
   createEntityTabShell,
   translateCode,
 } from "./entity-tab-shell.mjs";
-import { createBusyControls } from "./runtime-utils.mjs";
 import { buildDeliverySummary } from "./delivery-summary.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserMonstersTabState} BrowserMonstersTabState */
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eLabelResolver} Dnd5eLabelResolver */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').PluralFormatter} PluralFormatter */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').HtmlEnricher} HtmlEnricher */
@@ -147,11 +144,6 @@ function summarizeItemActivity(system, { tf, tp, labels }) {
  *   setNameMode: (mode: SpellDisplayNameMode) => void,
  *   getDescLang: () => SpellDescriptionLanguage,
  *   setDescLang: (lang: SpellDescriptionLanguage) => void,
- *   getTargetId?: (() => string | null) | null,
- *   setTargetId?: ((targetId: string) => void) | null,
- *   busy: BrowserBusyState,
- *   feedback: BrowserFeedback,
- *   onMutationComplete: () => void,
  *   initialState?: Partial<BrowserMonstersTabState> | null,
  *   onStateChange?: ((state: BrowserMonstersTabState) => void) | null,
  * }} ctx
@@ -205,7 +197,8 @@ export function createMonsterTabController(ctx) {
 
   const crLabel = (/** @type {string | number | null | undefined} */ cr) => tf("Monster.Cr", { cr: typeof cr === "number" ? cr : sourceLabel(cr) || t("SourceField.Unknown") });
 
-  const importBusyControls = createBusyControls(ctx.busy);
+  /** @returns {import('./entity-tab-shell.mjs').EntityTextChoices} */
+  const getTextChoices = () => ({ nameMode: ctx.getNameMode(), descriptionLanguage: ctx.getDescLang() });
 
   /** @type {Array<FacetDescriptor<MonsterIndexFacets>>} */
   const facets = [
@@ -253,6 +246,7 @@ export function createMonsterTabController(ctx) {
     }),
     getSnapshotId: ctx.getSnapshotId,
     getLoadError: ctx.getSnapshotLoadError,
+    getTextChoices,
     isGM: () => Boolean(ctx.getUser()?.isGM),
     openSnapshotsTab: ctx.openSnapshotsTab,
     initialState,
@@ -306,6 +300,7 @@ export function createMonsterTabController(ctx) {
         key: npFlags.key,
         getSnapshotId: ctx.getSnapshotId,
         findExistingWorldDocument,
+        getTextChoices,
       });
 
       const titleBlock = el("div", null, "np-detail-title-block");
@@ -342,38 +337,18 @@ export function createMonsterTabController(ctx) {
         isMonster: true,
       });
 
-      const controls = buildEntityImportControls({
+      const controls = buildEntityDragControls({
         el,
         t,
-        tf,
-        noTargetsHint: t("ImportTargets.None.Actor"),
-        targets: importer.listMonsterImportTargets(),
-        importButtonLabel: t("Actions.ImportMonster"),
-        getNameMode: ctx.getNameMode,
+        prop: "monster",
+        key: npFlags.key,
+        getSnapshotId: ctx.getSnapshotId,
+        findExistingWorldDocument,
+        getTextChoices,
         setNameMode: ctx.setNameMode,
-        getDescLang: ctx.getDescLang,
         setDescLang: ctx.setDescLang,
-        getTargetId: ctx.getTargetId,
-        setTargetId: ctx.setTargetId,
         onPreviewOptionChange: () => {
           void loadPreview(npFlags.key);
-        },
-        busy: ctx.busy,
-        importBusyControls,
-        feedback: ctx.feedback,
-        onMutationComplete: ctx.onMutationComplete,
-        runImport: async targetId => {
-          await importer.importMonsterData(
-            previewResult.document,
-            targetId,
-            previewResult.spellReferences,
-            {
-              snapshotId: ctx.getSnapshotId() ?? undefined,
-              nameMode: ctx.getNameMode(),
-              descriptionLanguage: ctx.getDescLang(),
-            },
-          );
-          return tf("Notice.ImportedMonster", { name: previewResult.document.name });
         },
       });
 

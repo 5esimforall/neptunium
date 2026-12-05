@@ -288,11 +288,9 @@ test("Snapshots workbench UI adapts for GM build/archive/audit vs non-GM player 
       },
       async loadRecordForKey() { return { record: {}, snapshotId: "" }; },
       async prepareSpellDocument() { throw new Error("unused"); },
-      listImportTargets() { return []; },
       async importSpellData() {},
       async loadMonsterRecordForKey() { return { record: {}, snapshotId: "" }; },
       async prepareMonsterDocument() { throw new Error("unused"); },
-      listMonsterImportTargets() { return []; },
       async importMonsterData() {},
     };
 
