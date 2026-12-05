@@ -220,8 +220,8 @@ function applyVisuals(doc, baseCredit, members, rejected) {
 
 /** @param {ComposeBase} base @param {ComposePreferences} prefs @returns {CompositionProvenance["externalHandover"]} */
 function externalHandover(base, prefs) {
+  if (base.documentName !== "Item" || prefs.externalAutomation === "excluded") return { status: "not-applicable", probe: null };
   const probe = structuredClone(prefs.externalAutomation ?? null);
-  if (base.documentName !== "Item") return { status: "not-applicable", probe };
   if (!probe) return { status: "unavailable", probe };
   const mismatch = editionRejection(base.rulesEdition, probe.rulesEdition);
   if (mismatch) return { status: mismatch, probe };

@@ -461,84 +461,16 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
   assert.equal(goblin.document.items[0].img, "icons/weapons/swords/scimitar.webp");
 });
 
-test("cpr-medkit-bridge enforces edition isolation on external probe and avoids recursive probing in resolveNeptuniumCandidate", async () => {
-  const probeCalls = [];
-  const settings = {
-    localMechanicsReuseMode: "all",
-    preferExternalAutomationOnImport: "player-and-standalone",
-    medkitProviderScope: "recipes-only",
-    medkitPriority: 100,
-    defaultNameMode: "zh",
-    defaultDescriptionLanguage: "zh",
-  };
-  const importer = {
-    async resolveActiveContext() {
-      return { snapshotId: "s1", storePath: "neptunium-snapshots" };
-    },
-    async loadRecordForKey() {
-      return {
-        record: {
-          identity: {
-            key: "spell|xge|ceremony",
-            prop: "spell",
-            source: "XGE",
-            rulesEdition: "2014",
-            englishName: "Ceremony",
-            chineseName: "仪式术",
-          },
-        },
-        snapshotId: "s1",
-      };
-    },
-    async prepareSpellDocument(_rec, opts = {}) {
-      probeCalls.push(Boolean(opts.skipExternalProbe));
-      return {
-        document: {
-          name: "仪式术",
-          type: "spell",
-          img: "icons/ceremony.webp",
-          system: {},
-          effects: [],
-          flags: {
-            neptunium: {
-              schemaVersion: 1,
-              key: "spell|xge|ceremony",
-              prop: "spell",
-              source: "XGE",
-              rulesEdition: "2014",
-              library: "official",
-              pairingStatus: "bilingual",
-              englishName: "Ceremony",
-              chineseName: "仪式术",
-              conversionHash: "h1",
-              textLanguage: "zh",
-              automationSource: "recipe",
-              recipeId: "spell.xge.ceremony",
-              recipeOrigin: "builtin",
-              degraded: false,
-              degradationReasons: [],
-            },
-          },
-        },
-        warnings: [],
-        degraded: false,
-        srdReused: false,
-        srdSourceUuid: null,
-      };
-    },
-    async inspectSnapshotRecipeHint() {
-      return {
-        indexTracksRecipes: true,
-        snapshotHasAnyRecipes: true,
-        indexEntry: { key: "spell|xge|ceremony", hasRecipe: true },
-      };
-    },
-  };
+test("external preview probes only the base edition and suppresses Neptunium injection", async () => {
+  let identifications = 0;
+  const probedOwners = [];
+  const importer = { resolveSnapshotEntryForDocument() { identifications++; assert.fail("suppressed probes do not identify candidates"); } };
 
   const cprGlobal = {
     utils: {
       compendiumUtils: {
-        async getAllAutomations(_item, opts = {}) {
+        async getAllAutomations(item, opts = {}) {
+          probedOwners.push(item.actor);
           if (opts.rules === "legacy") {
             return [{ source: "gambits-premades", version: "2.1.0", priority: 20, document: {} }];
           }
@@ -553,7 +485,7 @@ test("cpr-medkit-bridge enforces edition isolation on external probe and avoids 
 
   const bridge = createCprMedkitBridge({
     importer: /** @type {any} */ (importer),
-    getSettings: () => settings,
+    getSettings: () => ({}),
     getCprGlobal: () => cprGlobal,
     isCprModuleActive: () => true,
     isSelfModuleActive: () => true,
@@ -583,26 +515,10 @@ test("cpr-medkit-bridge enforces edition isolation on external probe and avoids 
       sources: [],
     });
 
-    await cprGlobal.utils.compendiumUtils.getAllAutomations(
-      {
-        name: "仪式术",
-        type: "spell",
-        documentName: "Item",
-        system: { source: { book: "XGE", rules: "2014" } },
-        flags: {
-          neptunium: {
-            schemaVersion: 1,
-            key: "spell|xge|ceremony",
-            prop: "spell",
-            source: "XGE",
-            rulesEdition: "2014",
-            englishName: "Ceremony",
-          },
-        },
-      },
-      { rules: "legacy" },
-    );
-    assert.ok(probeCalls.length > 0 && probeCalls.every(Boolean), "Medkit resolution must pass skipExternalProbe: true");
+    const legacy = await bridge.probeExternalAutomations({ ...spell24, flags: {}, system: { source: { rules: "2014" } } });
+    assert.deepEqual(legacy.sources, ["gambits-premades"]);
+    assert.deepEqual(probedOwners, [undefined, undefined], "CPR must receive a standalone Item, not a fabricated classed Actor");
+    assert.equal(identifications, 0);
   } finally {
     bridge.stop();
   }

@@ -284,7 +284,7 @@ test("Actor uses only portrait, token and matched embedded icons, with each dono
   assert.equal(p.visual.assets.token.uuid, hot.uuid);
   assert.equal(p.visual.assets.itemIcons[bite._id].uuid, hot.uuid);
   assert.deepEqual(provenanceToDeliverySummary(p).visualSources.map(c => c.uuid), [book.uuid, hot.uuid]);
-  assert.equal(p.externalHandover.status, "not-applicable");
+  assert.deepEqual(p.externalHandover, { status: "not-applicable", probe: null });
   assert.equal(provenanceToDeliverySummary(p).mechanicsUuid, null);
   assert.equal(provenanceToDeliverySummary(p).externalAutomation, null);
 

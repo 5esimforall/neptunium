@@ -228,7 +228,7 @@ export function buildEntityImportControls(options) {
   );
   targetSel.onchange = () => {
     setTargetId?.(targetSel.value);
-    if (delivery && delivery.externalHandoverStatus !== "not-applicable") onPreviewOptionChange();
+    if (delivery) onPreviewOptionChange();
   };
   targetLabel.append(targetSel);
 

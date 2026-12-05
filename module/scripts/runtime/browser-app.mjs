@@ -182,6 +182,7 @@ function getApplicationV2Base() {
  *   snapshotClient: SnapshotClient,
  *   importer: SpellImporter,
  *   snapshotManager?: SnapshotManager | null,
+ *   getMedkitIdentificationIssues?: () => import('../../../types/foundry-dnd5e.d.ts').MedkitIdentificationIssue[],
  *   worldRefreshService?: WorldRefreshService | null,
  *     findExistingWorldDocument?: ((prop: EntityType, key: string, snapshotId?: string | null) => { uuid: string, document?: unknown } | null) | null,
  *     getSettings: () => {
@@ -209,6 +210,7 @@ export function createNeptuniumBrowserClass(deps) {
     snapshotClient,
     importer,
     snapshotManager = null,
+    getMedkitIdentificationIssues,
     worldRefreshService = null,
     findExistingWorldDocument = null,
     getSettings,
@@ -658,6 +660,7 @@ export function createNeptuniumBrowserClass(deps) {
         getSettings,
         activateSnapshot,
         snapshotManager,
+        getMedkitIdentificationIssues,
         busy,
         reloadAll: () => loadAll(),
         onMutationComplete: () => {

@@ -32,6 +32,8 @@ pnpm run babele:gap -- --help
 
 GM 可以在 Foundry 浏览器内打开 Neptunium 窗口（侧栏启动按钮，或物品、角色、日志与随机表目录顶部的 Neptunium 按钮），通过 **本地快照** 标签页直接选择本地 5etools 中文目录或 ZIP 构建全实体快照、切换激活版本、归档旧快照与查看过滤审计；页眉的快照药丸跳转到该标签页，“重新载入”按钮重新读取快照清单与索引。
 
+若 CPR Medkit 没列出预期的 Neptunium 候选，可在**本地快照 → Medkit：最近未能识别的物品**查看本客户端的识别失败原因。该列表只在有记录时显示。
+
 需要离线生成静态 Babele 补全翻译包或构建、查看、切换与清理快照时，可使用 `tools/` 下的命令行工具（Babele 补缺生成器支持从 GM 导出的 Foundry 合集 JSON、已有/精选 Babele 目录与激活快照按需产包，并自动保护 `chris-premades`、`gambits-premades`、`midi-item-showcase-community` 英文原名与清理粘连后缀；`snapshot.mjs` 支持全 19 类规则实体与自适应分片）：
 
 ```bash

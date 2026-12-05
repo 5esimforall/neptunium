@@ -7,9 +7,7 @@ import { getEntityDocumentName } from "../domain/entity-index.mjs";
 import {
   buildSnapshotCorrespondenceIndex,
   buildSourceAliasLookup,
-  describeFoundryEntry,
   describeSnapshotEntry,
-  matchFoundryToSnapshotIndex,
   readDeclaredRulesEdition,
 } from "../domain/entry-correspondence.mjs";
 import { classifyCompendiumPack } from "../domain/source-tier.mjs";
@@ -26,8 +24,6 @@ import { collectionValues, findWorldNeptuniumDocument } from "./runtime-utils.mj
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryPackLike} FoundryPackLike */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SrdSpellLike} SrdSpellLike */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} WorldDocumentSnapshotMatchOptions */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult} WorldDocumentSnapshotMatchResult */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
@@ -60,7 +56,7 @@ function setBoundedMapEntry(map, key, value, maxSize = 4) {
 
 /**
  * Supply visible composition members from Truesight, own world copies by provenance,
- * and snapshot-side indexes for reference binding and legacy reverse lookup.
+ * and snapshot-side indexes for reference binding.
  * @param {{
  *   snapshotClient: SnapshotClient,
  *   getPacks?: () => unknown,
@@ -155,14 +151,13 @@ export function createEntryCatalog(deps) {
    * in groups.members, not necessarily in entries. Never expand by name or source.
    * @param {TruesightCatalogReader | null | undefined} catalog
    * @param {string[]} seeds
-   * @param {boolean} [readyOnly] Preserve the C8 legacy matcher's ready-only behavior.
    */
-  function readGroupMembers(catalog, seeds, readyOnly = false) {
+  function readGroupMembers(catalog, seeds) {
     /** @type {Map<string, string>} */
     const members = new Map();
     /** @param {string} status @returns {"truesight-failed" | "truesight-unavailable" | "truesight-not-ready" | null} */
     function failure(status) {
-      if (status === "ready" || (!readyOnly && status === "unreviewed")) return null;
+      if (status === "ready" || status === "unreviewed") return null;
       if (status === "failed") return "truesight-failed";
       return status === "unavailable" ? "truesight-unavailable" : "truesight-not-ready";
     }
@@ -211,7 +206,6 @@ export function createEntryCatalog(deps) {
   }
 
   /**
-   * Shared by exact provenance lookup and the Medkit recipe hint.
    * Build and cache a `(key -> indexEntry)` lookup Map for `(storePath, snapshotId, prop)` without loading shards.
    * @param {string} storePath
    * @param {string} snapshotId
@@ -465,114 +459,13 @@ export function createEntryCatalog(deps) {
     }
   };
 
-  /**
-   * Legacy Medkit matcher only; 由 C8 移除。
-   * Deterministically claim or match a persisted World Document back to an entry in the active snapshot.
-   * @param {unknown} worldDoc
-   * @param {WorldDocumentSnapshotMatchOptions} [options]
-   * @returns {Promise<WorldDocumentSnapshotMatchResult>}
-   */
-  async function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
-    const ctx = await resolveActiveSnapshotContext();
-    const snapshotId = typeof options.snapshotId === "string" && options.snapshotId.trim()
-      ? options.snapshotId.trim()
-      : ctx.snapshotId;
-    const sourceAliasMap = options.sourceAliasMap ?? (await getSnapshotSourceAliasMap(ctx.storePath, snapshotId));
-    const foundryDescriptor = describeFoundryEntry(
-      /** @type {Record<string, unknown>} */ (worldDoc && typeof worldDoc === "object" ? worldDoc : {}),
-      {
-        packId: options.packId,
-        documentName: options.documentName,
-        sourceAliasMap,
-        sourceBooks: options.sourceBooks,
-      },
-    );
-
-    if (!snapshotId) {
-      return {
-        matched: false,
-        reason: "unmatched",
-        candidates: [],
-        snapshotId: null,
-        foundryDescriptor,
-      };
-    }
-
-    /** @type {Set<EntityType>} */
-    const candidateProps = new Set(foundryDescriptor.candidateEntityTypes);
-    if (foundryDescriptor.prop) candidateProps.add(foundryDescriptor.prop);
-    if (candidateProps.size === 0) {
-      return {
-        matched: false,
-        reason: "unmatched",
-        candidates: [],
-        snapshotId,
-        foundryDescriptor,
-      };
-    }
-
-    const snapshotPool = await getSnapshotCorrespondencePool(
-      ctx.storePath,
-      snapshotId,
-      [...candidateProps],
-      sourceAliasMap,
-    );
-
-    /** @type {Set<string>} */
-    const explicitKeys = new Set();
-    if (options.explicitSnapshotKeys) {
-      for (const k of options.explicitSnapshotKeys) {
-        if (typeof k === "string" && k.trim()) explicitKeys.add(k.trim());
-      }
-    }
-    if (foundryDescriptor.uuid) {
-      const { members: peers } = readGroupMembers(getTruesightCatalog(), [foundryDescriptor.uuid], true);
-      if (peers.size) {
-        const virtualPeerIds = new Set();
-        for (const pUuid of peers.keys()) {
-          if (pUuid === foundryDescriptor.uuid) continue;
-          const parsed = parseVirtualCompendiumUuid(pUuid);
-          if (parsed?.docId) virtualPeerIds.add(`${parsed.collection}|${parsed.docId}`);
-        }
-        if (virtualPeerIds.size > 0) {
-          for (const entryDesc of snapshotPool.entries) {
-            if (!entryDesc.key) continue;
-            const vUuid = buildVirtualCompendiumUuid(entryDesc.prop, entryDesc.key);
-            const parsedV = parseVirtualCompendiumUuid(vUuid);
-            if (parsedV && virtualPeerIds.has(`${parsedV.collection}|${parsedV.docId}`)) {
-              explicitKeys.add(entryDesc.key);
-            }
-          }
-        }
-      }
-    }
-
-    const matchRes = matchFoundryToSnapshotIndex(foundryDescriptor, snapshotPool, {
-      allowVisualSibling: options.allowVisualSibling ?? false,
-      requireConcreteEdition: options.requireConcreteEdition ?? false,
-      explicitSnapshotKeys: explicitKeys.size > 0 ? explicitKeys : null,
-      sourceAliasMap,
-      sourceBooks: options.sourceBooks,
-      packId: options.packId,
-      documentName: options.documentName,
-    });
-
-    return {
-      ...matchRes,
-      snapshotId,
-      foundryDescriptor,
-    };
-  }
-
   return {
     invalidateCache,
     findExistingWorldDocument,
     getSnapshotSourceAliasMap,
-    getSnapshotIndexLookup,
     getSnapshotDescriptorsForProp,
     getSnapshotCorrespondencePool,
     resolveComposeMembers,
     resolveSnapshotEntryForDocument,
-    matchWorldDocumentToSnapshot,
   };
 }

@@ -56,6 +56,7 @@ import { createWorldRefreshService } from "./runtime/world-refresh-service.mjs";
 /** @typedef {import('../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
+/** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemAssemblyOptions} ItemAssemblyOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').ItemPreparationOptions} ItemPreparationOptions */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MedkitProviderScope} MedkitProviderScope */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
@@ -333,6 +334,7 @@ export function getCprMedkitStatus() {
     medkitProviderScope: "recipes-only",
     medkitPriority: DEFAULT_MEDKIT_PRIORITY,
     lastError: null,
+    identificationIssues: [],
   };
 }
 
@@ -425,6 +427,7 @@ export async function openBrowser(options = {}) {
       importer,
       snapshotManager,
       worldRefreshService,
+      getMedkitIdentificationIssues: () => getCprMedkitStatus().identificationIssues,
       findExistingWorldDocument: (prop, key, snapshotId) =>
         ecosystemBridge.findExistingWorldDocument(prop, key, snapshotId),
       getSettings: getRuntimeSettings,
@@ -507,7 +510,7 @@ export async function previewSpell(key, options = {}) {
  * Fetch, convert, and import a single spell by canonical key into World Items, Actor, or Compendium.
  * @param {string} key
  * @param {string} [targetId]
- * @param {Partial<SpellConversionOptions> & ItemImportOptions} [options]
+ * @param {Partial<SpellConversionOptions> & ItemAssemblyOptions} [options]
  * @returns {Promise<unknown>}
  */
 export async function importSpell(key, targetId = "world", options = {}) {
@@ -615,7 +618,7 @@ export async function previewEntity(entityType, key, options = {}) {
  * @param {import('../../types/fiveetools.d.ts').EntityType} entityType
  * @param {string} key
  * @param {string} [targetId]
- * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions> & ItemImportOptions} [options]
+ * @param {Partial<import('../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions> & ItemAssemblyOptions} [options]
  * @returns {Promise<unknown>}
  */
 export async function importEntity(entityType, key, targetId = "world", options = {}) {
@@ -624,18 +627,6 @@ export async function importEntity(entityType, key, targetId = "world", options 
 
 /** @type {import('../../types/foundry-dnd5e.d.ts').ResolveSnapshotEntryForDocument} */
 export const resolveSnapshotEntryForDocument = importer.resolveSnapshotEntryForDocument;
-
-/**
- * Legacy Medkit compatibility, 由 C8 移除。
- * Deterministically resolve a World Document (`flags.neptunium` or legacy non-Neptunium Item/Actor/RollTable/Journal)
- * back to its canonical entry in the active snapshot.
- * @param {unknown} worldDoc
- * @param {import('../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchOptions} [options]
- * @returns {Promise<import('../../types/foundry-dnd5e.d.ts').WorldDocumentSnapshotMatchResult>}
- */
-export function matchWorldDocumentToSnapshot(worldDoc, options = {}) {
-  return importer.matchWorldDocumentToSnapshot(worldDoc, options);
-}
 
 /**
  * Scan World documents (and optionally Actor-owned embedded items & unclaimed legacy documents)
@@ -748,7 +739,6 @@ export const api = {
   previewEntity,
   importEntity,
   resolveSnapshotEntryForDocument,
-  matchWorldDocumentToSnapshot,
   scanWorldUpdates,
   applyWorldUpdates,
   registerRecipes,
@@ -1087,6 +1077,8 @@ Hooks.once("ready", () => {
 Hooks.on("QuickInsert:IndexCompleted", qi => {
   ecosystemBridge.onQuickInsertIndexCompleted(qi);
 });
+
+Hooks.on("truesightChanged", change => cprMedkitBridge?.onTruesightChanged(change));
 
 /**
  * Browser target the open window shows, or the one the stored UI state reopens on.

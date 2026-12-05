@@ -588,6 +588,7 @@
   "NEPTUNIUM.WorldRefresh.UnrecordedSource": "未记录来源",
   "NEPTUNIUM.WorldRefresh.SkippedDocuments": "查看跳过原因",
   "NEPTUNIUM.WorldRefresh.NoChangesForMode": "所选维度没有可更新的内容。",
+  "NEPTUNIUM.Medkit.IdentificationIssues": "Medkit：最近未能识别的物品",
   "NEPTUNIUM.WorldRefresh.Reason.not-indexed": "Truesight 尚未索引该文档。",
   "NEPTUNIUM.WorldRefresh.Reason.identity-changed": "组装期间文档身份已变化，请重新扫描。",
   "NEPTUNIUM.WorldRefresh.Reason.snapshot-index-failed": "目标快照的索引读取失败。",

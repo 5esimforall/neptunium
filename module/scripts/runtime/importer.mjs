@@ -15,7 +15,7 @@ import {
   buildSnapshotCorrespondenceIndex,
   describeSnapshotEntry,
   hasCjk,
-  matchFoundryToSnapshotIndex,
+  matchSnapshotReference,
   normalizeChineseKey,
   resolveSourceCodes,
 } from "../domain/entry-correspondence.mjs";
@@ -54,6 +54,7 @@ import { collectionValues } from "./runtime-utils.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ImportTargetDescriptor} ImportTargetDescriptor */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemImportOptions} ItemImportOptions */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ItemAssemblyOptions} ItemAssemblyOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterConversionOptions} MonsterConversionOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterPreviewResult} MonsterPreviewResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MonsterSpellReference} MonsterSpellReference */
@@ -312,7 +313,7 @@ export function createSpellImporter(deps) {
    * Load the visible group and probe only the edition of this base. Keep this read-only
    * input around if real dependency UUIDs subsequently require another conversion.
    * @param {ComposeBase["document"]} document
-   * @param {ItemPreparationOptions & { nameMode?: SpellDisplayNameMode, skipExternalProbe?: boolean }} options
+   * @param {ItemPreparationOptions & { nameMode?: SpellDisplayNameMode }} options
    * @returns {Promise<Omit<ComposeInput, "base">>}
    */
   async function resolveDeliveryInputs(document, options) {
@@ -325,8 +326,8 @@ export function createSpellImporter(deps) {
     const members = await entryCatalog.resolveComposeMembers({ prop, key }, {
       snapshotId, expectedType: "type" in document ? document.type : undefined, excludeDocumentUuid: options.excludeDocumentUuid,
     });
-    if (getEntityDocumentName(prop) !== "Item" || options.skipExternalProbe || options.targetId?.startsWith("pack:")) {
-      return { members, preferences };
+    if (getEntityDocumentName(prop) !== "Item" || options.externalAutomation === "excluded" || options.targetId?.startsWith("pack:")) {
+      return { members, preferences: { ...preferences, externalAutomation: "excluded" } };
     }
     const probe = await getCprMedkitBridge()?.probeExternalAutomations?.(document).catch(() => null);
     if (!probe) return { members, preferences };
@@ -365,7 +366,7 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Resolve a referenced spell in `spellIndex` via `buildSnapshotCorrespondenceIndex` + `matchFoundryToSnapshotIndex`
+   * Resolve a referenced spell in `spellIndex` via `buildSnapshotCorrespondenceIndex` + `matchSnapshotReference`
    * (with CJK fallback when a `zh-only` spell is referenced by Chinese name).
    * @param {{ englishName: string, source?: string | null }} ref
    * @param {SnapshotCorrespondenceIndex} spellPool
@@ -380,17 +381,9 @@ export function createSpellImporter(deps) {
     if (!hasCjk(rawName)) {
       const effectiveSource = ref.source?.trim()
         || (edition === "2024" ? "XPHB" : edition === "2014" ? "PHB" : undefined);
-      const res = matchFoundryToSnapshotIndex(
-        {
-          docType: "Item",
-          subtype: "spell",
-          name: rawName,
-          ...(effectiveSource ? { sourceBook: effectiveSource } : {}),
-          ...(edition === "2014" || edition === "2024" ? { rulesEdition: edition } : {}),
-        },
-        spellPool,
-        { allowVisualSibling: false, sourceAliasMap },
-      );
+      const query = describeSnapshotEntry({ prop: "spell", name: rawName, source: effectiveSource,
+        ...(edition !== "unknown" && { rulesEdition: edition }) }, { sourceAliasMap });
+      const res = matchSnapshotReference(query, spellPool);
       if (res.matched) {
         return /** @type {SpellIndexEntry} */ (res.candidate.raw);
       }
@@ -406,15 +399,9 @@ export function createSpellImporter(deps) {
       }
       if (edition !== "unknown") {
         // Fallback when parent monster/entity edition differs from a non-reprinted official spell (e.g. XGE spell on 2024 brew)
-        const crossRes = matchFoundryToSnapshotIndex(
-          {
-            docType: "Item",
-            subtype: "spell",
-            name: rawName,
-            ...(ref.source?.trim() ? { sourceBook: ref.source.trim() } : {}),
-          },
-          spellPool,
-          { allowVisualSibling: true, sourceAliasMap },
+        const crossRes = matchSnapshotReference(
+          describeSnapshotEntry({ prop: "spell", name: rawName, source: ref.source }, { sourceAliasMap }),
+          spellPool, { allowOtherEditions: true },
         );
         if (crossRes.matched) {
           return /** @type {SpellIndexEntry} */ (crossRes.candidate.raw);
@@ -472,23 +459,7 @@ export function createSpellImporter(deps) {
     );
 
     if (!hasCjk(rawName)) {
-      const res = matchFoundryToSnapshotIndex(
-        {
-          docType: "Item",
-          subtype: "feat",
-          ...(ref.prop !== "feat" ? { featSubType: "class" } : {}),
-          name: rawName,
-          ...(ref.source ? { sourceBook: ref.source } : {}),
-          ...(ref.rulesEdition !== "unknown" ? { rulesEdition: ref.rulesEdition } : {}),
-          system: {
-            ...(queryDesc.ownerContext.classIdentifier ? { classIdentifier: queryDesc.ownerContext.classIdentifier } : {}),
-            ...(typeof ref.level === "number" ? { prerequisites: { level: ref.level } } : {}),
-            ...(ref.subclassShortName ? { requirements: `(${ref.subclassShortName})` } : {}),
-          },
-        },
-        featurePool,
-        { allowVisualSibling: false, sourceAliasMap },
-      );
+      const res = matchSnapshotReference(queryDesc, featurePool);
       if (res.matched) {
         return /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
       }
@@ -527,50 +498,18 @@ export function createSpellImporter(deps) {
     return /** @type {GenericEntityIndexEntry} */ (candidates[0].raw);
   }
 
-  /**
-   * C8: remove this hint adapter with the legacy Medkit candidate lookup.
-   * Inspect lightweight manifest & index-level recipe metadata for `recipes-only` short-circuiting without loading shards.
-   * @param {{ prop?: EntityType | null, key?: string | null, snapshotId?: string | null }} [options]
-   * @returns {Promise<{
-   *   indexTracksRecipes: boolean,
-   *   snapshotHasAnyRecipes: boolean,
-   *   indexEntry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null,
-   * }>}
+  /** Read the lightweight recipe count. Legacy/absent manifests need a record-level check.
+   * @param {string} snapshotId
+   * @returns {Promise<number | null>}
    */
-  async function inspectSnapshotRecipeHint(options = {}) {
-    const ctx = await resolveActiveContext();
-    const targetSnapshotId = typeof options?.snapshotId === "string" && options.snapshotId.trim()
-      ? options.snapshotId.trim()
-      : ctx.snapshotId;
-    if (!targetSnapshotId) {
-      return { indexTracksRecipes: false, snapshotHasAnyRecipes: false, indexEntry: null };
+  async function getSnapshotRecipeIndexCount(snapshotId) {
+    try {
+      const manifest = await snapshotClient.fetchManifest(getSettings().snapshotStorePath, snapshotId);
+      const count = manifest.recipeIndexCount;
+      return typeof count === "number" && Number.isFinite(count) ? count : null;
+    } catch {
+      return null;
     }
-
-    /** @type {import('../../../types/snapshot.d.ts').SnapshotManifest | null} */
-    let manifest = null;
-    if (typeof snapshotClient.fetchManifest === "function") {
-      try {
-        manifest = await snapshotClient.fetchManifest(ctx.storePath, targetSnapshotId);
-      } catch {
-        manifest = null;
-      }
-    }
-
-    const recipeCount = manifest?.recipeIndexCount;
-    const indexTracksRecipes = typeof recipeCount === "number" && Number.isFinite(recipeCount);
-    const snapshotHasAnyRecipes = indexTracksRecipes ? recipeCount > 0 : true;
-
-    let indexEntry = null;
-    if (options?.prop && options?.key) {
-      const byKey = await entryCatalog.getSnapshotIndexLookup(ctx.storePath, targetSnapshotId, options.prop).catch(() => null);
-      indexEntry = byKey?.get(options.key) ?? null;
-    }
-
-    return {
-      indexTracksRecipes,
-      snapshotHasAnyRecipes,
-      indexEntry,
-    };
   }
 
   /**
@@ -1085,7 +1024,7 @@ export function createSpellImporter(deps) {
                 nameMode: ctx.nameMode,
                 descriptionLanguage: ctx.descriptionLanguage,
                 materializeDependencies: false,
-                skipExternalProbe: true,
+                externalAutomation: "excluded",
               });
               const folderId = await ensureManagedDependencyFolder("features");
               const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(depPrepared.document)));
@@ -1149,7 +1088,7 @@ export function createSpellImporter(deps) {
               snapshotId: ctx.snapshotId,
               nameMode: ctx.nameMode,
               descriptionLanguage: ctx.descriptionLanguage,
-              skipExternalProbe: true,
+              externalAutomation: "excluded",
             });
             const folderId = await ensureManagedDependencyFolder("spells");
             const payload = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (structuredClone(spPrepared.document)));
@@ -1228,16 +1167,10 @@ export function createSpellImporter(deps) {
       const basePool = buildSnapshotCorrespondenceIndex({ entitiesByType: { race: baseRaceEntries } }, { sourceAliasMap });
 
       if (!hasCjk(raceName)) {
-        const res = matchFoundryToSnapshotIndex(
-          {
-            docType: "Item",
-            subtype: "race",
-            name: raceName,
-            sourceBook: String(raw?.raceSource ?? record.identity.source ?? ""),
-            rulesEdition: record.identity.rulesEdition,
-          },
-          basePool,
-          { allowVisualSibling: true, sourceAliasMap },
+        const res = matchSnapshotReference(
+          describeSnapshotEntry({ prop: "race", name: raceName, source: String(raw?.raceSource ?? record.identity.source ?? ""),
+            rulesEdition: record.identity.rulesEdition }, { sourceAliasMap }),
+          basePool, { allowOtherEditions: true },
         );
         if (res.matched) {
           const parentEntry = /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
@@ -1424,7 +1357,7 @@ export function createSpellImporter(deps) {
    * @param {EntityType} entityType
    * @param {string} key
    * @param {string} [targetId]
-   * @param {Partial<GenericItemConversionOptions> & ItemImportOptions} [overrides]
+   * @param {Partial<GenericItemConversionOptions> & ItemAssemblyOptions} [overrides]
    * @returns {Promise<unknown>}
    */
   async function importEntityByKey(entityType, key, targetId = "world", overrides = {}) {
@@ -1479,7 +1412,7 @@ export function createSpellImporter(deps) {
                 nameMode: options.nameMode,
                 descriptionLanguage: options.descriptionLanguage,
                 excludeDocumentUuid: options.excludeDocumentUuid,
-                skipExternalProbe: true,
+                externalAutomation: "excluded",
               });
               const spellDoc = prepared.document;
               spellDoc.system.method = ref.method;
@@ -1607,9 +1540,7 @@ export function createSpellImporter(deps) {
     importEntityData,
     importEntityByKey,
     resolveSnapshotEntryForDocument: entryCatalog.resolveSnapshotEntryForDocument,
-    // Legacy Medkit matcher, 由 C8 移除。
-    matchWorldDocumentToSnapshot: entryCatalog.matchWorldDocumentToSnapshot,
-    inspectSnapshotRecipeHint,
+    getSnapshotRecipeIndexCount,
     invalidateCache: entryCatalog.invalidateCache,
   };
 }

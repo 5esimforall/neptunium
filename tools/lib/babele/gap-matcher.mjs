@@ -6,7 +6,8 @@ import {
   buildSourceAliasLookup,
   getDocumentSubtypeBucket,
   hasCjk,
-  matchFoundryToSnapshotIndex,
+  describeBabeleReference,
+  matchSnapshotReference,
   normalizeChineseKey,
   normalizeEnglishKey,
   objHasCjk,
@@ -135,14 +136,10 @@ export function matchDocumentToSnapshotIndex(doc, snapshotIndex, sourceAliasMap 
     return normalizeChineseKey(cleaned);
   };
 
-  const res = matchFoundryToSnapshotIndex(doc, snapshotIndex, {
-    sourceAliasMap,
-    allowTranslationAgreement: true,
-    agreementKeyFn,
-  });
+  const res = matchSnapshotReference(describeBabeleReference(doc, sourceAliasMap), snapshotIndex, { agreementKeyFn });
 
   if (res.matched) {
-    const tier = res.tier === "strict-identity" || res.tier === "explicit"
+    const tier = res.tier === "strict-identity"
       ? "5etools-strict"
       : (res.tier === "same-edition-reprint"
         ? "5etools-name-unique-same-edition"

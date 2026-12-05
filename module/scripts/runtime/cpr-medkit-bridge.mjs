@@ -20,8 +20,7 @@ import {
   shouldHandoverOnImport,
   summarizeExternalAutomations,
 } from "../domain/cpr-medkit.mjs";
-import { getEntityDocumentName } from "../domain/entity-index.mjs";
-import { resolveDocumentCandidateEntityTypes } from "../domain/entry-correspondence.mjs";
+import { readDeclaredRulesEdition, resolveDocumentCandidateEntityTypes } from "../domain/entry-correspondence.mjs";
 import {
   hasAnyRegisteredRecipeForProp,
   hasPotentialRecipeForRecord,
@@ -30,10 +29,10 @@ import {
 import { normalizeLocalMechanicsReuseMode } from "../domain/source-tier.mjs";
 
 /** @typedef {import('../../../types/correspondence.d.ts').LocalMechanicsReuseMode} LocalMechanicsReuseMode */
-/** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CprAutomationCandidate} CprAutomationCandidate */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').CprMedkitBridgeStatus} CprMedkitBridgeStatus */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').MedkitIdentificationIssue} MedkitIdentificationIssue */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalAutomationProbeSummary} ExternalAutomationProbeSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ExternalHandoverResult} ExternalHandoverResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').MedkitProviderScope} MedkitProviderScope */
@@ -42,37 +41,11 @@ import { normalizeLocalMechanicsReuseMode } from "../domain/source-tier.mjs";
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDisplayNameMode} SpellDisplayNameMode */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellImporter} SpellImporter */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
-/** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SpellIndexEntry} SpellIndexEntry */
 
 const MAX_CANDIDATE_CACHE = 256;
 const MAX_SHORT_CIRCUIT_CACHE = 2048;
-
-/**
- * Extract `{ source, englishName, chineseName }` fallback hints from a canonical identity key
- * (`<prop>|<source>|<name>` or `<prop>|<source>|<qualifier>|<name>`).
- * @param {string} key
- * @returns {{ source: string | null, englishName: string | null, chineseName: string | null }}
- */
-function parseCanonicalKeyHints(key) {
-  if (typeof key !== "string" || !key.trim()) {
-    return { source: null, englishName: null, chineseName: null };
-  }
-  const parts = key.split("|");
-  const source = parts[1]?.trim() || null;
-  const rawName = parts.length >= 3 ? parts[parts.length - 1]?.trim() : "";
-  if (!rawName) return { source, englishName: null, chineseName: null };
-  const tildeIdx = rawName.indexOf("~zh:");
-  if (tildeIdx >= 0) {
-    const en = rawName.slice(0, tildeIdx).trim() || null;
-    const zh = rawName.slice(tildeIdx + 4).trim() || null;
-    return { source, englishName: en, chineseName: zh };
-  }
-  if (rawName.startsWith("zh:")) {
-    return { source, englishName: null, chineseName: rawName.slice(3).trim() || null };
-  }
-  return { source, englishName: rawName, chineseName: null };
-}
+const MAX_IDENTIFICATION_ISSUES = 16;
 
 /**
  * Strip `Compendium.neptunium.*` virtual source markers from synthetic Medkit candidate payloads.
@@ -88,106 +61,6 @@ function stripVirtualCompendiumSource(docData) {
       delete docData._stats;
     }
   }
-}
-
-const ITEM_DATA_KEYS = Object.freeze([
-  "_id",
-  "id",
-  "uuid",
-  "name",
-  "type",
-  "img",
-  "documentName",
-  "originalName",
-  "system",
-  "flags",
-  "_stats",
-]);
-
-/**
- * Safely clone plain JSON-like data from Documents, Proxies, or DataModels without throwing on methods.
- * @param {unknown} value
- * @param {number} [depth]
- * @returns {unknown}
- */
-function safeClonePlain(value, depth = 0) {
-  if (value === null || value === undefined) return value;
-  const valType = typeof value;
-  if (valType === "string" || valType === "number" || valType === "boolean") return value;
-  if (valType === "function" || valType === "symbol" || valType === "bigint") return undefined;
-  if (depth > 10) return undefined;
-  if (Array.isArray(value)) {
-    return value.map(item => safeClonePlain(item, depth + 1)).filter(item => item !== undefined);
-  }
-  const maybeObj = /** @type {{ toObject?: (source?: boolean) => unknown }} */ (value);
-  if (typeof maybeObj.toObject === "function") {
-    return safeClonePlain(maybeObj.toObject(true), depth + 1);
-  }
-  if (value instanceof Set) {
-    return [...value].map(item => safeClonePlain(item, depth + 1)).filter(item => item !== undefined);
-  }
-  if (value instanceof Map) {
-    /** @type {Record<string, unknown>} */
-    const mapped = {};
-    for (const [k, v] of value.entries()) {
-      const cloned = safeClonePlain(v, depth + 1);
-      if (cloned !== undefined) mapped[String(k)] = cloned;
-    }
-    return mapped;
-  }
-  /** @type {Record<string, unknown>} */
-  const out = {};
-  for (const key of Object.keys(value)) {
-    const cloned = safeClonePlain((/** @type {Record<string, unknown>} */ (value))[key], depth + 1);
-    if (cloned !== undefined) out[key] = cloned;
-  }
-  return out;
-}
-
-/**
- * Build a shallow plain snapshot-matching view of an `Item` (safe for live Documents and `lookupView` Proxies),
- * overriding `system.source.rules` when CPR queries a specific edition.
- * @param {unknown} item
- * @param {import('../../../types/fiveetools.d.ts').RulesEdition} requestedEdition
- * @returns {Record<string, unknown>}
- */
-function toPlainItemForMatch(item, requestedEdition) {
-  /** @type {Record<string, unknown>} */
-  let rec = {};
-  if (item && typeof item === "object") {
-    const itemRec = /** @type {Record<string, unknown>} */ (item);
-    const maybe = /** @type {{ toObject?: (source?: boolean) => unknown }} */ (item);
-    if (typeof maybe.toObject === "function") {
-      const cloned = safeClonePlain(maybe.toObject(true));
-      if (cloned && typeof cloned === "object" && !Array.isArray(cloned)) {
-        rec = /** @type {Record<string, unknown>} */ (cloned);
-      }
-      if (typeof itemRec.name === "string" && itemRec.name) {
-        rec.name = itemRec.name;
-      }
-    } else {
-      for (const key of ITEM_DATA_KEYS) {
-        const cloned = safeClonePlain(itemRec[key]);
-        if (cloned !== undefined) rec[key] = cloned;
-      }
-    }
-  }
-  if (requestedEdition === "2014" || requestedEdition === "2024") {
-    const sys = rec.system && typeof rec.system === "object" && !Array.isArray(rec.system)
-      ? /** @type {Record<string, unknown>} */ (rec.system)
-      : {};
-    const src = sys.source && typeof sys.source === "object" && !Array.isArray(sys.source)
-      ? /** @type {Record<string, unknown>} */ (sys.source)
-      : {};
-    rec.system = {
-      ...sys,
-      source: {
-        ...src,
-        rules: requestedEdition,
-      },
-    };
-  }
-  return rec;
 }
 
 /**
@@ -230,20 +103,15 @@ function defaultCreateSyntheticItem(itemData) {
     : (typeof Item === "function" ? Item : null);
   if (DocClass) {
     try {
-      const doc = new DocClass(/** @type {any} */ (payload));
+      // V13 defines pack as a non-configurable construction-context property.
+      // ActorMedkit reads it as the source id; no real Compendium is created.
+      const doc = new DocClass(/** @type {any} */ (payload), { pack: packId });
       const anyDoc = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (doc));
       if (!anyDoc.uuid) {
         try {
           Object.defineProperty(doc, "uuid", { value: `Item.${stableId}`, configurable: true });
         } catch {
           // Ignore non-configurable uuid properties on live Documents
-        }
-      }
-      if (!anyDoc.pack) {
-        try {
-          Object.defineProperty(doc, "pack", { value: packId, configurable: true });
-        } catch {
-          // Ignore non-configurable pack properties on live Documents
         }
       }
       return doc;
@@ -341,6 +209,10 @@ export function createCprMedkitBridge(deps) {
    * @type {Set<string>}
    */
   const nonRecipeShortCircuitCache = new Set();
+
+  // Diagnostic history, not a negative identity cache: always retry the live catalog.
+  /** @type {Map<string | null, MedkitIdentificationIssue>} */
+  const identificationIssues = new Map();
 
   /**
    * @type {{
@@ -503,103 +375,50 @@ export function createCprMedkitBridge(deps) {
    */
   async function resolveNeptuniumCandidate(item, options = {}, ctxOpts = {}) {
     if (!item || typeof item !== "object") return null;
-    const itemRec = /** @type {Record<string, unknown>} */ (item);
-    const docName = typeof itemRec.documentName === "string" ? itemRec.documentName : "Item";
-    if (docName !== "Item") return null;
+    const live = /** @type {{ uuid?: string, name?: string, documentName?: string, type?: string,
+      flags?: { neptunium?: Record<string, unknown> }, system?: { type?: { value?: string } } }} */ (item);
+    const documentName = live.documentName ?? "Item";
+    if (documentName !== "Item") return null;
 
     const settings = readBridgeSettings();
     const force = Boolean(ctxOpts.forceForAppliedNeptunium);
-    if (!force && settings.medkitProviderScope === "off") {
+    const existingNp = live.flags?.neptunium;
+    if (!force && (settings.medkitProviderScope === "off" || isNpcNonSpellFeature(live, existingNp ?? null))) return null;
+
+    const appliedSource = getAppliedMedkitSource(live.flags);
+    const hasExternalTakeover = hasExternalAutomationFlags(live.flags);
+    const strictRecipeOnly = !force && settings.medkitProviderScope === "recipes-only" && !appliedSource && !hasExternalTakeover;
+
+    /** @type {string | null | undefined} */
+    let hintSnapshotId;
+    /** @type {number | null | undefined} */
+    let recipeCount;
+    // Tier 0: exclude impossible unclaimed types without a catalog or entity-index read.
+    if (strictRecipeOnly && !existingNp) {
+      const props = resolveDocumentCandidateEntityTypes({ docType: documentName, subtype: live.type, featSubType: live.system?.type?.value });
+      if (props.length && !props.some(hasAnyRegisteredRecipeForProp)) {
+        hintSnapshotId = (await importer.resolveActiveContext()).snapshotId;
+        if (hintSnapshotId) recipeCount = await importer.getSnapshotRecipeIndexCount(hintSnapshotId);
+        if (recipeCount === 0) return null;
+      }
+    }
+
+    // Foundry toObject() omits the live UUID (notably Actor.<id>.Item.<id>).
+    const identity = await importer.resolveSnapshotEntryForDocument({ uuid: live.uuid, documentName, flags: live.flags }, { snapshotId: hintSnapshotId });
+    const uuid = live.uuid ?? null;
+    identificationIssues.delete(uuid);
+    if (!identity.resolved) {
+      const { reason, memberStatus } = identity;
+      identificationIssues.set(uuid, { uuid, name: live.name ?? null, reason, ...(memberStatus && { memberStatus }) });
+      if (identificationIssues.size > MAX_IDENTIFICATION_ISSUES) identificationIssues.delete(identificationIssues.keys().next().value ?? null);
       return null;
     }
 
-    const activeCtx = await importer.resolveActiveContext();
-    const snapshotId = activeCtx?.snapshotId;
-    if (!snapshotId) return null;
-
-    const requestedEdition = normalizeCprRulesToEdition(options?.rules);
-    const plainItem = toPlainItemForMatch(item, requestedEdition);
-    const itemFlags = plainItem.flags && typeof plainItem.flags === "object" && !Array.isArray(plainItem.flags)
-      ? /** @type {Record<string, unknown>} */ (plainItem.flags)
-      : {};
-    const existingNp = itemFlags.neptunium && typeof itemFlags.neptunium === "object" && !Array.isArray(itemFlags.neptunium)
-      ? /** @type {Record<string, unknown>} */ (itemFlags.neptunium)
-      : null;
-    const hasExistingNpFlags = Boolean(
-      existingNp
-      && existingNp.schemaVersion === 1
-      && typeof existingNp.key === "string"
-      && existingNp.key.trim()
-      && typeof existingNp.prop === "string"
-      && existingNp.prop.trim(),
-    );
-    if (!force && isNpcNonSpellFeature(itemRec, existingNp)) {
-      return null;
-    }
-
-    const appliedSource = getAppliedMedkitSource(itemFlags);
-    const hasExternalTakeover = hasExternalAutomationFlags(itemFlags);
-    const strictRecipeOnly = !force
-      && settings.medkitProviderScope === "recipes-only"
-      && !appliedSource
-      && !hasExternalTakeover;
-
-    // Tier 0: Unclaimed Item type short-circuit before scanning/building correspondence indexes
-    if (strictRecipeOnly && !hasExistingNpFlags && typeof importer.inspectSnapshotRecipeHint === "function") {
-      const cap = await importer.inspectSnapshotRecipeHint({ snapshotId });
-      if (cap?.indexTracksRecipes && !cap.snapshotHasAnyRecipes) {
-        const plainSys = plainItem.system && typeof plainItem.system === "object" && !Array.isArray(plainItem.system)
-          ? /** @type {Record<string, unknown>} */ (plainItem.system)
-          : null;
-        const plainSysType = plainSys?.type && typeof plainSys.type === "object" && !Array.isArray(plainSys.type)
-          ? /** @type {Record<string, unknown>} */ (plainSys.type)
-          : null;
-        const candProps = resolveDocumentCandidateEntityTypes({
-          docType: "Item",
-          subtype: typeof plainItem.type === "string" ? plainItem.type : "",
-          featSubType: typeof plainSysType?.value === "string" ? plainSysType.value : null,
-        });
-        if (candProps.length > 0 && !candProps.some(p => hasAnyRegisteredRecipeForProp(p))) {
-          return null;
-        }
-      }
-    }
-
-    /** @type {EntityType | null} */
-    let resolvedProp = null;
-    /** @type {string | null} */
-    let resolvedKey = null;
-
-    if (
-      hasExistingNpFlags
-      && existingNp
-      && (requestedEdition === "unknown" || existingNp.rulesEdition === requestedEdition)
-    ) {
-      const candidateProp = /** @type {EntityType} */ (String(existingNp.prop));
-      if (getEntityDocumentName(candidateProp) === "Item") {
-        resolvedProp = candidateProp;
-        resolvedKey = String(existingNp.key);
-      }
-    } else if (typeof importer.matchWorldDocumentToSnapshot === "function") {
-      const matchRes = await importer.matchWorldDocumentToSnapshot(plainItem, {
-        snapshotId,
-        documentName: "Item",
-        allowVisualSibling: false,
-        requireConcreteEdition: requestedEdition !== "unknown",
-      });
-      if (matchRes.matched && matchRes.candidate?.prop && matchRes.candidate?.key) {
-        const candidateProp = matchRes.candidate.prop;
-        if (getEntityDocumentName(candidateProp) === "Item") {
-          const entryEd = matchRes.candidate.rulesEdition ?? "unknown";
-          if (requestedEdition === "unknown" || entryEd === requestedEdition) {
-            resolvedProp = candidateProp;
-            resolvedKey = matchRes.candidate.key;
-          }
-        }
-      }
-    }
-
-    if (!resolvedProp || !resolvedKey) return null;
+    const { prop: resolvedProp, key: resolvedKey, entry, snapshotId } = identity;
+    const requestedEdition = normalizeCprRulesToEdition(options.rules);
+    const edition = requestedEdition === "unknown" ? readDeclaredRulesEdition(item) : requestedEdition;
+    if (edition && entry.rulesEdition !== edition) return null;
+    const hasExistingNpFlags = identity.via === "provenance";
 
     const shortCircuitKey = `${cacheEpoch}|${snapshotId}|${resolvedProp}|${resolvedKey}`;
     if (strictRecipeOnly && nonRecipeShortCircuitCache.has(shortCircuitKey)) {
@@ -623,66 +442,24 @@ export function createCprMedkitBridge(deps) {
 
     let cached = getCachedCandidate(cacheKey);
     if (cached === undefined) {
-      /** @type {SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null} */
-      let hintIndexEntry = null;
       if (strictRecipeOnly) {
-        const hint = typeof importer.inspectSnapshotRecipeHint === "function"
-          ? await importer.inspectSnapshotRecipeHint({ prop: resolvedProp, key: resolvedKey, snapshotId })
-          : null;
-        hintIndexEntry = hint?.indexEntry ?? null;
-        const keyHints = parseCanonicalKeyHints(resolvedKey);
-        const querySource = (
-          typeof hintIndexEntry?.source === "string" && hintIndexEntry.source.trim()
-            ? hintIndexEntry.source.trim()
-            : (typeof existingNp?.source === "string" && existingNp.source.trim()
-              ? existingNp.source.trim()
-              : keyHints.source)
-        );
-        const queryEn = (
-          typeof hintIndexEntry?.englishName === "string" && hintIndexEntry.englishName.trim()
-            ? hintIndexEntry.englishName.trim()
-            : (typeof existingNp?.englishName === "string" && existingNp.englishName.trim()
-              ? existingNp.englishName.trim()
-              : keyHints.englishName)
-        );
-        const queryZh = (
-          typeof hintIndexEntry?.chineseName === "string" && hintIndexEntry.chineseName.trim()
-            ? hintIndexEntry.chineseName.trim()
-            : (typeof existingNp?.chineseName === "string" && existingNp.chineseName.trim()
-              ? existingNp.chineseName.trim()
-              : keyHints.chineseName)
-        );
-        const rawClassName = hintIndexEntry && "className" in hintIndexEntry ? hintIndexEntry.className : null;
-        const queryClassName = typeof rawClassName === "string" && rawClassName.trim() ? rawClassName.trim() : null;
-
-        const hasRegistered = Boolean(
-          querySource && hasRegisteredRecipeFor({
-            prop: resolvedProp,
-            source: querySource,
-            englishName: queryEn,
-            chineseName: queryZh,
-            className: queryClassName,
-            subclassName: null,
-          }),
-        );
-
-        // Tier 1: Index-level short-circuit before fetching shard JSON
-        if (
-          querySource
-          && !hasRegistered
-          && hint?.indexTracksRecipes
-          && (!hint.snapshotHasAnyRecipes || (hintIndexEntry != null && hintIndexEntry.hasRecipe !== true))
-        ) {
+        recipeCount = recipeCount === undefined ? await importer.getSnapshotRecipeIndexCount(snapshotId) : recipeCount;
+        // Tier 1: the resolver already supplied the exact index row. Never reconstruct names from its key.
+        if (recipeCount !== null && (recipeCount === 0 || !entry.hasRecipe)
+          && entry.source && (entry.englishName || entry.chineseName)
+          && !hasRegisteredRecipeFor({ ...entry, prop: resolvedProp })) {
           rememberNonRecipeShortCircuit(shortCircuitKey);
           return null;
         }
       }
 
+      const assembly = { snapshotId, nameMode: settings.defaultNameMode, descriptionLanguage: existingTextLang,
+        externalAutomation: /** @type {const} */ ("excluded") };
       let preparedDoc = null;
       if (resolvedProp === "spell") {
         const { record } = await importer.loadRecordForKey(
           resolvedKey,
-          /** @type {SpellIndexEntry | null} */ (hintIndexEntry),
+          /** @type {SpellIndexEntry} */ (entry),
           { snapshotId },
         );
         // Tier 2: Record-level short-circuit before running conversion & compendium reuse
@@ -690,12 +467,7 @@ export function createCprMedkitBridge(deps) {
           rememberNonRecipeShortCircuit(shortCircuitKey);
           return null;
         }
-        const prepared = await importer.prepareSpellDocument(record, {
-          snapshotId,
-          nameMode: settings.defaultNameMode,
-          descriptionLanguage: existingTextLang,
-          skipExternalProbe: true,
-        });
+        const prepared = await importer.prepareSpellDocument(record, assembly);
         preparedDoc = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document));
       } else if (
         typeof importer.loadEntityRecordForKey === "function"
@@ -704,7 +476,7 @@ export function createCprMedkitBridge(deps) {
         const { record } = await importer.loadEntityRecordForKey(
           resolvedProp,
           resolvedKey,
-          /** @type {GenericEntityIndexEntry | null} */ (hintIndexEntry),
+          /** @type {GenericEntityIndexEntry} */ (entry),
           { snapshotId },
         );
         // Tier 2: Record-level short-circuit before running conversion & compendium reuse
@@ -713,11 +485,7 @@ export function createCprMedkitBridge(deps) {
           return null;
         }
         const prepared = await importer.prepareEntityDocument(resolvedProp, record, {
-          snapshotId,
-          nameMode: settings.defaultNameMode,
-          descriptionLanguage: existingTextLang,
-          materializeDependencies: false,
-          skipExternalProbe: true,
+          ...assembly, materializeDependencies: false,
         });
         if (prepared.documentName === "Item") {
           preparedDoc = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (prepared.document));
@@ -802,8 +570,8 @@ export function createCprMedkitBridge(deps) {
   /**
    * Read-only availability check for Browser preview tabs (`CPR` / `GPS` / `MISC`),
    * strictly suppressing Neptunium candidate injection so only external automations appear.
-   * When the document has a concrete rules edition (`2014` / `2024`), also probes the sibling edition
-   * so the UI can transparently show external providers isolated by rules edition.
+   * The importer supplies a standalone Item payload. Query only its edition; attaching a
+   * pretend Actor would trigger CPR class and inventory lookups that require a real Actor5e.
    * @param {unknown} docData
    * @returns {Promise<ExternalAutomationProbeSummary>}
    */
@@ -821,7 +589,7 @@ export function createCprMedkitBridge(deps) {
       return { available: false, preferredSource: null, sources: [] };
     }
 
-    const probeObj = toPlainItemForMatch(docData, "unknown");
+    const probeObj = structuredClone(/** @type {Record<string, unknown>} */ (docData));
     const npFlags = probeObj.flags && typeof probeObj.flags === "object"
       ? (/** @type {Record<string, unknown>} */ (probeObj.flags)).neptunium
       : null;
@@ -829,14 +597,6 @@ export function createCprMedkitBridge(deps) {
     if (!probeObj.uuid) {
       probeObj.uuid = `neptunium-probe:${deterministicFoundryId(JSON.stringify(npFlags ?? probeObj.name ?? "probe"))}`;
     }
-    if (!probeObj.actor) {
-      probeObj.actor = {
-        type: "character",
-        flags: {},
-        items: { find: () => ({ type: "class" }) },
-      };
-    }
-
     const docSys = probeObj.system && typeof probeObj.system === "object"
       ? /** @type {Record<string, unknown>} */ (probeObj.system)
       : null;
@@ -1251,6 +1011,14 @@ export function createCprMedkitBridge(deps) {
     cacheEpoch += 1;
     compiledCandidateCache.clear();
     nonRecipeShortCircuitCache.clear();
+    identificationIssues.clear();
+  }
+
+  /** A still-identifiable Item can lose the member that supplied its mechanics or art.
+   * @param {{ changes: readonly string[] }} change
+   */
+  function onTruesightChanged(change) {
+    if (change.changes.some(domain => ["identity", "access", "sources", "review", "display"].includes(domain))) invalidateCache();
   }
 
   /**
@@ -1266,6 +1034,7 @@ export function createCprMedkitBridge(deps) {
       medkitProviderScope: settings.medkitProviderScope,
       medkitPriority: settings.medkitPriority ?? DEFAULT_MEDKIT_PRIORITY,
       lastError,
+      identificationIssues: [...identificationIssues.values()].reverse().map(issue => ({ ...issue })),
     };
   }
 
@@ -1273,6 +1042,7 @@ export function createCprMedkitBridge(deps) {
     install,
     stop,
     invalidateCache,
+    onTruesightChanged,
     getStatus,
     resolveNeptuniumCandidate,
     probeExternalAutomations,

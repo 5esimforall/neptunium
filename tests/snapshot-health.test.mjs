@@ -155,7 +155,7 @@ test("snapshot timestamps follow the interface language and keep unparsable valu
 
 /**
  * Snapshots tab with a fake manager; `registry` entries become the cards.
- * @param {{ busy?: ReturnType<typeof createBusyState>, buildWarnings?: unknown[] }} [options]
+ * @param {{ busy?: ReturnType<typeof createBusyState>, buildWarnings?: unknown[], getMedkitIdentificationIssues?: () => import('../types/foundry-dnd5e.d.ts').MedkitIdentificationIssue[] }} [options]
  */
 function createSnapshotsHarness(options = {}) {
   const busy = options.busy ?? createBusyState();
@@ -186,6 +186,7 @@ function createSnapshotsHarness(options = {}) {
       const template = CN[`NEPTUNIUM.${suffix}`] ?? `NEPTUNIUM.${suffix}`;
       return template.replace(/\{(\w+)\}/g, (match, name) => (name in data ? String(data[name]) : match));
     },
+    getMedkitIdentificationIssues: options.getMedkitIdentificationIssues,
     getLang: () => "cn",
     formatSourceWarning: warning => formatSourceWarning(warning, key => CN[key] ?? key),
     getUser: () => ({ isGM: true }),
@@ -244,6 +245,27 @@ function createSnapshotsHarness(options = {}) {
 /** @param {unknown} root @param {string} id */
 const cardOf = (root, id) => findAll(root, n => hasClass(n, "np-snapshot-card"))
   .find(card => findAll(card, n => hasClass(n, "np-snapshot-id"))[0]?.textContent === id);
+
+test("Snapshots exposes localized Medkit identification issues without a world scan", t => {
+  t.after(installDomStubs());
+  const issues = [
+    { uuid: "Item.abc", name: "火球术", reason: "truesight-not-ready" },
+    { uuid: "Item.def", name: "急救", reason: "no-neptunium-member" },
+    { uuid: "Actor.pc.Item.ghi", name: "讯号", reason: "multiple-neptunium-members" },
+    { uuid: "Item.jkl", name: null, reason: "not-grouped", memberStatus: "not-indexed" },
+  ];
+  const { ctrl } = createSnapshotsHarness({ getMedkitIdentificationIssues: () => issues });
+  const [panel] = findAll(ctrl.element, node => hasClass(node, "np-medkit-issues"));
+  assert.equal(panel.hidden, false);
+  for (const { uuid, name, reason, memberStatus } of issues) {
+    const row = findAll(panel, node => node.title === uuid)[0];
+    assert.ok(row.textContent.includes(name ?? uuid));
+    assert.ok(row.textContent.includes(CN[`NEPTUNIUM.WorldRefresh.Reason.${memberStatus ?? reason}`]));
+  }
+  issues.length = 0;
+  ctrl.render();
+  assert.equal(panel.hidden, true);
+});
 
 test("snapshot cards show a localized time with the raw timestamp and warn about unhealthy snapshots", () => {
   const restore = installDomStubs();

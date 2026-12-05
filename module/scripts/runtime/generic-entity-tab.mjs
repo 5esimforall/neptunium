@@ -455,7 +455,7 @@ export function createGenericEntityTabController(ctx) {
         noTargetsHint: t(`ImportTargets.None.${docName}`),
         targets,
         importButtonLabel: t("Actions.ImportEntity"),
-        delivery: previewResult.delivery,
+        delivery: docName === "Item" ? previewResult.delivery : null,
         getNameMode: ctx.getNameMode,
         setNameMode: ctx.setNameMode,
         getDescLang: ctx.getDescLang,

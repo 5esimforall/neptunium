@@ -26,27 +26,27 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | **阶段 3：CPR / GPS 优先协同与 Medkit 双向管理** | **已完成** | 先行加固 `world-refresh.mjs` 对外部自动化的完整机制保护与配方 `midiProperties` / 跨实体 `flags` 透传对称性；落地导入期可选优先移交 CPR / GPS 管线与预览单次让位开关；通过 `cprReady` 可选桥接将 Neptunium 作为虚拟按需低优先级来源接入统一 Medkit（防普通条目黄灯噪音、支持配方哈希版本追踪与双向切换）。 |
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
-| **架构收敛：收集、认定与组装** | **进行中**（导入、预览与存量刷新已统一组装，Medkit 待 C8） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；差距与步骤见下节。 |
+| **架构收敛：收集、认定与组装** | **已完成**（C8：Medkit 候选也已统一组装） | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；各项差距的闭合情况见下节。 |
 
 ### 架构收敛：收集、认定与组装
 
-[DESIGN.md](DESIGN.md) 已改为“Truesight 收集与认定 → Neptunium 按维度组装 → 同一结果交付”的结构，其中确定性对应免 GM 审核。当前实现与新设计的差距如下：
+[DESIGN.md](DESIGN.md) 已改为“Truesight 收集与认定 → Neptunium 按维度组装 → 同一结果交付”的结构，其中确定性对应免 GM 审核。各项差距已按下表闭合：
 
-| 现状 | 目标 |
+| 已落地的实现 | 对应目标 |
 | --- | --- |
 | [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的 `resolveComposeMembers` 已只从 Truesight 有效组取外部成员；目录不可用时只识别自身世界副本，交付自身转换。检索虚拟行使用自身图标 | 外部条目的同一性只来自 Truesight 有效成员关系；Neptunium 保留快照内部的中英配对，并为自身条目提供身份证据 |
-| Truesight 已提供确定性与已审核成员投影；Neptunium 的 fallback 索引提供[逐类型身份证据](ECOSYSTEM_CONTRACT.md#2-虚拟索引行如何证明对应)，导入、预览与存量刷新已消费该投影 | 组装与刷新统一消费该投影；证据不足或同一侧的实现不唯一时不自行认定 |
+| Truesight 已提供确定性与已审核成员投影；Neptunium 的 fallback 索引提供[逐类型身份证据](ECOSYSTEM_CONTRACT.md#2-虚拟索引行如何证明对应)，导入、预览、存量刷新与 Medkit 已消费该投影 | 组装与刷新统一消费该投影；证据不足或同一侧的实现不唯一时不自行认定 |
 | 导入与预览已接入 [compose.mjs](module/scripts/domain/compose.mjs)：文本、机制与视觉分开记账；`automationSource` 和 `DeliverySummary` 均投影自出处。配方阶梯只在原生底座内生效 | 纯领域组装函数按文本、规则机制、视觉三个维度独立挑选，输出文档与逐维度出处表；配方是规则机制维度的候选，交付摘要只渲染出处表 |
 | **C7 已完成**：[世界刷新](module/scripts/runtime/world-refresh-service.mjs) 凭自身出处或同组唯一的 Neptunium 虚拟条目识别，重新组装后比较文本、机制、视觉；不采用被刷新文档自己的素材 | 刷新即对 Truesight 认定的成员重新组装，再逐维度比较 |
-| Medkit 候选靠 `skipExternalProbe` 阻止递归探测外部自动化 | Medkit 候选是“规则机制维度固定为 Neptunium”的一次组装，结构上不再回调 Medkit |
+| **C8 已完成**：[Medkit](module/scripts/runtime/cpr-medkit-bridge.mjs) 通过统一入口认定条目，以 `externalAutomation: "excluded"` 组装候选并对实际机制取指纹；未识别原因在「本地快照」页可查 | 候选提供 Neptunium 不移交时的文本、机制和视觉，组装不回调 Medkit |
 
-迁移按以下顺序进行，每一步在同一变更中更新 [IMPLEMENTATION.md](IMPLEMENTATION.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)：
+迁移已按以下顺序完成，实现与协作边界分别见 [IMPLEMENTATION.md](IMPLEMENTATION.md) 与 [ECOSYSTEM_CONTRACT.md](ECOSYSTEM_CONTRACT.md)：
 
 1. **Truesight 确定性对应层**：成员关系加入免审核层，处理身份在任一侧不唯一、GM 分开决定与证据变化；Slow Insert 与 fvtt-zh-aliases 消费同一份有效投影并回归验证。
 2. **补齐身份证据（已完成）**：经 Bifrost 注册的按需条目携带出版来源、英文原名、规则代际与可证实的类型上下文；[消费者测试](tests/truesight-identity.test.mjs) 覆盖免审对应及保持独立的边界。
 3. **组装函数**：在 `module/scripts/domain/` 实现逐维度组装与出处表，取代 L1–L4 与 `srd-reuse` 的裁决；浏览器交付摘要改为渲染出处表。
-4. **移除自有对应（组装侧 C6、刷新侧 C7 已完成）**：已删除快照到外部合集的本地匹配、合集索引池及检索列表的视觉配对。组装改读 Truesight；无可读目录时只交付自身转换。未标记世界文档只按 Truesight 认定刷新，本地反查仅留给 C8 Medkit。
-5. **统一交付**：导入、拖放与存量刷新已走同一组装入口；C8 仍需迁移 Medkit 候选并移除 `skipExternalProbe`。
+4. **移除自有对应（C6–C8 已完成）**：已删除快照到外部合集的本地匹配、合集索引池及检索列表的视觉配对。组装改读 Truesight；无可读目录时只交付自身转换。未标记世界文档只按 Truesight 认定刷新，Medkit 也已在 C8 移除本地反查。
+5. **统一交付**：导入、拖放、刷新和 Medkit 使用同一组装入口。Medkit 固定排除外部自动化，仍可采用同组官方书机制与其他成员的立绘。
 
 验收覆盖：
 
@@ -54,8 +54,9 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 - **组装**：各维度独立挑选（如机制取自官方合集、立绘取自第三方合集）；跨代际与结构不合格的候选被拒；出处表与落盘结果一致。
 - **降级与权限**：停用 Truesight 时只交付自身转换；玩家与 GM 各按自身可见成员组装。
 - **刷新**：Neptunium 导入的文档与 Truesight 认定的外部文档都能逐维度比较，主持人改过的维度保持不变；隔离世界中未被索引的无标记角色内嵌物品返回 `not-indexed`，不能认领；有自身出处的内嵌物品不依赖索引。
+- **Medkit**：排除外部自动化时不探测提供方。对同一条目和偏好，候选与不移交时的导入结果逐维度一致；识别失败不产生可应用的占位项。
 
-待定：Slow Insert 的默认成员是否直接采用组装结果。目前它按首选、自动化能力、完整度与语言自行挑选。
+待定：Medkit 提供方的长期归属见下节；Slow Insert 的默认成员是否直接采用组装结果。目前它按首选、自动化能力、完整度与语言自行挑选。
 
 ### 核心职责与减负（待决）
 
@@ -72,15 +73,15 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 
 ### 1. 架构路线选型：虚拟按需 Provider vs 导出真实世界合集
 
-对照本机已安装 CPR `1.5.49`（`compendiumUtils.js`、`medkit-item.js`、`itemUtils.js`）及 [fvtt-zh-aliases](../fvtt-zh-aliases/docs/architecture.md) 共享查询路由的实际源码行为，两种潜在接法的能力边界如下：
+对照 CPR `1.5.49` 的初次核验与 `1.5.53` 的安装源码回放（`compendiumUtils.js`、`medkit-item.js`、`itemUtils.js`）及 [fvtt-zh-aliases](../fvtt-zh-aliases/docs/architecture.md) 共享查询路由的实际源码行为，两种潜在接法的能力边界如下：
 
 | 对比维度 | 路线 A：虚拟按需 Provider 接入 Medkit（采用） | 路线 B：同步导出真实合集接入 `additionalCompendiums` |
 | --- | --- | --- |
 | **运行机制** | 通过可选 `cprReady` 桥接注册内存级查询与更新校验，仅在查询或应用时从当前快照与配方表按需编译完整 `Item` 文档，不写入真实世界合集 | 将已定义配方定期导出并维护到世界 Compendium，加入 CPR 的 `additionalCompendiums` 设置 |
 | **CPR `_apply` 兼容性** | **原生兼容**：核实 `ItemMedkit._apply` 直接将 `availableAutomations` 中选中项的 `source.document` 交给 `ItemMedkit.update`（调用 `.toObject()` 复制数据，不依赖 `fromUuid` 拉取磁盘合集） | 原生兼容 |
-| **中文条目与 2014 / 2024 代际隔离** | **100% 精确**：优先按 `flags.neptunium.key` 及 `matchWorldDocumentToSnapshot` 匹配当前快照与规则代际，不依赖字面显示名 | **存在硬伤**：CPR `default:` 合集分支按 `item.name` 字面匹配（纯中文易失配），且 `itemUtils.isUpToDate` 的 `default:` 分支调用 `getItemFromCompendium` 时不传 `rules` 参数，混放 2014 / 2024 条目会版本串台 |
+| **中文条目与 2014 / 2024 代际隔离** | 按自身出处或 Truesight 同组唯一的 Neptunium 条目认定，再校验查询代际；证据缺失时不提供候选 | **存在硬伤**：CPR `default:` 合集分支按 `item.name` 字面匹配（纯中文易失配），且 `itemUtils.isUpToDate` 的 `default:` 分支调用 `getItemFromCompendium` 时不传 `rules` 参数，混放 2014 / 2024 条目会版本串台 |
 | **配方变更同步与世界轻盈度** | 修改 `ours/recipes(.json)`、`customRecipesJson` 或调用 `registerRecipes` 后**即时生效**，零合集膨胀，契合按需物化设计原则 | 每次修订配方都需重跑批量导出才能更新合集，偏离零预装、按需到达的设计 |
-| **退场与无副作用保证** | 拆分为纯领域模块（拟规划 `module/scripts/domain/cpr-medkit.mjs`）与运行期可选桥接（拟规划 `module/scripts/runtime/cpr-medkit-bridge.mjs`）；世界未启用 CPR 时完全休眠，停用或卸载即时 `stop()` 还原入口 | 卸载后残留静态世界合集文档，需要额外手动清理 |
+| **退场与无副作用保证** | 采用[纯领域模块](module/scripts/domain/cpr-medkit.mjs)与[运行期可选桥接](module/scripts/runtime/cpr-medkit-bridge.mjs)；世界未启用 CPR 时完全休眠，停用或卸载即时 `stop()` 还原入口 | 卸载后残留静态世界合集文档，需要额外手动清理 |
 
 因此，阶段 3 确立采用 **路线 A（虚拟按需 Provider + `cprReady` 可选桥接）**。
 
@@ -117,12 +118,12 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
    - 新增世界设置 `medkitProviderScope`，可选值 `"recipes-only"`（默认）、`"all"` 与 `"off"`，以及低优先级数值设置（CPR `getAllAutomations` 按数值升序排列，默认设为低于 CPR / GPS / MISC 的较大值如 `priority: 100`）：
      - **未接管条目（`isUpToDate === -1` 且无外部自动化标志）**：在默认 `"recipes-only"` 模式下，**仅当**当前快照命中声明式 `recipe`（`automationSource === "recipe"`）时才向上暴露 Neptunium 候选，避免普通直观推导法术使角色卡上满屏 Medkit 图标泛黄。
      - **已被 CPR / GPS / MISC 接管（或当前 `source === "neptunium"`）的条目**：在 `getAllAutomations` 中允许暴露匹配的 Neptunium `recipe`（若无配方且已有外部接管时可暴露原生兜底候选），供用户在已打开的 Medkit 下拉列表内作为可选替换一键切回；由于该条目已有明确 `source`，其外部状态色仍由现有已应用版本判断主导，不增加额外视觉噪音。
-     - **非 Neptunium 导入的世界既有条目**：先尝试直接凭 `flags.neptunium.key` 定位，否则复用只读 `matchWorldDocumentToSnapshot` 严守规则代际完成无歧义对应；遇重名歧义或缺少对应条目时保持静默退出，不猜测匹配。
+     - **非 Neptunium 导入的世界既有条目**：经只读 `resolveSnapshotEntryForDocument` 查询实时 UUID，只接受 Truesight 有效组中唯一的 Neptunium 条目。识别失败时保留原 Medkit 列表，将原因列在 Neptunium「本地快照」页，不猜测、不认领。
 3. **内存文档构造、配方版本追踪与状态徽章**
    - 根据当前激活快照、生效配方登记表与世界语言策略实时构造标准原生 `Item` 数据结构作为候选 `document`（对原本不带 `flags.neptunium` 的外部世界物品，避免强行写入 `flags.neptunium` 认领身份），并仅依据机械结构与配方来源生成确定性版本字符串 `<originTag>+<8hex>`（剥离显示名、说明文本等客户端语言偏好字段，避免不同语言客户端间出现伪过时翻跳）。
    - `itemUtils.isUpToDate` 对 `source === "neptunium"` 的语义如下：
      - 指纹与当前按需构造产物的版本一致 → 返回 `1`（匹配 / Up to Date）；
-     - 主持人在 `customRecipesJson`、`ours/recipes.json` 或 API 中修订了配方，或切换了新快照导致 `conversionHash` 变化 → 返回 `0`（过时 / Out of Date，Medkit 状态变为橙色，点击一键更新即可原地升级至最新配方）；
+     - 主持人在 `customRecipesJson`、`ours/recipes.json` 或 API 中修订了配方，或切换快照导致实际交付的机制字段或机制来源变化 → 返回 `0`（过时 / Out of Date，Medkit 状态变为橙色，点击一键更新即可原地升级至最新配方）；
      - 当前快照中找不到无歧义对应条目，或该条目已被删去对应配方且作用域不允许普通原生项 → 返回 `-1`。
 4. **下拉菜单本地化与双向切换清理**
    - 注册 CPR 约定的本地化键 `CHRISPREMADES.Medkit.ModuleIds.neptunium`（如英文 `Neptunium Recipe` / 中文 `Neptunium 规则配方`），使 Medkit 下拉菜单直接显示清晰名称。

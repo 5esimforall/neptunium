@@ -35,6 +35,8 @@ import {
 } from "../module/scripts/domain/recipes/index.mjs";
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createCprMedkitBridge } from "../module/scripts/runtime/cpr-medkit-bridge.mjs";
+import { buildVirtualCompendiumUuid } from "../module/scripts/domain/ecosystem.mjs";
+import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -311,7 +313,10 @@ test("runtime cpr-medkit-bridge provides recipe-only yellow status, fallback swi
     medkitProviderScope: "recipes-only",
     medkitPriority: 100,
   };
+  const fireballKey = "spell|phb|fireball";
   const importer = createSpellImporter({
+    getTruesightCatalog: () => catalogFixture([[fireballKey, "2014", "Actor.hero.Item.spell"]]),
+    lookupVirtualEntry: uuid => uuid === buildVirtualCompendiumUuid("spell", fireballKey) ? { prop: "spell", key: fireballKey } : null,
     snapshotClient: createRecipeFixtureSnapshotClient(),
     getSettings: () => settings,
     getPacks: () => new Map(),
@@ -416,7 +421,8 @@ test("runtime cpr-medkit-bridge provides recipe-only yellow status, fallback swi
     ]);
     bridge.invalidateCache();
     const unclaimedFb = {
-      name: "Fireball",
+      uuid: "Actor.hero.Item.spell",
+      name: "A renamed spell",
       type: "spell",
       documentName: "Item",
       system: { source: { rules: "2014", book: "PHB" }, identifier: "fireball" },
@@ -910,7 +916,7 @@ test("import handover, drag-drop createItem hook, and browser preview UI toggle 
   }
 });
 
-test("installed CPR 1.5.49 source replay executes ItemMedkit switching (CPR <-> Neptunium), version badge refresh, and flag protection", {
+test("installed CPR source replay executes ItemMedkit switching (CPR <-> Neptunium), version badge refresh, and flag protection", {
   skip: !CPR_MODULES_DIR && "set CPR_MODULES_DIR to a trusted Foundry Data/modules directory",
 }, async () => {
   const cprDir = join(CPR_MODULES_DIR, "chris-premades/dist/main.js.map");
@@ -1259,7 +1265,7 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
   let entityShardFetchCount = 0;
   let prepareSpellCalls = 0;
   let prepareEntityCalls = 0;
-  let matchWorldCalls = 0;
+  let identifyCalls = 0;
 
   const extraNonRecipeSpells = Array.from({ length: 270 }, (_, idx) => makeSpellRecord({
     source: "PHB",
@@ -1364,7 +1370,10 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
     },
   };
 
+  const gearKey = "item|phb|longsword";
   const baseImporter = createSpellImporter({
+    getTruesightCatalog: () => catalogFixture([[gearKey, "2014", "Item.gear"]]),
+    lookupVirtualEntry: uuid => uuid === buildVirtualCompendiumUuid("item", gearKey) ? { prop: "item", key: gearKey } : null,
     snapshotClient,
     getSettings: () => settings,
     getPacks: () => new Map(),
@@ -1379,9 +1388,9 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
       prepareEntityCalls += 1;
       return baseImporter.prepareEntityDocument(prop, record, overrides);
     },
-    async matchWorldDocumentToSnapshot(worldDoc, options) {
-      matchWorldCalls += 1;
-      return baseImporter.matchWorldDocumentToSnapshot(worldDoc, options);
+    async resolveSnapshotEntryForDocument(worldDoc, options) {
+      identifyCalls += 1;
+      return baseImporter.resolveSnapshotEntryForDocument(worldDoc, options);
     },
   };
 
@@ -1414,16 +1423,18 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
   bridge.install();
 
   try {
-    // 1. Snapshot with recipeIndexCount: 0 -> Tier 0 skips matchWorldDocumentToSnapshot for zero-recipe prop (race),
+    // 1. Snapshot with recipeIndexCount: 0 -> Tier 0 skips resolveSnapshotEntryForDocument for zero-recipe prop (race),
     //    while item keeps conservative Tier 0 (due to builtin Torch) and short-circuits at Tier 1 with 0 shard/convert calls.
     const plainRace = { name: "精灵", type: "race", documentName: "Item", system: { source: { rules: "2014", book: "PHB" } } };
     assert.deepEqual(await compendiumUtils.getAllAutomations(plainRace, { rules: "legacy" }), []);
-    assert.equal(matchWorldCalls, 0);
+    assert.equal(identifyCalls, 0);
     assert.equal(entityIndexFetchCount, 0);
 
-    const plainGear = { name: "长剑", type: "weapon", documentName: "Item", system: { source: { rules: "2014", book: "PHB" } } };
+    const plainGear = { uuid: "Item.gear", name: "长剑", type: "weapon", documentName: "Item", system: { source: { rules: "2014", book: "PHB" } } };
     assert.deepEqual(await compendiumUtils.getAllAutomations(plainGear, { rules: "legacy" }), []);
-    assert.equal(matchWorldCalls, 1);
+    assert.equal(identifyCalls, 1);
+    assert.equal(entityIndexFetchCount, 1);
+    assert.deepEqual(bridge.getStatus().identificationIssues, []);
     assert.equal(entityShardFetchCount, 0);
     assert.equal(prepareEntityCalls, 0);
 
@@ -1537,7 +1548,7 @@ test("runtime cpr-medkit-bridge short-circuits non-recipe items before shard/con
   }
 });
 
-test("resolveEntityDependencies suppresses external handover hooks on materialized dependency Items", async () => {
+test("managed dependency Items exclude external automation; a background candidate reuses the real grant without writing", async () => {
   const settings = {
     activeSnapshotId: "snap-deps",
     snapshotStorePath: "neptunium-snapshots",
@@ -1580,6 +1591,8 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
 
   /** @type {Array<{ name: string, ctx: Record<string, unknown> }>} */
   const createdCalls = [];
+  const worldItems = [];
+  const probedProps = [];
   let handoverCalls = 0;
 
   const importer = createSpellImporter({
@@ -1602,6 +1615,7 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
       async fetchSpellIndex() { return []; },
       async fetchMonsterIndex() { return []; },
       async fetchEntityIndex(_s, _id, prop) {
+        if (prop === "background") return [{ ...bgRecord.identity, bucket: "00" }];
         if (prop === "feat") {
           return [{
             key: featRecord.identity.key,
@@ -1627,28 +1641,30 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
     getCprMedkitBridge: () => ({
       async withSuppressedCreateHook(fn) { return fn(); },
       async probeExternalAutomations(doc) {
-        assert.equal(doc.flags.neptunium.prop, "background", "Managed dependencies must not probe for handover");
+        probedProps.push(doc.flags.neptunium.prop);
         return { available: true, preferredSource: "chris-premades", sources: ["chris-premades"] };
       },
       async applyPreferredExternalAutomation() { handoverCalls += 1; return { applied: false }; },
     }),
     getPacks: () => new Map(),
-    getItems: () => [],
+    getItems: () => worldItems,
     getFolders: () => [],
     getUser: () => ({ id: "gm1", isGM: true }),
     canCreateWorldItem: () => true,
     createFolder: async () => ({ id: "fldDep0000000001" }),
     createItem: async (data, ctx = {}) => {
       createdCalls.push({ name: data.name, ctx });
-      return {
+      const doc = {
         id: `itm${createdCalls.length}000000000001`,
         uuid: `Item.itm${createdCalls.length}000000000001`,
         ...data,
       };
+      worldItems.push(doc);
+      return doc;
     },
   });
 
-  await importer.importEntityByKey("background", bgRecord.identity.key, "world");
+  const imported = await importer.importEntityByKey("background", bgRecord.identity.key, "world");
 
   const depCall = createdCalls.find(c => c.name === "信徒庇护所");
   const mainCall = createdCalls.find(c => c.name === "侍僧");
@@ -1657,9 +1673,29 @@ test("resolveEntityDependencies suppresses external handover hooks on materializ
   assert.equal(depCall.ctx.neptuniumSkipExternalHandover, true);
   assert.equal(mainCall.ctx.neptuniumSkipExternalHandover, true);
   assert.equal(handoverCalls, 1, "Only top-level background invokes explicit handover, not managed dependencies");
+  const provider = createCprMedkitBridge({ importer, getSettings: () => ({ ...settings, medkitProviderScope: "all" }) });
+  const candidate = await provider.resolveNeptuniumCandidate(imported);
+  assert.ok(JSON.stringify(imported.system.advancement).includes(worldItems[0].uuid), "actual dependency UUID is bound");
+  const payload = candidate.document.toObject();
+  assert.equal(payload.name, imported.name);
+  assert.deepEqual(payload.system, imported.system);
+  assert.equal(payload.img, imported.img);
+  assert.equal(candidate.version, computeNeptuniumMedkitVersion(imported));
+  assert.equal(worldItems.length, 2, "enumeration never materializes");
+  assert.deepEqual(probedProps, ["background"], "neither the dependency nor the candidate probes a provider");
 });
 
-test("resolveNeptuniumCandidate attaches ActorMedkit pack/info metadata, falls back to parent actor edition on handover, and excludes NPC monster features", async () => {
+test("resolveNeptuniumCandidate attaches ActorMedkit pack/info metadata, falls back to parent actor edition on handover, and excludes NPC monster features", async t => {
+  // Like V13 Document#_configure: pack is fixed by context, not by document data.
+  class ItemWithImmutablePack {
+    constructor(data, { pack = null } = {}) {
+      this.flags = structuredClone(data.flags);
+      Object.defineProperty(this, "pack", { value: pack });
+    }
+  }
+  const prevConfig = Object.getOwnPropertyDescriptor(globalThis, "CONFIG");
+  Object.defineProperty(globalThis, "CONFIG", { configurable: true, value: { Item: { documentClass: ItemWithImmutablePack } } });
+  t.after(() => { if (prevConfig) Object.defineProperty(globalThis, "CONFIG", prevConfig); else delete globalThis.CONFIG; });
   clearRuntimeRecipes();
   setWorldCustomRecipes("");
   registerRuntimeRecipes("test.synthetic.ceremony", [{
@@ -1733,6 +1769,7 @@ test("resolveNeptuniumCandidate attaches ActorMedkit pack/info metadata, falls b
       const cand = await bridge.resolveNeptuniumCandidate(targetSpell, { rules: "legacy" });
       assert.ok(cand, "Spell candidate must resolve");
       assert.equal(cand.version, verExpected);
+      assert.ok(cand.document instanceof ItemWithImmutablePack);
       assert.equal(cand.document.pack, NEPTUNIUM_MEDKIT_SOURCE);
       assert.equal(cand.document.flags?.["chris-premades"]?.info?.source, NEPTUNIUM_MEDKIT_SOURCE);
       assert.equal(cand.document.flags?.["chris-premades"]?.info?.version, verExpected);

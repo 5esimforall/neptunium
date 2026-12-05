@@ -123,6 +123,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
     assert.ok(hooks.has("preUpdateItem"));
     assert.ok(hooks.has("preUpdateActor"));
     assert.ok(hooks.has("babele.ready"));
+    assert.ok(hooks.has("truesightChanged"));
     assert.ok(hooks.has("babele.dataLoaded"));
     assert.ok(hooks.has("babele.reinitialized"));
     assert.equal(hooks.has("babele.translateDocumentData"), false);
@@ -189,6 +190,7 @@ test("main entrypoint registers settings, menu, preUpdateItem guard, and apiVers
       medkitProviderScope: "recipes-only",
       medkitPriority: 100,
       lastError: null,
+      identificationIssues: [],
     });
 
     assert.deepEqual(mod.getStatus(), {

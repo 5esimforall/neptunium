@@ -78,6 +78,7 @@ declare module "fvtt-types/configuration" {
   namespace Hooks {
     interface HookConfig {
       cprReady: () => void;
+      truesightChanged: (change: { changes: readonly string[] }) => void;
       neptuniumSnapshotChanged: (payload: { snapshotId: string | null; storePath: string }) => void;
       neptuniumRecipesChanged: (payload: {
         origin: "world" | "api";

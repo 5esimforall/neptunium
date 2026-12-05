@@ -592,6 +592,7 @@
   "NEPTUNIUM.WorldRefresh.UnrecordedSource": "Source not recorded",
   "NEPTUNIUM.WorldRefresh.SkippedDocuments": "Show reasons for skipped documents",
   "NEPTUNIUM.WorldRefresh.NoChangesForMode": "No changes for the selected dimension.",
+  "NEPTUNIUM.Medkit.IdentificationIssues": "Medkit: recently unidentified items",
   "NEPTUNIUM.WorldRefresh.Reason.not-indexed": "Truesight has not indexed this document.",
   "NEPTUNIUM.WorldRefresh.Reason.identity-changed": "Document identity changed during assembly. Scan again.",
   "NEPTUNIUM.WorldRefresh.Reason.snapshot-index-failed": "Could not read the target snapshot index.",

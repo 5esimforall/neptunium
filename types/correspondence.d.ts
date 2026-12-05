@@ -1,10 +1,8 @@
 import type { CompositionProvenance, DimensionSource, VisualSource } from "./compose.d.ts";
-import type { BabeleSourceDocument } from "./babele.d.ts";
 import type { EntityType, LibraryKind, RulesEdition } from "./fiveetools.d.ts";
 import type {
   ExternalAutomationProbeSummary,
   SpellAutomationSource,
-  SrdSpellLike,
 } from "./foundry-dnd5e.d.ts";
 import type { RecipeOrigin } from "./recipes.d.ts";
 import type {
@@ -18,10 +16,9 @@ import type {
 } from "./snapshot.d.ts";
 
 export type CorrespondenceTier =
-  | "explicit"
   | "strict-identity"
   | "same-edition-reprint"
-  | "visual-sibling";
+  | "cross-source";
 
 export type CorrespondenceCategoryBucket =
   | "spell"
@@ -61,51 +58,32 @@ export interface EntryOwnerContext {
 export interface EntryInvariants {
   spellLevel: number | null;
   crNumeric: number | null;
-  baseItem: string | null;
 }
 
-export interface EntryIdentityDescriptorBase {
-  prop: EntityType | null;
+/** A normalized 5etools dependency or offline Babele source row, not a world document. */
+export interface SnapshotReference {
   candidateEntityTypes: readonly EntityType[];
-  key: string | null;
-  bucket: string | null;
-  uuid: string | null;
-  id: string | null;
-  packId: string | null;
-  srdSourceUuid: string | null;
-  docType: string | null;
-  subtypeBucket: string;
   categoryBucket: CorrespondenceCategoryBucket;
   hasExplicitSubtype: boolean;
-  englishName: string | null;
   englishNameNorm: string;
-  cleanFeatureNameNorm: string;
-  chineseName: string | null;
-  chineseNameNorm: string;
-  identifier: string;
-  baseItemNorm: string | null;
-  isBaseEquipment: boolean;
-  source: string | null;
   sourceCodes: Set<string>;
   rulesEdition: RulesEdition;
-  library: LibraryKind | "unknown";
-  qualifier: string | null;
   ownerContext: EntryOwnerContext;
   invariants: EntryInvariants;
 }
 
-export interface SnapshotEntryDescriptor<TRaw = unknown> extends EntryIdentityDescriptorBase {
-  kind: "snapshot";
+export interface SnapshotEntryDescriptor<TRaw = unknown> extends SnapshotReference {
   prop: EntityType;
+  key: string | null;
+  bucket: string | null;
+  englishName: string | null;
+  chineseName: string | null;
+  chineseNameNorm: string;
+  source: string | null;
+  library: LibraryKind | "unknown";
+  qualifier: string | null;
   raw: TRaw;
 }
-
-export interface FoundryEntryDescriptor<TRaw = unknown> extends EntryIdentityDescriptorBase {
-  kind: "foundry";
-  raw: TRaw;
-}
-
-export type EntryIdentityDescriptor = SnapshotEntryDescriptor | FoundryEntryDescriptor;
 
 export interface SnapshotDependencyQuery {
   prop: EntityType;
@@ -120,15 +98,12 @@ export interface SnapshotDependencyQuery {
   qualifier?: string | null;
   subprop?: string | null;
   itemType?: string | null;
-  baseItem?: string | null;
-  rarity?: string | null;
   className?: string | null;
   classIdentifier?: string | null;
   subclassShortName?: string | null;
   level?: number | null;
   spellLevel?: number | null;
   crNumeric?: number | null;
-  srdSourceUuid?: string | null;
   featureType?: readonly string[];
 }
 
@@ -141,11 +116,6 @@ export type SnapshotEntryInput =
   | GenericEntityShardRecord
   | SnapshotDependencyQuery;
 
-export type FoundryEntryInput =
-  | BabeleSourceDocument
-  | SrdSpellLike
-  | Record<string, unknown>;
-
 export interface ResolveSourceCodesOptions {
   sourceAliasMap?: ReadonlySourceAliasLookup | null;
   sourceBooks?: Readonly<Record<string, string>> | null;
@@ -154,15 +124,6 @@ export interface ResolveSourceCodesOptions {
 
 export interface DescribeSnapshotOptions {
   sourceAliasMap?: ReadonlySourceAliasLookup | null;
-}
-
-export interface DescribeFoundryOptions {
-  packId?: string | null;
-  collection?: string | null;
-  documentName?: string | null;
-  docType?: string | null;
-  sourceAliasMap?: ReadonlySourceAliasLookup | null;
-  sourceBooks?: Readonly<Record<string, string>> | null;
 }
 
 export interface SnapshotCorrespondenceIndexInput {
@@ -179,10 +140,8 @@ export interface SnapshotCorrespondenceIndexOptions {
 
 export interface SnapshotCorrespondenceIndex {
   entries: SnapshotEntryDescriptor[];
-  byKey: Map<string, SnapshotEntryDescriptor>;
   byPropSourceName: Map<string, SnapshotEntryDescriptor[]>;
   byPropName: Map<string, SnapshotEntryDescriptor[]>;
-  byBaseItem: Map<string, SnapshotEntryDescriptor[]>;
   totalIndexed: number;
 }
 
@@ -190,8 +149,6 @@ export interface CorrespondenceMatchHit<TCandidate> {
   matched: true;
   tier: CorrespondenceTier;
   candidate: TCandidate;
-  canReuseMechanics: boolean;
-  canReuseVisuals: boolean;
 }
 
 export interface CorrespondenceMatchMiss<TCandidate> {
@@ -203,18 +160,6 @@ export interface CorrespondenceMatchMiss<TCandidate> {
 export type CorrespondenceMatchResult<TCandidate> =
   | CorrespondenceMatchHit<TCandidate>
   | CorrespondenceMatchMiss<TCandidate>;
-
-export interface MatchFoundryToSnapshotOptions {
-  allowVisualSibling?: boolean;
-  requireConcreteEdition?: boolean;
-  explicitSnapshotKeys?: ReadonlySet<string> | Iterable<string> | null;
-  sourceAliasMap?: ReadonlySourceAliasLookup | null;
-  sourceBooks?: Readonly<Record<string, string>> | null;
-  packId?: string | null;
-  documentName?: string | null;
-  allowTranslationAgreement?: boolean;
-  agreementKeyFn?: ((candidate: SnapshotEntryDescriptor) => string) | null;
-}
 
 export interface EmbeddedFeatureObjectLike {
   name?: string | null;

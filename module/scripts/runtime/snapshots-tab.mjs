@@ -85,6 +85,7 @@ function defaultDownloadText(filename, text, mimeType) {
  *   getSettings: () => { snapshotStorePath: string, activeSnapshotId: string | null },
  *   activateSnapshot: (snapshotId: string) => Promise<void>,
  *   snapshotManager?: SnapshotManager | null,
+ *   getMedkitIdentificationIssues?: () => import('../../../types/foundry-dnd5e.d.ts').MedkitIdentificationIssue[],
  *   busy: BrowserBusyState,
  *   feedback: BrowserFeedback,
  *   reloadAll: () => Promise<void>,
@@ -104,6 +105,7 @@ export function createSnapshotsTabController(ctx) {
     getSettings,
     activateSnapshot,
     snapshotManager = null,
+    getMedkitIdentificationIssues = () => [],
     busy,
     feedback,
     reloadAll,
@@ -327,7 +329,21 @@ export function createSnapshotsTabController(ctx) {
 
   auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody, auditPagination);
 
-  view.append(builderCard, listToolbar, snapshotsList, auditPanel, snapshotsNote);
+  const medkitIssues = el("details", null, "np-medkit-issues");
+  const issueList = el("ul");
+  medkitIssues.append(el("summary", t("Medkit.IdentificationIssues")), issueList);
+  view.append(builderCard, medkitIssues, listToolbar, snapshotsList, auditPanel, snapshotsNote);
+
+  function renderMedkitIssues() {
+    const issues = getMedkitIdentificationIssues();
+    medkitIssues.hidden = !issues.length;
+    issueList.replaceChildren(...issues.map(({ name, uuid, reason, memberStatus }) => {
+      const message = t(`WorldRefresh.Reason.${memberStatus === "not-indexed" ? memberStatus : reason}`);
+      const row = el("li", [name ?? uuid, message, memberStatus].filter(Boolean).join(" · "));
+      if (uuid) row.title = uuid;
+      return row;
+    }));
+  }
 
   /** @param {string} prop */
   function entityLabel(prop) {
@@ -1062,6 +1078,7 @@ export function createSnapshotsTabController(ctx) {
   function render() {
     const prevViewScroll = readScrollTop(view);
     updateBuilderState();
+    renderMedkitIssues();
     renderSnapshotsList();
     renderAuditInspector();
     writeScrollTop(view, prevViewScroll);

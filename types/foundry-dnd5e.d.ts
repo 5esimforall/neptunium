@@ -1,11 +1,7 @@
 import type { ComposeHints, CompositionProvenance, VisualSource } from "./compose.d.ts";
 import type {
-  CorrespondenceMatchResult,
   DeliverySummary,
-  FoundryEntryDescriptor,
   LocalMechanicsReuseMode,
-  ReadonlySourceAliasLookup,
-  SnapshotEntryDescriptor,
 } from "./correspondence.d.ts";
 import type { EntityType, LibraryKind, PairingStatus, RulesEdition } from "./fiveetools.d.ts";
 import type {
@@ -363,7 +359,6 @@ export interface SpellConversionOptions {
   defaultImg?: string;
   useUpstreamSpellSideData?: boolean;
   extraRecipes?: readonly RuleRecipe[];
-  skipExternalProbe?: boolean;
 }
 
 /** Stable codes for conversion notices emitted by domain converters (templates in `conversion-notice.mjs`). */
@@ -501,22 +496,6 @@ export type SnapshotEntryResolution =
 
 export type ResolveSnapshotEntryForDocument =
   (doc: unknown, options?: ResolveSnapshotEntryOptions) => Promise<SnapshotEntryResolution>;
-
-export interface WorldDocumentSnapshotMatchOptions {
-  snapshotId?: string | null;
-  documentName?: string | null;
-  packId?: string | null;
-  allowVisualSibling?: boolean;
-  requireConcreteEdition?: boolean;
-  explicitSnapshotKeys?: ReadonlySet<string> | Iterable<string> | null;
-  sourceAliasMap?: ReadonlySourceAliasLookup | null;
-  sourceBooks?: Readonly<Record<string, string>> | null;
-}
-
-export type WorldDocumentSnapshotMatchResult = CorrespondenceMatchResult<SnapshotEntryDescriptor> & {
-  snapshotId: string | null;
-  foundryDescriptor: FoundryEntryDescriptor;
-};
 
 export interface ImportTargetDescriptor {
   id: string;
@@ -711,6 +690,14 @@ export interface ExternalHandoverResult {
 export type PreferExternalAutomationMode = "off" | "player-and-standalone" | "all";
 export type MedkitProviderScope = "recipes-only" | "all" | "off";
 
+/** A client-local recognition failure, never a selectable Medkit automation. */
+export interface MedkitIdentificationIssue {
+  uuid: string | null;
+  name: string | null;
+  reason: SnapshotEntryResolutionReason;
+  memberStatus?: string;
+}
+
 export interface CprMedkitBridgeStatus {
   installed: boolean;
   cprActive: boolean;
@@ -718,6 +705,7 @@ export interface CprMedkitBridgeStatus {
   medkitProviderScope: MedkitProviderScope;
   medkitPriority: number;
   lastError: string | null;
+  identificationIssues: MedkitIdentificationIssue[];
 }
 
 export interface ItemImportOptions {
@@ -730,7 +718,12 @@ export interface ComposeMemberScope {
   excludeDocumentUuid?: string;
 }
 
-export interface ItemPreparationOptions extends ItemImportOptions, ComposeMemberScope {
+/** Without an exclusion, external automation is considered for eligible Item destinations. */
+export interface ItemAssemblyOptions extends ItemImportOptions {
+  externalAutomation?: "excluded";
+}
+
+export interface ItemPreparationOptions extends ItemAssemblyOptions, ComposeMemberScope {
   targetId?: string;
 }
 export interface ItemDeliveryOptions extends ItemImportOptions {
@@ -1167,23 +1160,10 @@ export interface SpellImporter {
     entityType: EntityType,
     key: string,
     targetId?: string,
-    overrides?: Partial<GenericItemConversionOptions> & ItemImportOptions,
+    overrides?: Partial<GenericItemConversionOptions> & ItemAssemblyOptions,
   ): Promise<unknown>;
   resolveSnapshotEntryForDocument: ResolveSnapshotEntryForDocument;
-  /** Medkit compatibility only; remove in C8. */
-  matchWorldDocumentToSnapshot?(
-    worldDoc: unknown,
-    options?: WorldDocumentSnapshotMatchOptions,
-  ): Promise<WorldDocumentSnapshotMatchResult>;
-  inspectSnapshotRecipeHint?(options?: {
-    prop?: EntityType | null;
-    key?: string | null;
-    snapshotId?: string | null;
-  }): Promise<{
-    indexTracksRecipes: boolean;
-    snapshotHasAnyRecipes: boolean;
-    indexEntry: SpellIndexEntry | MonsterIndexEntry | GenericEntityIndexEntry | null;
-  }>;
+  getSnapshotRecipeIndexCount(snapshotId: string): Promise<number | null>;
   findExistingWorldDocument?(
     prop: EntityType,
     key: string,
@@ -1304,7 +1284,6 @@ export interface GenericItemConversionOptions {
   defaultImg?: string;
   parentRace?: GenericEntityShardRecord | null;
   extraRecipes?: readonly RuleRecipe[];
-  skipExternalProbe?: boolean;
   resolveSpellUuid?: (ref: { name: string; source: string; rulesEdition: RulesEdition }) => string | null;
   resolveFeatureUuid?: (ref: {
     prop: "classFeature" | "subclassFeature" | "feat" | "optionalfeature";
@@ -1635,7 +1614,7 @@ export interface NeptuniumModuleApi {
   inspectSnapshotAudit?(snapshotId: string): Promise<SnapshotAuditSummary>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions> & ItemPreparationOptions): Promise<SpellPreviewResult>;
-  importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions> & ItemImportOptions): Promise<unknown>;
+  importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions> & ItemAssemblyOptions): Promise<unknown>;
   convertSpellRecord(record: SpellShardRecord, options: SpellConversionOptions): SpellConversionResult;
   searchMonsters(filter?: MonsterIndexFilter): Promise<MonsterIndexEntry[]>;
   previewMonster(key: string, options?: Partial<MonsterConversionOptions>): Promise<MonsterPreviewResult>;
@@ -1651,13 +1630,8 @@ export interface NeptuniumModuleApi {
   convertJournalRecord?(record: GenericEntityShardRecord, options: GenericItemConversionOptions): JournalConversionResult;
   searchEntities?(entityType: EntityType, filter?: Record<string, unknown>): Promise<GenericEntityIndexEntry[]>;
   previewEntity?(entityType: EntityType, key: string, options?: Partial<GenericItemConversionOptions> & ItemPreparationOptions): Promise<GenericEntityPreviewResult>;
-  importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions> & ItemImportOptions): Promise<unknown>;
+  importEntity?(entityType: EntityType, key: string, targetId?: string, options?: Partial<GenericItemConversionOptions> & ItemAssemblyOptions): Promise<unknown>;
   resolveSnapshotEntryForDocument: ResolveSnapshotEntryForDocument;
-  /** Medkit compatibility only; remove in C8. */
-  matchWorldDocumentToSnapshot?(
-    worldDoc: unknown,
-    options?: WorldDocumentSnapshotMatchOptions,
-  ): Promise<WorldDocumentSnapshotMatchResult>;
   scanWorldUpdates?(options?: WorldRefreshScanOptions): Promise<WorldRefreshScanResult>;
   applyWorldUpdates?(options: WorldRefreshApplyOptions): Promise<WorldRefreshApplySummary>;
   registerRecipes?(recipes: readonly RuleRecipe[], options?: { namespace?: string; overrideSrd?: boolean }): RecipeRegistrationResult;

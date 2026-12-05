@@ -51,7 +51,7 @@ export interface ComposePreferences {
   readonly localMechanicsReuseMode: LocalMechanicsReuseMode;
   /** Effective intent for this target and import, after any preview override. */
   readonly preferExternalAutomation?: boolean;
-  readonly externalAutomation?: EditionAutomationProbe | null;
+  readonly externalAutomation?: "excluded" | EditionAutomationProbe | null;
   readonly nameMode?: SpellDisplayNameMode;
   /** Already applied by the base converter; composition does not re-render the description. */
   readonly descriptionLanguage?: SpellDescriptionLanguage;

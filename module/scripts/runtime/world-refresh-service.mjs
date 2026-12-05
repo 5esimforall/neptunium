@@ -180,7 +180,7 @@ export function createWorldRefreshService(deps) {
    *   excludeDocumentUuid: string, materializeDependencies: boolean }} options
    */
   async function prepareTargetDocument({ prop, key, entry, snapshotId }, options) {
-    const context = { ...options, snapshotId, skipExternalProbe: true };
+    const context = { ...options, snapshotId, externalAutomation: /** @type {const} */ ("excluded") };
     if (prop === "spell") {
       const { record } = await importer.loadRecordForKey(key, /** @type {import('../../../types/snapshot.d.ts').SpellIndexEntry} */ (entry), context);
       return importer.prepareSpellDocument(record, context);

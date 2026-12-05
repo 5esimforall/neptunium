@@ -452,127 +452,8 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
   assert.equal(bruiserPrepared.document.items[0].img, "modules/pugilist-pack/assets/haymaker.webp");
 });
 
-test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium documents, honors Truesight reviewed groups, and rejects ambiguity", async () => {
-  const spellIndex = [
-    {
-      key: "spell|phb|fireball",
-      bucket: "1a",
-      source: "PHB",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      level: 3,
-      school: "V",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-    {
-      key: "spell|xphb|fireball",
-      bucket: "2b",
-      source: "XPHB",
-      rulesEdition: "2024",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      level: 3,
-      school: "V",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-    {
-      key: "spell|tce|tasha's mind whip",
-      bucket: "3c",
-      source: "TCE",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Tasha's Mind Whip",
-      chineseName: "塔莎心灵鞭挞",
-      level: 2,
-      school: "E",
-      ritual: false,
-      concentration: false,
-      hasSideData: false,
-    },
-  ];
-
-  const monsterIndex = [
-    {
-      key: "monster|mm|en:owlbear",
-      bucket: "4d",
-      source: "MM",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Owlbear",
-      chineseName: "枭熊",
-      cr: "3",
-      crNumeric: 3,
-      type: "monstrosity",
-      size: "L",
-      isSpellcaster: false,
-      isLegendary: false,
-      hasSideData: false,
-    },
-  ];
-
-  const entityIndexes = {
-    classFeature: [
-      {
-        key: "classFeature|phb|fighter:phb@2|fighting style",
-        prop: "classFeature",
-        bucket: "01",
-        source: "PHB",
-        rulesEdition: "2014",
-        library: "official",
-        pairingStatus: "bilingual",
-        englishName: "Fighting Style",
-        chineseName: "战斗风格",
-        qualifier: "fighter:phb@2",
-        className: "Fighter",
-        level: 2,
-        hasSideData: false,
-      },
-      {
-        key: "classFeature|phb|paladin:phb@2|fighting style",
-        prop: "classFeature",
-        bucket: "02",
-        source: "PHB",
-        rulesEdition: "2014",
-        library: "official",
-        pairingStatus: "bilingual",
-        englishName: "Fighting Style",
-        chineseName: "战斗风格",
-        qualifier: "paladin:phb@2",
-        className: "Paladin",
-        level: 2,
-        hasSideData: false,
-      },
-    ],
-    item: [
-      {
-        key: "item|phb|longsword",
-        prop: "item",
-        bucket: "03",
-        source: "PHB",
-        rulesEdition: "2014",
-        library: "official",
-        pairingStatus: "bilingual",
-        englishName: "Longsword",
-        chineseName: "长剑",
-        itemType: "M",
-        hasSideData: false,
-      },
-    ],
-  };
-
+test("a reviewed peer supplies mechanics and art independently of its display name", async () => {
   const truesightCatalog = catalogFixture([
-    ["spell|xphb|fireball", "2024", "Item.tsReviewedWorldSp"],
     ["spell|tce|tasha's mind whip", "2014", "Compendium.custom-trusted.spells.Item.customWhip000001"],
   ]);
 
@@ -596,12 +477,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   ];
 
   const importer = createSpellImporter({
-    snapshotClient: /** @type {any} */ ({
-      async fetchSourceCatalog() { return []; },
-      async fetchSpellIndex() { return spellIndex; },
-      async fetchMonsterIndex() { return monsterIndex; },
-      async fetchEntityIndex(_store, _snap, prop) { return entityIndexes[prop] ?? []; },
-    }),
+    snapshotClient: {},
     getSettings: () => ({
       activeSnapshotId: "snap-claim",
       snapshotStorePath: "neptunium-snapshots",
@@ -612,115 +488,6 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
     getPacks: () => packs,
     getTruesightCatalog: () => truesightCatalog,
   });
-
-  // 1. Explicit Neptunium world document -> tier "explicit"
-  const explicitClaim = await importer.matchWorldDocumentToSnapshot({
-    _id: "npSp000000000001",
-    uuid: "Item.npSp000000000001",
-    name: "火球术",
-    type: "spell",
-    flags: { neptunium: { key: "spell|phb|fireball", prop: "spell" } },
-  });
-  assert.equal(explicitClaim.matched, true);
-  if (explicitClaim.matched) {
-    assert.equal(explicitClaim.tier, "explicit");
-    assert.equal(explicitClaim.candidate.key, "spell|phb|fireball");
-  }
-
-  // 2. Legacy non-Neptunium Babele spell with citation "PHB pg. 241" -> tier "strict-identity"
-  const legacyStrict = await importer.matchWorldDocumentToSnapshot({
-    _id: "legSp00000000001",
-    uuid: "Item.legSp00000000001",
-    name: "火球术",
-    type: "spell",
-    flags: { babele: { originalName: "Fireball" } },
-    system: { level: 3, source: { book: "PHB pg. 241" } },
-  });
-  assert.equal(legacyStrict.matched, true);
-  if (legacyStrict.matched) {
-    assert.equal(legacyStrict.tier, "strict-identity");
-    assert.equal(legacyStrict.candidate.key, "spell|phb|fireball");
-  }
-
-  // 3. Legacy non-Neptunium bilingual spell with rules: "2024" -> tier "same-edition-reprint"
-  const legacyReprint24 = await importer.matchWorldDocumentToSnapshot({
-    _id: "legSp00000000002",
-    uuid: "Item.legSp00000000002",
-    name: "火球术 Fireball",
-    type: "spell",
-    system: { level: 3, source: { rules: "2024" } },
-  });
-  assert.equal(legacyReprint24.matched, true);
-  if (legacyReprint24.matched) {
-    assert.equal(legacyReprint24.tier, "same-edition-reprint");
-    assert.equal(legacyReprint24.candidate.key, "spell|xphb|fireball");
-  }
-
-  // 4. Legacy classFeature disambiguated by owner requirements ("Paladin 2")
-  const paladinFs = await importer.matchWorldDocumentToSnapshot({
-    _id: "legFt00000000001",
-    uuid: "Item.legFt00000000001",
-    name: "Fighting Style",
-    type: "feat",
-    system: { type: { value: "class" }, requirements: "Paladin 2", source: { book: "PHB" } },
-  });
-  assert.equal(paladinFs.matched, true);
-  if (paladinFs.matched) {
-    assert.equal(paladinFs.candidate.key, "classFeature|phb|paladin:phb@2|fighting style");
-  }
-
-  // 5. Legacy NPC Actor claimed via CR & source
-  const legacyActor = await importer.matchWorldDocumentToSnapshot({
-    _id: "legAct0000000001",
-    uuid: "Actor.legAct0000000001",
-    name: "枭熊 Owlbear",
-    type: "npc",
-    system: { details: { cr: 3 }, source: { book: "MM", rules: "2014" } },
-  });
-  assert.equal(legacyActor.matched, true);
-  if (legacyActor.matched) {
-    assert.equal(legacyActor.tier, "strict-identity");
-    assert.equal(legacyActor.candidate.key, "monster|mm|en:owlbear");
-  }
-
-  // 6. Edition-ambiguous world Fireball (no source book, no rules edition) -> rejected with reason "ambiguous"!
-  const ambiguousFireball = await importer.matchWorldDocumentToSnapshot({
-    _id: "ambSp00000000001",
-    uuid: "Item.ambSp00000000001",
-    name: "Fireball",
-    type: "spell",
-    system: { level: 3 },
-  });
-  assert.equal(ambiguousFireball.matched, false);
-  if (!ambiguousFireball.matched) {
-    assert.equal(ambiguousFireball.reason, "ambiguous");
-    assert.equal(ambiguousFireball.candidates.length, 2);
-  }
-
-  // 7. Magic variant world weapon (+1 Longsword) must NOT falsely claim mundane Longsword by default
-  const magicVariantWorld = await importer.matchWorldDocumentToSnapshot({
-    _id: "magSwd0000000001",
-    uuid: "Item.magSwd0000000001",
-    name: "+1 Longsword",
-    type: "weapon",
-    system: { rarity: "uncommon", type: { baseItem: "longsword" }, source: { rules: "2014" } },
-  });
-  assert.equal(magicVariantWorld.matched, false);
-
-  // 8. Truesight reviewed group resolves pure-Chinese world item ("Item.tsReviewedWorldSp") to "spell|xphb|fireball" at tier "explicit",
-  //    AND resolves Snapshot -> Foundry peer ("Compendium.custom-trusted.spells.Item.customWhip000001") at tier "explicit"!
-  const tsWorldClaim = await importer.matchWorldDocumentToSnapshot({
-    _id: "tsReviewedWorldSp",
-    uuid: "Item.tsReviewedWorldSp",
-    name: "纯中文烈焰球",
-    type: "spell",
-    system: { level: 3 },
-  });
-  assert.equal(tsWorldClaim.matched, true);
-  if (tsWorldClaim.matched) {
-    assert.equal(tsWorldClaim.tier, "explicit");
-    assert.equal(tsWorldClaim.candidate.key, "spell|xphb|fireball");
-  }
 
   const tsPreparedWhip = await importer.prepareSpellDocument({
     identity: {
@@ -754,7 +521,7 @@ test("matchWorldDocumentToSnapshot claims explicit & legacy non-Neptunium docume
   assert.ok(Object.hasOwn(tsPreparedWhip.document.system.activities, "tsTrustedAct0001"));
 });
 
-test("main.mjs registers localMechanicsReuseMode world setting and exposes matchWorldDocumentToSnapshot on module API", async () => {
+test("main.mjs registers localMechanicsReuseMode world setting and exposes the unified document resolver on module API", async () => {
   const registeredSettings = new Map();
   const hooks = new Map();
   const modRecord = { id: "neptunium", version: "0.1.0", active: true, api: null };
@@ -804,7 +571,6 @@ test("main.mjs registers localMechanicsReuseMode world setting and exposes match
     assert.equal(registeredSettings.has("neptunium.reuseLocalVisuals"), false);
     assert.equal(registeredSettings.has("neptunium.reuseSettingsMigratedV2"), false);
     assert.equal(typeof mod.api.resolveSnapshotEntryForDocument, "function");
-    assert.equal(typeof mod.api.matchWorldDocumentToSnapshot, "function");
   } finally {
     globalThis.Hooks = prevHooks;
     globalThis.game = prevGame;
@@ -930,7 +696,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
   });
   assert.equal(withRepairedFoundryImg.document.img, "icons/commodities/treasure/brooch-crown-gold.webp");
 
-  // Also verify converted Bastion (type: "feat", flags.neptunium.prop: "bastion") round-trips cleanly via matchWorldDocumentToSnapshot!
+  // A Bastion converted as Item:feat round-trips by its actual provenance.
   const bastionRoundTripImporter = createSpellImporter({
     snapshotClient: /** @type {any} */ ({
       async fetchSourceCatalog() { return []; },
@@ -968,17 +734,17 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     ],
   });
 
-  const convertedBastionClaim = await bastionRoundTripImporter.matchWorldDocumentToSnapshot({
+  const convertedBastionClaim = await bastionRoundTripImporter.resolveSnapshotEntryForDocument({
     _id: "worldBastion0001",
     uuid: "Item.worldBastion0001",
     name: "奥术书房",
     type: "feat",
-    flags: { neptunium: { key: "bastion|xdmg|arcane study", prop: "bastion" } },
+    flags: { neptunium: { schemaVersion: 1, key: "bastion|xdmg|arcane study", prop: "bastion" } },
   });
-  assert.equal(convertedBastionClaim.matched, true);
-  if (convertedBastionClaim.matched) {
-    assert.equal(convertedBastionClaim.tier, "explicit");
-    assert.equal(convertedBastionClaim.candidate.key, "bastion|xdmg|arcane study");
+  assert.equal(convertedBastionClaim.resolved, true);
+  if (convertedBastionClaim.resolved) {
+    assert.equal(convertedBastionClaim.via, "provenance");
+    assert.equal(convertedBastionClaim.key, "bastion|xdmg|arcane study");
   }
 
   // Concrete 2014 official spell does NOT borrow visuals from unlinked "unknown"-edition community pack ("visual-sibling" removed)

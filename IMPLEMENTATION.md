@@ -9,7 +9,7 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 | 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
 | --- | --- | --- | --- |
 | **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、Babele 静态补缺生成器、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[babele-gap-pack.mjs](tools/babele-gap-pack.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
-| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、虚拟索引身份证据、快照侧引用及反向查找、按维度组装与出处投影、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、虚拟索引身份证据、快照内引用与离线补译查找、按维度组装与出处投影、差异刷新规划与 Medkit 版本指纹 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[cpr-medkit.mjs](module/scripts/domain/cpr-medkit.mjs) |
 | **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册与一次性遗留迁移、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、读取 Truesight 可见成员与识别自身世界副本（`entry-catalog.mjs`）、ApplicationV2 浏览窗口（含客观标签与 `delivery-summary.mjs` 交付摘要，`dnd5e` 枚举标签由 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs) 读取 `CONFIG.DND5E`）、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与 CPR Medkit 桥接 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs)、[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
 跨模组零依赖桥接文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)），由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。拖放拦截在 `ready` 时安装：世界启用 libWrapper 时以 `neptunium` 名义注册 `MIXED` 包装，与 Moulinette 等其他 libWrapper 包装及 Cold Fish 的同类包装共存；未启用时直接替换 `fromDropData` 并逐层透传，机制细节见 Bifrost README。
@@ -42,7 +42,7 @@ flowchart TD
         P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
         P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
         P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
-        P_CORR["entry-correspondence：快照侧引用、Medkit 临时反查与离线补译"]
+        P_CORR["entry-correspondence：快照内引用与离线补译"]
         P_ID["ecosystem：从索引重建原名、书目与原生类型上下文"]
         P_QA["离线质量防线: corpus linter · spell auditor"]
     end
@@ -79,7 +79,7 @@ flowchart TD
     P_CORR -->|"解析快照内依赖引用"| P_IMP
     P_CAT -->|"resolveComposeMembers：已加载的可见成员"| P_COMPOSE
     P_LAYER -->|"base"| P_COMPOSE
-    P_MED -.->|"只读探测结果与本次目标偏好"| P_COMPOSE
+    P_MED -.->|"仅可移交的 Item：只读探测结果与目标偏好"| P_COMPOSE
     P_WORLD -->|"同一快照、prop、key 的可见副本"| P_CAT
     P_CLI -->|"轻量索引，无需分片"| P_ID
     P_ID --> P_SEARCH
@@ -92,7 +92,8 @@ flowchart TD
     P_MED <--> P_ECO_AUTO
     P_CAT -->|"自身出处或同组唯一 fallback 条目"| P_REF
     P_COMPOSE -->|"重转并组装，排除刷新目标本身"| P_REF
-    P_CORR -->|"C8 Medkit 候选反查"| P_MED
+    P_CAT -->|"自身出处或同组唯一 fallback 条目"| P_MED
+    P_COMPOSE -->|"排除外部自动化的组装文档"| P_MED
     P_WORLD <-->|"差异扫描与受控更新"| P_REF
     P_CORR --> P_BAB
     P_STORE -->|"双语译名索引"| P_BAB
@@ -161,7 +162,7 @@ flowchart TD
 | 成员 | [entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs) 的 `resolveComposeMembers({ prop, key }, { snapshotId, expectedType? })` 以虚拟 UUID 以及 `(prop, key, snapshotId)` 一致的可见世界副本（角色内嵌 Item 要求对角色至少有 `OBSERVER` 权限）为种子。只取 Truesight 有效组列出的 UUID，按当前文档权限过滤；热合集用 [classifyCompendiumPack](module/scripts/domain/source-tier.mjs) 分级，只按成员 ID 加载正文。已知类型不符、外部自动化包、素材包、冷库及按需虚拟合集不作供体。 |
 | 降级 | 没有可读目录时只返回凭自身 flags 找到的可见 `world` 副本。未入有效组的自身副本仅标识已存在，不把旧图标或机制带回转换结果。读取失败或未索引不会触发按同名、书目或代际扫描合集。 |
 | 组装 | [compose.mjs](module/scripts/domain/compose.mjs) 只接受普通数据（[类型](types/compose.d.ts)）。[source-tier.mjs](module/scripts/domain/source-tier.mjs) 负责来源分类与热合集 5.3 机制闸门；[srd-reuse.mjs](module/scripts/domain/srd-reuse.mjs) 仅提供机制字段复制、图标/怪物美术选择与指纹工具，不决定谁胜出。 |
-| 交付 | [importer.mjs](module/scripts/runtime/importer.mjs) 的 `resolveDeliveryInputs` 取成员与本次偏好，`composeDelivery` 返回组装文档、出处及其摘要投影。[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs) 只渲染投影，不再查询合集或再次探测外部提供方。 |
+| 交付 | [importer.mjs](module/scripts/runtime/importer.mjs) 的 `resolveDeliveryInputs` 取成员与本次偏好；输入 `externalAutomation: "excluded"` 时只组装本地实现。`composeDelivery` 返回组装文档、出处及其摘要投影。[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs) 只渲染投影，不再查询合集或再次探测外部提供方。 |
 
 - **文本**始终来自底座，保留英文原名与选定的名称、说明语言。**机制**只接受明确同代际的 Item 成员：官方书 → SRD → 出版商热合集 → 社区热合集，同角色按 UUID 稳定排序；跳过没有实际可复用字段的成员。热合集还须通过 5.3 闸门（原生活动、成长项或效果，拒绝旧结构和外部宏标志）。`localMechanicsReuseMode` 的 `official-only` / `off` 只限制机制；`overrideSrd` 保留底座机制，世界副本从不提供机制。规则代际不符或未知、正文不可用的成员不提供任何维度。
 - **视觉**独立挑选：显式指定的图标保留，否则从同代际成员选可用非占位图，不受机制设置或热合集机制闸门约束。物品与随机表优先具体插图，通用系统分类图仅用于填补占位图。怪物保留底座数值和动作，逐一记录立绘、Token、已匹配内嵌条目图标的出处；随机表只借图，不替换表项；日志保留原生内容。摘要分别列出实际机制与立绘来源，不把“找到了成员”当作“采用了它”。
@@ -215,23 +216,28 @@ flowchart TD
     S3_CPR["cprReady → cpr-medkit-bridge 安装虚拟按需提供方 (可 stop() 按链表还原)"] --> S3_WRAP["包装 getAllAutomations · getPreferredAutomation · getAppliedOrPreferredAutomation · isUpToDate"]
     S3_STAY --> S3_WRAP
     S3_APPLY --> S3_WRAP
-    S3_WRAP --> S3_SCOPE["recipes-only 分级短路 (未认领类型 / 索引提示 / 记录预检) + 独立负缓存与 LRU"]
-    S3_SCOPE --> S3_VER["计算纯机械指纹 {originTag}+{8hex} 驱动 isUpToDate (1 最新 / 0 橙灯可更新 / -1 失配)"]
+    S3_WRAP --> S3_IDENT["recipes-only 类型预检 → 用自身出处或 Truesight 有效组识别"]
+    S3_IDENT -->|"无法识别"| S3_DIAG["本地快照页：显示物品与原因，不注入候选"]
+    S3_IDENT -->|"唯一条目，符合查询代际"| S3_SCOPE["索引与分片配方预检；独立负缓存与 LRU"]
+    S3_SCOPE --> S3_COMP["externalAutomation: excluded → 组装文本、本地机制、视觉；移交不适用"]
+    S3_COMP --> S3_VER["计算纯机械指纹 {originTag}+{8hex} 驱动 isUpToDate (1 最新 / 0 橙灯可更新 / -1 失配)"]
     S3_VER --> S3_SW["玩家在统一 Medkit 内双向无损切换: CPR / GPS / MISC ↔ Neptunium 配方 ↔ None (纯原生)"]
 ```
 
 > [!NOTE]
-> 上图中 `computeNeptuniumMedkitVersion` 剥离客户端 `nameMode`、`descriptionLanguage`、显示名称与图标路径，仅对机械字段与配方出处计算确定性指纹 `<originTag>+<8hex>`，避免多语言客户端之间出现虚假过时提醒。
+> [computeNeptuniumMedkitVersion](module/scripts/domain/cpr-medkit.mjs) 对**组装完成的文档**计算机械指纹 `<originTag>+<8hex>`。机制取自官方书时前缀为 `official-book`，取自配方时为配方来源层；仅改变显示名称、说明语言或图标不影响版本。对未认领物品，先计算指纹，再从候选中移除身份 flags。
 
-- **显式 Item 导入**：[importer.mjs](module/scripts/runtime/importer.mjs) 把同代际探测和实际目标交给组装器。预览显示 `pending`（默认移交，可单次取消）或 `available`（可单次选用），切换目标时重新准备。创建成功后才调用原有桥接，不以移交意向改写本地机制出处；无候选、跨代际、未知代际和合集目标均不移交。
+- **显式 Item 导入**：[importer.mjs](module/scripts/runtime/importer.mjs) 用独立 Item 数据向 CPR 探测同代际候选，不伪造角色或职业；实际导入目标决定移交意向。预览显示 `pending`（默认移交，可单次取消）或 `available`（可单次选用），切换目标时重新准备。创建成功后才调用原有桥接，不以移交意向改写本地机制出处；无候选、跨代际、未知代际和合集目标均不移交。
 - **其他创建路径**：无预览的拖放仍使用原 `createItem` Hook。默认 `preferExternalAutomationOnImport = "player-and-standalone"` 适用于独立世界物品、玩家角色或持有职业项的角色。Actor 本身不移交；设为 `"all"` 时，创建 NPC 后才逐条尝试其内嵌法术和怪物特性。合集目标由 Hook 检查 `item.pack` 跳过；托管依赖与[世界刷新内嵌物品](module/scripts/runtime/world-refresh-service.mjs)创建时携带 `neptuniumSkipExternalHandover: true`。显式创建世界/角色物品时另以 `withSuppressedCreateHook` 避免重复触发。
-- **抗噪短路、ActorMedkit、单代际探测与非递归约束**：[cpr-medkit-bridge.mjs](module/scripts/runtime/cpr-medkit-bridge.mjs) 在默认 `recipes-only` 且无外部接管时先查快照索引 `recipeIndexCount`/`hasRecipe` 与注册配方表（并在旧快照加载分片后通过 `hasPotentialRecipeForRecord` 二次预检），直接短路非配方常规物品，并在未显式应用 `"neptunium"` 时跳过非法术 NPC 怪物特性（`flags.neptunium.section`）以免误配；`resolveNeptuniumCandidate` 调用转换/复用管线时固定传递 `skipExternalProbe: true` 防止自包装递归调用 `getAllAutomations`；`probeExternalAutomations` 仅按条目自身规则代际（`2014` / `2024`）探测外部可用提供方摘要。生成的按需合成候选同时携带 `pack: "neptunium"` 与 `flags["chris-premades"].info`，兼容 CPR `ActorMedkit.readyData()` / `_update()` 的整卡检索与批量应用。命中与未命中分别存入 256 槽 LRU 与 2048 槽负缓存。与 `fvtt-zh-aliases` 共享路由（`Symbol.for('fvtt-zh-aliases.medkit-lookup.v1')`）互不干扰；前者优先按 `flags.neptunium.key` 或代际隔离的只读对齐函数 `matchWorldDocumentToSnapshot` 匹配当前快照，且在未携带 `flags.neptunium` 的外部世界物品候选文档上不强行认领身份。
+- **Medkit 识别与诊断**：[桥接器](module/scripts/runtime/cpr-medkit-bridge.mjs) 将实时 Item UUID（含角色内嵌 UUID）与出处交给 [统一识别入口](module/scripts/runtime/entry-catalog.mjs)，不按名称或来源反查。CPR 的 `unavailableAutomations` 仅查询另一代际，没有不可选来源的原因字段。识别失败时保留 CPR 原列表，在[本地快照页](module/scripts/runtime/snapshots-tab.mjs)及 `api.getCprMedkitStatus().identificationIssues` 列出本客户端最近未识别的物品、原因与可选的成员状态；不弹通知、不缓存识别结论。
+- **固定候选的组装范围**：Medkit、托管依赖、NPC 引用法术及世界刷新显式使用 `externalAutomation: "excluded"`；合集目标和非 Item 自动排除。此时 [resolveDeliveryInputs](module/scripts/runtime/importer.mjs) 只加载组装成员，不访问外部提供方；[组装器](module/scripts/domain/compose.mjs) 输出 `externalHandover: { status: "not-applicable", probe: null }`。文本、机制和视觉仍按正常策略选取，不能将“不适用”误读为“查过但不可用”。
+- **范围、缓存与合成文档**：默认 `recipes-only` 对未接管物品先按类型、快照清单的 `recipeIndexCount` 与登记配方短路；识别后直接读返回索引行的 `hasRecipe`，旧快照在分片上预检，最后按实际采用的机制判定是否为配方。非法术 NPC 特性不参与常规候选查询。无配方短路的负缓存（2048 槽）不挤占编译结果 LRU（256 槽）。桥接监听 Truesight 的 `truesightChanged`；身份、权限、来源、审核或展示变化时使缓存失效，避免在成员退出有效组后继续提供其机制或图像。合成 Item 在 V13 构造上下文中指定只读的 `pack: "neptunium"`，并携带 `flags["chris-premades"].info`，供 ItemMedkit 与 ActorMedkit 应用；与 `fvtt-zh-aliases` 的共享路由可按任一顺序安装。
 
 ---
 
 ### 子系统四：生态发现、存量可控刷新与离线 Babele 补缺 CLI
 
-桌边检索只发布快照轻索引与身份证据。世界刷新以自身出处或 Truesight 的有效成员关系识别条目；本地世界文档反查仅留给 C8 的 Medkit 候选。快照侧索引继续服务快照内引用及离线 Babele 补译。
+桌边检索只发布快照轻索引与身份证据。世界刷新与 Medkit 均以自身出处或 Truesight 的有效成员关系识别条目。快照侧的引用匹配只服务快照内依赖与离线 Babele 补译。
 
 ```mermaid
 flowchart TD
