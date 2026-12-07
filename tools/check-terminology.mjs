@@ -73,8 +73,17 @@ function printHelp() {
  * @returns {Promise<{ siteZip: string | null, dnd5eCn: string | null }>}
  */
 export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) {
-  const defaultSiteZip = resolve(projectRoot, "../../KuroNeko/local-5etools/5etools-local/site.zip");
-  const siteZip = (await fileExists(defaultSiteZip)) ? defaultSiteZip : null;
+  const candidateSiteZips = [
+    resolve(projectRoot, "../../KuroNeko/local-5etools/.cache/zh-upstream/5etools-local/site.zip"),
+    resolve(projectRoot, "../../KuroNeko/local-5etools/5etools-local/site.zip"),
+  ];
+  let siteZip = null;
+  for (const candidate of candidateSiteZips) {
+    if (await fileExists(candidate)) {
+      siteZip = candidate;
+      break;
+    }
+  }
 
   let dnd5eCn = null;
   const dshDir = resolve(projectRoot, "../../.dsh");
