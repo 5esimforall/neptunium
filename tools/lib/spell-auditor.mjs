@@ -15,8 +15,8 @@ import { lintSingleDocument } from "./corpus-linter.mjs";
 
 /** @typedef {import('../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
 /** @typedef {import('../../types/fiveetools.d.ts').PairingStatus} PairingStatus */
-/** @typedef {import('../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
 /** @typedef {import('../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../types/foundry-dnd5e.d.ts').Dnd5eSpellDocumentData} Dnd5eSpellDocumentData */
 /** @typedef {import('../../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
@@ -391,7 +391,8 @@ const RE_TRIAGE_ENCHANT = /\b(?:nonmagical |a )(?:weapon|armor|shield|ammunition
 const RE_TRIAGE_HP_POOL = /\b(?:fewer|less) hit points?\b|\broll \d+d\d+[^.!?]{0,30}hit points?\b|生命值(?:不超过|低于|少于|小于)|掷\d+d\d+[^。；]{0,16}生命值总和/i;
 
 /**
- * Flatten raw 5etools `entries` / `entriesHigherLevel` structures into plain text independently.
+ * Flatten raw `5etools-uni` Rich-Text AST `entries` / `higherLevel` (or legacy entry arrays) into plain text independently,
+ * preserving damage/dice/condition/act-save cues for independent regex auditing.
  * @param {unknown} raw
  * @returns {string}
  */
@@ -399,18 +400,99 @@ export function flattenSpellProse(raw) {
   if (!raw) return "";
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw)) {
-    return raw.map(flattenSpellProse).filter(Boolean).join("\n");
+    const isInlineArray = raw.every(
+      item => typeof item === "string"
+        || (item && typeof item === "object" && !Array.isArray(item)
+          && !["p", "list", "li", "section", "group", "table", "inset", "quote", "hr", "image", "ref-feature"].includes(
+            String((/** @type {Record<string, unknown>} */ (item)).t ?? ""),
+          )),
+    );
+    return raw.map(flattenSpellProse).filter(Boolean).join(isInlineArray ? "" : "\n");
   }
   if (typeof raw === "object") {
     const obj = /** @type {Record<string, unknown>} */ (raw);
+    const t = typeof obj.t === "string" ? obj.t : "";
+    if (t === "roll") {
+      const kind = typeof obj.kind === "string" ? obj.kind : "dice";
+      const formula = String(obj.formula ?? obj.label ?? "").trim();
+      if (kind === "damage") return `{@damage ${formula}}`;
+      if (kind === "scaledamage") return `{@scaledamage ${formula}}`;
+      if (kind === "scaledice") return `{@scaledice ${formula}}`;
+      return `{@dice ${formula}}`;
+    }
+    if (t === "vocab" || t === "ref") {
+      const kind = t === "vocab" ? String(obj.vocab ?? "") : String(obj.kind ?? "");
+      const label = obj.label !== undefined ? flattenSpellProse(obj.label) : String(obj.id ?? obj.text ?? "");
+      if (kind === "condition") return `{@condition ${label}}`;
+      if (kind === "status") return `{@status ${label}}`;
+      return label;
+    }
+    if (t === "act-save") {
+      const ab = String(obj.ability ?? "").trim().toLowerCase();
+      return `{@actSave ${ab}}`;
+    }
+    if (t === "hit") {
+      const b = typeof obj.bonus === "number" ? (obj.bonus >= 0 ? `+${obj.bonus}` : String(obj.bonus)) : String(obj.bonus ?? "");
+      return b;
+    }
+    if (t === "dc") {
+      return `DC ${String(obj.value ?? "")}`;
+    }
+    if (t === "recharge") {
+      return `{@recharge${typeof obj.min === "number" ? ` ${obj.min}` : ""}}`;
+    }
+
     const parts = [];
+    if (obj.name !== undefined) parts.push(flattenSpellProse(obj.name));
+    if (obj.title !== undefined) parts.push(flattenSpellProse(obj.title));
     if (typeof obj.entry === "string") parts.push(obj.entry);
+    if (Array.isArray(obj.c)) parts.push(flattenSpellProse(obj.c));
     if (Array.isArray(obj.entries)) parts.push(flattenSpellProse(obj.entries));
     if (Array.isArray(obj.items)) parts.push(flattenSpellProse(obj.items));
     if (Array.isArray(obj.rows)) parts.push(flattenSpellProse(obj.rows));
+    if (Array.isArray(obj.cells)) parts.push(flattenSpellProse(obj.cells));
     return parts.filter(Boolean).join("\n");
   }
   return "";
+}
+
+/**
+ * Normalize a `UniRecord` (or plain legacy spell test fixture) into a unified view of `stats`, `meta`, and localized prose.
+ * @param {UniRecord | Record<string, any> | null | undefined} rawSpell
+ */
+function unwrapSpellSource(rawSpell) {
+  if (!rawSpell || typeof rawSpell !== "object") {
+    return {
+      stats: /** @type {Record<string, any>} */ ({}),
+      meta: /** @type {Record<string, any>} */ ({}),
+      enName: "",
+      zhName: "",
+      entries: /** @type {unknown} */ (null),
+      higherLevel: /** @type {unknown} */ (null),
+    };
+  }
+  const obj = /** @type {Record<string, any>} */ (rawSpell);
+  const isUni = Boolean((obj.stats && typeof obj.stats === "object") || (obj.text && typeof obj.text === "object"));
+  if (!isUni) {
+    return {
+      stats: obj,
+      meta: obj,
+      enName: String(obj.ENG_name ?? obj.name ?? ""),
+      zhName: String(obj.name ?? ""),
+      entries: obj.entries ?? null,
+      higherLevel: obj.entriesHigherLevel ?? null,
+    };
+  }
+  const textBag = obj.text ?? {};
+  const primaryText = textBag.en ?? textBag.zh ?? {};
+  return {
+    stats: obj.stats ?? {},
+    meta: obj.meta ?? {},
+    enName: String(textBag.en?.name ?? ""),
+    zhName: String(textBag.zh?.name ?? ""),
+    entries: primaryText.entries ?? null,
+    higherLevel: primaryText.higherLevel ?? primaryText.entriesHigherLevel ?? null,
+  };
 }
 
 /**
@@ -517,9 +599,9 @@ function hasActiveChineseHealProse(text) {
 }
 
 /**
- * Classify a 5etools spell into one of 6 mechanism-oriented archetypes for stratified review.
- * Purely inspects raw 5etools metadata and prose without depending on converter outputs.
- * @param {Raw5etoolsSpell | null | undefined} rawSpell
+ * Classify a `5etools-uni` spell into one of 6 mechanism-oriented archetypes for stratified review.
+ * Purely inspects raw `UniRecord` metadata and prose without depending on converter outputs.
+ * @param {UniRecord | Record<string, any> | null | undefined} rawSpell
  * @returns {SpellArchetype}
  */
 export function classifySpellArchetype(rawSpell) {
@@ -527,13 +609,16 @@ export function classifySpellArchetype(rawSpell) {
     return "utility-narrative";
   }
 
-  const miscTags = Array.isArray(rawSpell.miscTags) ? rawSpell.miscTags : [];
-  const savingThrow = Array.isArray(rawSpell.savingThrow) ? rawSpell.savingThrow : [];
-  const spellAttack = Array.isArray(rawSpell.spellAttack) ? rawSpell.spellAttack : [];
-  const damageInflict = Array.isArray(rawSpell.damageInflict) ? rawSpell.damageInflict : [];
-  const conditionInflict = Array.isArray(rawSpell.conditionInflict) ? rawSpell.conditionInflict : [];
-  const prose = flattenSpellProse(rawSpell.entries);
-  const nameAndEng = `${String(rawSpell.name ?? "")} ${String(rawSpell.ENG_name ?? "")}`;
+  const { stats, enName, zhName, entries } = unwrapSpellSource(rawSpell);
+  const miscTags = Array.isArray(stats.miscTags) ? stats.miscTags : [];
+  const savingThrow = Array.isArray(stats.savingThrows)
+    ? stats.savingThrows
+    : (Array.isArray(stats.savingThrow) ? stats.savingThrow : []);
+  const spellAttack = Array.isArray(stats.spellAttack) ? stats.spellAttack : [];
+  const damageInflict = Array.isArray(stats.damageInflict) ? stats.damageInflict : [];
+  const conditionInflict = Array.isArray(stats.conditionInflict) ? stats.conditionInflict : [];
+  const prose = flattenSpellProse(entries);
+  const nameAndEng = `${zhName} ${enName}`;
 
   if (
     miscTags.includes("SMN")
@@ -563,8 +648,8 @@ export function classifySpellArchetype(rawSpell) {
     || spellAttack.length > 0
     || hasZhCombat;
 
-  const isNonInstant = Array.isArray(rawSpell.duration)
-    && rawSpell.duration.some(d => d && typeof d === "object" && (/** @type {Record<string, unknown>} */ (d)).type !== "instant");
+  const isNonInstant = Array.isArray(stats.duration)
+    && stats.duration.some((/** @type {unknown} */ d) => d && typeof d === "object" && (/** @type {Record<string, unknown>} */ (d)).type !== "instant");
 
   if (isNonInstant && hasCombatSignal && RE_ONGOING_REPEAT_HINT.test(prose)) {
     return "ongoing-combat";
@@ -591,7 +676,7 @@ export function classifySpellArchetype(rawSpell) {
 }
 
 /**
- * Independently count named option blocks/items inside raw 5etools `entries` (excluding upcast/cantrip headers).
+ * Independently count named option blocks/items inside raw `entries` AST or legacy blocks (excluding upcast/cantrip headers).
  * @param {unknown} rawEntries
  * @returns {number}
  */
@@ -601,14 +686,15 @@ function countNamedOptionNodes(rawEntries) {
   for (const node of rawEntries) {
     if (!node || typeof node !== "object" || Array.isArray(node)) continue;
     const obj = /** @type {Record<string, unknown>} */ (node);
-    const name = String(obj.name ?? obj.ENG_name ?? "").trim();
+    const name = flattenSpellProse(obj.name ?? obj.title ?? obj.ENG_name ?? "").trim();
     if (name && !RE_META_OPTION_HEADER.test(name)) {
       count += 1;
     }
-    if (obj.type === "list" && Array.isArray(obj.items)) {
+    if ((obj.t === "list" || obj.type === "list") && Array.isArray(obj.items)) {
       for (const item of obj.items) {
         if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-        const itemName = String((/** @type {Record<string, unknown>} */ (item)).name ?? "").trim();
+        const itemObj = /** @type {Record<string, unknown>} */ (item);
+        const itemName = flattenSpellProse(itemObj.name ?? "").trim();
         if (itemName && !RE_META_OPTION_HEADER.test(itemName)) {
           count += 1;
         }
@@ -620,7 +706,7 @@ function countNamedOptionNodes(rawEntries) {
 
 /**
  * Independently identify candidate spell automation templates for spells not yet cleanly covered.
- * @param {Raw5etoolsSpell | null | undefined} rawSpell
+ * @param {UniRecord | Record<string, any> | null | undefined} rawSpell
  * @param {Dnd5eSpellDocumentData | null | undefined} doc
  * @param {readonly SpellAuditFinding[]} [findings]
  * @returns {string[]}
@@ -631,9 +717,10 @@ export function classifyTemplateCandidates(rawSpell, doc, findings = []) {
   const hasL2OrL3Findings = findings.some(f => f.tier === "L2" || f.tier === "L3");
   if (autoSrc === "side-data" && !hasL2OrL3Findings) return [];
 
-  const prose = flattenSpellProse(rawSpell.entries);
+  const { entries } = unwrapSpellSource(rawSpell);
+  const prose = flattenSpellProse(entries);
   const candidates = [];
-  if (RE_EXCLUSIVE_CHOICE_CUE.test(prose) && countNamedOptionNodes(rawSpell.entries) >= 2) {
+  if (RE_EXCLUSIVE_CHOICE_CUE.test(prose) && countNamedOptionNodes(entries) >= 2) {
     candidates.push("exclusive-modes");
   }
   if (RE_TRIAGE_SMITE.test(prose)) {
@@ -681,9 +768,10 @@ function addFinding(findings, code, detail, severityOverride) {
  */
 export function auditSingleSpell(entry) {
   const { record, document: doc, warnings, degraded, convertError = null } = entry;
-  const raw = record.english ?? record.chinese ?? null;
+  const uni = record.uni ?? null;
+  const { stats, entries, higherLevel } = unwrapSpellSource(uni);
   const identity = record.identity;
-  const archetype = classifySpellArchetype(raw);
+  const archetype = classifySpellArchetype(uni);
 
   /** @type {SpellAuditFinding[]} */
   const findings = [];
@@ -700,7 +788,7 @@ export function auditSingleSpell(entry) {
       rulesEdition: identity.rulesEdition,
       pairingStatus: record.pairingStatus,
       automationSource: "error",
-      level: typeof raw?.level === "number" ? raw.level : null,
+      level: typeof stats.level === "number" ? stats.level : null,
       archetype,
       passL0: false,
       passL1: false,
@@ -723,13 +811,14 @@ export function auditSingleSpell(entry) {
   const acts = Object.values(sys.activities ?? {});
   const effects = Array.isArray(doc.effects) ? doc.effects : [];
   const automationSource = String(doc.flags?.neptunium?.automationSource ?? "unknown");
-  const prose = flattenSpellProse(raw?.entries);
-  const higherProse = flattenSpellProse(raw?.entriesHigherLevel);
+  const prose = flattenSpellProse(entries);
+  const higherProse = flattenSpellProse(higherLevel);
+  const hasHigherLevel = Array.isArray(higherLevel) ? higherLevel.length > 0 : Boolean(higherLevel);
 
   // L0 checks
   const lintIssues = lintSingleDocument(
     /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (doc)),
-    { sourceRow: /** @type {Record<string, unknown> | null} */ (raw) },
+    { sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (uni)) },
   );
   for (const iss of lintIssues) {
     addFinding(
@@ -787,7 +876,7 @@ export function auditSingleSpell(entry) {
     addFinding(
       findings,
       "L1_BLANK_SCHOOL",
-      `Unrecognized source school "${String(raw?.school ?? "")}" left system.school blank.`,
+      `Unrecognized source school "${String(stats.school ?? "")}" left system.school blank.`,
     );
   }
 
@@ -798,18 +887,21 @@ export function auditSingleSpell(entry) {
     addFinding(findings, "L1_RANGE_FALLBACK_SPEC", formatConversionNotice(rangeFallback));
   }
 
-  if (Array.isArray(raw?.time) && raw.time.length > 1) {
-    addFinding(findings, "L1_MULTIPLE_CASTING_TIMES", `Source spell defines ${raw.time.length} casting times.`);
+  const rawCastingTimes = Array.isArray(stats.castingTime)
+    ? stats.castingTime
+    : (Array.isArray(stats.time) ? stats.time : []);
+  if (rawCastingTimes.length > 1) {
+    addFinding(findings, "L1_MULTIPLE_CASTING_TIMES", `Source spell defines ${rawCastingTimes.length} casting times.`);
   }
 
   const hasEnchantDamageEffects = acts.some(a => a.type === "enchant")
     && effects.some(e => e.type === "enchantment" && (e.changes ?? []).some(c => c?.key === "system.damage.parts"));
   const hasDmgPart = acts.some(a => (a.damage?.parts?.length ?? 0) > 0) || hasEnchantDamageEffects;
-  if (Array.isArray(raw?.damageInflict) && raw.damageInflict.length > 0 && !hasDmgPart) {
+  if (Array.isArray(stats.damageInflict) && stats.damageInflict.length > 0 && !hasDmgPart) {
     addFinding(
       findings,
       "L1_DAMAGE_META_NO_PART",
-      `damageInflict=[${raw.damageInflict.join(", ")}] but 0 damage parts generated.`,
+      `damageInflict=[${stats.damageInflict.join(", ")}] but 0 damage parts generated.`,
     );
   } else if (record.pairingStatus === "zh-only" && !hasDmgPart && hasActiveChineseDamageProse(prose)) {
     addFinding(
@@ -820,8 +912,11 @@ export function auditSingleSpell(entry) {
   }
 
   const saveActs = acts.filter(a => a.type === "save");
-  if (Array.isArray(raw?.savingThrow) && raw.savingThrow.length > 0) {
-    const rawSaveSet = new Set(raw.savingThrow.map(normalizeAbilityToken).filter(Boolean));
+  const rawSavingThrows = Array.isArray(stats.savingThrows)
+    ? stats.savingThrows
+    : (Array.isArray(stats.savingThrow) ? stats.savingThrow : []);
+  if (rawSavingThrows.length > 0) {
+    const rawSaveSet = new Set(rawSavingThrows.map(normalizeAbilityToken).filter(Boolean));
     if (saveActs.length === 0) {
       addFinding(
         findings,
@@ -851,12 +946,12 @@ export function auditSingleSpell(entry) {
   }
 
   const atkActs = acts.filter(a => a.type === "attack");
-  if (Array.isArray(raw?.spellAttack) && raw.spellAttack.length > 0) {
+  if (Array.isArray(stats.spellAttack) && stats.spellAttack.length > 0) {
     if (atkActs.length === 0) {
       addFinding(
         findings,
         "L1_ATTACK_META_NO_ACTIVITY",
-        `spellAttack=[${raw.spellAttack.join(", ")}] but 0 attack activities generated.`,
+        `spellAttack=[${stats.spellAttack.join(", ")}] but 0 attack activities generated.`,
       );
     }
   } else if (record.pairingStatus === "zh-only" && atkActs.length === 0 && RE_ZH_ATK_PROSE.test(prose)) {
@@ -868,7 +963,7 @@ export function auditSingleSpell(entry) {
   }
 
   const healActs = acts.filter(a => a.type === "heal");
-  const hasHealTag = Array.isArray(raw?.miscTags) && raw.miscTags.includes("HL");
+  const hasHealTag = Array.isArray(stats.miscTags) && stats.miscTags.includes("HL");
   if (hasHealTag && healActs.length === 0) {
     addFinding(
       findings,
@@ -883,7 +978,7 @@ export function auditSingleSpell(entry) {
     );
   }
 
-  const aoeTags = (Array.isArray(raw?.areaTags) ? raw.areaTags : []).filter(t => AOE_AREA_TAGS.has(t));
+  const aoeTags = (Array.isArray(stats.areaTags) ? stats.areaTags : []).filter((/** @type {unknown} */ t) => typeof t === "string" && AOE_AREA_TAGS.has(t));
   const hasTemplate = Boolean(sys.target?.template?.type) || acts.some(a => Boolean(a.target?.template?.type));
   if (aoeTags.length > 0 && !hasTemplate) {
     const subCategory = aoeTags.includes("W")
@@ -915,7 +1010,7 @@ export function auditSingleSpell(entry) {
     a => a.type === "enchant" && new Set((a.effects ?? []).map(ref => ref?.level?.min).filter(v => typeof v === "number")).size >= 2,
   );
   let flaggedUpcastDamage = false;
-  if (typeof raw?.level === "number" && raw.level > 0 && raw.entriesHigherLevel) {
+  if (typeof stats.level === "number" && stats.level > 0 && hasHigherLevel) {
     if (RE_UPCAST_DAMAGE_PROSE.test(higherProse) && !hasPartScaling && !usesItemLevelFormula && !hasEnchantLevelTiers) {
       flaggedUpcastDamage = true;
       addFinding(
@@ -926,8 +1021,8 @@ export function auditSingleSpell(entry) {
     }
   }
 
-  if (raw?.level === 0) {
-    const hasCantripCue = Boolean(raw.scalingLevelDice) || RE_CANTRIP_SCALE_PROSE.test(`${prose}\n${higherProse}`);
+  if (stats.level === 0) {
+    const hasCantripCue = Boolean(stats.scalingLevelDice) || RE_CANTRIP_SCALE_PROSE.test(`${prose}\n${higherProse}`);
     if (hasCantripCue && !hasPartScaling && !usesCantripLevelFormula) {
       addFinding(
         findings,
@@ -937,7 +1032,7 @@ export function auditSingleSpell(entry) {
     }
   }
 
-  if (raw?.entriesHigherLevel) {
+  if (hasHigherLevel) {
     const actsWithScaledParts = acts.filter(
       a => (a.damage?.parts ?? []).some(p => Boolean(p?.scaling?.mode)) || Boolean(a.healing?.scaling?.mode),
     );
@@ -959,7 +1054,7 @@ export function auditSingleSpell(entry) {
   // L2 checks
   if (automationSource !== "side-data" && automationSource !== "recipe" && effects.length > 0) {
     const condInflictNorm = new Set(
-      (Array.isArray(raw?.conditionInflict) ? raw.conditionInflict : [])
+      (Array.isArray(stats.conditionInflict) ? stats.conditionInflict : [])
         .map(normalizeConditionToken)
         .filter(Boolean),
     );
@@ -967,7 +1062,7 @@ export function auditSingleSpell(entry) {
     if (emittedStatuses.length > 0) {
       const extraStatuses = emittedStatuses.filter(s => !condInflictNorm.has(s));
 
-      if (record.english) {
+      if (record.uni?.text?.en) {
         if (extraStatuses.length > 0) {
           addFinding(
             findings,
@@ -1036,7 +1131,7 @@ export function auditSingleSpell(entry) {
     }
   }
 
-  const rawDamageInflictCount = Array.isArray(raw?.damageInflict) ? raw.damageInflict.length : 0;
+  const rawDamageInflictCount = Array.isArray(stats.damageInflict) ? stats.damageInflict.length : 0;
   if (
     rawDamageInflictCount < 10
     && acts.some(a => (a.damage?.parts ?? []).some(p => (p?.types?.length ?? 0) >= 10))
@@ -1081,7 +1176,7 @@ export function auditSingleSpell(entry) {
   }
 
   // L3 checks
-  const isSummon = Array.isArray(raw?.miscTags) && raw.miscTags.includes("SMN");
+  const isSummon = Array.isArray(stats.miscTags) && stats.miscTags.includes("SMN");
   if (isSummon) {
     const summonActs = acts.filter(a => a.type === "summon");
     if (summonActs.length === 0 || summonActs.every(a => !(/** @type {any} */ (a).profiles?.length > 0))) {
@@ -1114,7 +1209,7 @@ export function auditSingleSpell(entry) {
     && (acts[0].damage?.parts ?? []).some(p => (p?.types?.length ?? 0) >= 2);
   if (
     RE_EXCLUSIVE_CHOICE_CUE.test(prose)
-    && countNamedOptionNodes(raw?.entries) >= 2
+    && countNamedOptionNodes(entries) >= 2
     && acts.length === 1
     && effects.length <= 1
     && !hasAttackTypeChoice
@@ -1127,9 +1222,9 @@ export function auditSingleSpell(entry) {
   }
 
   if (
-    typeof raw?.level === "number"
-    && raw.level > 0
-    && raw.entriesHigherLevel
+    typeof stats.level === "number"
+    && stats.level > 0
+    && hasHigherLevel
     && !flaggedUpcastDamage
     && !hasAnyScaling
     && !usesItemLevelFormula
@@ -1232,17 +1327,17 @@ function sampleDeterministically(list, count, rng) {
 }
 
 /**
- * Determine whether a raw 5etools spell record is covered by official Free/Basic/SRD rules (`srd` / `srd52`).
- * @param {Raw5etoolsSpell | Record<string, unknown> | null | undefined} raw
+ * Determine whether a `UniRecord` spell is covered by official Free/Basic/SRD rules (`srd` / `srd52`).
+ * @param {UniRecord | Record<string, unknown> | null | undefined} raw
  * @returns {boolean}
  */
 function isRawSpellFreeSrd(raw) {
   if (!raw || typeof raw !== "object") return false;
-  const r = /** @type {Record<string, unknown>} */ (raw);
-  return r.srd === true
-    || (typeof r.srd === "string" && r.srd.trim().length > 0)
-    || r.srd52 === true
-    || (typeof r.srd52 === "string" && r.srd52.trim().length > 0);
+  const { meta } = unwrapSpellSource(raw);
+  return meta.srd === true
+    || (typeof meta.srd === "string" && meta.srd.trim().length > 0)
+    || meta.srd52 === true
+    || (typeof meta.srd52 === "string" && meta.srd52.trim().length > 0);
 }
 
 /**
@@ -1334,8 +1429,8 @@ export function auditSpellCorpus(entries, options = {}) {
     byArchetypeReports[rep.archetype].push(rep);
 
     if (rep.automationSource !== "recipe") {
-      const rawForTriage = entry.record.english ?? entry.record.chinese ?? null;
-      const isFreeSrd = isRawSpellFreeSrd(entry.record.english) || isRawSpellFreeSrd(entry.record.chinese);
+      const rawForTriage = entry.record.uni ?? null;
+      const isFreeSrd = isRawSpellFreeSrd(rawForTriage);
       const candidates = classifyTemplateCandidates(rawForTriage, entry.document, rep.findings);
       const triageSampleLabel = `${rep.englishName || rep.chineseName || rep.key} (${rep.source}/${rep.pairingStatus}/${rep.automationSource})`;
       for (const slug of candidates) {

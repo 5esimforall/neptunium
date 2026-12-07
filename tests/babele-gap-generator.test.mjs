@@ -5,6 +5,7 @@ import {
   generateStaticBabeleGapPack,
   renderEntityRecordToBabeleEntry,
 } from "../tools/lib/babele/gap-generator.mjs";
+import { astP, astRecharge, astTable, makeGenericShardRecord, makeMonsterShardRecord, makeSpellShardRecord } from "./helpers/uni-fixture.mjs";
 import {
   buildSnapshotTranslationIndex,
   buildSourceAliasLookup,
@@ -161,24 +162,25 @@ test("matchDocumentToSnapshotIndex handles strict source alias, edition, sanity 
 test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enforces CPR name protection", () => {
   const goblinPayload = renderEntityRecordToBabeleEntry(
     "monster",
-    {
-      key: "monster|mm|en:goblin",
-      prop: "monster",
-      bucket: "0",
+    makeMonsterShardRecord({
+      id: "monster:mm:goblin",
       source: "MM",
-      library: "official",
       rulesEdition: "2014",
-      pairingStatus: "bilingual",
-      english: { name: "Goblin" },
-      chinese: {
-        name: "地精",
-        entries: ["诡计多端的类人生物。"],
-        trait: [{ name: "迅捷逃脱", ENG_name: "Nimble Escape", entries: ["可用附赠动作脱离。"] }],
-        action: [{ name: "弯刀", ENG_name: "Scimitar", entries: ["近战武器攻击。"] }],
-        spellcasting: [{ name: "施法", ENG_name: "Spellcasting", headerEntries: ["可施放戏法。"] }],
+      en: {
+        name: "Goblin",
+        entries: [astP("Cunning humanoid.")],
+        trait: [{ name: ["Nimble Escape"], entries: [astP("Can disengage as bonus action.")] }],
+        action: [{ name: ["Scimitar"], entries: [astP("Melee weapon attack.")] }],
+        spellcasting: [{ name: ["Spellcasting"], headerEntries: [astP("Can cast cantrips.")] }],
       },
-      conversion: {},
-    },
+      zh: {
+        name: "地精",
+        entries: [astP("诡计多端的类人生物。")],
+        trait: [{ name: ["迅捷逃脱"], entries: [astP("可用附赠动作脱离。")] }],
+        action: [{ name: ["弯刀"], entries: [astP("近战武器攻击。")] }],
+        spellcasting: [{ name: ["施法"], headerEntries: [astP("可施放戏法。")] }],
+      },
+    }),
     {
       id: "g1",
       name: "Goblin",
@@ -202,22 +204,21 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
   // CPR/GPS/MISC name protection strips actor & embedded item names, keeping Chinese descriptions
   const protectedPayload = renderEntityRecordToBabeleEntry(
     "monster",
-    {
-      key: "monster|mm|en:goblin",
-      prop: "monster",
-      bucket: "0",
+    makeMonsterShardRecord({
+      id: "monster:mm:goblin",
       source: "MM",
-      library: "official",
       rulesEdition: "2014",
-      pairingStatus: "bilingual",
-      english: { name: "Goblin" },
-      chinese: {
-        name: "地精",
-        entries: ["诡计多端。"],
-        action: [{ name: "弯刀", ENG_name: "Scimitar", entries: ["近战攻击。"] }],
+      en: {
+        name: "Goblin",
+        entries: [astP("Cunning.")],
+        action: [{ name: ["Scimitar"], entries: [astP("Melee attack.")] }],
       },
-      conversion: {},
-    },
+      zh: {
+        name: "地精",
+        entries: [astP("诡计多端。")],
+        action: [{ name: ["弯刀"], entries: [astP("近战攻击。")] }],
+      },
+    }),
     {
       id: "g2",
       name: "Goblin",
@@ -232,50 +233,42 @@ test("renderEntityRecordToBabeleEntry renders monster items, rolltables, and enf
   assert.equal(protectedPayload?.items?.Scimitar?.name, undefined);
   assert.ok(protectedPayload?.items?.Scimitar?.description?.includes("近战攻击"));
 
-  // Table rows rendered via renderEntries
+  // Table rows rendered via AST table
   const tablePayload = renderEntityRecordToBabeleEntry(
     "table",
-    {
-      key: "table|dmg|trinkets",
+    makeGenericShardRecord({
       prop: "table",
-      bucket: "0",
+      id: "table:dmg:trinkets",
       source: "DMG",
-      library: "official",
       rulesEdition: "2014",
-      pairingStatus: "bilingual",
-      english: { name: "Trinkets" },
-      chinese: {
+      en: { name: "Trinkets" },
+      zh: {
         name: "小饰品表",
-        colLabels: ["d4", "物品"],
-        rows: [["1", "生锈的钥匙"]],
+        table: [astTable([["d4"], ["物品"]], [[["1"], ["生锈的钥匙"]]])],
       },
-      conversion: {},
-    },
+    }),
     { id: "t1", name: "Trinkets", docType: "RollTable" },
   );
   assert.equal(tablePayload?.name, "小饰品表");
   assert.ok(tablePayload?.description?.includes("<table"));
   assert.ok(tablePayload?.description?.includes("生锈的钥匙"));
 
-  // Recharge tags ({@recharge 5}) are stripped/formatted cleanly for both 2014 "(Recharge 5–6)", 5.x "Fire Breath", and no-embeddedItems fallback
-  const dragonShard = {
-    key: "monster|mm|en:young-red-dragon",
-    prop: "monster",
-    bucket: "0",
+  // AST recharge nodes are stripped/formatted cleanly for both 2014 "(Recharge 5–6)", 5.x "Fire Breath", and no-embeddedItems fallback
+  const dragonShard = makeMonsterShardRecord({
+    id: "monster:mm:young-red-dragon",
     source: "MM",
-    library: "official",
     rulesEdition: "2014",
-    pairingStatus: "bilingual",
-    english: { name: "Young Red Dragon" },
-    chinese: {
-      name: "青年红龙",
-      entries: ["贪婪的红龙。"],
-      action: [
-        { name: "火焰吐息 {@recharge 5}", ENG_name: "Fire Breath {@recharge 5}", entries: ["喷吐烈焰。"] },
-      ],
+    en: {
+      name: "Young Red Dragon",
+      entries: [astP("Greedy red dragon.")],
+      action: [{ name: ["Fire Breath ", astRecharge(5)], entries: [astP("Exhales fire.")] }],
     },
-    conversion: {},
-  };
+    zh: {
+      name: "青年红龙",
+      entries: [astP("贪婪的红龙。")],
+      action: [{ name: ["火焰吐息 ", astRecharge(5)], entries: [astP("喷吐烈焰。")] }],
+    },
+  });
 
   const withEmbedded = renderEntityRecordToBabeleEntry(
     "monster",
@@ -377,22 +370,32 @@ test("generateStaticBabeleGapPack handles precedence, protection, cross-pack saf
   });
 
   const shardRecords = new Map([
-    ["spell|phb|fireball", {
-      english: { name: "Fireball" }, pairingStatus: "bilingual",
-      chinese: { name: "火球术fireball", entries: ["炽热火球爆炸。"] },
-    }],
-    ["spell|phb|shield", {
-      english: { name: "Shield" }, pairingStatus: "bilingual",
-      chinese: { name: "护盾术", entries: ["隐形力场屏障保护你。"] },
-    }],
-    ["item|phb|kama", {
-      english: { name: "Kama" }, pairingStatus: "bilingual",
-      chinese: { name: "镰刀", entries: ["弯刃轻型武器。"] },
-    }],
-    ["item|phb|light-shield", {
-      english: { name: "Tower Shield" }, pairingStatus: "bilingual",
-      chinese: { name: "塔盾护盾术", entries: ["重型木盾。"] },
-    }],
+    ["spell|phb|fireball", makeSpellShardRecord({
+      id: "spell|phb|fireball",
+      source: "PHB",
+      en: { name: "Fireball" },
+      zh: { name: "火球术fireball", entries: [astP("炽热火球爆炸。")] },
+    })],
+    ["spell|phb|shield", makeSpellShardRecord({
+      id: "spell|phb|shield",
+      source: "PHB",
+      en: { name: "Shield" },
+      zh: { name: "护盾术", entries: [astP("隐形力场屏障保护你。")] },
+    })],
+    ["item|phb|kama", makeGenericShardRecord({
+      prop: "item",
+      id: "item|phb|kama",
+      source: "PHB",
+      en: { name: "Kama" },
+      zh: { name: "镰刀", entries: [astP("弯刃轻型武器。")] },
+    })],
+    ["item|phb|light-shield", makeGenericShardRecord({
+      prop: "item",
+      id: "item|phb|light-shield",
+      source: "PHB",
+      en: { name: "Tower Shield" },
+      zh: { name: "塔盾护盾术", entries: [astP("重型木盾。")] },
+    })],
   ]);
 
   const result = await generateStaticBabeleGapPack({

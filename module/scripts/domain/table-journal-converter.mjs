@@ -13,12 +13,21 @@ import {
 } from "./core-icon-resolver.mjs";
 import {
   escapeHtml,
-  renderEntries,
-  renderInlineText,
-  selectBilingualHtml, sourceLanguage, missingSourceText,
+  flattenAstBlocks,
+  flattenAstInline,
+  formatTableRollCell,
+  missingSourceText,
+  renderAstBlocks,
+  renderAstInline,
+  selectBilingualHtml,
+  sourceLanguage,
   stripTags,
 } from "./text-renderer.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstBlock} UniAstBlock */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstInline} UniAstInline */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstTableCell} UniAstTableCell */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniLocalizedText} UniLocalizedText */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eJournalDocumentData} Dnd5eJournalDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eRollTableDocumentData} Dnd5eRollTableDocumentData */
@@ -33,7 +42,27 @@ const RANGE_TEXT_RE = /^(\d+)\s*[–—-]\s*(\d+)$/;
 const SINGLE_INT_RE = /^(\d+)$/;
 
 /**
- * Parse a 5etools table roll cell (string `"1"`, `"01–20"`, `"91–00"`, or `{ type: "cell", roll: { exact, min, max } }`)
+ * Extract the primary `{ t: "table" }` AST block from a `UniLocalizedText` side.
+ * @param {UniLocalizedText | null | undefined} textSide
+ * @returns {{ headers: unknown[], rows: unknown[], caption?: UniAstInline[] } | null}
+ */
+function extractTableAstNode(textSide) {
+  if (!textSide || !Array.isArray(textSide.table)) return null;
+  for (const blk of textSide.table) {
+    if (blk && typeof blk === "object" && (/** @type {Record<string, unknown>} */ (blk)).t === "table") {
+      const obj = /** @type {Record<string, unknown>} */ (blk);
+      return {
+        headers: Array.isArray(obj.headers) ? obj.headers : [],
+        rows: Array.isArray(obj.rows) ? obj.rows : [],
+        ...(Array.isArray(obj.caption) ? { caption: /** @type {UniAstInline[]} */ (obj.caption) } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse a `5etools-uni` table roll cell (`UniAstInline[]`, `{ t: "cell", roll }`, string, or number)
  * into an ascending `[low, high]` integer tuple, or `null` when the first column is not a roll range.
  * @param {unknown} cell
  * @param {boolean} isD100
@@ -44,6 +73,9 @@ function parseTableRollRange(cell, isD100) {
     const v = isD100 && cell === 0 ? 100 : cell;
     return [v, v];
   }
+  if (Array.isArray(cell)) {
+    return parseTableRollRange(flattenAstInline(/** @type {UniAstInline[]} */ (cell)), isD100);
+  }
   if (typeof cell === "string") {
     const cleaned = stripTags(cell).trim();
     const rangeM = RANGE_TEXT_RE.exec(cleaned);
@@ -52,7 +84,6 @@ function parseTableRollRange(cell, isD100) {
       let high = Number.parseInt(rangeM[2], 10);
       if (isD100 && low === 0) low = 100;
       if (isD100 && high === 0) high = 100;
-      if (high < low && isD100 && high === 0) high = 100;
       return low <= high ? [low, high] : [high, low];
     }
     const intM = SINGLE_INT_RE.exec(cleaned);
@@ -63,7 +94,7 @@ function parseTableRollRange(cell, isD100) {
     }
     return null;
   }
-  if (cell && typeof cell === "object" && !Array.isArray(cell)) {
+  if (cell && typeof cell === "object") {
     const obj = /** @type {Record<string, unknown>} */ (cell);
     if (obj.roll && typeof obj.roll === "object" && !Array.isArray(obj.roll)) {
       const r = /** @type {Record<string, unknown>} */ (obj.roll);
@@ -78,71 +109,95 @@ function parseTableRollRange(cell, isD100) {
         return low <= high ? [low, high] : [high, low];
       }
     }
-    if (typeof obj.entry === "string") {
-      return parseTableRollRange(obj.entry, isD100);
+    if (Array.isArray(obj.c)) {
+      return parseTableRollRange(flattenAstInline(/** @type {UniAstInline[]} */ (obj.c)), isD100);
     }
   }
   return null;
 }
 
 /**
- * Render one 5etools table cell into `{ html, plain }` cleanly with zero raw tag leaks.
+ * Render one `5etools-uni` table cell (`UniAstInline[]` or `{ t: "cell", roll?, c? }`) into `{ html, plain }`.
  * @param {unknown} cell
  * @param {"zh" | "en"} lang
  * @returns {{ html: string, plain: string }}
  */
 function renderTableCell(cell, lang) {
   if (cell === null || cell === undefined) return { html: "", plain: "" };
-  if (typeof cell === "string") {
+  if (Array.isArray(cell)) {
+    const isBlocks = cell.some(item =>
+      item && typeof item === "object" && ["p", "list", "table", "section", "group", "inset", "hr"].includes(String((/** @type {Record<string, unknown>} */ (item)).t ?? "")),
+    );
+    if (isBlocks) {
+      return {
+        html: renderAstBlocks(/** @type {UniAstBlock[]} */ (cell), { lang }),
+        plain: flattenAstBlocks(/** @type {UniAstBlock[]} */ (cell), { lang }).trim(),
+      };
+    }
     return {
-      html: renderInlineText(cell, { lang }),
-      plain: stripTags(cell, { lang }).trim(),
+      html: renderAstInline(/** @type {UniAstInline[]} */ (cell), { lang }),
+      plain: flattenAstInline(/** @type {UniAstInline[]} */ (cell), { lang }).trim(),
     };
+  }
+  if (typeof cell === "string") {
+    const plain = stripTags(cell).trim();
+    return { html: escapeHtml(plain), plain };
   }
   if (typeof cell === "number" || typeof cell === "boolean") {
     const s = String(cell);
     return { html: escapeHtml(s), plain: s };
   }
-  if (typeof cell === "object" && !Array.isArray(cell)) {
+  if (typeof cell === "object") {
     const obj = /** @type {Record<string, unknown>} */ (cell);
     if (obj.roll && typeof obj.roll === "object") {
-      const rng = parseTableRollRange(obj, false);
-      const label = rng ? (rng[0] === rng[1] ? String(rng[0]) : `${rng[0]}–${rng[1]}`) : "";
+      const label = formatTableRollCell(/** @type {{ exact?: number, min?: number, max?: number, pad?: boolean }} */ (obj.roll));
       return { html: escapeHtml(label), plain: label };
     }
-    if (typeof obj.entry === "string") {
-      return renderTableCell(obj.entry, lang);
-    }
-    if (Array.isArray(obj.entries)) {
-      const html = renderEntries(obj.entries, { lang });
-      const plain = stripTags(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-      return { html, plain };
+    if (Array.isArray(obj.c)) {
+      return renderTableCell(obj.c, lang);
     }
   }
   return { html: "", plain: "" };
 }
 
 /**
- * Unwrap a 5etools table row (`unknown[]` or `{ type: "row", row: unknown[] }`).
+ * Unwrap a `5etools-uni` table row (`UniAstTableCell[]` or `{ t: "row", cells: UniAstTableCell[] }`).
  * @param {unknown} rawRow
  * @returns {unknown[] | null}
  */
 function unwrapTableRow(rawRow) {
   if (Array.isArray(rawRow)) return rawRow;
-  if (rawRow && typeof rawRow === "object" && Array.isArray((/** @type {Record<string, unknown>} */ (rawRow)).row)) {
-    return /** @type {unknown[]} */ ((/** @type {Record<string, unknown>} */ (rawRow)).row);
+  if (rawRow && typeof rawRow === "object") {
+    const obj = /** @type {Record<string, unknown>} */ (rawRow);
+    if (Array.isArray(obj.cells)) return obj.cells;
+    if (Array.isArray(obj.row)) return obj.row;
   }
   return null;
 }
 
 /**
- * Extract roll formula from 5etools `colLabels[0]` (e.g. `"d100"` -> `"1d100"`, `"2d6"` -> `"2d6"`).
- * @param {unknown} colLabels
+ * Flatten one header cell (`UniAstInline[]`, AST block, or string) into plain text.
+ * @param {unknown} header
+ * @param {"en" | "zh"} [lang]
  * @returns {string}
  */
-function parseFormulaFromHeader(colLabels) {
-  if (!Array.isArray(colLabels) || colLabels.length === 0) return "";
-  const first = stripTags(String(colLabels[0] ?? "")).trim();
+function flattenTableHeader(header, lang = "en") {
+  if (Array.isArray(header)) return flattenAstInline(/** @type {UniAstInline[]} */ (header), { lang }).trim();
+  if (typeof header === "string") return stripTags(header).trim();
+  if (header && typeof header === "object") {
+    return flattenAstBlocks([/** @type {UniAstBlock} */ (header)], { lang }).trim();
+  }
+  return "";
+}
+
+/**
+ * Extract roll formula from `headers[0]` (e.g. `["d100"]` -> `"1d100"`, `["2d6"]` -> `"2d6"`).
+ * @param {unknown} headers
+ * @returns {string}
+ */
+function parseFormulaFromHeader(headers) {
+  if (!Array.isArray(headers) || headers.length === 0) return "";
+  const first = flattenTableHeader(headers[0]);
   const match = DICE_FORMULA_RE.exec(first);
   if (!match) return "";
   const raw = match[1].replace(/\s+/g, "");
@@ -150,28 +205,52 @@ function parseFormulaFromHeader(colLabels) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "table"`) into a standard Foundry V13 `RollTable`.
+ * Render optional raw string `stats.intro` array safely to HTML paragraphs.
+ * @param {unknown} rawIntro
+ * @returns {string}
+ */
+function renderIntroHtml(rawIntro) {
+  if (!Array.isArray(rawIntro) || rawIntro.length === 0) return "";
+  return rawIntro
+    .map(entry => {
+      if (typeof entry === "string" && entry.trim()) {
+        return `<p>${escapeHtml(stripTags(entry).trim())}</p>`;
+      }
+      if (entry && typeof entry === "object" && typeof (/** @type {Record<string, unknown>} */ (entry)).t === "string") {
+        return renderAstBlocks([/** @type {UniAstBlock} */ (entry)]);
+      }
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "table"`) into a standard Foundry V13 `RollTable`.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {TableConversionResult}
  */
 export function convertTableRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertTableRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertTableRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertTableRecord requires a non-empty options.snapshotId.");
   }
 
-  const descLang = sourceLanguage(record, options.descriptionLanguage);
-  const primary = descLang === "en"
-    ? (record.english ?? record.chinese)
-    : (record.chinese ?? record.english);
-  const structural = record.english ?? record.chinese;
-  if (!primary || !structural) {
-    throw new Error(`Table "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Table "${record.identity.key}" has neither English nor Chinese text.`);
   }
+
+  const descLang = sourceLanguage(uni.text, options.descriptionLanguage);
+  const enTable = extractTableAstNode(enText);
+  const zhTable = extractTableAstNode(zhText);
 
   /** @type {ConversionNotice[]} */
   const warnings = [];
@@ -183,23 +262,22 @@ export function convertTableRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(primary.name ?? ""),
+      || enText?.name || zhText?.name || "",
   ).trim();
 
-  const headerFormula = parseFormulaFromHeader(structural.colLabels) || parseFormulaFromHeader(primary.colLabels);
+  const headerFormula = parseFormulaFromHeader(enTable?.headers) || parseFormulaFromHeader(zhTable?.headers);
   const isD100 = /d100\b/i.test(headerFormula);
 
-  // A partial translation must not shorten the table or move another row's range.
-  const enRows = Array.isArray(record.english?.rows) ? record.english.rows : [];
-  const zhRows = Array.isArray(record.chinese?.rows) ? record.chinese.rows : [];
+  const enRows = enTable?.rows ?? [];
+  const zhRows = zhTable?.rows ?? [];
   const parsedRows = Array.from({ length: Math.max(enRows.length, zhRows.length) }, (_, idx) => {
     const enCells = unwrapTableRow(enRows[idx]);
     const zhCells = unwrapTableRow(zhRows[idx]);
     const useEn = descLang === "en" ? Boolean(enCells?.length) || !zhCells?.length : !zhCells?.length && Boolean(enCells?.length);
     return { enCells, cells: (useEn ? enCells : zhCells) ?? [], useEn };
   });
+
   const missingFields = new Set();
-  // Detect whether column 0 carries roll ranges across the rows
   const parsedRanges = parsedRows.map(r => {
     const fromEn = r.enCells && r.enCells.length > 1 ? parseTableRollRange(r.enCells[0], isD100) : null;
     if (fromEn) return fromEn;
@@ -217,8 +295,7 @@ export function convertTableRecord(record, options) {
   for (let idx = 0; idx < parsedRows.length; idx += 1) {
     const cells = /** @type {unknown[]} */ (parsedRows[idx].cells);
     const lang = parsedRows[idx].useEn ? "en" : "zh";
-    const headers = (parsedRows[idx].useEn ? record.english : record.chinese)?.colLabels;
-    const colLabels = Array.isArray(headers) ? headers : [];
+    const headers = (parsedRows[idx].useEn ? enTable : zhTable)?.headers ?? [];
     if (!firstColIsRange || !parsedRanges[idx]) missingFields.add("tableRange");
     const range = firstColIsRange && parsedRanges[idx]
       ? /** @type {[number, number]} */ (parsedRanges[idx])
@@ -236,8 +313,9 @@ export function convertTableRecord(record, options) {
       const rendered = renderTableCell(valueCells[ci], lang);
       if (!rendered.plain && !rendered.html) continue;
       const colIdx = firstColIsRange ? ci + 1 : ci;
-      const headerPrefix = valueCells.length > 1 && colLabels[colIdx]
-        ? `<strong>${escapeHtml(stripTags(colLabels[colIdx], { lang }))}${lang === "zh" ? "：" : ": "}</strong>`
+      const headerLabel = flattenTableHeader(headers[colIdx], lang);
+      const headerPrefix = valueCells.length > 1 && headerLabel
+        ? `<strong>${escapeHtml(headerLabel)}${lang === "zh" ? "：" : ": "}</strong>`
         : "";
       htmlParts.push(`${headerPrefix}${rendered.html}`);
       plainParts.push(rendered.plain);
@@ -288,12 +366,13 @@ export function convertTableRecord(record, options) {
     row.img = img;
   }
 
-  const captionEn = typeof record.english?.caption === "string" ? renderInlineText(record.english.caption, { lang: "en" }) : "";
-  const captionZh = typeof record.chinese?.caption === "string" ? renderInlineText(record.chinese.caption, { lang: "zh" }) : "";
-  const introEn = Array.isArray(record.english?.intro) ? renderEntries(record.english.intro, { lang: "en" }) : "";
-  const introZh = Array.isArray(record.chinese?.intro) ? renderEntries(record.chinese.intro, { lang: "zh" }) : "";
-  const enDesc = [captionEn ? `<p>${captionEn}</p>` : "", introEn].filter(Boolean).join("\n");
-  const zhDesc = [captionZh ? `<p>${captionZh}</p>` : "", introZh].filter(Boolean).join("\n");
+  const captionEnAst = enText?.caption ?? enTable?.caption;
+  const captionZhAst = zhText?.caption ?? zhTable?.caption;
+  const captionEn = Array.isArray(captionEnAst) ? renderAstInline(captionEnAst, { lang: "en" }) : "";
+  const captionZh = Array.isArray(captionZhAst) ? renderAstInline(captionZhAst, { lang: "zh" }) : "";
+  const introHtml = renderIntroHtml(stats.intro);
+  const enDesc = [captionEn ? `<p>${captionEn}</p>` : "", introHtml].filter(Boolean).join("\n");
+  const zhDesc = [captionZh ? `<p>${captionZh}</p>` : "", !enText ? introHtml : ""].filter(Boolean).join("\n");
   const descSelected = selectBilingualHtml(enDesc, zhDesc, descLang);
 
   /** @type {Dnd5eRollTableDocumentData} */
@@ -320,7 +399,7 @@ export function convertTableRecord(record, options) {
         conversionHash: "",
         textLanguage: descSelected.usedLanguage,
         missingSourceFields: [...missingFields],
-        automationSource: record.english ? "english-structured" : "chinese-structured",
+        automationSource: enText ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,
         srdSourceUuid: null,
@@ -340,14 +419,14 @@ export function convertTableRecord(record, options) {
 }
 
 /**
- * Format 5etools `action.time` array into concise display text.
+ * Format `action` `stats.time` array into concise display text.
  * @param {unknown} rawTime
  * @param {"en"|"zh"} lang
  * @returns {string}
  */
 function formatActionTime(rawTime, lang) {
   /** @type {Record<string,string>} */
-  const cnUnits = { action:"动作", bonus:"附赠动作", reaction:"反应", round:"轮", minute:"分钟", hour:"小时", day:"天" };
+  const cnUnits = { action: "动作", bonus: "附赠动作", reaction: "反应", round: "轮", minute: "分钟", hour: "小时", day: "天" };
   if (!Array.isArray(rawTime) || rawTime.length === 0) return "";
   return rawTime
     .map(entry => {
@@ -367,27 +446,30 @@ function formatActionTime(rawTime, lang) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "action"` or `prop === "condition"`, including `disease` / `status`)
- * into a standard Foundry V13 `JournalEntry` document (never fabricating fake `Item` documents).
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "action"` or `prop === "condition"`, including `disease` / `status`)
+ * into a standard Foundry V13 `JournalEntry` document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {JournalConversionResult}
  */
 export function convertJournalRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertJournalRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertJournalRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertJournalRecord requires a non-empty options.snapshotId.");
   }
 
-  const prop = record.identity.prop;
-  const structural = record.english ?? record.chinese;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Journal entity "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Journal entity "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
+  const prop = record.identity.prop;
   /** @type {ConversionNotice[]} */
   const warnings = [];
   /** @type {string[]} */
@@ -398,30 +480,31 @@ export function convertJournalRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? ""),
+      || enText?.name || zhText?.name || "",
   ).trim();
 
-  const descLang = sourceLanguage(record, options.descriptionLanguage);
-  /** @param {Record<string, unknown> | null} raw @param {"en" | "zh"} lang */
-  const renderPage = (raw, lang) => {
-    if (!raw) return "";
+  const descLang = sourceLanguage(uni.text, options.descriptionLanguage);
+  /** @param {UniLocalizedText | null} textSide @param {"en" | "zh"} lang */
+  const renderPage = (textSide, lang) => {
+    if (!textSide) return "";
     const parts = [];
     const zh = lang === "zh";
     if (prop === "action") {
-      const time = formatActionTime(raw.time, lang);
+      const time = formatActionTime(stats.time, lang);
       if (time) parts.push(`<p><strong>${zh ? "动作消耗：" : "Action Time: "}</strong>${escapeHtml(time)}</p>`);
     } else if (prop === "condition") {
       const sub = record.subprop || record.identity.subprop || "condition";
       const category = sub === "disease" ? (zh ? "疾病" : "Disease") : sub === "status" ? (zh ? "状态效果" : "Status") : (zh ? "状态" : "Condition");
       parts.push(`<p><strong>${zh ? "类别：" : "Category: "}</strong>${category}</p>`);
     }
-    parts.push(renderEntries(raw.entries, { lang }));
+    parts.push(renderAstBlocks(textSide.entries, { lang }));
     return parts.filter(Boolean).join("\n");
   };
-  const enBody = renderEntries(record.english?.entries, { lang: "en" });
-  const zhBody = renderEntries(record.chinese?.entries, { lang: "zh" });
+
+  const enBody = renderAstBlocks(enText?.entries, { lang: "en" });
+  const zhBody = renderAstBlocks(zhText?.entries, { lang: "zh" });
   const body = selectBilingualHtml(enBody, zhBody, descLang);
-  const selected = selectBilingualHtml(renderPage(record.english, "en"), renderPage(record.chinese, "zh"), body.html ? body.usedLanguage : descLang);
+  const selected = selectBilingualHtml(renderPage(enText, "en"), renderPage(zhText, "zh"), body.html ? body.usedLanguage : descLang);
   const pageContent = selected.html;
 
   /** @type {Dnd5eJournalDocumentData} */
@@ -452,8 +535,8 @@ export function convertJournalRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: selected.usedLanguage,
-        missingSourceFields: missingSourceText(record, enBody, zhBody),
-        automationSource: record.english ? "english-structured" : "chinese-structured",
+        missingSourceFields: missingSourceText(uni.text, enBody, zhBody),
+        automationSource: enText ? "english-structured" : "chinese-structured",
         degraded,
         degradationReasons,
         srdSourceUuid: null,

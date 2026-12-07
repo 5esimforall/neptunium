@@ -6,6 +6,7 @@ import {
   convertSpellRecord,
   formatSpellDisplayName,
 } from "../module/scripts/domain/spell-converter.mjs";
+import { makeSpellRecordFromShorthand } from "./helpers/uni-fixture.mjs";
 
 function makeRecord({
   source = "PHB",
@@ -19,22 +20,18 @@ function makeRecord({
   sideData = null,
 }) {
   const enPart = englishName ? englishName.toLowerCase() : `zh:${chineseName}`;
-  return {
-    identity: {
-      key: `spell|${source.toLowerCase()}|${enPart}`,
-      prop: "spell",
-      source,
-      rulesEdition,
-      englishName,
-      chineseName,
-      library,
-    },
+  return makeSpellRecordFromShorthand({
+    id: `spell:${source.toLowerCase()}:${enPart}`,
+    source,
+    rulesEdition,
+    library,
     pairingStatus,
+    englishName,
+    chineseName,
     english,
     chinese,
     sideData,
-    auditNotes: [],
-  };
+  });
 }
 
 test("display name formatting and Truesight-compatible identifiers work cleanly", () => {
@@ -367,13 +364,13 @@ test("generates native status ActiveEffects and merges all side-data edge cases 
     },
   }), { snapshotId: "snap-v1", useUpstreamSpellSideData: true }).document;
   assert.equal(shield.flags.neptunium.automationSource, "side-data");
-  assert.equal(shield.system.activation.condition, "当你被攻击命中时");
+  assert.equal(shield.system.activation.condition, "when hit");
   const shAct = Object.values(shield.system.activities)[0];
   assert.equal(shAct.activation.type, "reaction");
   assert.equal(shAct.activation.override, false);
   assert.equal(shield.effects[0].changes[0].mode, 2);
   assert.equal(shield.effects[0].changes[0].value, "5");
-  assert.match(shield.effects[0].description, /<em>Magic Missile<\/em>/);
+  assert.match(shield.effects[0].description, /Magic Missile/);
 
   // Hex rider + Spirit Guardians MULTIPLY + Bless system override + Elemental Weapon array change value
   const hex = convertSpellRecord(makeRecord({

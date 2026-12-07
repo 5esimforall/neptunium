@@ -11,13 +11,14 @@ export function sourceLabel(value) {
   return /^(?:unknown|未知|不详|—|-|\?)$/iu.test(text) ? "" : text;
 }
 
-/** Both legacy indexes (0 + levelUnknown) and structural 5etools records.
- * @param {{ level?: unknown, levelUnknown?: unknown } | null | undefined} entry
+/**
+ * Extract an authoritative non-negative integer spell level, or `null` when absent.
+ * @param {{ level?: unknown } | null | undefined} entry
  * @returns {number | null}
  */
 export function sourceSpellLevel(entry) {
   const level = entry?.level;
-  return !entry?.levelUnknown && typeof level === "number" && Number.isInteger(level) && level >= 0 ? level : null;
+  return typeof level === "number" && Number.isInteger(level) && level >= 0 ? level : null;
 }
 
 /** @param {unknown} raw */
@@ -37,12 +38,16 @@ export function sourceMonsterCr(raw) {
   return { cr, crNumeric };
 }
 
-/** Material object costs are copper pieces in 5etools and gold pieces in dnd5e.
+/**
+ * Material costs are copper pieces in 5etools / `5etools-uni` (`materialCostCp`) and gold pieces in `dnd5e`.
+ * Accepts either `{ cost, consume }` or `{ materialCostCp, materialConsumed }`.
  * @param {unknown} material
  */
 export function sourceMaterialFacts(material) {
   if (!material || typeof material !== "object" || Array.isArray(material)) return {};
-  const { cost, consume } = /** @type {{cost?: unknown, consume?: unknown}} */ (material);
+  const obj = /** @type {{ cost?: unknown, consume?: unknown, materialCostCp?: unknown, materialConsumed?: unknown }} */ (material);
+  const cost = obj.materialCostCp !== undefined ? obj.materialCostCp : obj.cost;
+  const consume = obj.materialConsumed !== undefined ? obj.materialConsumed : obj.consume;
   return {
     ...(typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? { materialCost: cost / 100 } : {}),
     ...(typeof consume === "boolean" ? { materialConsumed: consume } : {}),

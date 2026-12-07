@@ -24,32 +24,35 @@ import { convertBackgroundRecord, convertRaceRecord } from "../module/scripts/do
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { buildWorldDocumentRefreshPlan } from "../module/scripts/domain/world-refresh.mjs";
 import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
-import { loadChineseDatasetFromFS } from "../module/scripts/domain/builder/source-loader.mjs";
+import { loadUniCorpusFromFS } from "../module/scripts/domain/builder/source-loader.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { lintSingleDocument } from "../tools/lib/corpus-linter.mjs";
+import {
+  makeGenericRecordFromShorthand,
+  makeMonsterRecordFromShorthand,
+  makeSpellRecordFromShorthand,
+  makeUniCorpusFS,
+  makeUniRecord,
+} from "./helpers/uni-fixture.mjs";
 
 function makeSpellRecord(overrides = {}) {
   const source = overrides.source ?? "PHB";
   const englishName = Object.hasOwn(overrides, "englishName") ? overrides.englishName : "Test Spell";
   const chineseName = Object.hasOwn(overrides, "chineseName") ? overrides.chineseName : "测试法术";
   const norm = normalizeKeyPart(englishName ?? chineseName ?? "spell");
-  return {
-    identity: {
-      key: `spell|${normalizeKeyPart(source)}|${englishName ? norm : `zh:${norm}`}`,
-      prop: "spell",
-      source,
-      rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
-      englishName,
-      chineseName,
-      library: overrides.library ?? "official",
-    },
+  return makeSpellRecordFromShorthand({
+    id: `spell:${normalizeKeyPart(source)}:${englishName ? norm : `zh-${norm}`}`,
+    source,
+    rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
+    englishName,
+    chineseName,
+    library: overrides.library ?? "official",
     pairingStatus: overrides.pairingStatus ?? (englishName && chineseName ? "bilingual" : (englishName ? "en-only" : "zh-only")),
     english: overrides.english ?? null,
     chinese: overrides.chinese ?? null,
     sideData: overrides.sideData ?? null,
     recipe: overrides.recipe ?? null,
-    auditNotes: overrides.auditNotes ?? [],
-  };
+  });
 }
 
 function makeGenericRecord(prop, overrides = {}) {
@@ -57,39 +60,32 @@ function makeGenericRecord(prop, overrides = {}) {
   const englishName = Object.hasOwn(overrides, "englishName") ? overrides.englishName : "Test Entity";
   const chineseName = Object.hasOwn(overrides, "chineseName") ? overrides.chineseName : "测试条目";
   const norm = normalizeKeyPart(englishName ?? chineseName ?? prop);
-  return {
-    identity: {
-      key: `${prop}|${normalizeKeyPart(source)}|${norm}`,
-      prop,
-      source,
-      rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
-      englishName,
-      chineseName,
-      library: overrides.library ?? "official",
-    },
+  return makeGenericRecordFromShorthand(prop, {
+    id: `${prop}:${normalizeKeyPart(source)}:${norm}`,
+    source,
+    rulesEdition: overrides.rulesEdition ?? (isKnown2024Source(source) ? "2024" : "2014"),
+    englishName,
+    chineseName,
+    library: overrides.library ?? "official",
     pairingStatus: overrides.pairingStatus ?? (englishName && chineseName ? "bilingual" : (englishName ? "en-only" : "zh-only")),
     english: overrides.english ?? null,
     chinese: overrides.chinese ?? null,
     sideData: overrides.sideData ?? null,
     recipe: overrides.recipe ?? null,
-    auditNotes: [],
-  };
+  });
 }
 
 function makeMonsterRecord(overrides = {}) {
   const source = overrides.source ?? "MM";
   const englishName = overrides.englishName ?? "Test Construct";
   const chineseName = overrides.chineseName ?? "测试构装体";
-  return {
-    identity: {
-      key: `monster|${normalizeKeyPart(source)}|${normalizeKeyPart(englishName)}`,
-      prop: "monster",
-      source,
-      rulesEdition: overrides.rulesEdition ?? "2014",
-      englishName,
-      chineseName,
-      library: overrides.library ?? "official",
-    },
+  return makeMonsterRecordFromShorthand({
+    id: `monster:${normalizeKeyPart(source)}:${normalizeKeyPart(englishName)}`,
+    source,
+    rulesEdition: overrides.rulesEdition ?? "2014",
+    englishName,
+    chineseName,
+    library: overrides.library ?? "official",
     pairingStatus: "bilingual",
     english: overrides.english ?? {
       name: englishName,
@@ -114,11 +110,9 @@ function makeMonsterRecord(overrides = {}) {
       source,
       action: [{ name: "猛击", entries: ["近战攻击。"] }],
     },
-    legendaryGroup: null,
     sideData: overrides.sideData ?? null,
     recipe: overrides.recipe ?? null,
-    auditNotes: [],
-  };
+  });
 }
 
 function buildTestZipBytes(items) {
@@ -887,78 +881,85 @@ test("upstream Plutonium spell sideData skips mechanics by default (keeping img)
   }
 });
 
-test("loadChineseDatasetFromFS loads ours/recipes(.json) fail-soft and buildSnapshotArtifacts attaches record.recipe across entities", async () => {
-  const siteZip = buildTestZipBytes([
-    {
-      name: "data/books.json",
-      text: JSON.stringify({ book: [{ source: "PHB", name: "Player's Handbook" }] }),
-    },
-    { name: "data/spells/index.json", text: JSON.stringify({}) },
-  ]);
-
-  const fsMap = new Map([
-    ["site.zip", siteZip],
-    [
-      "ours/brew/custom.json",
-      JSON.stringify({
-        _meta: { sources: [{ json: "OursTest", full: "测试自制书" }] },
-        spell: [{ name: "星环术", ENG_name: "Star Ring", source: "OursTest", level: 2, school: "V", entries: ["星环。"] }],
-        monster: [{ name: "星界狼", ENG_name: "Star Wolf", source: "OursTest", size: ["M"], type: "beast", cr: "1", action: [{ name: "啮咬", entries: ["撕咬。"] }] }],
-        feat: [{ name: "星辰敏锐", ENG_name: "Star Keen", source: "OursTest", entries: ["敏锐。"] }],
+test("loadUniCorpusFromFS loads custom/recipes(.json) fail-soft and buildSnapshotArtifacts attaches record.recipe across entities", async () => {
+  const corpusFs = makeUniCorpusFS({
+    "catalog/sources.json": [
+      { id: "OursTest", abbreviation: "OursTest", title: { en: "Test Homebrew", zh: "测试自制书" }, edition: "2024", origin: "custom" },
+    ],
+    "entities/spells/by-level/level-2.json": [
+      makeUniRecord({
+        kind: "spell",
+        source: "OursTest",
+        library: "ours",
+        stats: { level: 2, school: "V" },
+        en: { name: "Star Ring", entries: ["Star ring."] },
+        zh: { name: "星环术", entries: ["星环。"] },
       }),
     ],
-    [
-      "ours/recipes.json",
-      JSON.stringify({
-        recipes: [
-          {
-            id: "ours.spell.star-ring",
-            match: { prop: "spell", source: "OursTest", englishName: "Star Ring" },
-            template: "zone-hazard",
-            params: {
-              cast: { label: { en: "Cast Star Ring", zh: "施放星环术" } },
-              triggers: [{ label: { en: "Star Burn", zh: "星焰灼烧" }, save: { ability: "dex", onSave: "half" }, damage: [{ formula: "3d6", type: "radiant" }] }],
-            },
+    "entities/monsters/by-type/beast.json": [
+      makeUniRecord({
+        kind: "monster",
+        source: "OursTest",
+        library: "ours",
+        stats: { sizes: ["M"], creatureType: { primary: "beast" }, cr: "1" },
+        en: { name: "Star Wolf", action: [{ name: ["Bite"], entries: [{ t: "p", c: ["Bite."] }] }] },
+        zh: { name: "星界狼", action: [{ name: ["啮咬"], entries: [{ t: "p", c: ["撕咬。"] }] }] },
+      }),
+    ],
+    "entities/feats/records.json": [
+      makeUniRecord({
+        kind: "feat",
+        source: "OursTest",
+        library: "ours",
+        en: { name: "Star Keen", entries: ["Keen."] },
+        zh: { name: "星辰敏锐", entries: ["敏锐。"] },
+      }),
+    ],
+    "custom/recipes.json": {
+      recipes: [
+        {
+          id: "ours.spell.star-ring",
+          match: { prop: "spell", source: "OursTest", englishName: "Star Ring" },
+          template: "zone-hazard",
+          params: {
+            cast: { label: { en: "Cast Star Ring", zh: "施放星环术" } },
+            triggers: [{ label: { en: "Star Burn", zh: "星焰灼烧" }, save: { ability: "dex", onSave: "half" }, damage: [{ formula: "3d6", type: "radiant" }] }],
           },
-          { match: { prop: "spell" }, template: "bogus", params: {} }, // invalid entry skipped fail-soft
-        ],
-      }),
-    ],
-    [
-      "ours/recipes/entities.json",
-      JSON.stringify([
-        {
-          id: "ours.monster.star-wolf",
-          match: { prop: "monster", source: "OursTest", chineseName: "星界狼" },
-          template: "patch",
-          params: { appendEffects: [{ slug: "pack", label: { en: "Pack Aura", zh: "狼群光环" }, transfer: true }] },
         },
-        {
-          id: "ours.feat.star-keen",
-          match: { prop: "feat", source: "OursTest", englishName: "Star Keen" },
-          template: "resource-pool",
-          params: { identifier: "star-focus", max: "@prof", recovery: [{ period: "lr", type: "recoverAll" }] },
-        },
-      ]),
+        { match: { prop: "spell" }, template: "bogus", params: {} }, // invalid entry skipped fail-soft
+      ],
+    },
+    "custom/recipes/entities.json": [
+      {
+        id: "ours.monster.star-wolf",
+        match: { prop: "monster", source: "OursTest", chineseName: "星界狼" },
+        template: "patch",
+        params: { appendEffects: [{ slug: "pack", label: { en: "Pack Aura", zh: "狼群光环" }, transfer: true }] },
+      },
+      {
+        id: "ours.feat.star-keen",
+        match: { prop: "feat", source: "OursTest", englishName: "Star Keen" },
+        template: "resource-pool",
+        params: { identifier: "star-focus", max: "@prof", recovery: [{ period: "lr", type: "recoverAll" }] },
+      },
     ],
-    ["ours/recipes/broken.json", "{not-json"],
-  ]);
+    "custom/recipes/broken.json": "{not-json",
+  }, "mem-recipes");
 
-  const chineseData = await loadChineseDatasetFromFS({
-    fs: createMemoryVirtualFS("mem-recipes", fsMap),
+  const corpusData = await loadUniCorpusFromFS({
+    fs: corpusFs,
     entityTypes: ["spell", "monster", "feat"],
   });
-  assert.equal(chineseData.recipes?.length, 3);
-  assert.ok(chineseData.warnings.some(w => w.code === "recipe-file-malformed" && w.params.path === "ours/recipes/broken.json"));
-  assert.ok(chineseData.warnings.some(w => w.code === "recipe-invalid" && w.params.path === "ours/recipes.json"));
+  assert.equal(corpusData.recipes?.length, 3);
+  assert.ok(corpusData.warnings.some(w => w.code === "recipe-file-malformed" && w.params.path === "custom/recipes/broken.json"));
+  assert.ok(corpusData.warnings.some(w => w.code === "recipe-invalid" && w.params.path === "custom/recipes.json"));
 
   const artifacts = await buildSnapshotArtifacts({
     snapshotId: "snap-rec-build",
     createdAt: "2026-12-03T00:00:00.000Z",
     entityTypes: ["spell", "monster", "feat"],
     shardingMode: "fixed256",
-    chineseData,
-    englishData: null,
+    corpusData,
   });
 
   const spellIdx = JSON.parse(artifacts.files.get("index/spell.json"));
@@ -1064,10 +1065,22 @@ test("world custom JSON setting, runtime API registration, and M7 world-refresh 
       ],
     }).document;
 
-    const targetV2 = convertSpellRecord({
-      ...baseRec,
+    const targetV2 = convertSpellRecord(makeSpellRecord({
+      source: "XPHB",
+      englishName: "World Test Spell",
+      chineseName: "世界测试法术",
+      english: {
+        name: "World Test Spell",
+        source: "XPHB",
+        level: 1,
+        school: "V",
+        time: [{ number: 1, unit: "action" }],
+        range: { type: "point", distance: { type: "feet", amount: 60 } },
+        duration: [{ type: "instant" }],
+        entries: ["Version 1 text."],
+      },
       chinese: { name: "世界测试法术", source: "XPHB", level: 1, school: "V", entries: ["第二版文本。"] },
-    }, {
+    }), {
       snapshotId: "snap-2",
       extraRecipes: [
         {
@@ -1119,20 +1132,15 @@ test("Stage 3 symmetry: compiler preserves midiProperties and origin/monster con
     autoTargetAction: "none",
   });
 
-  const raceRec = {
-    identity: {
-      key: "race|xphb|test-elf",
-      prop: "race",
-      source: "XPHB",
-      rulesEdition: "2024",
-      englishName: "Test Elf",
-      chineseName: "测试精灵",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
+  const raceRec = makeGenericRecord("race", {
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Test Elf",
+    chineseName: "测试精灵",
+    library: "official",
     english: { name: "Test Elf", source: "XPHB", speed: 30, size: ["M"], entries: ["Fey ancestry."] },
     chinese: { name: "测试精灵", source: "XPHB", entries: ["精类血统。"] },
-  };
+  });
   const raceConverted = convertRaceRecord(raceRec, {
     snapshotId: "snap-1",
     extraRecipes: [
@@ -1149,20 +1157,15 @@ test("Stage 3 symmetry: compiler preserves midiProperties and origin/monster con
   assert.equal(raceConverted.document.flags.neptunium.automationSource, "recipe");
   assert.deepEqual(raceConverted.document.flags["custom-module"], { feyAncestry: true });
 
-  const bgRec = {
-    identity: {
-      key: "background|xphb|test-sage",
-      prop: "background",
-      source: "XPHB",
-      rulesEdition: "2024",
-      englishName: "Test Sage",
-      chineseName: "测试智者",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
+  const bgRec = makeGenericRecord("background", {
+    source: "XPHB",
+    rulesEdition: "2024",
+    englishName: "Test Sage",
+    chineseName: "测试智者",
+    library: "official",
     english: { name: "Test Sage", source: "XPHB", entries: ["Researcher."] },
     chinese: { name: "测试智者", source: "XPHB", entries: ["研究者。"] },
-  };
+  });
   const bgConverted = convertBackgroundRecord(bgRec, {
     snapshotId: "snap-1",
     extraRecipes: [
@@ -1179,20 +1182,15 @@ test("Stage 3 symmetry: compiler preserves midiProperties and origin/monster con
   assert.equal(bgConverted.document.flags.neptunium.automationSource, "recipe");
   assert.deepEqual(bgConverted.document.flags["bg-flag"], { tier: 2 });
 
-  const monsterRec = {
-    identity: {
-      key: "monster|xmm|test-imp",
-      prop: "monster",
-      source: "XMM",
-      rulesEdition: "2024",
-      englishName: "Test Imp",
-      chineseName: "测试小魔鬼",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
+  const monsterRec = makeMonsterRecord({
+    source: "XMM",
+    rulesEdition: "2024",
+    englishName: "Test Imp",
+    chineseName: "测试小魔鬼",
+    library: "official",
     english: { name: "Test Imp", source: "XMM", size: ["T"], type: "fiend", ac: [13], hp: { average: 10, formula: "3d4 + 3" }, speed: { walk: 20 } },
     chinese: { name: "测试小魔鬼", source: "XMM" },
-  };
+  });
   const monsterConverted = convertMonsterRecord(monsterRec, {
     snapshotId: "snap-1",
     extraRecipes: [

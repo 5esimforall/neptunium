@@ -1,26 +1,19 @@
 // @ts-check
 
 import { buildSnapshotArtifacts, writeSnapshotWithAdapter } from "../domain/builder/snapshot-builder.mjs";
-import {
-  DEFAULT_ENGLISH_REPO,
-  DEFAULT_ENGLISH_REV,
-  loadChineseDatasetFromFS,
-  loadEnglishDataset,
-} from "../domain/builder/source-loader.mjs";
+import { loadUniCorpusFromFS } from "../domain/builder/source-loader.mjs";
 import { compareCodePoints } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import {
   createBrowserFileListFS,
   createDirectoryHandleFS,
-  inspectSelectedChineseFiles,
-  readBrowserFileBytes,
+  inspectSelectedCorpusFiles,
 } from "./browser-source-reader.mjs";
 import { createFoundrySnapshotStoreWriter } from "./foundry-file-store.mjs";
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserSnapshotBuildOptions} BrowserSnapshotBuildOptions */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserSnapshotBuildResult} BrowserSnapshotBuildResult */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').FoundryFilePickerLike} FoundryFilePickerLike */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotAuditSummary} SnapshotAuditSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotClient} SnapshotClient */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotManager} SnapshotManager */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
@@ -29,16 +22,6 @@ import { createFoundrySnapshotStoreWriter } from "./foundry-file-store.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 
 const DEFAULT_UPLOAD_CONCURRENCY = 6;
-
-/**
- * Increment a string counter inside a telemetry map.
- * @param {Record<string, number>} map
- * @param {string} key
- */
-function bumpCount(map, key) {
-  const k = key || "unknown";
-  map[k] = (map[k] ?? 0) + 1;
-}
 
 /**
  * Safely fire `neptuniumSnapshotChanged` hook when Foundry `Hooks` is defined.
@@ -52,8 +35,8 @@ function emitSnapshotChanged(snapshotId, storePath) {
 }
 
 /**
- * Create the in-Foundry GM snapshot manager orchestrating pure-ESM builds,
- * `FilePicker.upload` persistence, logical archive/restore, and audit inspection.
+ * Create the in-Foundry GM snapshot manager orchestrating pure-ESM single-source `5etools-uni` builds,
+ * `FilePicker.upload` persistence, and logical archive/restore.
  * @param {{
  *   snapshotClient: SnapshotClient,
  *   getSettings: () => { activeSnapshotId: string | null, snapshotStorePath: string },
@@ -128,8 +111,8 @@ export function createSnapshotManager({
   }
 
   /**
-   * Build an immutable snapshot directly inside Foundry from local 5etools directory/files
-   * and upload shards & indexes to Foundry Data via `SnapshotStoreWriter`.
+   * Build an immutable v2 snapshot directly inside Foundry from a single local `5etools-uni` directory
+   * (`KuroNeko/local-5etools`) and upload shards & indexes to Foundry Data via `SnapshotStoreWriter`.
    * @param {BrowserSnapshotBuildOptions} options
    * @returns {Promise<BrowserSnapshotBuildResult>}
    */
@@ -156,66 +139,30 @@ export function createSnapshotManager({
     };
 
     /** @type {VirtualSourceFS} */
-    let chineseFs;
-    if (options?.chineseFiles) {
-      const summary = inspectSelectedChineseFiles(options.chineseFiles);
+    let corpusFs;
+    if (options?.corpusFiles) {
+      const summary = inspectSelectedCorpusFiles(options.corpusFiles);
       if (!summary.valid) {
-        throw new Error(localize("NEPTUNIUM.Error.MissingChineseSiteZip"));
+        throw new Error(localize("NEPTUNIUM.Error.InvalidCorpusSource"));
       }
-      chineseFs = createBrowserFileListFS(options.chineseFiles);
-    } else if (options?.chineseDirHandle) {
-      chineseFs = createDirectoryHandleFS(options.chineseDirHandle);
+      corpusFs = createBrowserFileListFS(options.corpusFiles);
+    } else if (options?.corpusDirHandle) {
+      corpusFs = createDirectoryHandleFS(options.corpusDirHandle);
     } else {
-      throw new Error(localize("NEPTUNIUM.Error.MissingChineseSource"));
+      throw new Error(localize("NEPTUNIUM.Error.MissingCorpusSource"));
     }
 
-    const chineseData = await loadChineseDatasetFromFS({
-      fs: chineseFs,
+    const corpusData = await loadUniCorpusFromFS({
+      fs: corpusFs,
       entityTypes,
       onProgress: report,
     });
-
-    const englishMode = options?.englishMode ?? "github";
-    let englishData;
-    if (englishMode === "local-zip") {
-      if (!options.englishZipFile) {
-        throw new Error(localize("NEPTUNIUM.Error.MissingEnglishZip"));
-      }
-      const { bytes, name } = await readBrowserFileBytes(options.englishZipFile);
-      try {
-        englishData = await loadEnglishDataset({
-          zipBytes: bytes,
-          zipMeta: { archivePath: name },
-          entityTypes,
-          onProgress: report,
-        });
-      } catch (error) {
-        if (error instanceof Error && error.name === "Invalid5etoolsZipError") {
-          throw new Error(localize("NEPTUNIUM.Error.InvalidEnglishZip", { name }));
-        }
-        throw error;
-      }
-    } else if (englishMode === "github") {
-      englishData = await loadEnglishDataset({
-        repo: options.englishRepo?.trim() || DEFAULT_ENGLISH_REPO,
-        rev: options.englishRev?.trim() || DEFAULT_ENGLISH_REV,
-        fetchImpl,
-        entityTypes,
-        onProgress: report,
-      });
-    } else {
-      englishData = await loadEnglishDataset({
-        offline: true,
-        entityTypes,
-      });
-    }
 
     const artifacts = await buildSnapshotArtifacts({
       snapshotId,
       entityTypes,
       shardingMode: "adaptive",
-      chineseData,
-      englishData,
+      corpusData,
       onProgress: report,
     });
 
@@ -239,10 +186,9 @@ export function createSnapshotManager({
     return {
       manifest: written.manifest,
       registry: written.registry,
-      warnings: [...chineseData.warnings, ...englishData.warnings],
+      warnings: corpusData.warnings,
       totalFiles: artifacts.files.size,
       totalBytes: artifacts.totalBytes,
-      auditCount: artifacts.audit.length,
     };
   }
 
@@ -379,51 +325,11 @@ export function createSnapshotManager({
     }
   }
 
-  /**
-   * Fetch and summarize pairing audit rows (`audit/skipped.csv`) alongside snapshot manifest for UI inspection.
-   * @param {string} snapshotId
-   * @returns {Promise<SnapshotAuditSummary>}
-   */
-  async function inspectSnapshotAudit(snapshotId) {
-    if (!isValidSnapshotId(snapshotId)) {
-      throw new Error(localize("NEPTUNIUM.Error.InvalidSnapshot", { id: String(snapshotId) }));
-    }
-    const { snapshotStorePath } = getSettings();
-    const [manifest, rows] = await Promise.all([
-      snapshotClient.fetchManifest(snapshotStorePath, snapshotId),
-      typeof snapshotClient.fetchAuditCsv === "function"
-        ? snapshotClient.fetchAuditCsv(snapshotStorePath, snapshotId)
-        : Promise.resolve([]),
-    ]);
-
-    /** @type {Record<string, number>} */
-    const byStatus = {};
-    /** @type {Record<string, number>} */
-    const byProp = {};
-    /** @type {Record<string, number>} */
-    const byReason = {};
-    for (const row of rows) {
-      bumpCount(byStatus, row.status);
-      bumpCount(byProp, row.prop);
-      bumpCount(byReason, row.reason);
-    }
-
-    return {
-      snapshotId,
-      manifest,
-      rows,
-      byStatus,
-      byProp,
-      byReason,
-    };
-  }
-
   return {
     suggestSnapshotId,
     buildSnapshot,
     archiveSnapshot,
     unarchiveSnapshot,
     syncActiveInRegistry,
-    inspectSnapshotAudit,
   };
 }

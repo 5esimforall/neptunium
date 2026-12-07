@@ -1,8 +1,7 @@
 // @ts-check
 
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { openZipArchive } from "./zip-reader.mjs";
+import { resolve } from "node:path";
 
 /** @typedef {import('../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 
@@ -22,7 +21,7 @@ function resolveSafe(rootDir, relPath) {
 }
 
 /**
- * Create a `VirtualSourceFS` backed by Node `node:fs/promises` + random-access `openZipArchive`.
+ * Create a `VirtualSourceFS` backed by Node `node:fs/promises`.
  * @param {string} rootDir
  * @returns {VirtualSourceFS}
  */
@@ -43,9 +42,6 @@ export function createNodeSourceFS(rootDir) {
     async readBytes(relPath) {
       const buf = await readFile(resolveSafe(rootDir, relPath));
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    },
-    async openZip(relPath) {
-      return openZipArchive(resolveSafe(rootDir, relPath));
     },
     async listJsonFiles(relDir) {
       const targetDir = resolveSafe(rootDir, relDir);

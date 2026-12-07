@@ -4,11 +4,12 @@ import { convertSourceMeta, STANDARD_MONSTER_TYPES, validAsciiIdentifier } from 
 import { classifyItemDocumentType } from "./item-converter.mjs";
 import { formatPrerequisiteText } from "./prerequisite-renderer.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').PhysicalItemIndexIdentity} PhysicalItemIndexIdentity */
 /** @typedef {import('../../../types/snapshot.d.ts').FeatureIndexPrerequisite} FeatureIndexPrerequisite */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityIndexEntry} GenericEntityIndexEntry */
 
-/** Core 5etools codes identify editions, independently of the entry's rules field or library.
+/** Core source codes identify editions, independently of the entry's rules field or library.
  * @type {ReadonlyMap<string, string>} */
 const CORE_PUBLICATIONS = new Map([
   ["PHB", "phb14"], ["XPHB", "phb24"], ["DMG", "dmg14"], ["XDMG", "dmg24"],
@@ -53,37 +54,38 @@ const ARMOR_CODES = new Set(["LA", "MA", "HA", "S"]);
 const LOOT_CODES = new Set(["G", "$", "TG", "TAH"]);
 
 /**
- * Keep converter classification but not its playable defaults for missing weapon evidence.
- * Also accepts the sparse {type, rarity} facts available in older immutable indexes.
- * @param {Record<string, unknown>} raw
+ * Keep converter classification without its playable defaults for missing weapon evidence.
+ * Accepts a `5etools-uni` item `stats` object (or sparse `{ typeCode, rarity }` facts from an index).
+ * @param {Record<string, any>} stats
  * @param {Pick<GenericEntityIndexEntry, "englishName" | "chineseName" | "subprop">} entry
  * @returns {PhysicalItemIndexIdentity}
  */
-export function physicalItemIndexIdentity(raw, entry) {
-  const { docType, systemType, typeCode } = classifyItemDocumentType(raw, entry.englishName,
+export function physicalItemIndexIdentity(stats, entry) {
+  const { docType, systemType, typeCode } = classifyItemDocumentType(stats, entry.englishName,
     entry.englishName ? null : entry.chineseName);
   /** @type {PhysicalItemIndexIdentity} */
   const identity = { type: docType };
   if (entry.subprop === "magicvariant" || (docType === "loot" && !LOOT_CODES.has(typeCode))) return identity;
   if (docType === "equipment" && systemType.value === "trinket" && !["W", "SCF"].includes(typeCode)
-    && raw.wondrous !== true) return identity; // Rarity or attunement alone is not a category.
+    && stats?.wondrous !== true) return identity; // Rarity or attunement alone is not a category.
   if (docType === "weapon") {
-    const category = String(raw.weaponCategory ?? "").toLowerCase();
-    const code = String(raw.type ?? "").split("|")[0].trim().toUpperCase();
+    const category = String(stats?.weapon?.category ?? "").toLowerCase();
+    const code = String(stats?.typeCode ?? stats?.type ?? "").split("|")[0].trim().toUpperCase();
     if (!["simple", "martial"].includes(category) || !["M", "R"].includes(code)) return identity;
   }
 
   if (docType === "weapon" || (docType === "equipment" && ARMOR_CODES.has(typeCode))) {
-    const baseName = typeof raw.baseItem === "string" ? raw.baseItem.split("|")[0]
+    const baseName = typeof stats?.baseItem === "string" ? stats.baseItem.split("|")[0]
       : entry.subprop === "baseitem" ? entry.englishName : null;
     const base = virtualIndexIdentifier(baseName).replaceAll("-", "");
     systemType.baseItem = (docType === "equipment" && ARMOR_BASES.get(base)) || base;
   }
+  const bonuses = stats?.bonuses && typeof stats.bonuses === "object" ? stats.bonuses : null;
   const weaponBonus = docType === "weapon" || systemType.value === "ammo";
   // A bonus to only one roll does not establish the native general magical bonus.
-  if (weaponBonus && (raw.bonusWeaponAttack != null || raw.bonusWeaponDamage != null)) return identity;
-  const bonus = weaponBonus ? raw.bonusWeapon
-    : docType === "equipment" ? raw.bonusAc ?? raw.bonusShield : null;
+  if (weaponBonus && (bonuses?.bonusWeaponAttack != null || bonuses?.bonusWeaponDamage != null)) return identity;
+  const bonus = weaponBonus ? bonuses?.bonusWeapon
+    : docType === "equipment" ? (bonuses?.bonusAc ?? bonuses?.bonusShield) : null;
   if (bonus != null) {
     if ((typeof bonus !== "number" && typeof bonus !== "string")
       || !/^[+-]?\d+$/.test(String(bonus).trim()) || !Number.isSafeInteger(Number(bonus))) return identity;
@@ -129,8 +131,6 @@ function featurePrerequisite(raw, classFeature) {
     delete rest[key];
   }
   if (Object.keys(rest).length) {
-    // Keep simple free text on a general feat. Rendering arbitrary predicates would
-    // lose alternatives / unknown keys and make two different gates look identical.
     if (classFeature || Object.keys(rest).length !== 1 || typeof rest.other !== "string") return null;
     const requirements = formatPrerequisiteText(rest, "en");
     if (!requirements) return null;
@@ -140,28 +140,31 @@ function featurePrerequisite(raw, classFeature) {
 }
 
 /**
- * Save only small identity fields from the structural (English first) record. The runtime never
+ * Save only small identity fields from a `5etools-uni` `UniRecord`. The runtime never
  * needs shards, item descriptions, grants or a Truesight installation to build virtual rows.
  * @param {GenericEntityIndexEntry} entry
- * @param {Record<string, unknown>} raw
+ * @param {UniRecord} uni
  * @returns {Partial<GenericEntityIndexEntry>}
  */
-export function collectGenericIndexEvidence(entry, raw) {
-  if (entry.prop === "item") return { itemIdentity: physicalItemIndexIdentity(raw, entry) };
+export function collectGenericIndexEvidence(entry, uni) {
+  const stats = uni?.stats ?? {};
+  if (entry.prop === "item") return { itemIdentity: physicalItemIndexIdentity(stats, entry) };
   if (entry.prop === "feat" || entry.prop === "optionalfeature") {
-    const gate = featurePrerequisite(raw.prerequisite, entry.prop === "optionalfeature");
+    const gate = featurePrerequisite(stats.prerequisite, entry.prop === "optionalfeature");
     return {
-      ...(entry.prop === "feat" && typeof raw.category === "string" ? { featCategory: raw.category } : {}),
+      ...(entry.prop === "feat" && typeof stats.category === "string" ? { featCategory: stats.category } : {}),
       ...(gate !== undefined ? { featurePrerequisite: gate } : {}),
     };
   }
   if (entry.prop === "race") {
-    // Playable defaults and choices are not a single declared identity.
-    const types = raw.creatureTypes;
-    const tags = raw.creatureTypeTags;
+    const types = stats.creatureTypes;
+    const tags = stats.creatureTypeTags;
     if (!Array.isArray(types) || types.length !== 1 || !STANDARD_MONSTER_TYPES.has(types[0])
       || (tags != null && (!Array.isArray(tags) || tags.length > 1))) return {};
-    const species = tags?.[0] ?? (entry.subprop === "subrace" ? raw.raceName : entry.englishName);
+    const ownerSpecies = typeof uni?.meta?.owner?.speciesSlug === "string"
+      ? uni.meta.owner.speciesSlug.replace(/-/g, " ")
+      : null;
+    const species = tags?.[0] ?? (entry.subprop === "subrace" ? ownerSpecies : entry.englishName);
     if (typeof species !== "string") return {};
     return { speciesType: { value: types[0], subtype: entry.rulesEdition === "2014" ? species.toLowerCase() : species } };
   }

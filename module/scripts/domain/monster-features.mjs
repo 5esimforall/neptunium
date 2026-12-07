@@ -9,17 +9,26 @@ import {
   DEFAULT_FEAT_IMG,
   buildAsciiIdentifier,
   deterministicFoundryId,
-  flattenEntryText,
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import { resolveMonsterFeatureDefaultIcon } from "./core-icon-resolver.mjs";
 import { normalizeKeyPart } from "./identity.mjs";
-import { renderEntries, renderInlineText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
+import {
+  escapeHtml,
+  flattenAstBlocks,
+  flattenAstInline,
+  renderAstBlocks,
+  selectBilingualHtml,
+  sourceLanguage,
+  stripTags,
+} from "./text-renderer.mjs";
 
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonsterEntry} Raw5etoolsMonsterEntry */
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsMonsterSpellcasting} Raw5etoolsMonsterSpellcasting */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstBlock} UniAstBlock */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstInline} UniAstInline */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniLocalizedText} UniLocalizedText */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniMonsterFeatureBlock} UniMonsterFeatureBlock */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniMonsterSpellcastingText} UniMonsterSpellcastingText */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eSpellSource} Dnd5eSpellSource */
@@ -32,13 +41,63 @@ import { renderEntries, renderInlineText, selectBilingualHtml, sourceLanguage, s
 const SLOT_ORDER = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /**
- * Strip `{@recharge ...}` tags and trailing empty parentheses from a creature feature/action title.
+ * Recursively strip `{ t: "recharge" }` nodes from a `UniAstInline[]` tree.
+ * @param {readonly UniAstInline[]} nodes
+ * @returns {UniAstInline[]}
+ */
+function filterOutRechargeNodes(nodes) {
+  /** @type {UniAstInline[]} */
+  const out = [];
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      out.push(node);
+      continue;
+    }
+    if (!node || typeof node !== "object") continue;
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    if (obj.t === "recharge") continue;
+    if (Array.isArray(obj.c)) {
+      out.push({ ...obj, c: filterOutRechargeNodes(obj.c) });
+    } else {
+      out.push(node);
+    }
+  }
+  return out;
+}
+
+/**
+ * Recursively locate the first `{ t: "recharge", min }` node in a `UniAstInline[]` tree.
+ * @param {readonly UniAstInline[]} nodes
+ * @returns {string}
+ */
+function findRechargeInAst(nodes) {
+  for (const node of nodes) {
+    if (!node || typeof node !== "object") continue;
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    if (obj.t === "recharge") {
+      const min = typeof obj.min === "number" && Number.isFinite(obj.min) ? Math.trunc(obj.min) : 6;
+      return String(min);
+    }
+    if (Array.isArray(obj.c)) {
+      const nested = findRechargeInAst(obj.c);
+      if (nested) return nested;
+    }
+  }
+  return "";
+}
+
+/**
+ * Strip recharge nodes/tags and trailing empty parentheses from a creature feature/action title.
+ * Accepts either `UniAstInline[]` or a plain string.
  * @param {unknown} rawName
  * @returns {string}
  */
 export function stripRechargeTag(rawName) {
-  if (typeof rawName !== "string") return "";
-  return rawName
+  const base = Array.isArray(rawName)
+    ? flattenAstInline(filterOutRechargeNodes(/** @type {UniAstInline[]} */ (rawName)))
+    : (typeof rawName === "string" ? rawName : "");
+  if (!base) return "";
+  return base
     .replace(/\{@recharge\b[^}]*\}/gi, "")
     .replace(/\(\s*\)|（\s*）/g, "")
     .replace(/\s+/g, " ")
@@ -46,21 +105,30 @@ export function stripRechargeTag(rawName) {
 }
 
 /**
- * Parse `{@recharge}` / `{@recharge N}` threshold formula (`"6"` default). Returns `""` when absent.
+ * Parse recharge threshold formula (`"6"` default) from a `UniAstInline[]` or raw string feature title.
+ * Returns `""` when absent.
  * @param {unknown} rawName
  * @returns {string}
  */
 export function parseRechargeFromName(rawName) {
+  if (Array.isArray(rawName)) {
+    const astHit = findRechargeInAst(/** @type {UniAstInline[]} */ (rawName));
+    if (astHit) return astHit;
+    const flat = flattenAstInline(/** @type {UniAstInline[]} */ (rawName));
+    return parseRechargeFromName(flat);
+  }
   if (typeof rawName !== "string") return "";
   const match = /\{@recharge(?:\s+([0-9]+)(?:[-–][0-9]+)?(?:\|[^}]*)?)?\}/i.exec(rawName);
-  if (!match) return "";
-  return match[1] ? match[1] : "6";
+  if (match) return match[1] ? match[1] : "6";
+  const textMatch = /[（(]\s*(?:Recharge|充能)\s*(\d+)(?:[-–]\d+)?\s*[)）]/i.exec(rawName);
+  if (textMatch) return textMatch[1];
+  return "";
 }
 
 /**
- * Parse limited uses from a creature feature title (`DocumentBuilderItemCreature._pGetDocumentData_mutUses`, `Bundle.js:114380..114490`).
- * Supports `{@recharge N}`, `(Recharges after a Short or Long Rest)`, `(N/Day|Short Rest|Long Rest[, or M/Day in Lair])`,
- * `(N Charges)`, and explicit Chinese header frequency badges (`（N/日）`, `（N/短休）`, `（N/长休）`).
+ * Parse limited uses from a creature feature title (`DocumentBuilderItemCreature._pGetDocumentData_mutUses`).
+ * Supports AST `{ t: "recharge", min }`, `{@recharge N}`, `(Recharges after a Short or Long Rest)`,
+ * `(N/Day|Short Rest|Long Rest[, or M/Day in Lair])`, `(N Charges)`, and Chinese frequency badges.
  * Skips uses population on `/legendary resistance/i` (tracked via actor `resources.legres`).
  * @param {unknown} rawName
  * @param {boolean} [isLegendaryResistance]
@@ -71,15 +139,17 @@ export function parseRechargeFromName(rawName) {
  * }}
  */
 export function parseCreatureFeatureUses(rawName, isLegendaryResistance = false) {
-  const original = typeof rawName === "string" ? rawName.trim() : "";
-  if (!original) {
+  const flatOriginal = Array.isArray(rawName)
+    ? flattenAstInline(/** @type {UniAstInline[]} */ (rawName)).trim()
+    : (typeof rawName === "string" ? rawName.trim() : "");
+  if (!flatOriginal) {
     return { cleanName: "", uses: { spent: 0, max: "", recovery: [] }, isFound: false };
   }
 
-  const isLegRes = isLegendaryResistance || /legendary resistance/i.test(original);
+  const isLegRes = isLegendaryResistance || /legendary resistance/i.test(flatOriginal) || flatOriginal.startsWith("传奇抗性");
 
-  const rechargeThreshold = parseRechargeFromName(original);
-  let name = stripRechargeTag(original);
+  const rechargeThreshold = parseRechargeFromName(rawName);
+  const name = stripRechargeTag(rawName);
   /** @type {string} */
   let usesMax = "";
   /** @type {Array<Record<string, unknown>>} */
@@ -203,43 +273,115 @@ export function parseCreatureFeatureUses(rawName, isLegendaryResistance = false)
  * @returns {number}
  */
 function parseLegendaryCost(rawName) {
-  if (typeof rawName !== "string") return 1;
-  const enMatch = /[（(][^）)]*\bcosts?\s+(\d+)\s+(?:legendary\s+)?actions?\b/i.exec(rawName);
+  const str = Array.isArray(rawName)
+    ? flattenAstInline(/** @type {UniAstInline[]} */ (rawName))
+    : (typeof rawName === "string" ? rawName : "");
+  if (!str) return 1;
+  const enMatch = /[（(][^）)]*\bcosts?\s+(\d+)\s+(?:legendary\s+)?actions?\b/i.exec(str);
   if (enMatch) return Math.max(1, Number(enMatch[1]));
-  const zhMatch = /[（(][^）)]*(?:消耗|花费)\s*(\d+)\s*(?:点|个)?(?:传奇)?动作/.exec(rawName);
+  const zhMatch = /[（(][^）)]*(?:消耗|花费)\s*(\d+)\s*(?:点|个)?(?:传奇)?动作/.exec(str);
   if (zhMatch) return Math.max(1, Number(zhMatch[1]));
   return 1;
 }
 
 /**
- * Parse `{@spell Name|Source|Display}` references from a string or entry node.
+ * Parse spell references from a `5etools-uni` `stats.spellcasting` spell entry.
+ * Handles `{ spellId, raw }`, `{ entry, hidden }`, and plain `"{@spell ...}"` strings.
  * @param {unknown} rawItem
- * @returns {Array<{ englishName: string, source: string | null }>}
+ * @returns {Array<{ spellKey: string | null, englishName: string, source: string | null }>}
  */
-function extractSpellTagsFromNode(rawItem) {
-  const text = flattenEntryText(rawItem);
-  if (!text) return [];
-  /** @type {Array<{ englishName: string, source: string | null }>} */
+function extractSpellRefsFromEntry(rawItem) {
+  if (!rawItem) return [];
+  /** @type {string | null} */
+  let spellKey = null;
+  let text = "";
+
+  if (typeof rawItem === "string") {
+    text = rawItem;
+  } else if (typeof rawItem === "object" && !Array.isArray(rawItem)) {
+    const obj = /** @type {Record<string, unknown>} */ (rawItem);
+    if (typeof obj.spellId === "string" && obj.spellId.trim()) {
+      spellKey = obj.spellId.trim();
+    }
+    if (typeof obj.raw === "string") {
+      text = obj.raw;
+    } else if (typeof obj.entry === "string") {
+      text = obj.entry;
+    }
+  }
+
+  /** @type {Array<{ spellKey: string | null, englishName: string, source: string | null }>} */
   const out = [];
-  for (const match of text.matchAll(/\{@spell\s+([^}]+)\}/gi)) {
-    const parts = match[1].split("|");
-    const englishName = (parts[0] ?? "").trim();
-    const source = (parts[1] ?? "").trim() || null;
-    if (englishName) out.push({ englishName, source });
+  if (text) {
+    for (const match of text.matchAll(/\{@spell\s+([^}]+)\}/gi)) {
+      const parts = match[1].split("|");
+      const englishName = (parts[0] ?? "").trim();
+      const source = (parts[1] ?? "").trim() || null;
+      if (englishName) {
+        out.push({ spellKey, englishName, source });
+      }
+    }
+  }
+
+  if (out.length === 0 && spellKey) {
+    const segs = spellKey.split(":");
+    const fallbackSource = segs.length >= 3 ? segs[1].toUpperCase() : null;
+    const fallbackName = segs.length >= 3
+      ? segs.slice(2).join(":").replace(/-/g, " ")
+      : spellKey;
+    out.push({ spellKey, englishName: fallbackName, source: fallbackSource });
   }
   return out;
 }
 
 /**
- * Infer caster level from spellcasting `headerEntries` when `spellLevel` is omitted.
- * @param {Raw5etoolsMonsterSpellcasting} sc
+ * Render one `5etools-uni` spellcasting list item into safe inline HTML without leaking `{@...}` tags.
+ * @param {unknown} rawItem
+ * @returns {string}
+ */
+function renderSpellListEntryHtml(rawItem) {
+  if (!rawItem) return "";
+  let text = "";
+  if (typeof rawItem === "string") {
+    text = rawItem;
+  } else if (typeof rawItem === "object" && !Array.isArray(rawItem)) {
+    const obj = /** @type {Record<string, unknown>} */ (rawItem);
+    if (obj.hidden === true) return "";
+    if (typeof obj.raw === "string") text = obj.raw;
+    else if (typeof obj.entry === "string") text = obj.entry;
+    else if (typeof obj.spellId === "string") {
+      const slug = obj.spellId.split(":").slice(2).join(" ").replace(/-/g, " ");
+      return slug ? `<em>${escapeHtml(slug)}</em>` : "";
+    }
+  }
+  if (!text.trim()) return "";
+
+  /** @type {string[]} */
+  /** @type {string[]} */
+  const spellEmHtml = [];
+  const tokenized = text.replace(/\{@spell\s+([^}]+)\}/gi, (_, body) => {
+    const parts = String(body).split("|");
+    const label = (parts[2] ?? parts[0] ?? "").trim();
+    const idx = spellEmHtml.length;
+    spellEmHtml.push(label ? `<em>${escapeHtml(label)}</em>` : "");
+    return `\u0000NPSP${idx}\u0000`;
+  });
+  const cleaned = escapeHtml(stripTags(tokenized));
+  return cleaned.replace(/\u0000NPSP(\d+)\u0000/g, (_, idxStr) => spellEmHtml[Number(idxStr)] ?? "").trim();
+}
+
+/**
+ * Infer caster level from spellcasting stats or AST `headerEntries`.
+ * @param {Record<string, unknown>} scStats
+ * @param {UniMonsterSpellcastingText | null} scText
  * @returns {number}
  */
-function inferSpellcasterLevel(sc) {
-  if (typeof sc.spellLevel === "number" && Number.isFinite(sc.spellLevel) && sc.spellLevel > 0) {
-    return Math.trunc(sc.spellLevel);
+function inferSpellcasterLevel(scStats, scText) {
+  if (typeof scStats.spellLevel === "number" && Number.isFinite(scStats.spellLevel) && scStats.spellLevel > 0) {
+    return Math.trunc(scStats.spellLevel);
   }
-  const headerText = flattenEntryText(sc.headerEntries);
+  const headerText = flattenAstBlocks(scText?.headerEntries);
+  if (!headerText) return 0;
   const enMatch = /\b(\d+)(?:st|nd|rd|th)-level\s+spellcaster\b/i.exec(headerText);
   if (enMatch) return Number(enMatch[1]);
   const zhMatch = /(\d+)\s*级施法者/.exec(headerText);
@@ -247,7 +389,7 @@ function inferSpellcasterLevel(sc) {
 }
 
 /**
- * Convert nested 5etools frequency buckets cleanly to `Record<string, unknown[]> | undefined`.
+ * Convert nested frequency buckets cleanly to `Record<string, unknown[]> | undefined`.
  * @param {unknown} val
  * @returns {Record<string, unknown[]> | undefined}
  */
@@ -258,8 +400,8 @@ function asFrequencyMap(val) {
 
 /**
  * Extract structured spellcasting ability, caster level, standard & pact spell slots (`lower`),
- * and deferred spell references (`Bundle.js:118200` + `132900`).
- * @param {Raw5etoolsMonster | null | undefined} monster
+ * and deferred spell references from a `5etools-uni` monster `UniRecord`.
+ * @param {UniRecord | null | undefined} uni
  * @returns {{
  *   ability: string,
  *   spellLevel: number,
@@ -268,7 +410,7 @@ function asFrequencyMap(val) {
  *   spellcastingCount: number,
  * }}
  */
-export function extractSpellcastingData(monster) {
+export function extractSpellcastingData(uni) {
   /** @type {Record<string, { value: number, max?: number, level?: number, override?: number | null }>} */
   const slots = {
     spell1: { value: 0, override: null },
@@ -284,7 +426,8 @@ export function extractSpellcastingData(monster) {
     spell0: { value: 0 },
   };
 
-  if (!monster || !Array.isArray(monster.spellcasting) || monster.spellcasting.length === 0) {
+  const statsList = Array.isArray(uni?.stats?.spellcasting) ? uni.stats.spellcasting : [];
+  if (statsList.length === 0) {
     return {
       ability: "",
       spellLevel: 0,
@@ -294,6 +437,9 @@ export function extractSpellcastingData(monster) {
     };
   }
 
+  const enScList = Array.isArray(uni?.text?.en?.spellcasting) ? uni.text.en.spellcasting : [];
+  const zhScList = Array.isArray(uni?.text?.zh?.spellcasting) ? uni.text.zh.spellcasting : [];
+
   let ability = "";
   let spellLevel = 0;
   /** @type {Map<string, MonsterSpellReference>} */
@@ -301,7 +447,7 @@ export function extractSpellcastingData(monster) {
 
   /** @param {MonsterSpellReference} ref */
   const recordSpellRef = ref => {
-    const key = `${normalizeKeyPart(ref.englishName)}|${ref.method}`;
+    const key = `${ref.spellKey ?? normalizeKeyPart(ref.englishName)}|${ref.method}`;
     const existing = dedupedRefs.get(key);
     if (!existing) {
       dedupedRefs.set(key, ref);
@@ -312,17 +458,25 @@ export function extractSpellcastingData(monster) {
     }
   };
 
-  for (const sc of monster.spellcasting) {
-    if (!sc || typeof sc !== "object") continue;
+  for (let idx = 0; idx < statsList.length; idx += 1) {
+    const rawSc = statsList[idx];
+    if (!rawSc || typeof rawSc !== "object") continue;
+    const sc = /** @type {Record<string, unknown>} */ (rawSc);
+    const enText = enScList[idx] ?? null;
+    const zhText = zhScList[idx] ?? null;
+    const scTitle = flattenAstInline(enText?.name ?? zhText?.name);
+
     if (!ability && typeof sc.ability === "string") {
       ability = ABILITY_CODE_MAP[sc.ability.trim().toLowerCase()] ?? "";
     }
-    spellLevel = Math.max(spellLevel, inferSpellcasterLevel(sc));
+    spellLevel = Math.max(spellLevel, inferSpellcasterLevel(sc, enText ?? zhText));
 
-    if (Array.isArray(sc.will)) {
-      for (const rawSpell of sc.will) {
-        for (const tag of extractSpellTagsFromNode(rawSpell)) {
+    for (const atWillBucket of [sc.will, sc.constant]) {
+      if (!Array.isArray(atWillBucket)) continue;
+      for (const rawSpell of atWillBucket) {
+        for (const tag of extractSpellRefsFromEntry(rawSpell)) {
           recordSpellRef({
+            ...(tag.spellKey ? { spellKey: tag.spellKey } : {}),
             englishName: tag.englishName,
             source: tag.source,
             method: "atwill",
@@ -337,8 +491,9 @@ export function extractSpellcastingData(monster) {
 
     if (Array.isArray(sc.ritual)) {
       for (const rawSpell of sc.ritual) {
-        for (const tag of extractSpellTagsFromNode(rawSpell)) {
+        for (const tag of extractSpellRefsFromEntry(rawSpell)) {
           recordSpellRef({
+            ...(tag.spellKey ? { spellKey: tag.spellKey } : {}),
             englishName: tag.englishName,
             source: tag.source,
             method: "innate",
@@ -363,8 +518,9 @@ export function extractSpellcastingData(monster) {
         const count = freqKey.replace(/e$/i, "").trim();
         const usesMax = /^\d+$/.test(count) ? count : "1";
         for (const rawSpell of entries) {
-          for (const tag of extractSpellTagsFromNode(rawSpell)) {
+          for (const tag of extractSpellRefsFromEntry(rawSpell)) {
             recordSpellRef({
+              ...(tag.spellKey ? { spellKey: tag.spellKey } : {}),
               englishName: tag.englishName,
               source: tag.source,
               method: "innate",
@@ -380,17 +536,23 @@ export function extractSpellcastingData(monster) {
 
     ingestFrequencyBucket(asFrequencyMap(sc.daily), "day", "day");
     ingestFrequencyBucket(asFrequencyMap(sc.rest), "sr", "rest");
+    ingestFrequencyBucket(asFrequencyMap(sc.restLong), "lr", "rest");
     ingestFrequencyBucket(asFrequencyMap(sc.weekly), "", "week");
     ingestFrequencyBucket(asFrequencyMap(sc.yearly), "", "year");
 
-    if (sc.spells && typeof sc.spells === "object") {
+    const spellsMap = sc.spellsByLevel && typeof sc.spellsByLevel === "object"
+      ? /** @type {Record<string, Record<string, unknown>>} */ (sc.spellsByLevel)
+      : (sc.spells && typeof sc.spells === "object"
+        ? /** @type {Record<string, Record<string, unknown>>} */ (sc.spells)
+        : null);
+
+    if (spellsMap) {
       for (const lvlKey of SLOT_ORDER) {
-        const tier = sc.spells[lvlKey];
+        const tier = spellsMap[lvlKey];
         if (!tier || typeof tier !== "object") continue;
 
-        // Pact Magic ("lower" indicates warlock-style shared slot cap at this level)
         if (lvlKey !== "0" && typeof tier.slots === "number" && tier.slots > 0) {
-          if (typeof tier.lower === "number" || /pact magic/i.test(sc.name ?? "")) {
+          if (typeof tier.lower === "number" || /pact magic/i.test(scTitle)) {
             const lvlNum = Number(lvlKey);
             const prevMax = slots.pact.max ?? 0;
             const total = prevMax + tier.slots;
@@ -406,8 +568,9 @@ export function extractSpellcastingData(monster) {
         if (Array.isArray(tier.spells)) {
           const isCantrip = lvlKey === "0";
           for (const rawSpell of tier.spells) {
-            for (const tag of extractSpellTagsFromNode(rawSpell)) {
+            for (const tag of extractSpellRefsFromEntry(rawSpell)) {
               recordSpellRef({
+                ...(tag.spellKey ? { spellKey: tag.spellKey } : {}),
                 englishName: tag.englishName,
                 source: tag.source,
                 method: isCantrip ? "atwill" : "spell",
@@ -428,70 +591,116 @@ export function extractSpellcastingData(monster) {
     spellLevel,
     slots,
     spellReferences: [...dedupedRefs.values()],
-    spellcastingCount: monster.spellcasting.length,
+    spellcastingCount: statsList.length,
   };
 }
 
 /**
- * Render a 5etools `spellcasting` block to clean HTML.
- * @param {Raw5etoolsMonsterSpellcasting} sc
+ * Render a `5etools-uni` spellcasting block (`stats.spellcasting[i]` + `text.<lang>.spellcasting[i]`) to HTML.
+ * @param {Record<string, unknown> | null} scStats
+ * @param {UniMonsterSpellcastingText | null} scText
  * @param {"en" | "zh"} lang
  * @returns {string}
  */
-function renderSpellcastingBlockHtml(sc, lang) {
+function renderSpellcastingBlockHtml(scStats, scText, lang) {
   /** @type {string[]} */
   const parts = [];
-  if (Array.isArray(sc.headerEntries) && sc.headerEntries.length > 0) {
-    parts.push(renderEntries(sc.headerEntries, { headingLevel: 4, lang }));
+  if (Array.isArray(scText?.headerEntries) && scText.headerEntries.length > 0) {
+    parts.push(renderAstBlocks(scText.headerEntries, { headingLevel: 4, lang }));
   }
 
   /** @param {unknown[]} list */
-  const joinSpellList = list => list.map(item => renderInlineText(flattenEntryText(item), { lang })).filter(Boolean).join(", ");
+  const joinSpellList = list => list.map(renderSpellListEntryHtml).filter(Boolean).join(", ");
 
   const labels = lang === "zh"
-    ? { will: "随意：", ritual: "仅仪式：", daily: "/日：", rest: "/休息：", weekly: "/周：", yearly: "/年：", cantrip: "戏法（随意）：", levelSuffix: "环", slotsUnit: "法术位" }
-    : { will: "At will:", ritual: "Rituals:", daily: "/day:", rest: "/rest:", weekly: "/week:", yearly: "/year:", cantrip: "Cantrips (at will):", levelSuffix: "th level", slotsUnit: "slots" };
+    ? {
+        constant: "常驻：",
+        will: "随意：",
+        ritual: "仅仪式：",
+        daily: "/日：",
+        rest: "/休息：",
+        restLong: "/长休：",
+        weekly: "/周：",
+        yearly: "/年：",
+        cantrip: "戏法（随意）：",
+        levelSuffix: "环",
+        slotsUnit: "法术位",
+      }
+    : {
+        constant: "Constant:",
+        will: "At will:",
+        ritual: "Rituals:",
+        daily: "/day:",
+        rest: "/rest:",
+        restLong: "/long rest:",
+        weekly: "/week:",
+        yearly: "/year:",
+        cantrip: "Cantrips (at will):",
+        levelSuffix: "th level",
+        slotsUnit: "slots",
+      };
 
   /** @type {string[]} */
   const listItems = [];
-  if (Array.isArray(sc.will) && sc.will.length > 0) {
-    listItems.push(`<li><strong>${labels.will}</strong> ${joinSpellList(sc.will)}</li>`);
-  }
-  if (Array.isArray(sc.ritual) && sc.ritual.length > 0) {
-    listItems.push(`<li><strong>${labels.ritual}</strong> ${joinSpellList(sc.ritual)}</li>`);
-  }
-
-  for (const [bucket, suffix] of [
-    [sc.daily, labels.daily],
-    [sc.rest, labels.rest],
-    [sc.weekly, labels.weekly],
-    [sc.yearly, labels.yearly],
-  ]) {
-    const mapObj = asFrequencyMap(bucket);
-    if (!mapObj) continue;
-    for (const [k, vals] of Object.entries(mapObj)) {
-      if (!Array.isArray(vals) || !vals.length) continue;
-      const cnt = k.replace(/e$/i, "");
-      listItems.push(`<li><strong>${cnt}${suffix}</strong> ${joinSpellList(vals)}</li>`);
+  if (scStats) {
+    if (Array.isArray(scStats.constant) && scStats.constant.length > 0) {
+      const rendered = joinSpellList(scStats.constant);
+      if (rendered) listItems.push(`<li><strong>${labels.constant}</strong> ${rendered}</li>`);
     }
-  }
+    if (Array.isArray(scStats.will) && scStats.will.length > 0) {
+      const rendered = joinSpellList(scStats.will);
+      if (rendered) listItems.push(`<li><strong>${labels.will}</strong> ${rendered}</li>`);
+    }
+    if (Array.isArray(scStats.ritual) && scStats.ritual.length > 0) {
+      const rendered = joinSpellList(scStats.ritual);
+      if (rendered) listItems.push(`<li><strong>${labels.ritual}</strong> ${rendered}</li>`);
+    }
 
-  if (sc.spells && typeof sc.spells === "object") {
-    for (const lvlKey of SLOT_ORDER) {
-      const slotEntry = sc.spells[lvlKey];
-      if (!slotEntry || !Array.isArray(slotEntry.spells) || !slotEntry.spells.length) continue;
-      if (lvlKey === "0") {
-        listItems.push(`<li><strong>${labels.cantrip}</strong> ${joinSpellList(slotEntry.spells)}</li>`);
-      } else {
-        const slotsText = typeof slotEntry.slots === "number" ? `（${slotEntry.slots}${labels.slotsUnit}）` : "";
-        listItems.push(`<li><strong>${lvlKey}${labels.levelSuffix}${slotsText}${lang === "zh" ? "：" : ":"}</strong> ${joinSpellList(slotEntry.spells)}</li>`);
+    for (const [bucket, suffix] of [
+      [scStats.daily, labels.daily],
+      [scStats.rest, labels.rest],
+      [scStats.restLong, labels.restLong],
+      [scStats.weekly, labels.weekly],
+      [scStats.yearly, labels.yearly],
+    ]) {
+      const mapObj = asFrequencyMap(bucket);
+      if (!mapObj) continue;
+      for (const [k, vals] of Object.entries(mapObj)) {
+        if (!Array.isArray(vals) || !vals.length) continue;
+        const rendered = joinSpellList(vals);
+        if (!rendered) continue;
+        const cnt = k.replace(/e$/i, "");
+        listItems.push(`<li><strong>${escapeHtml(cnt)}${suffix}</strong> ${rendered}</li>`);
+      }
+    }
+
+    const spellsMap = scStats.spellsByLevel && typeof scStats.spellsByLevel === "object"
+      ? /** @type {Record<string, Record<string, unknown>>} */ (scStats.spellsByLevel)
+      : (scStats.spells && typeof scStats.spells === "object"
+        ? /** @type {Record<string, Record<string, unknown>>} */ (scStats.spells)
+        : null);
+
+    if (spellsMap) {
+      for (const lvlKey of SLOT_ORDER) {
+        const slotEntry = spellsMap[lvlKey];
+        if (!slotEntry || !Array.isArray(slotEntry.spells) || !slotEntry.spells.length) continue;
+        const rendered = joinSpellList(slotEntry.spells);
+        if (!rendered) continue;
+        if (lvlKey === "0") {
+          listItems.push(`<li><strong>${labels.cantrip}</strong> ${rendered}</li>`);
+        } else {
+          const slotsText = typeof slotEntry.slots === "number"
+            ? (lang === "zh" ? `（${slotEntry.slots}${labels.slotsUnit}）` : ` (${slotEntry.slots} ${labels.slotsUnit})`)
+            : "";
+          listItems.push(`<li><strong>${lvlKey}${labels.levelSuffix}${slotsText}${lang === "zh" ? "：" : ":"}</strong> ${rendered}</li>`);
+        }
       }
     }
   }
 
   if (listItems.length > 0) parts.push(`<ul>${listItems.join("")}</ul>`);
-  if (Array.isArray(sc.footerEntries) && sc.footerEntries.length > 0) {
-    parts.push(renderEntries(sc.footerEntries, { headingLevel: 4, lang }));
+  if (Array.isArray(scText?.footerEntries) && scText.footerEntries.length > 0) {
+    parts.push(renderAstBlocks(scText.footerEntries, { headingLevel: 4, lang }));
   }
   return parts.join("");
 }
@@ -508,81 +717,50 @@ function formatEmbeddedItemName(enName, zhName, nameMode) {
 }
 
 /**
- * Pair English and Chinese monster entry lists deterministically by normalized `ENG_name` (`monster-actions.mjs` pairing).
- * @template {{ name?: string, ENG_name?: string }} T
- * @param {T[] | undefined} enList
- * @param {T[] | undefined} zhList
+ * Align bilingual `5etools-uni` feature or spellcasting arrays deterministically by index.
+ * @template T
+ * @param {readonly T[] | undefined} enList
+ * @param {readonly T[] | undefined} zhList
  * @returns {Array<{ en: T | null, zh: T | null }>}
  */
 function pairFeatureLists(enList, zhList) {
-  const enArr = Array.isArray(enList) ? enList.filter(item => item && typeof item === "object") : [];
-  const zhArr = Array.isArray(zhList) ? zhList.filter(item => item && typeof item === "object") : [];
-
-  if (!enArr.length) return zhArr.map(zh => ({ en: null, zh }));
-  if (!zhArr.length) return enArr.map(en => ({ en, zh: null }));
-
-  /** @type {Map<string, number[]>} */
-  const zhQueues = new Map();
-  for (let i = 0; i < zhArr.length; i += 1) {
-    const rawKey = zhArr[i].ENG_name ?? zhArr[i].name ?? "";
-    const norm = normalizeKeyPart(stripRechargeTag(rawKey));
-    if (!norm) continue;
-    const q = zhQueues.get(norm);
-    if (q) q.push(i);
-    else zhQueues.set(norm, [i]);
-  }
-
-  /** @type {Array<{ en: T, zh: T | null }>} */
-  const prelim = [];
-  const matchedZh = new Set();
-
-  for (let i = 0; i < enArr.length; i += 1) {
-    const enItem = enArr[i];
-    const norm = normalizeKeyPart(stripRechargeTag(enItem.name ?? ""));
-    const q = norm ? zhQueues.get(norm) : undefined;
-    const zhIdx = q && q.length > 0 ? q.shift() : undefined;
-    if (zhIdx !== undefined) {
-      matchedZh.add(zhIdx);
-      prelim.push({ en: enItem, zh: zhArr[zhIdx] });
-    } else {
-      prelim.push({ en: enItem, zh: null });
-    }
-  }
-
-  /** @type {number[]} */
-  const unmatchedZh = [];
-  for (let i = 0; i < zhArr.length; i += 1) {
-    if (!matchedZh.has(i)) unmatchedZh.push(i);
-  }
-
+  const enArr = Array.isArray(enList) ? enList : [];
+  const zhArr = Array.isArray(zhList) ? zhList : [];
+  const maxLen = Math.max(enArr.length, zhArr.length);
   /** @type {Array<{ en: T | null, zh: T | null }>} */
-  const out = [...prelim];
-  for (const zi of unmatchedZh) out.push({ en: null, zh: zhArr[zi] });
+  const out = [];
+  for (let i = 0; i < maxLen; i += 1) {
+    out.push({
+      en: enArr[i] ?? null,
+      zh: zhArr[i] ?? null,
+    });
+  }
   return out;
 }
 
 /**
- * Determine if the creature possesses the `Magic Weapons` or `Angelic Weapons` trait (`Bundle.js:117840`).
- * @param {Raw5etoolsMonster | null | undefined} monster
+ * Determine if the creature possesses the `Magic Weapons` or `Angelic Weapons` trait.
+ * @param {UniRecord} uni
  * @returns {boolean}
  */
-function detectMagicWeaponsTrait(monster) {
-  if (!monster || !Array.isArray(monster.trait)) return false;
-  return monster.trait.some(t => {
-    if (typeof t?.name !== "string") return false;
-    const trimmed = t.name.trim();
+function detectMagicWeaponsTrait(uni) {
+  const traits = uni?.text?.en?.trait ?? uni?.text?.zh?.trait;
+  if (!Array.isArray(traits)) return false;
+  return traits.some(t => {
+    const trimmed = flattenAstInline(t?.name).trim();
+    if (!trimmed) return false;
     return /\b(?:Magic|Angelic) Weapons\b/i.test(trimmed)
       || /^(?:魔法武器|天使武器|魔化武器)(?:$|[\s（(与和])/.test(trimmed);
   });
 }
 
 /**
- * Convert a single creature trait/action/bonus/reaction/legendary/mythic/lair entry to a Foundry `weapon` or `feat` Item.
+ * Convert a single creature trait/action/bonus/reaction/legendary/mythic/lair AST entry to a Foundry `weapon` or `feat` Item.
  * @param {{
  *   section: "trait" | "action" | "bonus" | "reaction" | "legendary" | "mythic" | "lair",
  *   index: number,
- *   enEntry: Raw5etoolsMonsterEntry | null,
- *   zhEntry: Raw5etoolsMonsterEntry | null,
+ *   enEntry: UniMonsterFeatureBlock | null,
+ *   zhEntry: UniMonsterFeatureBlock | null,
  *   canonicalKey: string,
  *   nameMode: SpellDisplayNameMode,
  *   descriptionLanguage: SpellDescriptionLanguage,
@@ -611,25 +789,25 @@ function convertSingleCreatureFeature({
   hasEnglishMonster,
   warnings,
 }) {
-  const fallbackZhEngName = !enEntry && typeof zhEntry?.ENG_name === "string" ? zhEntry.ENG_name.trim() : "";
-  const rawEnName = typeof enEntry?.name === "string" ? enEntry.name.trim() : fallbackZhEngName;
-  const rawZhName = typeof zhEntry?.name === "string" ? zhEntry.name.trim() : "";
+  const rawEnName = flattenAstInline(enEntry?.name).trim();
+  const rawZhName = flattenAstInline(zhEntry?.name).trim();
 
   const isLegRes = /^legendary resistance/i.test(rawEnName) || rawZhName.startsWith("传奇抗性");
-  const enUses = parseCreatureFeatureUses(rawEnName, isLegRes);
-  const zhUses = parseCreatureFeatureUses(rawZhName, isLegRes);
+  const enUses = parseCreatureFeatureUses(enEntry?.name, isLegRes);
+  const zhUses = parseCreatureFeatureUses(zhEntry?.name, isLegRes);
   const usesInfo = enUses.isFound ? enUses : zhUses;
   const uses = usesInfo.uses;
 
-  const cleanEnName = stripTags(enUses.cleanName || stripRechargeTag(rawEnName)).trim();
-  const cleanZhName = stripTags(zhUses.cleanName || stripRechargeTag(rawZhName)).trim();
+  const cleanEnName = (enUses.cleanName || stripRechargeTag(enEntry?.name)).trim();
+  const cleanZhName = (zhUses.cleanName || stripRechargeTag(zhEntry?.name)).trim();
   const featureIdentifier = buildAsciiIdentifier(cleanEnName);
-  const enHtml = enEntry?.entries ? renderEntries(enEntry.entries, { headingLevel: 4, lang: "en" }) : "";
-  const zhHtml = zhEntry?.entries ? renderEntries(zhEntry.entries, { headingLevel: 4, lang: "zh" }) : "";
-  const requested = sourceLanguage({ english: enEntry, chinese: zhEntry }, descriptionLanguage);
+
+  const enHtml = enEntry?.entries?.length ? renderAstBlocks(enEntry.entries, { headingLevel: 4, lang: "en" }) : "";
+  const zhHtml = zhEntry?.entries?.length ? renderAstBlocks(zhEntry.entries, { headingLevel: 4, lang: "zh" }) : "";
+  const requested = sourceLanguage({ en: enEntry, zh: zhEntry }, descriptionLanguage);
   const { html: descriptionHtml, usedLanguage } = selectBilingualHtml(enHtml, zhHtml, requested);
   const locale = resolveAutomationLocale(usedLanguage);
-  // A nameless section still needs a sheet heading, but that heading is not original-name evidence.
+
   const displayName = formatEmbeddedItemName(cleanEnName, cleanZhName, nameMode)
     || (section === "lair" ? (locale === "zh" ? "巢穴动作" : "Lair Actions") : (locale === "zh" ? "（名称缺失）" : "(Name missing)"));
 
@@ -637,7 +815,7 @@ function convertSingleCreatureFeature({
   const itemId = deterministicFoundryId(itemSeed);
 
   const legCost = section === "legendary" || section === "mythic"
-    ? Math.max(parseLegendaryCost(rawEnName), parseLegendaryCost(rawZhName))
+    ? Math.max(parseLegendaryCost(enEntry?.name), parseLegendaryCost(zhEntry?.name))
     : 1;
 
   /** @type {{ type: string, value: number | null, condition: string, override?: boolean }} */
@@ -660,11 +838,11 @@ function convertSingleCreatureFeature({
 
   if (usesInfo.isFound && activation.type === "") {
     activation.type = "none";
-    const firstStr = enEntry?.entries?.[0] ?? zhEntry?.entries?.[0];
-    if (typeof firstStr === "string") {
-      const trimmedFirst = firstStr.trim();
-      if (enEntry ? /^(?:If |When )/i.test(trimmedFirst) : /^(?:如果|若(?!干)|当)/.test(trimmedFirst)) {
-        activation.condition = stripTags(trimmedFirst);
+    const firstBlock = enEntry?.entries?.[0] ?? zhEntry?.entries?.[0];
+    if (firstBlock) {
+      const trimmedFirst = flattenAstBlocks([firstBlock]).trim();
+      if (trimmedFirst && (enEntry ? /^(?:If |When )/i.test(trimmedFirst) : /^(?:如果|若(?!干)|当)/.test(trimmedFirst))) {
+        activation.condition = trimmedFirst;
       }
     }
   }
@@ -680,8 +858,6 @@ function convertSingleCreatureFeature({
   }
 
   if (!enEntry) {
-    // On paired bilingual monsters where a Chinese extra row has no English match, keep safe utility fallback;
-    // on pure `zh-only` monsters (`!hasEnglishMonster`), conservatively extract explicit 5etools tags & Chinese clauses.
     const zhSemantics = !hasEnglishMonster && zhEntry
       ? extractCreatureFeatureSemantics(zhEntry)
       : createEmptySemantics("creature-feature");
@@ -940,42 +1116,43 @@ function convertSingleCreatureFeature({
 }
 
 /**
- * Normalize `legendaryGroup.lairActions` into discrete feature entries so lair actions appear as usable items.
- * @param {Raw5etoolsLegendaryGroup | null | undefined} lg
- * @returns {Raw5etoolsMonsterEntry[]}
+ * Normalize `legendaryGroup.text.<lang>.lairActions` AST blocks into discrete feature entries.
+ * @param {UniLocalizedText | null | undefined} lgText
+ * @returns {UniMonsterFeatureBlock[]}
  */
-function extractLairActionEntries(lg) {
-  if (!lg || !Array.isArray(lg.lairActions) || !lg.lairActions.length) return [];
-  /** @type {Raw5etoolsMonsterEntry[]} */
+function extractLairActionEntries(lgText) {
+  const lairBlocks = lgText?.lairActions;
+  if (!Array.isArray(lairBlocks) || !lairBlocks.length) return [];
+  /** @type {UniMonsterFeatureBlock[]} */
   const out = [];
 
-  for (const node of lg.lairActions) {
-    if (typeof node === "string" && node.trim()) {
-      out.push({ entries: [node.trim()] });
-      continue;
-    }
+  for (const node of lairBlocks) {
     if (!node || typeof node !== "object") continue;
     const obj = /** @type {Record<string, unknown>} */ (node);
-    if (obj.type === "list" && Array.isArray(obj.items)) {
-      for (let i = 0; i < obj.items.length; i += 1) {
-        const it = obj.items[i];
-        if (typeof it === "string" && it.trim()) {
-          out.push({ entries: [it.trim()] });
-        } else if (it && typeof it === "object") {
-          const itemObj = /** @type {Record<string, unknown>} */ (it);
-          const itemName = typeof itemObj.name === "string" && itemObj.name.trim()
-            ? itemObj.name.trim()
-            : "";
-          const entries = Array.isArray(itemObj.entries)
-            ? itemObj.entries
-            : (typeof itemObj.entry === "string" ? [itemObj.entry] : [it]);
-          out.push({ ...itemObj, name: itemName, entries });
+    const t = typeof obj.t === "string" ? obj.t : "";
+    if (t === "p") {
+      if (flattenAstInline(obj.c).trim()) {
+        out.push({ name: [], entries: [node] });
+      }
+      continue;
+    }
+    if (t === "list" && Array.isArray(obj.items)) {
+      for (const li of obj.items) {
+        if (!li || typeof li !== "object") continue;
+        const liObj = /** @type {Record<string, unknown>} */ (li);
+        const itemName = Array.isArray(liObj.name) ? /** @type {UniAstInline[]} */ (liObj.name) : [];
+        const entries = Array.isArray(liObj.c) ? /** @type {UniAstBlock[]} */ (liObj.c) : [];
+        if (itemName.length || entries.length) {
+          out.push({ name: itemName, entries });
         }
       }
       continue;
     }
-    if (typeof obj.name === "string" && Array.isArray(obj.entries)) {
-      out.push({ ...obj, name: obj.name, entries: obj.entries });
+    if ((t === "section" || t === "block") && Array.isArray(obj.c)) {
+      out.push({
+        name: Array.isArray(obj.name) ? /** @type {UniAstInline[]} */ (obj.name) : [],
+        entries: /** @type {UniAstBlock[]} */ (obj.c),
+      });
     }
   }
   return out;
@@ -983,7 +1160,7 @@ function extractLairActionEntries(lg) {
 
 /**
  * Build all embedded items (traits, actions, bonus actions, reactions, legendary, mythic, lair actions,
- * and spellcasting info items) plus spell references for an NPC actor.
+ * and spellcasting info items) plus spell references for an NPC actor from a `MonsterShardRecord`.
  * @param {MonsterShardRecord} record
  * @param {{
  *   canonicalKey: string,
@@ -1002,11 +1179,12 @@ function extractLairActionEntries(lg) {
  * }}
  */
 export function buildMonsterEmbeddedItems(record, context) {
-  const en = record.english;
-  const zh = record.chinese;
-  const hasEnglishMonster = Boolean(en);
-  const hasMagicWeapons = detectMagicWeaponsTrait(en ?? zh);
-  const scData = extractSpellcastingData(en ?? zh);
+  const uni = record.uni;
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  const hasEnglishMonster = Boolean(enText);
+  const hasMagicWeapons = detectMagicWeaponsTrait(uni);
+  const scData = extractSpellcastingData(uni);
 
   /** @type {Dnd5eNpcEmbeddedItem[]} */
   const items = [];
@@ -1015,18 +1193,18 @@ export function buildMonsterEmbeddedItems(record, context) {
   let legendaryResistanceMax = 0;
   const degraded = false;
 
-  /** @type {Array<{ section: "trait" | "action" | "bonus" | "reaction" | "legendary" | "mythic" | "lair", enList?: Raw5etoolsMonsterEntry[], zhList?: Raw5etoolsMonsterEntry[] }>} */
+  /** @type {Array<{ section: "trait" | "action" | "bonus" | "reaction" | "legendary" | "mythic" | "lair", enList?: UniMonsterFeatureBlock[], zhList?: UniMonsterFeatureBlock[] }>} */
   const sections = [
-    { section: "trait", enList: en?.trait, zhList: zh?.trait },
-    { section: "action", enList: en?.action, zhList: zh?.action },
-    { section: "bonus", enList: en?.bonus, zhList: zh?.bonus },
-    { section: "reaction", enList: en?.reaction, zhList: zh?.reaction },
-    { section: "legendary", enList: en?.legendary, zhList: zh?.legendary },
-    { section: "mythic", enList: en?.mythic, zhList: zh?.mythic },
+    { section: "trait", enList: enText?.trait, zhList: zhText?.trait },
+    { section: "action", enList: enText?.action, zhList: zhText?.action },
+    { section: "bonus", enList: enText?.bonus, zhList: zhText?.bonus },
+    { section: "reaction", enList: enText?.reaction, zhList: zhText?.reaction },
+    { section: "legendary", enList: enText?.legendary, zhList: zhText?.legendary },
+    { section: "mythic", enList: enText?.mythic, zhList: zhText?.mythic },
     {
       section: "lair",
-      enList: extractLairActionEntries(record.legendaryGroup?.english),
-      zhList: extractLairActionEntries(record.legendaryGroup?.chinese),
+      enList: extractLairActionEntries(record.legendaryGroup?.text?.en),
+      zhList: extractLairActionEntries(record.legendaryGroup?.text?.zh),
     },
   ];
 
@@ -1055,21 +1233,28 @@ export function buildMonsterEmbeddedItems(record, context) {
     }
   }
 
-  const scPairs = pairFeatureLists(en?.spellcasting, zh?.spellcasting);
-  for (let idx = 0; idx < scPairs.length; idx += 1) {
-    const pair = scPairs[idx];
-    const enSc = pair.en;
-    const zhSc = pair.zh;
-    const fallbackScEngName = !enSc && typeof zhSc?.ENG_name === "string" ? zhSc.ENG_name.trim() : "";
-    const rawEnName = typeof enSc?.name === "string" ? enSc.name.trim() : fallbackScEngName;
-    const rawZhName = typeof zhSc?.name === "string" ? zhSc.name.trim() : "";
-    const scUses = parseCreatureFeatureUses(rawEnName, false);
-    const cleanScEnName = scUses.cleanName || stripRechargeTag(rawEnName);
-    const scZhUses = parseCreatureFeatureUses(rawZhName, false);
-    const cleanScZhName = scZhUses.cleanName || stripRechargeTag(rawZhName);
-    const enHtml = enSc ? renderSpellcastingBlockHtml(enSc, "en") : "";
-    const zhHtml = zhSc ? renderSpellcastingBlockHtml(zhSc, "zh") : "";
-    const requested = sourceLanguage({ english: enSc, chinese: zhSc }, context.descriptionLanguage);
+  const scStatsList = Array.isArray(uni.stats?.spellcasting) ? uni.stats.spellcasting : [];
+  const enScList = Array.isArray(enText?.spellcasting) ? enText.spellcasting : [];
+  const zhScList = Array.isArray(zhText?.spellcasting) ? zhText.spellcasting : [];
+  const scCount = Math.max(scStatsList.length, enScList.length, zhScList.length);
+
+  for (let idx = 0; idx < scCount; idx += 1) {
+    const scStats = scStatsList[idx] && typeof scStatsList[idx] === "object"
+      ? /** @type {Record<string, unknown>} */ (scStatsList[idx])
+      : null;
+    const enSc = enScList[idx] ?? null;
+    const zhSc = zhScList[idx] ?? null;
+
+    const rawEnName = flattenAstInline(enSc?.name).trim();
+    const rawZhName = flattenAstInline(zhSc?.name).trim();
+    const scUses = parseCreatureFeatureUses(enSc?.name, false);
+    const cleanScEnName = scUses.cleanName || stripRechargeTag(enSc?.name);
+    const scZhUses = parseCreatureFeatureUses(zhSc?.name, false);
+    const cleanScZhName = scZhUses.cleanName || stripRechargeTag(zhSc?.name);
+
+    const enHtml = enSc || (scStats && !zhSc) ? renderSpellcastingBlockHtml(scStats, enSc, "en") : "";
+    const zhHtml = zhSc ? renderSpellcastingBlockHtml(scStats, zhSc, "zh") : "";
+    const requested = sourceLanguage({ en: enSc, zh: zhSc }, context.descriptionLanguage);
     const { html: descHtml, usedLanguage } = selectBilingualHtml(enHtml, zhHtml, requested);
     const displayName = formatEmbeddedItemName(cleanScEnName, cleanScZhName, context.nameMode)
       || (usedLanguage === "en" ? "Spellcasting" : "施法");

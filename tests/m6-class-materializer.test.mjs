@@ -9,6 +9,35 @@ import {
 import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
 import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
+import { makeGenericRecordFromShorthand, makeSpellRecordFromShorthand } from "./helpers/uni-fixture.mjs";
+
+const rec = r => {
+  const opts = {
+    id: r.identity.key,
+    subprop: r.subprop ?? r.identity.subprop ?? null,
+    source: r.identity.source,
+    rulesEdition: r.identity.rulesEdition,
+    englishName: r.identity.englishName,
+    chineseName: r.identity.chineseName,
+    library: r.identity.library,
+    pairingStatus: r.pairingStatus,
+    english: r.english,
+    chinese: r.chinese,
+    sideData: r.sideData ?? null,
+  };
+  return r.identity.prop === "spell"
+    ? makeSpellRecordFromShorthand(opts)
+    : makeGenericRecordFromShorthand(r.identity.prop, opts);
+};
+
+function wrapRecordTable(table) {
+  return Object.fromEntries(
+    Object.entries(table).map(([prop, byKey]) => [
+      prop,
+      Object.fromEntries(Object.entries(byKey).map(([k, v]) => [k, rec(v)])),
+    ]),
+  );
+}
 
 function grantEntry(prop, source, englishName, rulesEdition) {
   const key = `${prop}|${source.toLowerCase()}|${englishName.toLowerCase()}`;
@@ -18,7 +47,7 @@ function grantEntry(prop, source, englishName, rulesEdition) {
 test("M6 class & subclass converter generates complete 2014/2024 1-20 advancements, proficiencies, ScaleValues, and ItemChoices", () => {
   // 1. 2014 Cleric (Subclass Lv 1) & 2014 Wizard (Subclass Lv 2) & 2014 Sorcerer (specific weapons + Metamagic ItemChoice)
   const cleric14 = convertClassRecord(
-    {
+    rec({
       identity: {
         key: "class|phb|cleric",
         prop: "class",
@@ -48,13 +77,13 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       },
       chinese: { name: "牧师", ENG_name: "Cleric", source: "PHB" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6" },
   ).document;
   assert.equal(cleric14.system.advancement.find(a => a.type === "Subclass").level, 1);
 
   const wizard14 = convertClassRecord(
-    {
+    rec({
       identity: {
         key: "class|phb|wizard",
         prop: "class",
@@ -90,7 +119,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       },
       chinese: { name: "法师", ENG_name: "Wizard", source: "PHB" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6" },
   ).document;
   assert.equal(wizard14.system.advancement.find(a => a.type === "Subclass").level, 2);
@@ -101,7 +130,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
 
   // 2. 2024 Fighter (Subclass Lv 3, extra ASI 4/6/8/12/14/16 + Lv 19 Epic Boon, Weapon Mastery -> mastery scale, Second Wind -> second-wind scale)
   const fighter24 = convertClassRecord(
-    {
+    rec({
       identity: {
         key: "class|xphb|fighter",
         prop: "class",
@@ -142,7 +171,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       },
       chinese: { name: "战士", ENG_name: "Fighter", source: "XPHB" },
       auditNotes: [],
-    },
+    }),
     {
       snapshotId: "snap-m6",
       resolveFeatureUuid: ({ name }) =>
@@ -173,7 +202,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
 
   // 3. 2024 Bard toolProficiencies + Bardic Die -> inspiration scale + Rogue extra ASI Lv 10 + Sorcerer Metamagic delta ItemChoice
   const bard24 = convertClassRecord(
-    {
+    rec({
       identity: {
         key: "class|xphb|bard",
         prop: "class",
@@ -216,7 +245,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       },
       chinese: { name: "吟游诗人", ENG_name: "Bard", source: "XPHB" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6" },
   ).document;
   const bardProf = bard24.system.advancement.find(a => a.type === "Trait" && ["Class Proficiencies", "职业熟练项"].includes(a.title));
@@ -233,7 +262,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
 
   // 4. Subclass with subclassTableGroups ScaleValue + optionalfeatureProgression ItemChoice + optionalfeature subtype mapping
   const bm = convertSubclassRecord(
-    {
+    rec({
       identity: {
         key: "subclass|phb|fighter:phb|battle master",
         prop: "subclass",
@@ -266,7 +295,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       },
       chinese: { name: "战斗大师", ENG_name: "Battle Master", source: "PHB", className: "战士" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6", resolveFeatureUuid: () => "Item.bmCombatSup00001" },
   ).document;
   assert.ok(bm.system.advancement.some(a => a.type === "ScaleValue" && a.configuration.identifier === "superiority"));
@@ -276,7 +305,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
   assert.deepEqual(mvChoice.configuration.choices["7"], { count: 2, replacement: false });
 
   const invocation = convertFeatureRecord(
-    {
+    rec({
       identity: {
         key: "optionalfeature|xphb|agonizing blast",
         prop: "optionalfeature",
@@ -290,14 +319,14 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
       english: { name: "Agonizing Blast", source: "XPHB", featureType: ["EI"], entries: ["Add your Charisma modifier to the damage."] },
       chinese: { name: "苦痛魔爆", ENG_name: "Agonizing Blast", source: "XPHB", entries: ["将你的魅力调整值加到伤害上。"] },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6" },
   ).document;
   assert.deepEqual(invocation.system.type, { value: "class", subtype: "eldritchInvocation" });
 
   // 5. Rule 11 check: classFeature never emits cast activity even if sideData asks for one
   const featureWithCast = convertFeatureRecord(
-    {
+    rec({
       identity: {
         key: "classFeature|hb|chronomancer:hb@1|time slip",
         prop: "classFeature",
@@ -319,7 +348,7 @@ test("M6 class & subclass converter generates complete 2014/2024 1-20 advancemen
         ],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6" },
   ).document;
   assert.ok(
@@ -386,7 +415,7 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
   // 1) Official 2024 Fighter (reuses official SRD pack -> 0 World Item materializations)
   // 2) Official 2014 Fighter (strict edition isolation -> must NOT touch classes24!)
   // 3) Homebrew ("ours") 2024 Chronomancer class + custom classFeature + custom subclass + custom spell + SRD Fireball spell
-  const recordsByType = {
+  const recordsByType = wrapRecordTable({
     class: {
       "class|xphb|fighter": {
         identity: { key: "class|xphb|fighter", prop: "class", source: "XPHB", rulesEdition: "2024", englishName: "Fighter", chineseName: "战士", library: "official" },
@@ -478,7 +507,7 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
         auditNotes: [],
       },
     },
-  };
+  });
 
   const worldItems = [];
   const worldFolders = [];
@@ -498,8 +527,8 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
           pairingStatus: r.pairingStatus,
           englishName: r.identity.englishName,
           chineseName: r.identity.chineseName,
-          className: r.english?.className ?? null,
-          level: r.english?.level ?? null,
+          className: r.featureOwner?.className ?? null,
+          level: r.uni?.stats?.level ?? null,
           hasSideData: false,
         }));
         return prop === "feat" ? [...entries, grantEntry("feat", "XPHB", "Alert", "2024")] : entries;
@@ -643,7 +672,7 @@ test("M6 importer resolves official SRD classes/spells first with strict edition
 test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclass identifier parity, and third-party/cross-class SRD isolation", async () => {
   // 1. Pure-Chinese (zh-only) class & subclass share identical classIdentifier
   const vampireClass = convertClassRecord(
-    {
+    rec({
       identity: {
         key: "class|oursvtmbb|zh:血族",
         prop: "class",
@@ -662,12 +691,12 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
         classFeatures: [{ classFeature: "血族氏族|血族|OURSVTMBB|1", gainSubclassFeature: true }],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6-reg" },
   ).document;
 
   const gangrelSub = convertSubclassRecord(
-    {
+    rec({
       identity: {
         key: "subclass|oursvtmbb|血族:oursvtmbb|zh:冈格罗",
         prop: "subclass",
@@ -689,7 +718,7 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
         subclassFeatures: [],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m6-reg" },
   ).document;
 
@@ -771,7 +800,7 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
     },
   ];
 
-  const recordsByType = {
+  const recordsByType = wrapRecordTable({
     class: {
       "class|phb|cleric": {
         identity: { key: "class|phb|cleric", prop: "class", source: "PHB", rulesEdition: "2014", englishName: "Cleric", chineseName: "牧师", library: "official" },
@@ -828,7 +857,7 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
         auditNotes: [],
       },
     },
-  };
+  });
 
   const worldItems = [];
   const worldFolders = [];
@@ -847,9 +876,8 @@ test("M6 regressions: AdvancementCollection SRD detection, zh-only class/subclas
           pairingStatus: r.pairingStatus,
           englishName: r.identity.englishName,
           chineseName: r.identity.chineseName,
-          qualifier: r.identity.qualifier ?? null,
-          className: r.english?.className ?? null,
-          level: r.english?.level ?? null,
+          className: r.featureOwner?.className ?? null,
+          level: r.uni?.stats?.level ?? null,
           hasSideData: false,
         }));
       },
@@ -945,7 +973,7 @@ test("M6 dependencies bind only visible same-edition official members of snapsho
   }));
   let catalog = catalogFixture(grants.map(([{ key, rulesEdition }, collection, id]) =>
     [key, rulesEdition, `Compendium.${collection}.Item.${id}`]));
-  const records = {
+  const records = wrapRecordTable({
     background: {
       "background|ours|spellfire-acolyte": {
         identity: {
@@ -1019,7 +1047,7 @@ test("M6 dependencies bind only visible same-edition official members of snapsho
         auditNotes: [],
       },
     },
-  };
+  });
 
   const worldItems = [];
   const importer = createSpellImporter({

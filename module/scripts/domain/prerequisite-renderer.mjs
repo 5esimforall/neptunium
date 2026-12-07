@@ -1,6 +1,6 @@
 // @ts-check
 
-import { renderInlineText } from "./text-renderer.mjs";
+import { stripTags } from "./text-renderer.mjs";
 
 const ZH_ABILITY_LABELS = Object.freeze({
   str: "力量",
@@ -21,16 +21,14 @@ const EN_ABILITY_LABELS = Object.freeze({
 });
 
 /**
- * Strip `|source` or `#c` suffixes and render inline 5etools tags to plain text.
+ * Strip `|source` or `#c` suffixes and clean any inline markers to plain text.
  * @param {unknown} raw
- * @param {"zh" | "en"} lang
+ * @param {"zh" | "en"} [_lang]
  * @returns {string}
  */
-function cleanRefLabel(raw, lang) {
+function cleanRefLabel(raw, _lang) {
   if (typeof raw !== "string") return "";
-  const rendered = renderInlineText(raw, { lang })
-    .replace(/<[^>]+>/g, "")
-    .trim();
+  const rendered = stripTags(raw).trim();
   return rendered.split("|")[0]?.replace(/#[a-z]+$/i, "").trim() ?? "";
 }
 

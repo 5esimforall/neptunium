@@ -31,9 +31,19 @@ import {
 } from "./conversion-utils.mjs";
 import { fnv1a32 } from "./identity.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { escapeHtml, renderEntries, renderInlineText, missingSourceText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
+import {
+  escapeHtml,
+  missingSourceText,
+  renderAstBlocks,
+  selectBilingualHtml,
+  sourceLanguage,
+  stripTags,
+} from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstBlock} UniAstBlock */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniLocalizedText} UniLocalizedText */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').GenericItemConversionOptions} GenericItemConversionOptions */
@@ -41,7 +51,6 @@ import { escapeHtml, renderEntries, renderInlineText, missingSourceText, selectB
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellAutomationSource} SpellAutomationSource */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SpellDescriptionLanguage} SpellDescriptionLanguage */
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
-
 
 export const ZH_SKILL_TO_CODE = Object.freeze({
   "特技": "acr",
@@ -73,10 +82,14 @@ const SIZE_CODE_TO_DND5E = Object.freeze({
   H: "huge",
   G: "grg",
   tiny: "tiny",
+  small: "sm",
   sm: "sm",
+  medium: "med",
   med: "med",
+  large: "lg",
   lg: "lg",
   huge: "huge",
+  gargantuan: "grg",
   grg: "grg",
 });
 
@@ -96,26 +109,41 @@ export function isValidRealFoundryItemUuid(uuid) {
 }
 
 /**
- * Render HTML description from optional English and Chinese raw records.
- * @param {Record<string, unknown> | null | undefined} enRaw
- * @param {Record<string, unknown> | null | undefined} zhRaw
+ * Extract primary renderable AST blocks from a `UniLocalizedText` side (`entries`, `additionalEntries`, or `fluff.entries`).
+ * @param {UniLocalizedText | null | undefined} textSide
+ * @returns {UniAstBlock[]}
+ */
+function extractTextBlocks(textSide) {
+  if (!textSide || typeof textSide !== "object") return [];
+  /** @type {UniAstBlock[]} */
+  const out = [];
+  if (Array.isArray(textSide.entries) && textSide.entries.length > 0) {
+    out.push(...textSide.entries);
+  }
+  if (Array.isArray(textSide.additionalEntries) && textSide.additionalEntries.length > 0) {
+    out.push(...textSide.additionalEntries);
+  }
+  if (out.length === 0 && textSide.fluff && typeof textSide.fluff === "object" && Array.isArray(textSide.fluff.entries)) {
+    out.push(...textSide.fluff.entries);
+  }
+  return out;
+}
+
+/**
+ * Render HTML description from optional English and Chinese `UniLocalizedText` sides.
+ * @param {UniLocalizedText | null | undefined} enText
+ * @param {UniLocalizedText | null | undefined} zhText
  * @param {SpellDescriptionLanguage} [language]
  */
-export function renderEntityHtmlDescription(enRaw, zhRaw, language = "zh") {
-  const extractBlocks = (/** @type {Record<string, unknown> | null | undefined} */ r) => {
-    if (!r || typeof r !== "object") return [];
-    if (Array.isArray(r.entries)) return r.entries;
-    if (Array.isArray(r.fluff)) return r.fluff;
-    return [];
-  };
-  const enHtml = renderEntries(extractBlocks(enRaw), { lang: "en" });
-  const zhHtml = renderEntries(extractBlocks(zhRaw), { lang: "zh" });
-  const sides = { english: enRaw, chinese: zhRaw };
+export function renderEntityHtmlDescription(enText, zhText, language = "zh") {
+  const enHtml = renderAstBlocks(extractTextBlocks(enText), { lang: "en" });
+  const zhHtml = renderAstBlocks(extractTextBlocks(zhText), { lang: "zh" });
+  const sides = { en: enText, zh: zhText };
   return { ...selectBilingualHtml(enHtml, zhHtml, sourceLanguage(sides, language)), missingText: missingSourceText(sides, enHtml, zhHtml) };
 }
 
 /**
- * Derive a deterministic non-empty ASCII identifier for classes, subclasses, origins, and features (Rule 53).
+ * Derive a deterministic non-empty ASCII identifier for classes, subclasses, origins, and features.
  * @param {string | null | undefined} englishName
  * @param {string} fallbackPrefix
  * @param {string} seedKey
@@ -193,7 +221,7 @@ export function mapToolToTraitKey(rawTool) {
 }
 
 /**
- * Extract `Trait` advancement grants and choices from 5etools `skillProficiencies` / `languageProficiencies` / `toolProficiencies`.
+ * Extract `Trait` advancement grants and choices from `skillProficiencies` / `languageProficiencies` / `toolProficiencies`.
  * @param {unknown} rawList
  * @param {"skills" | "languages" | "tool"} kind
  * @returns {{ grants: string[], choices: Array<{ count: number, pool: string[] }> }}
@@ -245,7 +273,7 @@ export function extractTraitProficiencyParts(rawList, kind) {
 }
 
 /**
- * Flatten spell reference strings from a 5etools `additionalSpells` level bucket value.
+ * Flatten spell reference strings from an `additionalSpells` level bucket value.
  * @param {unknown} listVal
  * @returns {string[]}
  */
@@ -284,7 +312,7 @@ function flattenAdditionalSpellBucketValues(listVal) {
 }
 
 /**
- * Extract structured spell refs from 5etools `additionalSpells` (for dependency pre-materialization & grants).
+ * Extract structured spell refs from `additionalSpells` (for dependency pre-materialization & grants).
  * @param {unknown} rawAdditionalSpells
  * @param {RulesEdition} rulesEdition
  * @returns {Array<{ level: number, name: string, source: string, rulesEdition: RulesEdition }>}
@@ -324,7 +352,7 @@ export function extractAdditionalSpellRefs(rawAdditionalSpells, rulesEdition) {
 }
 
 /**
- * Build generated `ItemGrant` spell advancements from 5etools `additionalSpells` blocks (Rule 11 safe).
+ * Build generated `ItemGrant` spell advancements from `additionalSpells` blocks.
  * @param {unknown} rawAdditionalSpells
  * @param {{
  *   canonicalKey: string,
@@ -383,7 +411,7 @@ export function buildAdditionalSpellGrants(rawAdditionalSpells, ctx) {
 }
 
 /**
- * Extract Origin/Bonus Feat references from 5etools `feats: [{ "magic initiate; cleric|xphb": true }]`.
+ * Extract Origin/Bonus Feat references from `feats: [{ "magic initiate; cleric|xphb": true }]`.
  * @param {unknown} rawFeats
  * @param {RulesEdition} rulesEdition
  * @returns {Array<{ name: string, baseName: string, source: string, rulesEdition: RulesEdition }>}
@@ -418,7 +446,7 @@ export function extractFeatGrantRefs(rawFeats, rulesEdition) {
 }
 
 /**
- * Build an `AbilityScoreImprovement` advancement from 5etools `ability` array (2014 fixed racial bonuses or 2024 weighted choices).
+ * Build an `AbilityScoreImprovement` advancement from `stats.ability` array (2014 fixed racial bonuses or 2024 weighted choices).
  * @param {unknown} rawAbility
  * @param {string} canonicalKey
  * @param {string} title
@@ -434,7 +462,6 @@ function buildOriginAsiAdvancement(rawAbility, canonicalKey, title) {
   const fixed = {};
   for (const ab of ABILITY_KEYS) fixed[ab] = 0;
 
-  // 2024 weighted choice (e.g. Background { choose: { weighted: { from: ["int", "wis", "cha"], weights: [2, 1] } } })
   if (obj.choose && typeof obj.choose === "object" && !Array.isArray(obj.choose)) {
     const ch = /** @type {Record<string, unknown>} */ (obj.choose);
     if (ch.weighted && typeof ch.weighted === "object" && !Array.isArray(ch.weighted)) {
@@ -493,32 +520,64 @@ function buildOriginAsiAdvancement(rawAbility, canonicalKey, title) {
 }
 
 /**
- * Merge a parent `race` raw object underneath a `subrace` raw object cleanly.
- * @param {Record<string, unknown> | null} parentRaw
- * @param {Record<string, unknown> | null} subRaw
- * @returns {Record<string, unknown> | null}
+ * Merge a parent `species` `UniRecord` underneath a `subspecies` `UniRecord` cleanly.
+ * @param {UniRecord | null | undefined} parentUni
+ * @param {UniRecord} subUni
+ * @returns {UniRecord}
  */
-function mergeSubraceRaw(parentRaw, subRaw) {
-  if (!subRaw) return parentRaw ? structuredClone(parentRaw) : null;
-  if (!parentRaw) return structuredClone(subRaw);
-  const overwrite = subRaw.overwrite && typeof subRaw.overwrite === "object"
-    ? /** @type {Record<string, unknown>} */ (subRaw.overwrite)
+function mergeSubraceUni(parentUni, subUni) {
+  if (!parentUni) return structuredClone(subUni);
+  const pStats = parentUni.stats ?? {};
+  const sStats = subUni.stats ?? {};
+  const overwrite = sStats.overwrite && typeof sStats.overwrite === "object"
+    ? /** @type {Record<string, unknown>} */ (sStats.overwrite)
     : {};
-  const merged = { ...structuredClone(parentRaw), ...structuredClone(subRaw) };
-  for (const arrKey of ["entries", "skillProficiencies", "languageProficiencies", "toolProficiencies", "weaponProficiencies", "armorProficiencies", "resist", "additionalSpells", "feats"]) {
-    const pArr = Array.isArray(parentRaw[arrKey]) ? parentRaw[arrKey] : [];
-    const sArr = Array.isArray(subRaw[arrKey]) ? subRaw[arrKey] : [];
+
+  /** @type {Record<string, any>} */
+  const mergedStats = { ...structuredClone(pStats), ...structuredClone(sStats) };
+  for (const arrKey of ["skillProficiencies", "languageProficiencies", "toolProficiencies", "weaponProficiencies", "armorProficiencies", "resist", "additionalSpells", "feats"]) {
+    const pArr = Array.isArray(pStats[arrKey]) ? pStats[arrKey] : [];
+    const sArr = Array.isArray(sStats[arrKey]) ? sStats[arrKey] : [];
     if (!overwrite[arrKey] && pArr.length > 0 && sArr.length > 0) {
-      merged[arrKey] = [...structuredClone(pArr), ...structuredClone(sArr)];
+      mergedStats[arrKey] = [...structuredClone(pArr), ...structuredClone(sArr)];
     } else if (sArr.length === 0 && pArr.length > 0) {
-      merged[arrKey] = structuredClone(pArr);
+      mergedStats[arrKey] = structuredClone(pArr);
     }
   }
-  return merged;
+
+  /**
+   * @param {UniLocalizedText | null | undefined} pSide
+   * @param {UniLocalizedText | null | undefined} sSide
+   * @returns {UniLocalizedText | null}
+   */
+  const mergeTextSide = (pSide, sSide) => {
+    if (!pSide && !sSide) return null;
+    if (!pSide) return structuredClone(/** @type {UniLocalizedText} */ (sSide));
+    if (!sSide) return structuredClone(pSide);
+    const pEntries = Array.isArray(pSide.entries) ? pSide.entries : [];
+    const sEntries = Array.isArray(sSide.entries) ? sSide.entries : [];
+    const mergedEntries = !overwrite.entries && pEntries.length > 0 && sEntries.length > 0
+      ? [...structuredClone(pEntries), ...structuredClone(sEntries)]
+      : (sEntries.length > 0 ? structuredClone(sEntries) : structuredClone(pEntries));
+    return {
+      ...structuredClone(pSide),
+      ...structuredClone(sSide),
+      entries: mergedEntries,
+    };
+  };
+
+  return {
+    ...structuredClone(subUni),
+    stats: mergedStats,
+    text: {
+      en: mergeTextSide(parentUni.text?.en, subUni.text?.en),
+      zh: mergeTextSide(parentUni.text?.zh, subUni.text?.zh),
+    },
+  };
 }
 
 /**
- * Format 5etools `startingEquipment` blocks into concise HTML prose for Background descriptions.
+ * Format `startingEquipment` blocks into concise HTML prose for Background descriptions.
  * @param {unknown} rawEquip
  * @param {"zh" | "en"} lang
  * @returns {string}
@@ -548,7 +607,7 @@ function renderStartingEquipmentProse(rawEquip, lang) {
     const extraVal = typeof obj.containsValue === "number" && obj.containsValue > 0
       ? ` (${obj.containsValue % 100 === 0 ? `${obj.containsValue / 100} GP` : `${obj.containsValue} CP`})`
       : "";
-    return `${escapeHtml(qty)}${renderInlineText(label, { lang })}${escapeHtml(extraVal)}`;
+    return `${escapeHtml(qty)}${escapeHtml(stripTags(label))}${escapeHtml(extraVal)}`;
   };
 
   /** @type {string[]} */
@@ -592,15 +651,15 @@ function parseRaceSpeedValue(val, walk) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "race"`, including `subprop === "subrace"`)
- * into a compliant Foundry V13 / `dnd5e` `5.3.3` Species/Race Item document.
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "race"`, including `subprop === "subrace"`)
+ * into a Foundry V13 / `dnd5e` `5.3.3` Species/Race Item document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertRaceRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertRaceRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertRaceRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
@@ -608,13 +667,14 @@ export function convertRaceRecord(record, options) {
   }
 
   const isSubrace = record.subprop === "subrace" || record.identity.subprop === "subrace";
-  const parentEn = isSubrace ? (options.parentRace?.english ?? null) : null;
-  const parentZh = isSubrace ? (options.parentRace?.chinese ?? null) : null;
-  const enMerged = isSubrace && record.english ? mergeSubraceRaw(parentEn, record.english) : record.english;
-  const zhMerged = isSubrace && record.chinese ? mergeSubraceRaw(parentZh, record.chinese) : record.chinese;
-  const structural = enMerged ?? zhMerged;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Race "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = isSubrace && options.parentRace?.uni
+    ? mergeSubraceUni(options.parentRace.uni, record.uni)
+    : record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Race "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
   /** @type {ConversionNotice[]} */
@@ -624,13 +684,14 @@ export function convertRaceRecord(record, options) {
   const degraded = false;
 
   const { englishName, chineseName } = record.identity;
-  const raceBase = enMerged?.raceName ?? zhMerged?.raceName;
+  const raceBase = options.parentRace?.identity?.englishName
+    ?? (typeof uni.meta?.owner?.speciesSlug === "string" ? uni.meta.owner.speciesSlug.replace(/-/g, " ") : null);
 
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? ""),
+      || enText?.name || zhText?.name || "",
   ).trim();
-  const desc = renderEntityHtmlDescription(enMerged, zhMerged, options.descriptionLanguage ?? "zh");
+  const desc = renderEntityHtmlDescription(enText, zhText, options.descriptionLanguage ?? "zh");
 
   const resolvedRaceAuto = resolveEffectiveAutomation({
     prop: "race",
@@ -640,8 +701,6 @@ export function convertRaceRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: enMerged,
-    chineseRaw: zhMerged,
     extraRecipes: options.extraRecipes,
     context: { isSpell: false },
   });
@@ -663,13 +722,10 @@ export function convertRaceRecord(record, options) {
   });
 
   const identifier = resolveSafeAsciiIdentifier(englishName, "race", record.identity.key);
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
   // Movement speeds
-  const rawSpd = structural.speed;
+  const rawSpd = stats.speed;
   const spdObj = rawSpd && typeof rawSpd === "object" && !Array.isArray(rawSpd)
     ? /** @type {Record<string, unknown>} */ (rawSpd)
     : null;
@@ -690,41 +746,50 @@ export function convertRaceRecord(record, options) {
   const parseSense = (/** @type {unknown} */ val) => (typeof val === "number" && Number.isFinite(val) && val > 0 ? val : null);
   const senses = {
     ranges: {
-      darkvision: parseSense(structural.darkvision),
-      blindsight: parseSense(structural.blindsight),
-      tremorsense: parseSense(structural.tremorsense),
-      truesight: parseSense(structural.truesight),
+      darkvision: parseSense(stats.darkvision),
+      blindsight: parseSense(stats.blindsight),
+      tremorsense: parseSense(stats.tremorsense),
+      truesight: parseSense(stats.truesight),
     },
     units: "ft",
     special: "",
   };
 
   // Creature type
-  const rawCType = Array.isArray(structural.creatureTypes) && typeof structural.creatureTypes[0] === "string"
-    ? structural.creatureTypes[0].trim().toLowerCase()
+  const rawCType = Array.isArray(stats.creatureTypes) && typeof stats.creatureTypes[0] === "string"
+    ? stats.creatureTypes[0].trim().toLowerCase()
     : "";
   const creatureType = STANDARD_MONSTER_TYPES.has(rawCType) ? rawCType : "";
 
   // Advancements: Size + Languages/Skills/Tools/Resistances + Racial ASI + Spells
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [];
-  const rawSizes = Array.isArray(structural.size) ? structural.size : [];
+  const rawSizes = Array.isArray(stats.sizes)
+    ? stats.sizes
+    : (Array.isArray(stats.size) ? stats.size : []);
   const validSizes = rawSizes
-    .map(s => SIZE_CODE_TO_DND5E[/** @type {keyof typeof SIZE_CODE_TO_DND5E} */ (String(s).trim())] ?? String(s).trim().toLowerCase())
+    .map(s => {
+      const trimmed = String(s).trim();
+      return SIZE_CODE_TO_DND5E[/** @type {keyof typeof SIZE_CODE_TO_DND5E} */ (trimmed)]
+        ?? SIZE_CODE_TO_DND5E[/** @type {keyof typeof SIZE_CODE_TO_DND5E} */ (trimmed.toLowerCase())]
+        ?? trimmed.toLowerCase();
+    })
     .filter(s => VALID_ACTOR_SIZES.has(s));
-  if (validSizes.length) generatedAdvancements.push({
-    _id: deterministicFoundryId(`${record.identity.key}|adv|size`),
-    type: "Size",
-    level: 0,
-    title: desc.usedLanguage === "en" ? "Size" : "体型",
-    hint: "",
-    configuration: {
-      sizes: [...new Set(validSizes)],
-    },
-    value: {},
-  });
+  if (validSizes.length) {
+    generatedAdvancements.push({
+      _id: deterministicFoundryId(`${record.identity.key}|adv|size`),
+      type: "Size",
+      level: 0,
+      title: desc.usedLanguage === "en" ? "Size" : "体型",
+      hint: "",
+      configuration: {
+        sizes: [...new Set(validSizes)],
+      },
+      value: {},
+    });
+  }
 
-  const langTrait = extractTraitProficiencyParts(structural.languageProficiencies, "languages");
+  const langTrait = extractTraitProficiencyParts(stats.languageProficiencies, "languages");
   if (langTrait.grants.length > 0 || langTrait.choices.length > 0) {
     generatedAdvancements.push({
       _id: deterministicFoundryId(`${record.identity.key}|adv|languages`),
@@ -742,8 +807,8 @@ export function convertRaceRecord(record, options) {
     });
   }
 
-  const skillTrait = extractTraitProficiencyParts(structural.skillProficiencies, "skills");
-  const toolTrait = extractTraitProficiencyParts(structural.toolProficiencies, "tool");
+  const skillTrait = extractTraitProficiencyParts(stats.skillProficiencies, "skills");
+  const toolTrait = extractTraitProficiencyParts(stats.toolProficiencies, "tool");
   const combinedGrants = [...new Set([...skillTrait.grants, ...toolTrait.grants])];
   const combinedChoices = [...skillTrait.choices, ...toolTrait.choices];
   if (combinedGrants.length > 0 || combinedChoices.length > 0) {
@@ -763,12 +828,12 @@ export function convertRaceRecord(record, options) {
     });
   }
 
-  if (Array.isArray(structural.resist) && structural.resist.length > 0) {
+  if (Array.isArray(stats.resist) && stats.resist.length > 0) {
     /** @type {string[]} */
     const drGrants = [];
     /** @type {Array<{ count: number, pool: string[] }>} */
     const drChoices = [];
-    for (const rEntry of structural.resist) {
+    for (const rEntry of stats.resist) {
       if (typeof rEntry === "string") {
         const dt = normalizeDamageTypeToken(rEntry);
         if (VALID_DAMAGE_TYPES.has(dt) && !drGrants.includes(`dr:${dt}`)) drGrants.push(`dr:${dt}`);
@@ -800,11 +865,11 @@ export function convertRaceRecord(record, options) {
     }
   }
 
-  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Score Increase" : "属性值提升");
+  const asiAdv = buildOriginAsiAdvancement(stats.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Score Increase" : "属性值提升");
   if (asiAdv) generatedAdvancements.push(asiAdv);
 
-  if (typeof options.resolveFeatureUuid === "function" && Array.isArray(structural.feats)) {
-    const featRefs = extractFeatGrantRefs(structural.feats, record.identity.rulesEdition);
+  if (typeof options.resolveFeatureUuid === "function" && Array.isArray(stats.feats)) {
+    const featRefs = extractFeatGrantRefs(stats.feats, record.identity.rulesEdition);
     /** @type {string[]} */
     const featUuids = [];
     for (const fRef of featRefs) {
@@ -843,7 +908,7 @@ export function convertRaceRecord(record, options) {
   }
 
   generatedAdvancements.push(
-    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+    ...buildAdditionalSpellGrants(stats.additionalSpells, {
       language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -892,7 +957,7 @@ export function convertRaceRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -945,24 +1010,27 @@ export function convertRaceRecord(record, options) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "background"`)
- * into a compliant Foundry V13 / `dnd5e` `5.3.3` Background Item document.
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "background"`)
+ * into a Foundry V13 / `dnd5e` `5.3.3` Background Item document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertBackgroundRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertBackgroundRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertBackgroundRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertBackgroundRecord requires a non-empty options.snapshotId.");
   }
 
-  const structural = record.english ?? record.chinese;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Background "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Background "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
   /** @type {ConversionNotice[]} */
@@ -975,14 +1043,11 @@ export function convertBackgroundRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? ""),
+      || enText?.name || zhText?.name || "",
   ).trim();
-  const desc = renderEntityHtmlDescription(record.english, record.chinese, options.descriptionLanguage ?? "zh");
-  const equipProse = selectBilingualHtml(
-    renderStartingEquipmentProse(record.english?.startingEquipment, "en"),
-    renderStartingEquipmentProse(record.chinese?.startingEquipment, "zh"),
-    options.descriptionLanguage,
-  ).html;
+  const desc = renderEntityHtmlDescription(enText, zhText, options.descriptionLanguage ?? "zh");
+  const equipLang = desc.usedLanguage === "en" ? "en" : "zh";
+  const equipProse = renderStartingEquipmentProse(stats.startingEquipment, equipLang);
   const fullDescHtml = equipProse && !desc.html.includes("起始装备") && !/Starting Equipment/i.test(desc.html)
     ? `${desc.html}${desc.html ? "\n" : ""}${equipProse}`
     : desc.html;
@@ -995,8 +1060,6 @@ export function convertBackgroundRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: record.english,
-    chineseRaw: record.chinese,
     extraRecipes: options.extraRecipes,
     context: { isSpell: false },
   });
@@ -1017,15 +1080,12 @@ export function convertBackgroundRecord(record, options) {
   });
 
   const identifier = resolveSafeAsciiIdentifier(englishName, "background", record.identity.key);
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [];
 
-  const skillTrait = extractTraitProficiencyParts(structural.skillProficiencies, "skills");
+  const skillTrait = extractTraitProficiencyParts(stats.skillProficiencies, "skills");
   if (skillTrait.grants.length > 0 || skillTrait.choices.length > 0) {
     generatedAdvancements.push({
       _id: deterministicFoundryId(`${record.identity.key}|adv|skills`),
@@ -1043,7 +1103,7 @@ export function convertBackgroundRecord(record, options) {
     });
   }
 
-  const toolTrait = extractTraitProficiencyParts(structural.toolProficiencies, "tool");
+  const toolTrait = extractTraitProficiencyParts(stats.toolProficiencies, "tool");
   if (toolTrait.grants.length > 0 || toolTrait.choices.length > 0) {
     generatedAdvancements.push({
       _id: deterministicFoundryId(`${record.identity.key}|adv|tools`),
@@ -1061,7 +1121,7 @@ export function convertBackgroundRecord(record, options) {
     });
   }
 
-  const langTrait = extractTraitProficiencyParts(structural.languageProficiencies, "languages");
+  const langTrait = extractTraitProficiencyParts(stats.languageProficiencies, "languages");
   if (langTrait.grants.length > 0 || langTrait.choices.length > 0) {
     generatedAdvancements.push({
       _id: deterministicFoundryId(`${record.identity.key}|adv|languages`),
@@ -1079,12 +1139,12 @@ export function convertBackgroundRecord(record, options) {
     });
   }
 
-  const asiAdv = buildOriginAsiAdvancement(structural.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Scores" : "属性值");
+  const asiAdv = buildOriginAsiAdvancement(stats.ability, record.identity.key, desc.usedLanguage === "en" ? "Ability Scores" : "属性值");
   if (asiAdv) generatedAdvancements.push(asiAdv);
 
   // 2024 Origin Feat ItemGrant via resolveFeatureUuid
-  if (typeof options.resolveFeatureUuid === "function" && Array.isArray(structural.feats)) {
-    const featRefs = extractFeatGrantRefs(structural.feats, record.identity.rulesEdition);
+  if (typeof options.resolveFeatureUuid === "function" && Array.isArray(stats.feats)) {
+    const featRefs = extractFeatGrantRefs(stats.feats, record.identity.rulesEdition);
     /** @type {string[]} */
     const featUuids = [];
     for (const fRef of featRefs) {
@@ -1123,7 +1183,7 @@ export function convertBackgroundRecord(record, options) {
   }
 
   generatedAdvancements.push(
-    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+    ...buildAdditionalSpellGrants(stats.additionalSpells, {
       language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -1171,7 +1231,7 @@ export function convertBackgroundRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {

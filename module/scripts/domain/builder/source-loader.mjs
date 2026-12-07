@@ -1,199 +1,101 @@
 // @ts-check
 
-import { ALL_ENTITY_TYPES, GENERIC_ENTITY_TYPES, mapWithConcurrency, normalizeKeyPart } from "../identity.mjs";
+import {
+  ALL_ENTITY_TYPES,
+  compareCodePoints,
+  mapUniOriginToLibrary,
+  normalizeKeyPart,
+} from "../identity.mjs";
 import { validateRecipeList } from "../recipes/validator.mjs";
-import { normalizeBrewSpellSchools } from "../source-catalog.mjs";
+import { extractInlineSideData, mergeSideDataDefinitions } from "../side-data.mjs";
 import { sha256Hex } from "./hash-utils.mjs";
 import { sourceWarning } from "./source-warning.mjs";
-import { parseZipBytes } from "./zip-core.mjs";
 
 /** @typedef {import('../../../../types/fiveetools.d.ts').EntityType} EntityType */
-/** @typedef {import('../../../../types/fiveetools.d.ts').GenericEntityType} GenericEntityType */
 /** @typedef {import('../../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
-/** @typedef {import('../../../../types/snapshot.d.ts').SourceMetaRecord} SourceMetaRecord */
-/** @typedef {import('../../../../types/snapshot.d.ts').BrewSpellSchools} BrewSpellSchools */
-/** @typedef {import('../../../../types/fiveetools.d.ts').LoadedEntityRecord} LoadedEntityRecord */
-/** @typedef {import('../../../../types/fiveetools.d.ts').LoadedMonsterRecord} LoadedMonsterRecord */
-/** @typedef {import('../../../../types/fiveetools.d.ts').LoadedSpellRecord} LoadedSpellRecord */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsLegendaryGroup} Raw5etoolsLegendaryGroup */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonster} Raw5etoolsMonster */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonsterTemplate} Raw5etoolsMonsterTemplate */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataGeneric} Raw5etoolsSideDataGeneric */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSideDataSpell} Raw5etoolsSideDataSpell */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
-/** @typedef {import('../../../../types/snapshot.d.ts').LoadedChineseDataset} LoadedChineseDataset */
-/** @typedef {import('../../../../types/snapshot.d.ts').LoadedEnglishDataset} LoadedEnglishDataset */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniCatalogSource} UniCatalogSource */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniFoundryIntegrations} UniFoundryIntegrations */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniRecord} UniRecord */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniSourceAliasEntry} UniSourceAliasEntry */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniVocabularies} UniVocabularies */
+/** @typedef {import('../../../../types/recipes.d.ts').RuleRecipe} RuleRecipe */
+/** @typedef {import('../../../../types/snapshot.d.ts').LoadedUniCorpusDataset} LoadedUniCorpusDataset */
+/** @typedef {import('../../../../types/snapshot.d.ts').LoadedUniEntityItem} LoadedUniEntityItem */
 /** @typedef {import('../../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
-/** @typedef {import('../../../../types/snapshot.d.ts').SnapshotSourceInfo} SnapshotSourceInfo */
 /** @typedef {import('../../../../types/snapshot.d.ts').SourceWarning} SourceWarning */
 /** @typedef {import('../../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
-/** @typedef {import('../../../../types/snapshot.d.ts').ZipArchiveReader} ZipArchiveReader */
 
-export const DEFAULT_ENGLISH_REPO = "5etools-mirror-3/5etools-src";
-export const DEFAULT_ENGLISH_REV = "b9061583536101068b3a59d27e886d1fa664e366";
+/** @type {readonly string[]} */
+export const LOCAL_CORPUS_RECIPE_DIRS = Object.freeze(["custom/recipes"]);
 
-const VALID_REPO_RE = /^[^/\s]+\/[^/\s]+$/;
-const VALID_REV_RE = /^[a-zA-Z0-9._-]+$/;
+/** @type {readonly string[]} */
+export const LOCAL_CORPUS_RECIPE_FILES = Object.freeze(["custom/recipes.json"]);
 
-/** @type {Readonly<Record<string, readonly { key: string, prop: GenericEntityType, subprop: string | null }[]>>} */
-const SINGLE_FILE_ENTITY_SPECS = Object.freeze({
-  "data/items.json": [{ key: "item", prop: "item", subprop: "item" }],
-  "data/items-base.json": [{ key: "baseitem", prop: "item", subprop: "baseitem" }],
-  "data/magicvariants.json": [{ key: "magicvariant", prop: "item", subprop: "magicvariant" }],
-  "data/feats.json": [{ key: "feat", prop: "feat", subprop: null }],
-  "data/races.json": [
-    { key: "race", prop: "race", subprop: "race" },
-    { key: "subrace", prop: "race", subprop: "subrace" },
-  ],
-  "data/backgrounds.json": [{ key: "background", prop: "background", subprop: null }],
-  "data/optionalfeatures.json": [{ key: "optionalfeature", prop: "optionalfeature", subprop: null }],
-  "data/actions.json": [{ key: "action", prop: "action", subprop: null }],
-  "data/conditionsdiseases.json": [
-    { key: "condition", prop: "condition", subprop: "condition" },
-    { key: "disease", prop: "condition", subprop: "disease" },
-    { key: "status", prop: "condition", subprop: "status" },
-  ],
-  "data/rewards.json": [{ key: "reward", prop: "reward", subprop: null }],
-  "data/objects.json": [{ key: "object", prop: "object", subprop: null }],
-  "data/vehicles.json": [
-    { key: "vehicle", prop: "vehicle", subprop: "vehicle" },
-    { key: "vehicleUpgrade", prop: "vehicle", subprop: "vehicleUpgrade" },
-  ],
-  "data/bastions.json": [{ key: "facility", prop: "bastion", subprop: null }],
-  "data/decks.json": [
-    { key: "deck", prop: "deck", subprop: "deck" },
-    { key: "card", prop: "deck", subprop: "card" },
-  ],
-  "data/tables.json": [{ key: "table", prop: "table", subprop: null }],
-});
-
-/** @type {Readonly<Record<EntityType, string>>} */
-const BREW_GROUP_FOR_ENTITY = Object.freeze({
+/** @type {Readonly<Record<string, EntityType>>} */
+const FOUNDRY_PROP_TO_ENTITY = Object.freeze({
   spell: "spell",
+  foundrySpell: "spell",
   monster: "monster",
+  foundryMonster: "monster",
   item: "item",
+  foundryItem: "item",
+  baseitem: "item",
+  foundryBaseitem: "item",
+  magicvariant: "item",
+  foundryMagicvariant: "item",
   feat: "feat",
+  foundryFeat: "feat",
   class: "class",
-  subclass: "class",
-  classFeature: "class",
-  subclassFeature: "class",
+  foundryClass: "class",
+  subclass: "subclass",
+  foundrySubclass: "subclass",
+  classFeature: "classFeature",
+  foundryClassFeature: "classFeature",
+  subclassFeature: "subclassFeature",
+  foundrySubclassFeature: "subclassFeature",
   race: "race",
+  foundryRace: "race",
+  subrace: "race",
+  foundrySubrace: "race",
   background: "background",
-  optionalfeature: "optfeat",
-  action: "core",
-  condition: "core",
-  reward: "core",
-  object: "core",
-  vehicle: "core",
-  bastion: "core",
-  deck: "core",
-  table: "core",
+  foundryBackground: "background",
+  optionalfeature: "optionalfeature",
+  foundryOptionalfeature: "optionalfeature",
+  action: "action",
+  foundryAction: "action",
+  condition: "condition",
+  foundryCondition: "condition",
+  disease: "condition",
+  foundryDisease: "condition",
+  status: "condition",
+  foundryStatus: "condition",
+  reward: "reward",
+  foundryReward: "reward",
+  object: "object",
+  foundryObject: "object",
+  vehicle: "vehicle",
+  foundryVehicle: "vehicle",
+  vehicleUpgrade: "vehicle",
+  foundryVehicleUpgrade: "vehicle",
+  facility: "bastion",
+  foundryFacility: "bastion",
+  bastion: "bastion",
+  foundryBastion: "bastion",
+  deck: "deck",
+  foundryDeck: "deck",
+  card: "deck",
+  foundryCard: "deck",
+  table: "table",
+  foundryTable: "table",
 });
 
-/** @type {Readonly<Record<string, { prop: GenericEntityType, subprop: string | null }>>} */
-const JSON_ARRAY_PROP_TO_ENTITY = Object.freeze({
-  item: { prop: "item", subprop: "item" },
-  baseitem: { prop: "item", subprop: "baseitem" },
-  magicvariant: { prop: "item", subprop: "magicvariant" },
-  feat: { prop: "feat", subprop: null },
-  class: { prop: "class", subprop: null },
-  subclass: { prop: "subclass", subprop: null },
-  classFeature: { prop: "classFeature", subprop: null },
-  subclassFeature: { prop: "subclassFeature", subprop: null },
-  race: { prop: "race", subprop: "race" },
-  subrace: { prop: "race", subprop: "subrace" },
-  background: { prop: "background", subprop: null },
-  optionalfeature: { prop: "optionalfeature", subprop: null },
-  action: { prop: "action", subprop: null },
-  condition: { prop: "condition", subprop: "condition" },
-  disease: { prop: "condition", subprop: "disease" },
-  status: { prop: "condition", subprop: "status" },
-  reward: { prop: "reward", subprop: null },
-  object: { prop: "object", subprop: null },
-  vehicle: { prop: "vehicle", subprop: "vehicle" },
-  vehicleUpgrade: { prop: "vehicle", subprop: "vehicleUpgrade" },
-  facility: { prop: "bastion", subprop: null },
-  deck: { prop: "deck", subprop: "deck" },
-  card: { prop: "deck", subprop: "card" },
-  table: { prop: "table", subprop: null },
-});
-
-/** @type {Readonly<Record<string, readonly { key: string, prop: GenericEntityType, subprop: string | null }[]>>} */
-const ENGLISH_FOUNDRY_SIDE_DATA_SPECS = Object.freeze({
-  "data/class/foundry.json": [
-    { key: "class", prop: "class", subprop: null },
-    { key: "subclass", prop: "subclass", subprop: null },
-    { key: "classFeature", prop: "classFeature", subprop: null },
-    { key: "subclassFeature", prop: "subclassFeature", subprop: null },
-  ],
-  "data/foundry-items.json": [
-    { key: "item", prop: "item", subprop: "item" },
-    { key: "baseitem", prop: "item", subprop: "baseitem" },
-    { key: "magicvariant", prop: "item", subprop: "magicvariant" },
-  ],
-  "data/foundry-feats.json": [{ key: "feat", prop: "feat", subprop: null }],
-  "data/foundry-optionalfeatures.json": [{ key: "optionalfeature", prop: "optionalfeature", subprop: null }],
-  "data/foundry-races.json": [
-    { key: "race", prop: "race", subprop: "race" },
-    { key: "subrace", prop: "race", subprop: "subrace" },
-  ],
-  "data/foundry-backgrounds.json": [{ key: "background", prop: "background", subprop: null }],
-  "data/foundry-actions.json": [{ key: "action", prop: "action", subprop: null }],
-  "data/foundry-rewards.json": [{ key: "reward", prop: "reward", subprop: null }],
-  "data/foundry-vehicles.json": [
-    { key: "vehicle", prop: "vehicle", subprop: "vehicle" },
-    { key: "vehicleUpgrade", prop: "vehicle", subprop: "vehicleUpgrade" },
-  ],
-});
-
-/** @type {Readonly<Record<string, { prop: GenericEntityType, subprop: string | null }>>} */
-const BREW_FOUNDRY_PROP_TO_ENTITY = Object.freeze({
-  foundryItem: { prop: "item", subprop: "item" },
-  foundryBaseitem: { prop: "item", subprop: "baseitem" },
-  foundryMagicvariant: { prop: "item", subprop: "magicvariant" },
-  foundryFeat: { prop: "feat", subprop: null },
-  foundryClass: { prop: "class", subprop: null },
-  foundrySubclass: { prop: "subclass", subprop: null },
-  foundryClassFeature: { prop: "classFeature", subprop: null },
-  foundrySubclassFeature: { prop: "subclassFeature", subprop: null },
-  foundryRace: { prop: "race", subprop: "race" },
-  foundrySubrace: { prop: "race", subprop: "subrace" },
-  foundryBackground: { prop: "background", subprop: null },
-  foundryOptionalfeature: { prop: "optionalfeature", subprop: null },
-  foundryAction: { prop: "action", subprop: null },
-  foundryCondition: { prop: "condition", subprop: "condition" },
-  foundryDisease: { prop: "condition", subprop: "disease" },
-  foundryStatus: { prop: "condition", subprop: "status" },
-  foundryReward: { prop: "reward", subprop: null },
-  foundryObject: { prop: "object", subprop: null },
-  foundryVehicle: { prop: "vehicle", subprop: "vehicle" },
-  foundryVehicleUpgrade: { prop: "vehicle", subprop: "vehicleUpgrade" },
-  foundryFacility: { prop: "bastion", subprop: null },
-  foundryBastion: { prop: "bastion", subprop: null },
-  foundryDeck: { prop: "deck", subprop: "deck" },
-  foundryCard: { prop: "deck", subprop: "card" },
-  foundryTable: { prop: "table", subprop: null },
-});
-
-/** @type {Readonly<Record<string, { prop: GenericEntityType, subprop: string | null }>>} */
-const STANDALONE_SIDE_DATA_ENTITY_PROP_MAP = Object.freeze({
-  ...JSON_ARRAY_PROP_TO_ENTITY,
-  bastion: { prop: "bastion", subprop: null },
-});
-
-const BREW_MONSTER_FEATURE_SIDE_KEYS = Object.freeze([
+const MONSTER_FEATURE_SIDECAR_PROPS = new Set([
   "foundryMonsterAction",
   "foundryMonsterTrait",
   "foundryMonsterBonus",
   "foundryMonsterReaction",
   "foundryMonsterLegendary",
   "foundryMonsterMythic",
-]);
-
-const STANDALONE_MONSTER_FEATURE_SIDE_KEYS = Object.freeze([
   "monsterAction",
   "monsterTrait",
   "monsterBonus",
@@ -202,38 +104,24 @@ const STANDALONE_MONSTER_FEATURE_SIDE_KEYS = Object.freeze([
   "monsterMythic",
 ]);
 
-/** @type {readonly string[]} */
-export const LOCAL_CHINESE_SIDE_DATA_DIRS = Object.freeze([
-  "ours/foundry",
-  "ours/sidedata",
-  "ours/side-data",
-]);
-
-/** @type {readonly string[]} */
-export const LOCAL_CHINESE_SIDE_DATA_FILES = Object.freeze([
-  "ours/foundry.json",
-  "ours/sidedata.json",
-  "ours/side-data.json",
-]);
-
-/** @type {readonly string[]} */
-export const LOCAL_CHINESE_RECIPE_DIRS = Object.freeze([
-  "ours/recipes",
-]);
-
-/** @type {readonly string[]} */
-export const LOCAL_CHINESE_RECIPE_FILES = Object.freeze([
-  "ours/recipes.json",
-]);
-
 /**
- * Strip UTF-8 BOM and parse JSON.
- * @param {string} rawText
- * @returns {any}
+ * Simple single-file domains under `entities/<domain>/records.json`.
+ * @type {ReadonlyArray<{ prop: EntityType, domain: string, kindToSubprop: Readonly<Record<string, string | null | undefined>> }>}
  */
-function parseJsonText(rawText) {
-  return JSON.parse(rawText.replace(/^\uFEFF/, ""));
-}
+const SINGLE_DOMAIN_SPECS = Object.freeze([
+  { prop: "feat", domain: "feats", kindToSubprop: { feat: null } },
+  { prop: "race", domain: "species", kindToSubprop: { species: "race", subspecies: "subrace" } },
+  { prop: "background", domain: "backgrounds", kindToSubprop: { background: null } },
+  { prop: "optionalfeature", domain: "optional-features", kindToSubprop: { "optional-feature": null } },
+  { prop: "action", domain: "actions", kindToSubprop: { action: null } },
+  { prop: "condition", domain: "conditions", kindToSubprop: { condition: "condition", disease: "disease", status: "status" } },
+  { prop: "reward", domain: "rewards", kindToSubprop: { reward: null, boon: "boon", cult: "cult" } },
+  { prop: "object", domain: "objects", kindToSubprop: { object: null } },
+  { prop: "vehicle", domain: "vehicles", kindToSubprop: { vehicle: "vehicle", "vehicle-upgrade": "vehicleUpgrade" } },
+  { prop: "bastion", domain: "bastions", kindToSubprop: { facility: null } },
+  { prop: "deck", domain: "decks", kindToSubprop: { deck: "deck", card: "card" } },
+  { prop: "table", domain: "tables", kindToSubprop: { table: null } },
+]);
 
 /**
  * Resolve desired entity types Set cleanly from optional parameter.
@@ -255,211 +143,35 @@ export function resolveEntityTypeSet(entityTypes) {
 }
 
 /**
- * Detect logical prefix inside a ZIP archive containing one of the standard 5etools marker paths.
- * Supports flat 5etools archives, GitHub archive roots (`5etools-src-<rev>/`), or `plutonium/`.
- * @param {readonly string[]} entryNames
- * @param {string} [relMarkerPath]
- * @param {boolean} [required]
- * @returns {string | null}
+ * Strip UTF-8 BOM and parse JSON.
+ * @param {string} rawText
+ * @returns {any}
  */
-export function detectDataZipPrefix(entryNames, relMarkerPath = "data/spells/index.json", required = true) {
-  const markers = [
-    relMarkerPath,
-    "data/books.json",
-    "data/adventures.json",
-    "data/spells/index.json",
-    "data/bestiary/index.json",
-    "data/class/index.json",
-    ...Object.keys(SINGLE_FILE_ENTITY_SPECS),
-  ];
-  for (const marker of markers) {
-    const suffix = `/${marker}`;
-    const candidates = entryNames
-      .filter(name => name === marker || name.endsWith(suffix))
-      .sort((a, b) => a.length - b.length);
-    if (candidates.length) {
-      const match = candidates[0];
-      return match.slice(0, match.length - marker.length);
-    }
-    if (marker === relMarkerPath && required) {
-      break;
-    }
-  }
-  if (required) {
-    throw new Error(`Could not locate "${relMarkerPath}" inside ZIP archive.`);
-  }
-  return null;
+function parseJsonText(rawText) {
+  return JSON.parse(rawText.replace(/^\uFEFF/, ""));
 }
 
 /**
- * Fetch and parse a JSON file over HTTP(S). Returns null if `optional` and status is 404.
- * @param {string} url
- * @param {typeof fetch} fetchImpl
- * @param {boolean} optional
- * @param {number} timeoutMs
- * @returns {Promise<any>}
+ * Report progress safely.
+ * @param {((p: SnapshotBuildProgress) => void) | undefined} onProgress
+ * @param {string} stage
+ * @param {number} current
+ * @param {number} total
+ * @param {string} [message]
  */
-async function fetchJson(url, fetchImpl, optional = false, timeoutMs = 45000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, { signal: controller.signal });
-    if (optional && response.status === 404) {
-      return null;
-    }
-    if (!response.ok) {
-      throw new Error(`Failed to fetch "${url}": HTTP ${response.status}`);
-    }
-    return parseJsonText(await response.text());
-  } finally {
-    clearTimeout(timer);
+function reportProgress(onProgress, stage, current, total, message) {
+  if (typeof onProgress === "function") {
+    onProgress({ stage, current, total, ...(message ? { message } : {}) });
   }
 }
 
 /**
- * Merge optional `books.json` and `adventures.json` payloads into `Raw5etoolsBookMeta[]`.
- * @param {any} booksDoc
- * @param {any} advsDoc
- * @returns {Raw5etoolsBookMeta[]}
- */
-function combineBookAndAdventureMeta(booksDoc, advsDoc) {
-  return /** @type {Raw5etoolsBookMeta[]} */ ([
-    ...(Array.isArray(booksDoc?.book) ? booksDoc.book : []),
-    ...(Array.isArray(advsDoc?.adventure) ? advsDoc.adventure : []),
-  ]);
-}
-
-/**
- * Read optional `data/books.json` and `data/adventures.json` from an opened ZIP archive.
- * @param {ZipArchiveReader} archive
- * @param {string} prefix
- * @returns {Promise<Raw5etoolsBookMeta[]>}
- */
-async function readBooksAndAdventuresFromZip(archive, prefix) {
-  const booksDoc = archive.has(`${prefix}data/books.json`)
-    ? await archive.readJson(`${prefix}data/books.json`)
-    : null;
-  const advsDoc = archive.has(`${prefix}data/adventures.json`)
-    ? await archive.readJson(`${prefix}data/adventures.json`)
-    : null;
-  return combineBookAndAdventureMeta(booksDoc, advsDoc);
-}
-
-/**
- * Collect valid brew `_meta.sources` entries into `target` with their library kind. A brew file's
- * `_meta.spellSchools` belong to every source the file declares, so each collected source carries them.
- * @param {SourceMetaRecord[]} target
- * @param {unknown} sourcesList
- * @param {LibraryKind} library
- * @param {BrewSpellSchools | null} [spellSchools]
- */
-function collectSourceMetas(target, sourcesList, library, spellSchools = null) {
-  if (!Array.isArray(sourcesList)) return;
-  for (const meta of sourcesList) {
-    if (meta && typeof meta === "object") {
-      target.push({
-        sourceMeta: /** @type {Raw5etoolsSourceMeta} */ (meta),
-        library,
-        ...(spellSchools ? { spellSchools } : {}),
-      });
-    }
-  }
-}
-
-/**
- * Find matching `_meta.sources` record for a brew entry's `source` code.
- * @param {unknown} sourcesList
- * @param {unknown} sourceCode
- * @param {string | null} [fallbackEdition]
- * @returns {Raw5etoolsSourceMeta | null}
- */
-function findSourceMeta(sourcesList, sourceCode, fallbackEdition = null) {
-  const normCode = normalizeKeyPart(sourceCode);
-  if (Array.isArray(sourcesList)) {
-    for (const candidate of sourcesList) {
-      if (candidate && typeof candidate === "object") {
-        const jsonCode = normalizeKeyPart(candidate.json);
-        if (jsonCode && jsonCode === normCode) {
-          return fallbackEdition && !candidate.edition
-            ? { ...candidate, edition: fallbackEdition }
-            : candidate;
-        }
-      }
-    }
-  }
-  return fallbackEdition ? { edition: fallbackEdition } : null;
-}
-
-/**
- * Create an empty entity map initialized for generic entity types.
- * @returns {Partial<Record<GenericEntityType, LoadedEntityRecord[]>>}
- */
-function createEmptyEntitiesMap() {
-  /** @type {Partial<Record<GenericEntityType, LoadedEntityRecord[]>>} */
-  const out = {};
-  for (const prop of GENERIC_ENTITY_TYPES) {
-    out[prop] = [];
-  }
-  return out;
-}
-
-/**
- * Create an empty generic sideData map initialized for generic entity types.
- * @returns {Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>}
- */
-function createEmptyEntitySideDataMap() {
-  /** @type {Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>} */
-  const out = {};
-  for (const prop of GENERIC_ENTITY_TYPES) {
-    out[prop] = [];
-  }
-  return out;
-}
-
-/**
- * Collect generic `foundry*` sideData arrays from a brew or `foundry-*.json` document.
- * @param {{
- *   doc: Record<string, unknown> | null | undefined,
- *   entitySideDataByType: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>,
- *   wantTypes: Set<EntityType>,
- *   specs?: readonly { key: string, prop: GenericEntityType, subprop: string | null }[],
- * }} params
- */
-function collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs }) {
-  if (!doc || typeof doc !== "object") return;
-  const effectiveSpecs = specs
-    ?? Object.entries(BREW_FOUNDRY_PROP_TO_ENTITY).map(([key, val]) => ({
-      key,
-      prop: val.prop,
-      subprop: val.subprop,
-    }));
-
-  for (const spec of effectiveSpecs) {
-    if (!wantTypes.has(spec.prop)) continue;
-    const list = doc[spec.key];
-    if (!Array.isArray(list) || list.length === 0) continue;
-    let target = entitySideDataByType[spec.prop];
-    if (!target) {
-      target = [];
-      entitySideDataByType[spec.prop] = target;
-    }
-    for (const raw of list) {
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-      target.push({
-        raw: /** @type {Raw5etoolsSideDataGeneric} */ (raw),
-        subprop: spec.subprop,
-      });
-    }
-  }
-}
-
-/**
- * Normalize a standalone `foundryMonsterAction` / `Trait` / `Bonus` / `Reaction` / `Legendary` / `Mythic`
- * record into a `Raw5etoolsSideDataMonster` wrapper (`{ name, source, items: [...] }`).
+ * Normalize a standalone monster-feature sidecar (`foundryMonsterAction`, etc.)
+ * into a monster-level `{ name, source, items: [...] }` sidecar.
  * @param {Record<string, unknown>} rawFeature
- * @returns {Raw5etoolsSideDataMonster | null}
+ * @returns {Record<string, unknown> | null}
  */
-function normalizeMonsterFeatureSideData(rawFeature) {
+function normalizeMonsterFeatureSidecar(rawFeature) {
   const monsterSource = typeof rawFeature.monsterSource === "string" && rawFeature.monsterSource.trim()
     ? rawFeature.monsterSource.trim()
     : (typeof rawFeature.source === "string" ? rawFeature.source.trim() : "");
@@ -484,356 +196,210 @@ function normalizeMonsterFeatureSideData(rawFeature) {
     name: primaryMonsterName,
     ...(monsterEnName ? { ENG_name: monsterEnName } : {}),
     source: monsterSource,
-    items: [
-      {
-        ...rest,
-        name: featureName,
-      },
-    ],
+    items: [{ ...rest, name: featureName }],
   };
 }
 
 /**
- * Collect declarative `sideData` from any Chinese brew or dedicated local sideData JSON document.
- * Supports `foundry*` keys inside mixed brew documents (`allowEntityKeys = false`) and both `foundry*`
- * and plain `foundry.json`-style keys (`spell`, `monster`, `item`, `feat`, ...) inside standalone
- * local sideData files such as `ours/foundry/*.json` (`allowEntityKeys = true`).
- * @param {{
- *   doc: Record<string, unknown> | null | undefined,
- *   wantTypes: Set<EntityType>,
- *   spellSideData: Raw5etoolsSideDataSpell[],
- *   monsterSideData: Raw5etoolsSideDataMonster[],
- *   entitySideDataByType: Partial<Record<GenericEntityType, Array<{ raw: Raw5etoolsSideDataGeneric, subprop?: string | null }>>>,
- *   allowEntityKeys?: boolean,
- * }} params
+ * Canonicalize a source code through `catalog/source-aliases.json`.
+ * @param {unknown} rawSource
+ * @param {ReadonlyMap<string, string>} aliasMap
+ * @returns {string}
  */
-export function collectChineseSideDataFromDoc({
-  doc,
-  wantTypes,
-  spellSideData,
-  monsterSideData,
-  entitySideDataByType,
-  allowEntityKeys = false,
-}) {
-  if (!doc || typeof doc !== "object") return;
-
-  if (wantTypes.has("spell")) {
-    const spellKeys = allowEntityKeys ? ["foundrySpell", "spell"] : ["foundrySpell"];
-    for (const k of spellKeys) {
-      const list = doc[k];
-      if (!Array.isArray(list)) continue;
-      for (const sd of list) {
-        if (sd && typeof sd === "object" && !Array.isArray(sd)) {
-          spellSideData.push(/** @type {Raw5etoolsSideDataSpell} */ (sd));
-        }
-      }
-    }
-  }
-
-  if (wantTypes.has("monster")) {
-    const monsterKeys = allowEntityKeys ? ["foundryMonster", "monster"] : ["foundryMonster"];
-    for (const k of monsterKeys) {
-      const list = doc[k];
-      if (!Array.isArray(list)) continue;
-      for (const sd of list) {
-        if (sd && typeof sd === "object" && !Array.isArray(sd)) {
-          monsterSideData.push(/** @type {Raw5etoolsSideDataMonster} */ (sd));
-        }
-      }
-    }
-
-    const featureKeys = allowEntityKeys
-      ? [...BREW_MONSTER_FEATURE_SIDE_KEYS, ...STANDALONE_MONSTER_FEATURE_SIDE_KEYS]
-      : BREW_MONSTER_FEATURE_SIDE_KEYS;
-    for (const k of featureKeys) {
-      const list = doc[k];
-      if (!Array.isArray(list)) continue;
-      for (const rawFeat of list) {
-        if (!rawFeat || typeof rawFeat !== "object" || Array.isArray(rawFeat)) continue;
-        const wrapped = normalizeMonsterFeatureSideData(/** @type {Record<string, unknown>} */ (rawFeat));
-        if (wrapped) monsterSideData.push(wrapped);
-      }
-    }
-  }
-
-  collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes });
-  if (allowEntityKeys) {
-    const plainSpecs = Object.entries(STANDALONE_SIDE_DATA_ENTITY_PROP_MAP).map(([key, val]) => ({
-      key,
-      prop: val.prop,
-      subprop: val.subprop,
-    }));
-    collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs: plainSpecs });
-  }
+function canonicalizeSource(rawSource, aliasMap) {
+  const trimmed = typeof rawSource === "string" ? rawSource.trim() : "";
+  if (!trimmed) return "";
+  return aliasMap.get(normalizeKeyPart(trimmed)) ?? trimmed;
 }
 
 /**
- * Push generic entities from a parsed JSON document into `entitiesByType` for requested types.
- * Handles qualifier seed types (`class`, `subclass`, `race`, `deck`) when dependent child types
- * (`classFeature`, `subclassFeature`) need cross-language name mapping.
- * @param {{
- *   doc: Record<string, unknown> | null | undefined,
- *   entitiesByType: Partial<Record<GenericEntityType, LoadedEntityRecord[]>>,
- *   wantTypes: Set<EntityType>,
- *   seedTypes: Set<EntityType>,
- *   library: LibraryKind | "english",
- *   sourcesList?: unknown,
- *   fallbackEdition?: string | null,
- * }} params
+ * Build a deterministic Foundry sideData lookup from `integrations/foundry.json`.
+ * Supports both exact `inlineByEntityId[entity.id]` and matched `standaloneSidecars`.
+ * @param {UniFoundryIntegrations | null} integrations
+ * @param {ReadonlyMap<string, string>} aliasMap
  */
-function collectGenericEntitiesFromDoc({
-  doc,
-  entitiesByType,
-  wantTypes,
-  seedTypes,
-  library,
-  sourcesList = null,
-  fallbackEdition = null,
-}) {
-  if (!doc || typeof doc !== "object") return;
+function createFoundrySideDataIndex(integrations, aliasMap) {
+  const inlineByEntityId = integrations?.inlineByEntityId && typeof integrations.inlineByEntityId === "object"
+    ? integrations.inlineByEntityId
+    : {};
 
-  for (const [arrayKey, mapping] of Object.entries(JSON_ARRAY_PROP_TO_ENTITY)) {
-    if (!wantTypes.has(mapping.prop) && !seedTypes.has(mapping.prop)) continue;
-    const list = doc[arrayKey];
-    if (!Array.isArray(list) || list.length === 0) continue;
+  /** @type {Map<string, Record<string, unknown>>} */
+  const exactMap = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const qualifiedMap = new Map();
 
-    let target = entitiesByType[mapping.prop];
-    if (!target) {
-      target = [];
-      entitiesByType[mapping.prop] = target;
+  /**
+   * @param {Map<string, Record<string, unknown>>} map
+   * @param {string} key
+   * @param {Record<string, unknown>} data
+   */
+  const putMerged = (map, key, data) => {
+    map.set(key, mergeSideDataDefinitions(map.get(key), data) ?? data);
+  };
+
+  const sidecars = Array.isArray(integrations?.standaloneSidecars) ? integrations.standaloneSidecars : [];
+  for (const entry of sidecars) {
+    if (!entry || typeof entry !== "object") continue;
+    const rawProp = typeof entry.foundryProp === "string" ? entry.foundryProp : "";
+    const rawData = entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)
+      ? /** @type {Record<string, unknown>} */ (entry.data)
+      : null;
+    if (!rawProp || !rawData) continue;
+
+    /** @type {EntityType | undefined} */
+    let prop;
+    /** @type {Record<string, unknown> | null} */
+    let data = rawData;
+
+    if (MONSTER_FEATURE_SIDECAR_PROPS.has(rawProp)) {
+      prop = "monster";
+      data = normalizeMonsterFeatureSidecar(rawData);
+    } else {
+      prop = FOUNDRY_PROP_TO_ENTITY[rawProp];
     }
+    if (!prop || !data) continue;
 
-    for (const raw of list) {
-      if (!raw || typeof raw !== "object") continue;
-      const obj = /** @type {Record<string, unknown>} */ (raw);
-      const effectiveSource = obj.source
-        ?? (mapping.subprop === "magicvariant" && obj.inherits && typeof obj.inherits === "object"
-          ? (/** @type {Record<string, unknown>} */ (obj.inherits)).source
-          : undefined);
-      const sourceMeta = sourcesList
-        ? findSourceMeta(sourcesList, effectiveSource, fallbackEdition)
-        : (fallbackEdition ? { edition: fallbackEdition } : null);
-      target.push({
-        raw: obj,
-        prop: mapping.prop,
-        subprop: mapping.subprop,
-        library,
-        sourceMeta,
-      });
-    }
-  }
-}
+    const source = canonicalizeSource(data.source, aliasMap);
+    if (!source) continue;
+    const srcNorm = normalizeKeyPart(source);
+    const names = [data.name, data.ENG_name]
+      .filter(v => typeof v === "string" && v.trim())
+      .map(v => normalizeKeyPart(v));
+    if (names.length === 0) continue;
 
-/**
- * Determine auxiliary entity types needed purely to resolve cross-language parent qualifiers
- * even if the caller only requested child entities (e.g. `subclassFeature` without `class`/`subclass`).
- * @param {Set<EntityType>} wantTypes
- * @returns {Set<EntityType>}
- */
-function resolveQualifierSeedTypes(wantTypes) {
-  /** @type {Set<EntityType>} */
-  const seeds = new Set();
-  if (wantTypes.has("subclass") || wantTypes.has("classFeature") || wantTypes.has("subclassFeature")) {
-    seeds.add("class");
-  }
-  if (wantTypes.has("subclassFeature")) {
-    seeds.add("subclass");
-  }
-  return seeds;
-}
+    const classNorm = normalizeKeyPart(data.className);
+    const subNorm = normalizeKeyPart(data.subclassShortName ?? data.shortName);
+    const levelVal = typeof data.level === "number" && Number.isInteger(data.level) ? String(data.level) : "";
 
-/**
- * Report progress safely.
- * @param {((p: SnapshotBuildProgress) => void) | undefined} onProgress
- * @param {string} stage
- * @param {number} current
- * @param {number} total
- * @param {string} [message]
- */
-function reportProgress(onProgress, stage, current, total, message) {
-  if (typeof onProgress === "function") {
-    onProgress({ stage, current, total, ...(message ? { message } : {}) });
-  }
-}
-
-/**
- * Read entities from an opened 5etools ZIP archive (`site.zip` or `english-src.zip`).
- * Single-pass ZIP handle ensures fast execution in both Node and browser environments.
- * @param {{
- *   archive: ZipArchiveReader,
- *   wantTypes: Set<EntityType>,
- *   seedTypes: Set<EntityType>,
- *   library: LibraryKind | "english",
- *   stageLabel: string,
- *   onProgress?: (progress: SnapshotBuildProgress) => void,
- * }} params
- */
-async function readEntitiesFromZipArchive({ archive, wantTypes, seedTypes, library, stageLabel, onProgress }) {
-  /** @type {LoadedSpellRecord[]} */
-  const spells = [];
-  /** @type {Raw5etoolsSideDataSpell[]} */
-  const spellSideData = [];
-  /** @type {LoadedMonsterRecord[]} */
-  const monsters = [];
-  /** @type {Raw5etoolsMonsterTemplate[]} */
-  const monsterTemplates = [];
-  /** @type {Raw5etoolsLegendaryGroup[]} */
-  const legendaryGroups = [];
-  /** @type {Raw5etoolsSideDataMonster[]} */
-  const monsterSideData = [];
-  const entitiesByType = createEmptyEntitiesMap();
-  const entitySideDataByType = createEmptyEntitySideDataMap();
-
-  const entryList = archive.listEntries();
-  const detectedPrefix = detectDataZipPrefix(entryList, "data/books.json", false);
-  if (detectedPrefix === null) {
-    const isFlattenedShardZip = entryList.includes("meta.json")
-      && entryList.some(entry => /^[0-9a-f]{2}\.json$/i.test(entry));
-    const err = new Error(
-      isFlattenedShardZip
-        ? 'Archive is a flattened lookup shard bundle (such as "english-originals.zip"), not a 5etools-src archive containing "data/...".'
-        : 'ZIP archive does not contain 5etools "data/..." JSON files (expected e.g. "data/spells/index.json" or "data/bestiary/index.json").',
-    );
-    err.name = "Invalid5etoolsZipError";
-    throw err;
-  }
-  const prefix = detectedPrefix;
-  const books = await readBooksAndAdventuresFromZip(archive, prefix);
-
-  const wantSpell = wantTypes.has("spell");
-  const wantMonster = wantTypes.has("monster");
-  const wantClassFamily = wantTypes.has("class")
-    || wantTypes.has("subclass")
-    || wantTypes.has("classFeature")
-    || wantTypes.has("subclassFeature")
-    || seedTypes.has("class")
-    || seedTypes.has("subclass");
-
-  const activeSingleFiles = Object.entries(SINGLE_FILE_ENTITY_SPECS).filter(([relPath, specs]) =>
-    archive.has(`${prefix}${relPath}`) && specs.some(s => wantTypes.has(s.prop) || seedTypes.has(s.prop)),
-  );
-
-  let completed = 0;
-  const approxTotal = (wantSpell ? 1 : 0) + (wantMonster ? 1 : 0) + (wantClassFamily ? 1 : 0) + activeSingleFiles.length;
-
-  if (wantSpell && archive.has(`${prefix}data/spells/index.json`)) {
-    const spellIndex = /** @type {Record<string, string>} */ (
-      await archive.readJson(`${prefix}data/spells/index.json`)
-    );
-    const fileNames = [...new Set(Object.values(spellIndex))].sort();
-    for (const fileName of fileNames) {
-      const doc = await archive.readJson(`${prefix}data/spells/${fileName}`);
-      for (const raw of doc?.spell ?? []) {
-        spells.push({ raw, library, sourceMeta: null });
+    for (const nm of new Set(names)) {
+      if (classNorm) {
+        const qKey = `${prop}|${srcNorm}|${classNorm}|${subNorm}|${levelVal}|${nm}`;
+        putMerged(qualifiedMap, qKey, data);
       }
-    }
-    if (library === "english" && archive.has(`${prefix}data/spells/foundry.json`)) {
-      const sideDoc = await archive.readJson(`${prefix}data/spells/foundry.json`);
-      spellSideData.push(...(/** @type {Raw5etoolsSideDataSpell[]} */ (sideDoc?.spell ?? [])));
-    }
-    completed += 1;
-    reportProgress(onProgress, stageLabel, completed, Math.max(1, approxTotal), "spells");
-  }
-
-  if (wantMonster && archive.has(`${prefix}data/bestiary/index.json`)) {
-    const bestiaryIndex = /** @type {Record<string, string>} */ (
-      await archive.readJson(`${prefix}data/bestiary/index.json`)
-    );
-    const fileNames = [...new Set(Object.values(bestiaryIndex))].sort();
-    for (const fileName of fileNames) {
-      const doc = await archive.readJson(`${prefix}data/bestiary/${fileName}`);
-      for (const raw of doc?.monster ?? []) {
-        monsters.push({ raw, library, sourceMeta: null });
-      }
-    }
-    if (archive.has(`${prefix}data/bestiary/template.json`)) {
-      const tplDoc = await archive.readJson(`${prefix}data/bestiary/template.json`);
-      monsterTemplates.push(...(/** @type {Raw5etoolsMonsterTemplate[]} */ (tplDoc?.monsterTemplate ?? [])));
-    }
-    if (archive.has(`${prefix}data/bestiary/legendarygroups.json`)) {
-      const legDoc = await archive.readJson(`${prefix}data/bestiary/legendarygroups.json`);
-      legendaryGroups.push(...(/** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? [])));
-    }
-    if (library === "english" && archive.has(`${prefix}data/bestiary/foundry.json`)) {
-      const sideDoc = await archive.readJson(`${prefix}data/bestiary/foundry.json`);
-      monsterSideData.push(...(/** @type {Raw5etoolsSideDataMonster[]} */ (sideDoc?.monster ?? [])));
-    }
-    completed += 1;
-    reportProgress(onProgress, stageLabel, completed, Math.max(1, approxTotal), "bestiary");
-  }
-
-  if (wantClassFamily && archive.has(`${prefix}data/class/index.json`)) {
-    const classIndex = /** @type {Record<string, string>} */ (
-      await archive.readJson(`${prefix}data/class/index.json`)
-    );
-    const fileNames = [...new Set(Object.values(classIndex))].sort();
-    for (const fileName of fileNames) {
-      const rel = `${prefix}data/class/${fileName}`;
-      if (!archive.has(rel)) continue;
-      const doc = await archive.readJson(rel);
-      collectGenericEntitiesFromDoc({ doc, entitiesByType, wantTypes, seedTypes, library });
-    }
-    completed += 1;
-    reportProgress(onProgress, stageLabel, completed, Math.max(1, approxTotal), "classes");
-  }
-
-  for (const [relPath] of activeSingleFiles) {
-    const doc = await archive.readJson(`${prefix}${relPath}`);
-    collectGenericEntitiesFromDoc({ doc, entitiesByType, wantTypes, seedTypes, library });
-    completed += 1;
-    reportProgress(onProgress, stageLabel, completed, Math.max(1, approxTotal), relPath);
-  }
-
-  if (library === "english") {
-    for (const [relPath, specs] of Object.entries(ENGLISH_FOUNDRY_SIDE_DATA_SPECS)) {
-      if (!specs.some(s => wantTypes.has(s.prop))) continue;
-      if (!archive.has(`${prefix}${relPath}`)) continue;
-      const sideDoc = await archive.readJson(`${prefix}${relPath}`);
-      collectGenericSideDataFromDoc({ doc: sideDoc, entitySideDataByType, wantTypes, specs });
+      putMerged(exactMap, `${prop}|${srcNorm}|${nm}`, data);
     }
   }
 
   return {
-    books,
-    spells,
-    spellSideData,
-    monsters,
-    monsterTemplates,
-    legendaryGroups,
-    monsterSideData,
-    entitiesByType,
-    entitySideDataByType,
+    /**
+     * Resolve combined standalone + inline Foundry sideData for one `UniRecord`.
+     * @param {{
+     *   prop: EntityType,
+     *   uni: UniRecord,
+     *   className?: string | null,
+     *   subclassShortName?: string | null,
+     * }} params
+     * @returns {Record<string, unknown> | null}
+     */
+    resolve({ prop, uni, className = null, subclassShortName = null }) {
+      const srcNorm = normalizeKeyPart(uni.meta?.source);
+      const enNorm = normalizeKeyPart(uni.text?.en?.name);
+      const zhNorm = normalizeKeyPart(uni.text?.zh?.name);
+      const levelVal = typeof uni.stats?.level === "number" && Number.isInteger(uni.stats.level)
+        ? String(uni.stats.level)
+        : "";
+      const classNorm = normalizeKeyPart(className);
+      const subNorm = normalizeKeyPart(subclassShortName);
+
+      /** @type {Record<string, unknown> | null} */
+      let external = null;
+      const candidateNames = [...new Set([enNorm, zhNorm].filter(Boolean))];
+      for (const nm of candidateNames) {
+        if (classNorm) {
+          const qExact = qualifiedMap.get(`${prop}|${srcNorm}|${classNorm}|${subNorm}|${levelVal}|${nm}`);
+          if (qExact) external = mergeSideDataDefinitions(external, qExact);
+          else if (subNorm) {
+            const qNoSub = qualifiedMap.get(`${prop}|${srcNorm}|${classNorm}||${levelVal}|${nm}`);
+            if (qNoSub) external = mergeSideDataDefinitions(external, qNoSub);
+          }
+        }
+        if (!external) {
+          const direct = exactMap.get(`${prop}|${srcNorm}|${nm}`);
+          if (direct) external = mergeSideDataDefinitions(external, direct);
+        }
+      }
+
+      const rawInline = inlineByEntityId[uni.id];
+      const inline = rawInline && typeof rawInline === "object"
+        ? extractInlineSideData(rawInline)
+        : null;
+
+      return mergeSideDataDefinitions(external, inline);
+    },
   };
 }
 
 /**
- * Load all requested local Chinese 5etools entity datasets from any `VirtualSourceFS`
- * (Node disk directory or browser `File[]` / DirectoryHandle).
+ * Discover relative JSON file paths for a partitioned domain under `entities/<domain>/`.
+ * Uses `entities/<domain>/index.json` when available, otherwise falls back to listing `entities/<domain>/<subdir>`.
+ * @param {VirtualSourceFS} fs
+ * @param {string} domain
+ * @param {string} fallbackSubdir
+ * @returns {Promise<string[]>}
+ */
+async function discoverPartitionFiles(fs, domain, fallbackSubdir) {
+  const indexRel = `entities/${domain}/index.json`;
+  if (await fs.hasFile(indexRel)) {
+    try {
+      const idx = parseJsonText(await fs.readText(indexRel));
+      if (Array.isArray(idx)) {
+        /** @type {Set<string>} */
+        const files = new Set();
+        for (const row of idx) {
+          if (typeof row?.file === "string" && row.file.trim()) {
+            const rel = row.file.startsWith("entities/")
+              ? row.file
+              : `entities/${domain}/${row.file.replace(/^\/+/, "")}`;
+            files.add(rel);
+          }
+        }
+        if (files.size > 0) {
+          return [...files].sort(compareCodePoints);
+        }
+      }
+    } catch {
+      // Fall through to directory listing
+    }
+  }
+  return (await fs.listJsonFiles(`entities/${domain}/${fallbackSubdir}`)).sort(compareCodePoints);
+}
+
+/**
+ * Extract `UniRecord[]` from either a bare JSON array or `{ records: UniRecord[] }`.
+ * @param {unknown} doc
+ * @returns {UniRecord[]}
+ */
+function extractRecordsArray(doc) {
+  if (Array.isArray(doc)) return /** @type {UniRecord[]} */ (doc);
+  if (doc && typeof doc === "object" && Array.isArray((/** @type {Record<string, unknown>} */ (doc)).records)) {
+    return /** @type {UniRecord[]} */ ((/** @type {Record<string, unknown>} */ (doc)).records);
+  }
+  return [];
+}
+
+/**
+ * Load a unified `5etools-uni` corpus directory (`KuroNeko/local-5etools`) from any `VirtualSourceFS`
+ * (Node disk directory or browser `FileList` / `FileSystemDirectoryHandle`).
  * @param {{
  *   fs: VirtualSourceFS,
  *   entityTypes?: readonly EntityType[] | "all",
- *   sideDataDirs?: readonly string[],
- *   sideDataFiles?: readonly string[],
  *   recipeDirs?: readonly string[],
  *   recipeFiles?: readonly string[],
  *   onProgress?: (progress: SnapshotBuildProgress) => void,
  * }} options
- * @returns {Promise<LoadedChineseDataset>}
+ * @returns {Promise<LoadedUniCorpusDataset>}
  */
-export async function loadChineseDatasetFromFS({
+export async function loadUniCorpusFromFS({
   fs,
   entityTypes = ALL_ENTITY_TYPES,
-  sideDataDirs = LOCAL_CHINESE_SIDE_DATA_DIRS,
-  sideDataFiles = LOCAL_CHINESE_SIDE_DATA_FILES,
-  recipeDirs = LOCAL_CHINESE_RECIPE_DIRS,
-  recipeFiles = LOCAL_CHINESE_RECIPE_FILES,
+  recipeDirs = LOCAL_CORPUS_RECIPE_DIRS,
+  recipeFiles = LOCAL_CORPUS_RECIPE_FILES,
   onProgress,
 }) {
   const wantTypes = resolveEntityTypeSet(entityTypes);
-  const seedTypes = resolveQualifierSeedTypes(wantTypes);
 
-  if (!(await fs.hasFile("site.zip"))) {
-    throw new Error(`Missing Chinese site archive "site.zip" in "${fs.label}".`);
+  if (!(await fs.hasFile("catalog/sources.json"))) {
+    throw new Error(`Missing 5etools-uni source catalog "catalog/sources.json" in "${fs.label}".`);
   }
 
   /** @type {Array<{ label: string, sha256: string }>} */
@@ -841,326 +407,387 @@ export async function loadChineseDatasetFromFS({
   /** @type {SourceWarning[]} */
   const warnings = [];
 
-  reportProgress(onProgress, "read-chinese-site", 0, 1, "Reading site.zip");
-  const siteBytes = await fs.readBytes("site.zip");
-  signatureParts.push({ label: "site.zip", sha256: await sha256Hex(siteBytes) });
-
-  const siteArchive = fs.openZip
-    ? await fs.openZip("site.zip")
-    : await parseZipBytes(siteBytes);
-
-  /** @type {LoadedSpellRecord[]} */
-  let spells = [];
-  /** @type {Raw5etoolsSideDataSpell[]} */
-  let spellSideData = [];
-  /** @type {LoadedMonsterRecord[]} */
-  let monsters = [];
-  /** @type {Raw5etoolsMonsterTemplate[]} */
-  let monsterTemplates = [];
-  /** @type {Raw5etoolsLegendaryGroup[]} */
-  let legendaryGroups = [];
-  /** @type {Raw5etoolsSideDataMonster[]} */
-  let monsterSideData = [];
-  /** @type {Partial<Record<GenericEntityType, LoadedEntityRecord[]>>} */
-  let entitiesByType = createEmptyEntitiesMap();
-  const entitySideDataByType = createEmptyEntitySideDataMap();
-  /** @type {Raw5etoolsBookMeta[]} */
-  let books = [];
-  /** @type {SourceMetaRecord[]} */
-  const sourceMetas = [];
-  /** @type {import('../../../../types/recipes.d.ts').RuleRecipe[]} */
-  const recipes = [];
-
-  try {
-    const zipData = await readEntitiesFromZipArchive({
-      archive: siteArchive,
-      wantTypes,
-      seedTypes,
-      library: "official",
-      stageLabel: "read-chinese-site",
-      onProgress,
-    });
-    spells = zipData.spells;
-    monsters = zipData.monsters;
-    monsterTemplates = zipData.monsterTemplates;
-    legendaryGroups = zipData.legendaryGroups;
-    entitiesByType = zipData.entitiesByType;
-    books = zipData.books;
-  } finally {
-    await siteArchive.close();
+  /**
+   * Read and hash a UTF-8 JSON file from `fs`, returning `null` on missing or malformed JSON.
+   * @param {string} relPath
+   * @param {import('../../../../types/snapshot.d.ts').SourceWarningCode} [warningCode]
+   * @returns {Promise<any | null>}
+   */
+  async function readHashedJson(relPath, warningCode = "corpus-file-malformed") {
+    if (!(await fs.hasFile(relPath))) return null;
+    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
+    signatureParts.push({ label: relPath, sha256: await sha256Hex(rawText) });
+    try {
+      return JSON.parse(rawText);
+    } catch (error) {
+      warnings.push(sourceWarning(warningCode, relPath, error));
+      return null;
+    }
   }
 
-  // Brew fragments (`brew/manifest.json` -> `brew/<group>/<id>` without outer `{}`)
-  if (await fs.hasFile("brew/manifest.json")) {
-    const manifestText = await fs.readText("brew/manifest.json");
-    signatureParts.push({
-      label: "brew/manifest.json",
-      sha256: await sha256Hex(manifestText.replace(/^\uFEFF/, "")),
+  reportProgress(onProgress, "read-corpus-catalog", 0, 1, "Reading catalog & integrations");
+
+  const [rawSources, rawAliases, rawVocab, rawAuditManifest, rawFoundry] = await Promise.all([
+    readHashedJson("catalog/sources.json"),
+    readHashedJson("catalog/source-aliases.json"),
+    readHashedJson("catalog/vocabularies.json"),
+    readHashedJson("audit/manifest.json"),
+    readHashedJson("integrations/foundry.json", "foundry-integration-malformed"),
+  ]);
+
+  /** @type {UniCatalogSource[]} */
+  const catalogSources = Array.isArray(rawSources) ? rawSources : [];
+  /** @type {Map<string, UniCatalogSource>} */
+  const sourceByNormId = new Map();
+  for (const s of catalogSources) {
+    const norm = normalizeKeyPart(s?.id);
+    if (norm && !sourceByNormId.has(norm)) {
+      sourceByNormId.set(norm, s);
+    }
+  }
+
+  /** @type {UniSourceAliasEntry[]} */
+  const sourceAliases = Array.isArray(rawAliases) ? rawAliases : [];
+  /** @type {Map<string, string>} */
+  const aliasMap = new Map();
+  for (const item of sourceAliases) {
+    const aliasNorm = normalizeKeyPart(item?.alias);
+    const canonical = typeof item?.canonical === "string" ? item.canonical.trim() : "";
+    if (aliasNorm && canonical) {
+      aliasMap.set(aliasNorm, canonical);
+    }
+  }
+
+  /** @type {UniVocabularies} */
+  const vocabularies = rawVocab && typeof rawVocab === "object" && !Array.isArray(rawVocab) ? rawVocab : {};
+  const sideDataIndex = createFoundrySideDataIndex(
+    rawFoundry && typeof rawFoundry === "object" ? rawFoundry : null,
+    aliasMap,
+  );
+
+  /** @type {Partial<Record<EntityType, LoadedUniEntityItem[]>>} */
+  const recordsByType = {};
+  for (const prop of wantTypes) {
+    recordsByType[prop] = [];
+  }
+
+  /** @type {Set<string>} */
+  const seenIds = new Set();
+
+  /**
+   * Push one `UniRecord` into `recordsByType[prop]`, resolving `library` and `sideData`.
+   * @param {{
+   *   prop: EntityType,
+   *   subprop: string | null,
+   *   uni: UniRecord,
+   *   legendaryGroup?: UniRecord | null,
+   *   featureOwner?: { className: string | null, subclassName?: string | null },
+   *   parentSpeciesId?: string | null,
+   *   className?: string,
+   *   subclassShortName?: string,
+   * }} item
+   */
+  function addRecord({
+    prop,
+    subprop,
+    uni,
+    legendaryGroup = null,
+    featureOwner,
+    parentSpeciesId = null,
+    className,
+    subclassShortName,
+  }) {
+    if (!uni || typeof uni !== "object" || typeof uni.id !== "string" || !uni.id.trim()) return;
+    if (!uni.meta || typeof uni.meta.source !== "string" || !uni.meta.source.trim()) return;
+    if (seenIds.has(uni.id)) return;
+    seenIds.add(uni.id);
+
+    const sourceEntry = sourceByNormId.get(normalizeKeyPart(uni.meta.source)) ?? null;
+    const library = mapUniOriginToLibrary(uni.meta, sourceEntry);
+    const sideData = sideDataIndex.resolve({
+      prop,
+      uni,
+      className: className ?? featureOwner?.className ?? null,
+      subclassShortName: subclassShortName ?? null,
     });
-    const manifest = parseJsonText(manifestText);
-    const neededGroups = new Set();
-    for (const prop of [...wantTypes, ...seedTypes]) {
-      neededGroups.add(BREW_GROUP_FOR_ENTITY[prop]);
-    }
-    if (wantTypes.has("monster")) {
-      neededGroups.add("core");
-    }
 
-    const files = Array.isArray(manifest?.files) ? manifest.files : [];
-    const candidateReads = [];
-    for (const fileMeta of files) {
-      if (fileMeta?.ours) continue;
-      if (!Array.isArray(fileMeta?.groups)) continue;
-      for (const group of fileMeta.groups) {
-        if (neededGroups.has(group)) {
-          candidateReads.push({ fileMeta, group });
+    const target = recordsByType[prop];
+    if (!target) return;
+    target.push({
+      uni,
+      prop,
+      subprop,
+      library,
+      sideData,
+      ...(prop === "monster" ? { legendaryGroup } : {}),
+      ...(featureOwner ? { featureOwner } : {}),
+      ...(parentSpeciesId ? { parentSpeciesId } : {}),
+      ...(className ? { className } : {}),
+      ...(subclassShortName ? { subclassShortName } : {}),
+    });
+  }
+
+  const wantClassFamily = wantTypes.has("class")
+    || wantTypes.has("subclass")
+    || wantTypes.has("classFeature")
+    || wantTypes.has("subclassFeature");
+
+  const activeSingleDomains = SINGLE_DOMAIN_SPECS.filter(spec => wantTypes.has(spec.prop));
+  const totalDomainSteps = (wantTypes.has("spell") ? 1 : 0)
+    + (wantTypes.has("monster") ? 1 : 0)
+    + (wantTypes.has("item") ? 1 : 0)
+    + (wantClassFamily ? 1 : 0)
+    + activeSingleDomains.length;
+  let domainStep = 0;
+
+  // 1. Spells (`entities/spells/by-level/*.json`)
+  if (wantTypes.has("spell")) {
+    const files = await discoverPartitionFiles(fs, "spells", "by-level");
+    for (const relPath of files) {
+      const doc = await readHashedJson(relPath);
+      for (const rec of extractRecordsArray(doc)) {
+        if (rec?.kind === "spell") {
+          addRecord({ prop: "spell", subprop: null, uni: rec });
         }
       }
     }
+    domainStep += 1;
+    reportProgress(onProgress, "read-corpus-entities", domainStep, Math.max(1, totalDomainSteps), "spells");
+  }
 
-    /**
-     * Spell schools a third-party brew declares in its `brew/meta/<id>` document, read once per file. Unlike the
-     * brace-less `brew/<group>/<id>` fragments, the meta file is a complete JSON object.
-     * @type {Map<string, BrewSpellSchools | null>}
-     */
-    const brewSpellSchoolsByFile = new Map();
-    /**
-     * @param {{ id?: unknown }} fileMeta
-     * @returns {Promise<BrewSpellSchools | null>}
-     */
-    const readBrewSpellSchools = async fileMeta => {
-      const fileId = String(fileMeta.id);
-      const cached = brewSpellSchoolsByFile.get(fileId);
-      if (cached !== undefined) return cached;
-      const metaPath = `brew/meta/${fileId}`;
-      /** @type {BrewSpellSchools | null} */
-      let schools = null;
-      if (await fs.hasFile(metaPath)) {
-        const metaText = (await fs.readText(metaPath)).replace(/^\uFEFF/, "");
-        signatureParts.push({ label: metaPath, sha256: await sha256Hex(metaText) });
-        try {
-          schools = normalizeBrewSpellSchools(JSON.parse(metaText)?.spellSchools);
-        } catch (error) {
-          warnings.push(sourceWarning("brew-fragment-malformed", metaPath, error));
+  // 2. Monsters (`entities/monsters/by-type/*.json` + `entities/legendary-groups/records.json`)
+  if (wantTypes.has("monster")) {
+    /** @type {Map<string, UniRecord>} */
+    const legendaryGroupById = new Map();
+    const lgDoc = await readHashedJson("entities/legendary-groups/records.json");
+    for (const lg of extractRecordsArray(lgDoc)) {
+      if (lg && typeof lg.id === "string" && lg.id.trim()) {
+        legendaryGroupById.set(lg.id, lg);
+      }
+    }
+
+    const files = await discoverPartitionFiles(fs, "monsters", "by-type");
+    for (const relPath of files) {
+      const doc = await readHashedJson(relPath);
+      for (const rec of extractRecordsArray(doc)) {
+        if (rec?.kind === "monster") {
+          const lgId = typeof rec.meta?.legendaryGroupId === "string" ? rec.meta.legendaryGroupId : "";
+          const legendaryGroup = lgId ? legendaryGroupById.get(lgId) ?? null : null;
+          addRecord({ prop: "monster", subprop: null, uni: rec, legendaryGroup });
         }
       }
-      brewSpellSchoolsByFile.set(fileId, schools);
-      return schools;
+    }
+    domainStep += 1;
+    reportProgress(onProgress, "read-corpus-entities", domainStep, Math.max(1, totalDomainSteps), "monsters");
+  }
+
+  // 3. Items (`entities/items/by-kind/*.json`, preserving `magic-variant` as template entries without Cartesian expansion)
+  if (wantTypes.has("item")) {
+    /** @type {Readonly<Record<string, string>>} */
+    const itemKindToSubprop = {
+      item: "item",
+      "base-item": "baseitem",
+      "magic-variant": "magicvariant",
+    };
+    const files = await discoverPartitionFiles(fs, "items", "by-kind");
+    for (const relPath of files) {
+      const doc = await readHashedJson(relPath);
+      for (const rec of extractRecordsArray(doc)) {
+        const subprop = typeof rec?.kind === "string" ? itemKindToSubprop[rec.kind] : undefined;
+        if (!subprop) continue; // Skip `item-group`
+        addRecord({ prop: "item", subprop, uni: rec });
+      }
+    }
+    domainStep += 1;
+    reportProgress(onProgress, "read-corpus-entities", domainStep, Math.max(1, totalDomainSteps), "items");
+  }
+
+  // 4. Classes / Subclasses / Class Features / Subclass Features (`entities/classes/by-class/*.json`)
+  if (wantClassFamily) {
+    const files = await discoverPartitionFiles(fs, "classes", "by-class");
+    /** @type {UniRecord[]} */
+    const allClasses = [];
+    /** @type {UniRecord[]} */
+    const allSubclasses = [];
+    /** @type {UniRecord[]} */
+    const allClassFeatures = [];
+    /** @type {UniRecord[]} */
+    const allSubclassFeatures = [];
+
+    for (const relPath of files) {
+      const doc = await readHashedJson(relPath);
+      if (!doc || typeof doc !== "object") continue;
+      if (Array.isArray(doc.classes)) allClasses.push(...doc.classes);
+      if (Array.isArray(doc.subclasses)) allSubclasses.push(...doc.subclasses);
+      if (Array.isArray(doc.classFeatures)) allClassFeatures.push(...doc.classFeatures);
+      if (Array.isArray(doc.subclassFeatures)) allSubclassFeatures.push(...doc.subclassFeatures);
+    }
+
+    /** @type {Map<string, UniRecord>} */
+    const classById = new Map();
+    /** @type {Map<string, UniRecord>} */
+    const classBySlugSource = new Map();
+    /** @type {Map<string, UniRecord>} */
+    const classBySlug = new Map();
+    for (const cls of allClasses) {
+      if (!cls?.id) continue;
+      classById.set(cls.id, cls);
+      const parts = cls.id.split(":");
+      const slug = parts[2] ?? "";
+      const srcNorm = normalizeKeyPart(cls.meta?.source);
+      if (slug && srcNorm) classBySlugSource.set(`${slug}|${srcNorm}`, cls);
+      if (slug && !classBySlug.has(slug)) classBySlug.set(slug, cls);
+    }
+
+    /** @type {Map<string, UniRecord>} */
+    const subclassById = new Map();
+    for (const sub of allSubclasses) {
+      if (sub?.id) subclassById.set(sub.id, sub);
+    }
+
+    /**
+     * Resolve parent class record from `meta.owner`.
+     * @param {import('../../../../types/fiveetools.d.ts').UniOwnerRef | undefined} owner
+     * @returns {UniRecord | null}
+     */
+    const resolveParentClass = owner => {
+      if (!owner) return null;
+      if (owner.parentId && classById.has(owner.parentId)) {
+        return classById.get(owner.parentId) ?? null;
+      }
+      const slug = typeof owner.classSlug === "string" ? owner.classSlug : "";
+      const srcNorm = normalizeKeyPart(owner.classSource);
+      if (slug && srcNorm && classBySlugSource.has(`${slug}|${srcNorm}`)) {
+        return classBySlugSource.get(`${slug}|${srcNorm}`) ?? null;
+      }
+      if (slug && classBySlug.has(slug)) {
+        return classBySlug.get(slug) ?? null;
+      }
+      return null;
     };
 
-    let brewDone = 0;
-    for (const { fileMeta, group } of candidateReads) {
-      const relPath = `brew/${group}/${String(fileMeta.id)}`;
-      brewDone += 1;
-      if (!(await fs.hasFile(relPath))) continue;
+    if (wantTypes.has("class")) {
+      for (const cls of allClasses) {
+        addRecord({ prop: "class", subprop: null, uni: cls });
+      }
+    }
 
-      const chunkText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
-      signatureParts.push({
-        label: relPath,
-        sha256: await sha256Hex(chunkText),
+    if (wantTypes.has("subclass")) {
+      for (const sub of allSubclasses) {
+        const parentClass = resolveParentClass(sub.meta?.owner);
+        const className = parentClass?.text?.en?.name
+          || parentClass?.text?.zh?.name
+          || sub.meta?.owner?.classSlug
+          || undefined;
+        const subclassShortName = sub.text?.en?.shortName
+          || sub.text?.zh?.shortName
+          || sub.text?.en?.name
+          || sub.text?.zh?.name
+          || undefined;
+        addRecord({
+          prop: "subclass",
+          subprop: null,
+          uni: sub,
+          className,
+          subclassShortName,
+          featureOwner: {
+            className: parentClass?.text?.en?.name ?? null,
+          },
+        });
+      }
+    }
+
+    if (wantTypes.has("classFeature")) {
+      for (const cf of allClassFeatures) {
+        const parentClass = resolveParentClass(cf.meta?.owner);
+        const className = parentClass?.text?.en?.name
+          || parentClass?.text?.zh?.name
+          || cf.meta?.owner?.classSlug
+          || undefined;
+        addRecord({
+          prop: "classFeature",
+          subprop: null,
+          uni: cf,
+          className,
+          featureOwner: {
+            className: parentClass?.text?.en?.name ?? null,
+          },
+        });
+      }
+    }
+
+    if (wantTypes.has("subclassFeature")) {
+      for (const sf of allSubclassFeatures) {
+        const owner = sf.meta?.owner;
+        const parentSub = owner?.parentId ? subclassById.get(owner.parentId) ?? null : null;
+        const parentClass = resolveParentClass(parentSub?.meta?.owner ?? owner);
+        const className = parentClass?.text?.en?.name
+          || parentClass?.text?.zh?.name
+          || owner?.classSlug
+          || undefined;
+        const subclassShortName = parentSub?.text?.en?.shortName
+          || parentSub?.text?.zh?.shortName
+          || parentSub?.text?.en?.name
+          || parentSub?.text?.zh?.name
+          || owner?.subclassSlug
+          || undefined;
+        addRecord({
+          prop: "subclassFeature",
+          subprop: null,
+          uni: sf,
+          className,
+          subclassShortName,
+          featureOwner: {
+            className: parentClass?.text?.en?.name ?? null,
+            subclassName: parentSub?.text?.en?.name ?? null,
+          },
+        });
+      }
+    }
+
+    domainStep += 1;
+    reportProgress(onProgress, "read-corpus-entities", domainStep, Math.max(1, totalDomainSteps), "classes");
+  }
+
+  // 5. All single-file domains (`entities/<domain>/records.json`)
+  for (const spec of activeSingleDomains) {
+    const relPath = `entities/${spec.domain}/records.json`;
+    const doc = await readHashedJson(relPath);
+    for (const rec of extractRecordsArray(doc)) {
+      if (typeof rec?.kind !== "string") continue;
+      if (!Object.prototype.hasOwnProperty.call(spec.kindToSubprop, rec.kind)) continue;
+      const subprop = spec.kindToSubprop[rec.kind];
+      const parentSpeciesId = spec.prop === "race" && subprop === "subrace"
+        ? (typeof rec.meta?.owner?.parentId === "string" ? rec.meta.owner.parentId : null)
+        : null;
+      addRecord({
+        prop: spec.prop,
+        subprop: subprop ?? null,
+        uni: rec,
+        parentSpeciesId,
       });
-      collectSourceMetas(
-        sourceMetas,
-        fileMeta.sources,
-        "third-party",
-        group === "spell" ? await readBrewSpellSchools(fileMeta) : null,
-      );
-
-      let doc;
-      try {
-        doc = JSON.parse(`{${chunkText}}`);
-      } catch (error) {
-        warnings.push(sourceWarning("brew-fragment-malformed", relPath, error));
-        continue;
-      }
-
-      if (group === "spell" && wantTypes.has("spell")) {
-        for (const raw of /** @type {Raw5etoolsSpell[]} */ (doc?.spell ?? [])) {
-          spells.push({
-            raw,
-            library: "third-party",
-            sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
-          });
-        }
-      } else if (group === "monster" && wantTypes.has("monster")) {
-        for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
-          monsters.push({
-            raw,
-            library: "third-party",
-            sourceMeta: findSourceMeta(fileMeta.sources, raw?.source, fileMeta.edition ?? null),
-          });
-        }
-        for (const tpl of /** @type {Raw5etoolsMonsterTemplate[]} */ (doc?.monsterTemplate ?? [])) {
-          monsterTemplates.push(tpl);
-        }
-        for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
-          legendaryGroups.push(lg);
-        }
-      } else {
-        collectGenericEntitiesFromDoc({
-          doc,
-          entitiesByType,
-          wantTypes,
-          seedTypes,
-          library: "third-party",
-          sourcesList: fileMeta.sources,
-          fallbackEdition: fileMeta.edition ?? null,
-        });
-      }
-      collectChineseSideDataFromDoc({
-        doc,
-        wantTypes,
-        spellSideData,
-        monsterSideData,
-        entitySideDataByType,
-        allowEntityKeys: false,
-      });
-
-      if (brewDone % 50 === 0 || brewDone === candidateReads.length) {
-        reportProgress(onProgress, "read-chinese-brew", brewDone, candidateReads.length, relPath);
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
     }
+    domainStep += 1;
+    reportProgress(onProgress, "read-corpus-entities", domainStep, Math.max(1, totalDomainSteps), spec.domain);
   }
 
-  // Local `ours/brew/*.json` full JSON files
-  const oursFiles = (await fs.listJsonFiles("ours/brew")).sort();
-  let oursDone = 0;
-  for (const relPath of oursFiles) {
-    oursDone += 1;
-    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
-    signatureParts.push({
-      label: relPath,
-      sha256: await sha256Hex(rawText),
-    });
-
-    let doc;
-    try {
-      doc = JSON.parse(rawText);
-    } catch (error) {
-      warnings.push(sourceWarning("ours-brew-malformed", relPath, error));
-      continue;
-    }
-
-    const sourcesList = doc?._meta?.sources;
-    collectSourceMetas(sourceMetas, sourcesList, "ours", normalizeBrewSpellSchools(doc?._meta?.spellSchools));
-
-    if (wantTypes.has("spell")) {
-      for (const raw of /** @type {Raw5etoolsSpell[]} */ (doc?.spell ?? [])) {
-        spells.push({
-          raw,
-          library: "ours",
-          sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
-        });
-      }
-    }
-    if (wantTypes.has("monster")) {
-      for (const raw of /** @type {Raw5etoolsMonster[]} */ (doc?.monster ?? [])) {
-        monsters.push({
-          raw,
-          library: "ours",
-          sourceMeta: findSourceMeta(sourcesList, raw?.source, null),
-        });
-      }
-      for (const tpl of /** @type {Raw5etoolsMonsterTemplate[]} */ (doc?.monsterTemplate ?? [])) {
-        monsterTemplates.push(tpl);
-      }
-      for (const lg of /** @type {Raw5etoolsLegendaryGroup[]} */ (doc?.legendaryGroup ?? [])) {
-        legendaryGroups.push(lg);
-      }
-    }
-    collectGenericEntitiesFromDoc({
-      doc,
-      entitiesByType,
-      wantTypes,
-      seedTypes,
-      library: "ours",
-      sourcesList,
-    });
-    collectChineseSideDataFromDoc({
-      doc,
-      wantTypes,
-      spellSideData,
-      monsterSideData,
-      entitySideDataByType,
-      allowEntityKeys: false,
-    });
-
-    reportProgress(onProgress, "read-chinese-ours", oursDone, oursFiles.length, relPath);
-    await new Promise(resolve => setTimeout(resolve, 0));
-  }
-
-  // Dedicated local declarative sideData files (`ours/foundry/*.json`, `ours/sidedata/*.json`, `ours/foundry.json`, ...)
-  /** @type {Set<string>} */
-  const localSideDataPathSet = new Set();
-  for (const relFile of sideDataFiles) {
-    if (relFile && await fs.hasFile(relFile)) {
-      localSideDataPathSet.add(relFile);
-    }
-  }
-  for (const relDir of sideDataDirs) {
-    if (!relDir) continue;
-    for (const relFile of await fs.listJsonFiles(relDir)) {
-      localSideDataPathSet.add(relFile);
-    }
-  }
-
-  const localSideDataPaths = [...localSideDataPathSet].sort();
-  let sideDone = 0;
-  for (const relPath of localSideDataPaths) {
-    sideDone += 1;
-    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
-    signatureParts.push({
-      label: relPath,
-      sha256: await sha256Hex(rawText),
-    });
-
-    let doc;
-    try {
-      doc = JSON.parse(rawText);
-    } catch (error) {
-      warnings.push(sourceWarning("side-data-malformed", relPath, error));
-      continue;
-    }
-
-    collectSourceMetas(sourceMetas, doc?._meta?.sources, "ours");
-    collectChineseSideDataFromDoc({
-      doc,
-      wantTypes,
-      spellSideData,
-      monsterSideData,
-      entitySideDataByType,
-      allowEntityKeys: true,
-    });
-
-    reportProgress(onProgress, "read-chinese-sidedata", sideDone, localSideDataPaths.length, relPath);
-    await new Promise(resolve => setTimeout(resolve, 0));
-  }
-
+  // 6. Optional local declarative `RuleRecipe[]` files under `custom/recipes(.json|/*.json)`
+  /** @type {RuleRecipe[]} */
+  const recipes = [];
   /** @type {Set<string>} */
   const recipePaths = new Set();
   for (const relFile of recipeFiles) {
     if (relFile && await fs.hasFile(relFile)) recipePaths.add(relFile);
   }
   for (const relDir of recipeDirs) {
+    if (!relDir) continue;
     for (const relFile of await fs.listJsonFiles(relDir)) {
       recipePaths.add(relFile);
     }
   }
-  const sortedRecipePaths = [...recipePaths].sort();
-  for (const relPath of sortedRecipePaths) {
-    const rawText = (await fs.readText(relPath)).replace(/^\uFEFF/, "");
-    signatureParts.push({
-      label: relPath,
-      sha256: await sha256Hex(rawText),
-    });
-    let parsedDoc;
-    try {
-      parsedDoc = JSON.parse(rawText);
-    } catch (error) {
-      warnings.push(sourceWarning("recipe-file-malformed", relPath, error));
-      continue;
-    }
+  for (const relPath of [...recipePaths].sort(compareCodePoints)) {
+    const parsedDoc = await readHashedJson(relPath, "recipe-file-malformed");
+    if (!parsedDoc) continue;
     const validation = validateRecipeList(parsedDoc, { requireBilingual: false });
     recipes.push(...validation.validRecipes);
     for (const err of validation.errors) {
@@ -1168,226 +795,25 @@ export async function loadChineseDatasetFromFS({
     }
   }
 
-  signatureParts.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
-  const sigInput = signatureParts.map(part => `${part.label}:${part.sha256}\n`).join("");
-  const inputSignature = await sha256Hex(sigInput);
+  signatureParts.sort((a, b) => compareCodePoints(a.label, b.label));
+  const inputSignature = await sha256Hex(
+    signatureParts.map(part => `${part.label}:${part.sha256}\n`).join(""),
+  );
 
   return {
-    spells,
-    spellSideData,
-    monsters,
-    monsterTemplates,
-    legendaryGroups,
-    monsterSideData,
-    entitiesByType,
-    entitySideDataByType,
+    recordsByType,
+    catalogSources,
+    sourceAliases,
+    vocabularies,
     recipes,
-    books,
-    sourceMetas,
     warnings,
     meta: {
-      kind: "local-5etools-zh",
+      kind: "5etools-uni",
       dirPath: fs.label,
       inputSignature,
-    },
-  };
-}
-
-/**
- * Load English upstream 5etools data for requested entity types from either a local ZIP archive,
- * raw ZIP bytes, a pinned GitHub repo/rev, or offline-empty mode (`offline: true`).
- * @param {{
- *   zipArchive?: ZipArchiveReader | null,
- *   zipBytes?: Uint8Array | null,
- *   zipMeta?: { archivePath?: string | null, archiveSha256?: string | null } | null,
- *   repo?: string,
- *   rev?: string,
- *   fetchImpl?: typeof fetch,
- *   concurrency?: number,
- *   entityTypes?: readonly EntityType[] | "all",
- *   offline?: boolean,
- *   onProgress?: (progress: SnapshotBuildProgress) => void,
- * }} [options]
- * @returns {Promise<LoadedEnglishDataset>}
- */
-export async function loadEnglishDataset({
-  zipArchive = null,
-  zipBytes = null,
-  zipMeta = null,
-  repo = DEFAULT_ENGLISH_REPO,
-  rev = DEFAULT_ENGLISH_REV,
-  fetchImpl = globalThis.fetch,
-  concurrency = 6,
-  entityTypes = ALL_ENTITY_TYPES,
-  offline = false,
-  onProgress,
-} = {}) {
-  const wantTypes = resolveEntityTypeSet(entityTypes);
-  const seedTypes = resolveQualifierSeedTypes(wantTypes);
-
-  if (zipArchive || zipBytes) {
-    const ownedArchive = zipArchive ? null : await parseZipBytes(/** @type {Uint8Array} */ (zipBytes));
-    const archive = zipArchive ?? /** @type {ZipArchiveReader} */ (ownedArchive);
-    try {
-      const archiveSha256 = zipMeta?.archiveSha256 ?? (zipBytes ? await sha256Hex(zipBytes) : null);
-      const zipData = await readEntitiesFromZipArchive({
-        archive,
-        wantTypes,
-        seedTypes,
-        library: "english",
-        stageLabel: "read-english-zip",
-        onProgress,
-      });
-      return {
-        ...zipData,
-        warnings: [],
-        meta: {
-          kind: "local-zip",
-          archivePath: zipMeta?.archivePath ?? null,
-          archiveSha256,
-        },
-      };
-    } finally {
-      if (ownedArchive) {
-        await ownedArchive.close();
-      }
-    }
-  }
-
-  if (offline) {
-    return {
-      spells: [],
-      spellSideData: [],
-      monsters: [],
-      monsterTemplates: [],
-      legendaryGroups: [],
-      monsterSideData: [],
-      entitiesByType: createEmptyEntitiesMap(),
-      entitySideDataByType: createEmptyEntitySideDataMap(),
-      books: [],
-      warnings: [],
-      meta: { kind: "offline-none" },
-    };
-  }
-
-  if (!VALID_REPO_RE.test(repo)) {
-    throw new Error(`Invalid GitHub repository "${repo}". Expected "owner/repo".`);
-  }
-  if (!VALID_REV_RE.test(rev)) {
-    throw new Error(`Invalid GitHub revision "${rev}".`);
-  }
-  if (typeof fetchImpl !== "function") {
-    throw new Error("Fetch API is unavailable to fetch remote English 5etools data.");
-  }
-
-  const baseUrl = `https://raw.githubusercontent.com/${repo}/${rev}`;
-  const wantSpell = wantTypes.has("spell");
-  const wantMonster = wantTypes.has("monster");
-  const wantClassFamily = wantTypes.has("class")
-    || wantTypes.has("subclass")
-    || wantTypes.has("classFeature")
-    || wantTypes.has("subclassFeature")
-    || seedTypes.has("class")
-    || seedTypes.has("subclass");
-
-  const [booksDoc, advsDoc, spellIndex, spellSideDoc, bestiaryIndex, tplDoc, legDoc, monsterSideDoc, classIndex] = await Promise.all([
-    fetchJson(`${baseUrl}/data/books.json`, fetchImpl, true),
-    fetchJson(`${baseUrl}/data/adventures.json`, fetchImpl, true),
-    wantSpell ? fetchJson(`${baseUrl}/data/spells/index.json`, fetchImpl, false) : Promise.resolve(null),
-    wantSpell ? fetchJson(`${baseUrl}/data/spells/foundry.json`, fetchImpl, true) : Promise.resolve(null),
-    wantMonster ? fetchJson(`${baseUrl}/data/bestiary/index.json`, fetchImpl, true) : Promise.resolve(null),
-    wantMonster ? fetchJson(`${baseUrl}/data/bestiary/template.json`, fetchImpl, true) : Promise.resolve(null),
-    wantMonster ? fetchJson(`${baseUrl}/data/bestiary/legendarygroups.json`, fetchImpl, true) : Promise.resolve(null),
-    wantMonster ? fetchJson(`${baseUrl}/data/bestiary/foundry.json`, fetchImpl, true) : Promise.resolve(null),
-    wantClassFamily ? fetchJson(`${baseUrl}/data/class/index.json`, fetchImpl, true) : Promise.resolve(null),
-  ]);
-
-  /** @type {LoadedSpellRecord[]} */
-  const spells = [];
-  if (wantSpell && spellIndex && typeof spellIndex === "object") {
-    const fileNames = [...new Set(Object.values(/** @type {Record<string, string>} */ (spellIndex)))].sort();
-    const docs = await mapWithConcurrency(fileNames, concurrency, fileName =>
-      fetchJson(`${baseUrl}/data/spells/${fileName}`, fetchImpl, false),
-    );
-    for (const doc of docs) {
-      for (const raw of doc?.spell ?? []) {
-        spells.push({ raw, library: "english", sourceMeta: null });
-      }
-    }
-  }
-
-  /** @type {LoadedMonsterRecord[]} */
-  const monsters = [];
-  if (wantMonster && bestiaryIndex && typeof bestiaryIndex === "object") {
-    const fileNames = [...new Set(Object.values(/** @type {Record<string, string>} */ (bestiaryIndex)))].sort();
-    const docs = await mapWithConcurrency(fileNames, concurrency, fileName =>
-      fetchJson(`${baseUrl}/data/bestiary/${fileName}`, fetchImpl, false),
-    );
-    for (const doc of docs) {
-      for (const raw of doc?.monster ?? []) {
-        monsters.push({ raw, library: "english", sourceMeta: null });
-      }
-    }
-  }
-
-  const entitiesByType = createEmptyEntitiesMap();
-  if (wantClassFamily && classIndex && typeof classIndex === "object") {
-    const fileNames = [...new Set(Object.values(/** @type {Record<string, string>} */ (classIndex)))].sort();
-    const docs = await mapWithConcurrency(fileNames, concurrency, fileName =>
-      fetchJson(`${baseUrl}/data/class/${fileName}`, fetchImpl, true),
-    );
-    for (const doc of docs) {
-      if (doc) {
-        collectGenericEntitiesFromDoc({ doc, entitiesByType, wantTypes, seedTypes, library: "english" });
-      }
-    }
-  }
-
-  const singleFiles = Object.entries(SINGLE_FILE_ENTITY_SPECS).filter(([, specs]) =>
-    specs.some(s => wantTypes.has(s.prop) || seedTypes.has(s.prop)),
-  );
-  if (singleFiles.length > 0) {
-    const docs = await mapWithConcurrency(singleFiles, concurrency, async ([relPath]) =>
-      fetchJson(`${baseUrl}/${relPath}`, fetchImpl, true),
-    );
-    for (const doc of docs) {
-      if (doc) {
-        collectGenericEntitiesFromDoc({ doc, entitiesByType, wantTypes, seedTypes, library: "english" });
-      }
-    }
-  }
-
-  const entitySideDataByType = createEmptyEntitySideDataMap();
-  const activeSideDataSpecs = Object.entries(ENGLISH_FOUNDRY_SIDE_DATA_SPECS).filter(([, specs]) =>
-    specs.some(s => wantTypes.has(s.prop)),
-  );
-  if (activeSideDataSpecs.length > 0) {
-    const sideDocs = await mapWithConcurrency(activeSideDataSpecs, concurrency, async ([relPath, specs]) => ({
-      specs,
-      doc: await fetchJson(`${baseUrl}/${relPath}`, fetchImpl, true),
-    }));
-    for (const { specs, doc } of sideDocs) {
-      if (doc) {
-        collectGenericSideDataFromDoc({ doc, entitySideDataByType, wantTypes, specs });
-      }
-    }
-  }
-
-  return {
-    spells,
-    spellSideData: /** @type {Raw5etoolsSideDataSpell[]} */ (spellSideDoc?.spell ?? []),
-    monsters,
-    monsterTemplates: /** @type {Raw5etoolsMonsterTemplate[]} */ (tplDoc?.monsterTemplate ?? []),
-    legendaryGroups: /** @type {Raw5etoolsLegendaryGroup[]} */ (legDoc?.legendaryGroup ?? []),
-    monsterSideData: /** @type {Raw5etoolsSideDataMonster[]} */ (monsterSideDoc?.monster ?? []),
-    entitiesByType,
-    entitySideDataByType,
-    books: combineBookAndAdventureMeta(booksDoc, advsDoc),
-    warnings: [],
-    meta: {
-      kind: "github-pinned",
-      repo,
-      rev,
+      ...(rawAuditManifest?.totals && typeof rawAuditManifest.totals === "object"
+        ? { corpusTotals: rawAuditManifest.totals }
+        : {}),
     },
   };
 }

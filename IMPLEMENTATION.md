@@ -9,12 +9,12 @@ Neptunium 严格维持**离线工具层 / 纯领域核心 / Foundry 运行壳层
 | 层次 | 目录位置 | 运行约束与职责边界 | 核心代表模块 |
 | --- | --- | --- | --- |
 | **离线工具与验证层** | `tools/` | 依赖 Node.js 与 `fvtt` 工作区工具链；负责 CLI 快照构建与删旧、Babele 静态补缺生成器、静态打包、语料结构检查、法术语义审计、术语校验及实机验收夹具编排 | [snapshot.mjs](tools/snapshot.mjs)、[babele-gap-pack.mjs](tools/babele-gap-pack.mjs)、[lint-corpus.mjs](tools/lint-corpus.mjs)、[audit-spells.mjs](tools/audit-spells.mjs)、[check-terminology.mjs](tools/check-terminology.mjs)、[verify-foundry.mjs](tools/verify-foundry.mjs) |
-| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责源码展开、双语配对、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、虚拟索引身份证据、快照内引用与离线补译查找、按维度组装与出处投影、普通刷新规划、外部接管证据与逐文档恢复补丁 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[external-automation.mjs](module/scripts/domain/external-automation.mjs) |
+| **纯领域核心层** | `module/scripts/domain/` | 零 Node 内置依赖、零 Foundry 全局引用；负责 `5etools-uni` 规范语料加载与 Snapshot v2 投影、Rich-Text AST 渲染与线性化、19 类原生 `dnd5e` 转换、声明式配方编译与裁决、来源分级与 5.3 安全校验、虚拟索引身份证据、快照内引用与离线补译查找、按维度组装与出处投影、普通刷新规划、外部接管证据与逐文档恢复补丁 | [source-loader.mjs](module/scripts/domain/builder/source-loader.mjs)、[snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)、[text-renderer.mjs](module/scripts/domain/text-renderer.mjs)、[virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs)、[spell-converter.mjs](module/scripts/domain/spell-converter.mjs)、[registry.mjs](module/scripts/domain/recipes/registry.mjs)、[source-tier.mjs](module/scripts/domain/source-tier.mjs)、[entry-correspondence.mjs](module/scripts/domain/entry-correspondence.mjs)、[compose.mjs](module/scripts/domain/compose.mjs)、[world-refresh.mjs](module/scripts/domain/world-refresh.mjs)、[external-automation.mjs](module/scripts/domain/external-automation.mjs) |
 | **Foundry V13 运行壳层** | `module/scripts/runtime/`、`module/scripts/shared/`、`module/scripts/main.mjs` | 面向 Foundry V13 + `dnd5e` `5.3.x`；负责设置注册与一次性遗留迁移、浏览器端流式读取与 `FilePicker` 写入、LRU 分片缓存、读取 Truesight 可见成员与识别自身世界副本（`entry-catalog.mjs`）、ApplicationV2 浏览窗口（含客观标签与 `delivery-summary.mjs` 交付摘要，`dnd5e` 枚举标签由 [dnd5e-labels.mjs](module/scripts/runtime/dnd5e-labels.mjs) 读取 `CONFIG.DND5E`）、Bifrost 共享桥接、按需物化导入、`preUpdate*` 写保护与创建后单向移交 | [main.mjs](module/scripts/main.mjs)、[snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs)、[entry-catalog.mjs](module/scripts/runtime/entry-catalog.mjs)、[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)、[importer.mjs](module/scripts/runtime/importer.mjs)、[ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs)、[external-handover.mjs](module/scripts/runtime/external-handover.mjs)、[world-refresh-service.mjs](module/scripts/runtime/world-refresh-service.mjs) |
 
 跨模组零依赖共享文件位于 `module/scripts/shared/`（[truesight-pack-bridge.mjs](module/scripts/shared/truesight-pack-bridge.mjs)、[quick-insert-bridge.mjs](module/scripts/shared/quick-insert-bridge.mjs)、[drop-interceptor.mjs](module/scripts/shared/drop-interceptor.mjs)、[lru-cache.mjs](module/scripts/shared/lru-cache.mjs)）与列表共用的 [scroll-feed.mjs](module/scripts/shared/scroll-feed.mjs)，由兄弟项目 [Bifrost](../bifrost/README.md) 统一维护并通过 `pnpm run sync:shared` 做零漂移校验。拖放拦截在 `ready` 时安装：世界启用 libWrapper 时以 `neptunium` 名义注册 `MIXED` 包装，与 Moulinette 等其他 libWrapper 包装及 Cold Fish 的同类包装共存；未启用时直接替换 `fromDropData` 并逐层透传，机制细节见 Bifrost README。
 
-浏览窗口由 [browser-app.mjs](module/scripts/runtime/browser-app.mjs) 组装法术、怪物、综合条目、本地快照与世界刷新五个标签页并注入共享上下文；世界刷新标签页（[world-refresh-tab.mjs](module/scripts/runtime/world-refresh-tab.mjs)）仅对 GM 且存在刷新服务时可用，不可用的标签按钮隐藏，导航请求与持久化状态中的该标签回落到法术页。页眉按使用频率分两层：法术、怪物、综合条目三个浏览标签常显；本地快照与世界刷新两个管理标签（`BROWSER_MANAGEMENT_TABS`）连同快照药丸与“重新载入”收在页眉右端固定位置的“快照与维护”开关之后。展开时管理标签接在浏览标签之后、以分隔线隔开，浏览标签淡化但仍可点击；再次点击开关、点击浏览标签或在页眉按 Escape 收起，停在管理标签时回到上次浏览的标签。导航到管理标签（快照药丸、`navigate` 与持久化状态）时自动展开。收起时，冲突、跳过或旧快照审计提示以及“没有激活快照”以开关上的提示点与悬停说明呈现，审计提示条只在展开时显示；法术审核模式开关与复制报告由法术页持有并放在其筛选行。前三个标签页共用 [entity-tab-shell.mjs](module/scripts/runtime/entity-tab-shell.mjs) 的列表—详情壳层与拖放栏：标签页以声明式筛选描述（`FacetDescriptor`：键、控件类型、“全部”文案、选项生成、值解析）列出专属维度，规则代际、来源、资料库、配对四个通用维度由 `createCommonFacets` 提供；壳层据此生成控件与无障碍标签，持有并持久化筛选状态，负责回填、重置与事件，并渲染列表空状态与详情状态阶梯（无快照 / 索引载入 / 快照为空 / 预览载入 / 预览失败 / 未选择），标签页只渲染已载入的文档。列表行同样由壳层构建：统一的“中文名 · 英文名”标题、来源徽章与拖放载荷，标签页经 `describeRow` 只提供实体类型、元数据行与额外徽章；筛选变化使选中条目落出结果时，壳层改选首条结果，结果为空则回到未选择状态。列表是单选 `listbox`，选中行以 roving `tabindex` 作为唯一 Tab 停靠点；上下键、PageUp / PageDown（一屏可见行）与 Home / End 在筛选结果内移动选中，并先载入所到达的行，壳层截停已处理的按键，避免 Foundry 画布快捷键同时响应；左右键与空格在列表中无动作，同样截停，以免平移画布或暂停游戏。搜索框在输入法组字期间暂缓筛选，`compositionend` 后按提交文本筛选一次。有搜索词且排序为默认时，三个标签页的纯领域排序函数改用 [index-sort.mjs](module/scripts/domain/index-sort.mjs) 的 `rankEntriesByRelevance`（名称精确 > 前缀 > 包含 > 其他字段，同级按官方 > 本地自制 > 第三方、再按偏好代际与原顺序）；偏好代际由浏览窗口读取世界设置 `dnd5e.rulesVersion` 后传入，领域层不触及 Foundry 全局。详情页顶部药丸区（`.np-pills`）仅展示来源+页码、规则代际、环阶/学派/CR/文档类等客观规则身份；机制底板、立绘来源、CPR/GPS 移交、双语配对、既有世界文档标记与本地合集跳过原因提示统一收拢在紧随其后的 `.np-delivery-summary` 摘要条中（[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)），并从属性表中移除旧 `Field.Automation` 行；法术审核模式下未定论抽样条目显示中性 `"○"`（`.np-review-pending`）。三个条目标签页的列表与审计表连续滚动：经 Bifrost 共享副本 [scroll-feed.mjs](module/scripts/shared/scroll-feed.mjs) 先渲染首批 50 行，滚动接近已载入末尾时追加下一批；键盘导航到达未渲染的行时先载入，已渲染行数（`listRowCount`）随视图状态持久化，用于恢复滚动位置。筛选栏常显搜索、专属维度与排序，`group: "more"` 的维度收进计数的“更多筛选”折叠区（展开状态随视图状态持久化），并提供“清除筛选”；标签页的 `renderDocument` 返回 `buildEntityDragControls` 构建的拖放栏，由壳层追加到详情末尾并吸附底部：栏内为名称与描述语言选项和一个拖放手柄。拖放是唯一的界面导入方式，列表行、详情图片与手柄携带同一载荷，载荷附带当前的名称与描述语言选择（`nameMode` / `descriptionLanguage`，表外值解析为 `null`），落点拦截器据此物化，落地文档与预览一致。创建位置与 CPR / GPS 移交由落点与世界设置决定，预览按世界或角色落点估计移交；显式目标与单次移交覆盖只经 API 提供。用户操作的结果经共享的 `BrowserFeedback` 汇报：成功与部分成功走 Foundry toast，失败进入唯一一条可关闭的 `role="alert"` 横幅，切换标签页或合集类别、开始下一次操作时清除。带数量的短语经共享上下文的 `tp` 按界面语言的 CLDR 复数类别读取 `NEPTUNIUM.<键>.<类别>`，缺失时回落 `.other`；中文只需提供 `.other`，`tools/check.mjs` 据此比较各语言的键集。详情中的转换 HTML 经壳层的 `setRichHtml` 显示：载入预览后调用 Foundry `TextEditor.enrichHTML`（隐藏密文）渲染内联掷骰与内容链接，结果按原 HTML 缓存，重绘同一预览时同步复用；导入的文档保留未渲染的原文。页眉标签栏采用 `tablist` / `tab` / `tabpanel` 语义，左右键与 Home / End 在可见标签间切换并移动焦点，管理区收起时跳过管理标签。Foundry 侧栏的物品、角色、日志与随机表目录各有一个入口按钮（[sidebar-button.mjs](module/scripts/runtime/sidebar-button.mjs) 的 `DIRECTORY_ENTRY_POINTS`），按条目导入后的文档类列出可达的标签与类别：浏览器当前停留的目标属于该目录时保持，否则打开首个目标。`openBrowser`（含 Quick Insert 与目录入口）与标签按钮统一调用 `navigate({ tab, key })`：窗口关闭或快照仍在加载时只记录“标签 + 条目”意图，由下一次完成的快照加载聚焦条目。快照操作与世界刷新共用一个可订阅的忙碌状态（[runtime-utils.mjs](module/scripts/runtime/runtime-utils.mjs) 的 `createBusyState`）；快照卡片与构建器控件以及世界刷新控件经 `createBusyControls` 绑定它，任一操作开始即同步禁用，各控件另按自身前置条件（有激活快照、已选条目等）启用。快照卡片以本地化时间显示创建时刻，并按纯领域 [snapshot-health.mjs](module/scripts/domain/snapshot-health.mjs) 的 `assessSnapshotHealth` 对清单统计的判定显示警示药丸与说明。
+浏览窗口由 [browser-app.mjs](module/scripts/runtime/browser-app.mjs) 组装法术、怪物、综合条目、本地快照与世界刷新五个标签页并注入共享上下文；世界刷新标签页（[world-refresh-tab.mjs](module/scripts/runtime/world-refresh-tab.mjs)）仅对 GM 且存在刷新服务时可用，不可用的标签按钮隐藏，导航请求与持久化状态中的该标签回落到法术页。页眉按使用频率分两层：法术、怪物、综合条目三个浏览标签常显；本地快照与世界刷新两个管理标签（`BROWSER_MANAGEMENT_TABS`）连同快照药丸与“重新载入”收在页眉右端固定位置的“快照与维护”开关之后。展开时管理标签接在浏览标签之后、以分隔线隔开，浏览标签淡化但仍可点击；再次点击开关、点击浏览标签或在页眉按 Escape 收起，停在管理标签时回到上次浏览的标签。导航到管理标签（快照药丸、`navigate` 与持久化状态）时自动展开。收起时，“没有激活快照”等状态以开关上的提示点与悬停说明呈现；法术审核模式开关与复制报告由法术页持有并放在其筛选行。前三个标签页共用 [entity-tab-shell.mjs](module/scripts/runtime/entity-tab-shell.mjs) 的列表—详情壳层与拖放栏：标签页以声明式筛选描述（`FacetDescriptor`：键、控件类型、“全部”文案、选项生成、值解析）列出专属维度，规则代际、来源、资料库、配对四个通用维度由 `createCommonFacets` 提供；壳层据此生成控件与无障碍标签，持有并持久化筛选状态，负责回填、重置与事件，并渲染列表空状态与详情状态阶梯（无快照 / 索引载入 / 快照为空 / 预览载入 / 预览失败 / 未选择），标签页只渲染已载入的文档。列表行同样由壳层构建：统一的“中文名 · 英文名”标题、来源徽章与拖放载荷，标签页经 `describeRow` 只提供实体类型、元数据行与额外徽章；筛选变化使选中条目落出结果时，壳层改选首条结果，结果为空则回到未选择状态。列表是单选 `listbox`，选中行以 roving `tabindex` 作为唯一 Tab 停靠点；上下键、PageUp / PageDown（一屏可见行）与 Home / End 在筛选结果内移动选中，并先载入所到达的行，壳层截停已处理的按键，避免 Foundry 画布快捷键同时响应；左右键与空格在列表中无动作，同样截停，以免平移画布或暂停游戏。搜索框在输入法组字期间暂缓筛选，`compositionend` 后按提交文本筛选一次。有搜索词且排序为默认时，三个标签页的纯领域排序函数改用 [index-sort.mjs](module/scripts/domain/index-sort.mjs) 的 `rankEntriesByRelevance`（名称精确 > 前缀 > 包含 > 其他字段，同级按官方 > 本地自制 > 第三方、再按偏好代际与原顺序）；偏好代际由浏览窗口读取世界设置 `dnd5e.rulesVersion` 后传入，领域层不触及 Foundry 全局。详情页顶部药丸区（`.np-pills`）仅展示来源+页码、规则代际、环阶/学派/CR/文档类等客观规则身份；机制底板、立绘来源、CPR/GPS 移交、双语配对、既有世界文档标记与本地合集跳过原因提示统一收拢在紧随其后的 `.np-delivery-summary` 摘要条中（[delivery-summary.mjs](module/scripts/runtime/delivery-summary.mjs)），并从属性表中移除旧 `Field.Automation` 行；法术审核模式下未定论抽样条目显示中性 `"○"`（`.np-review-pending`）。三个条目标签页的列表连续滚动：经 Bifrost 共享副本 [scroll-feed.mjs](module/scripts/shared/scroll-feed.mjs) 先渲染首批 50 行，滚动接近已载入末尾时追加下一批；键盘导航到达未渲染的行时先载入，已渲染行数（`listRowCount`）随视图状态持久化，用于恢复滚动位置。筛选栏常显搜索、专属维度与排序，`group: "more"` 的维度收进计数的“更多筛选”折叠区（展开状态随视图状态持久化），并提供“清除筛选”；标签页的 `renderDocument` 返回 `buildEntityDragControls` 构建的拖放栏，由壳层追加到详情末尾并吸附底部：栏内为名称与描述语言选项和一个拖放手柄。拖放是唯一的界面导入方式，列表行、详情图片与手柄携带同一载荷，载荷附带当前的名称与描述语言选择（`nameMode` / `descriptionLanguage`，表外值解析为 `null`），落点拦截器据此物化，落地文档与预览一致。创建位置与 CPR / GPS 移交由落点与世界设置决定，预览按世界或角色落点估计移交；显式目标与单次移交覆盖只经 API 提供。用户操作的结果经共享的 `BrowserFeedback` 汇报：成功与部分成功走 Foundry toast，失败进入唯一一条可关闭的 `role="alert"` 横幅，切换标签页或合集类别、开始下一次操作时清除。带数量的短语经共享上下文的 `tp` 按界面语言的 CLDR 复数类别读取 `NEPTUNIUM.<键>.<类别>`，缺失时回落 `.other`；中文只需提供 `.other`，`tools/check.mjs` 据此比较各语言的键集。详情中的转换 HTML 经壳层的 `setRichHtml` 显示：载入预览后调用 Foundry `TextEditor.enrichHTML`（隐藏密文）渲染内联掷骰与内容链接，结果按原 HTML 缓存，重绘同一预览时同步复用；导入的文档保留未渲染的原文。页眉标签栏采用 `tablist` / `tab` / `tabpanel` 语义，左右键与 Home / End 在可见标签间切换并移动焦点，管理区收起时跳过管理标签。Foundry 侧栏的物品、角色、日志与随机表目录各有一个入口按钮（[sidebar-button.mjs](module/scripts/runtime/sidebar-button.mjs) 的 `DIRECTORY_ENTRY_POINTS`），按条目导入后的文档类列出可达的标签与类别：浏览器当前停留的目标属于该目录时保持，否则打开首个目标。`openBrowser`（含 Quick Insert 与目录入口）与标签按钮统一调用 `navigate({ tab, key })`：窗口关闭或快照仍在加载时只记录“标签 + 条目”意图，由下一次完成的快照加载聚焦条目。快照操作与世界刷新共用一个可订阅的忙碌状态（[runtime-utils.mjs](module/scripts/runtime/runtime-utils.mjs) 的 `createBusyState`）；快照卡片与构建器控件以及世界刷新控件经 `createBusyControls` 绑定它，任一操作开始即同步禁用，各控件另按自身前置条件（有激活快照、已选条目等）启用。快照卡片以本地化时间显示创建时刻，并按纯领域 [snapshot-health.mjs](module/scripts/domain/snapshot-health.mjs) 的 `assessSnapshotHealth` 对清单统计的判定显示警示药丸与说明。
 
 ---
 
@@ -25,21 +25,20 @@ Neptunium 将规则资料流划分为离线不可变快照准备、纯领域按�
 ```mermaid
 flowchart TD
     subgraph SG_SRC["1. 规则源与扩展输入"]
-        P_EN["英文 5etools 规则源 (Zip / GitHub)"]
-        P_ZH["中文规则源 · 第三方库 · ours 自制"]
+        P_UNI["统一双语语料 5etools-uni (local-5etools: catalog + entities + integrations/foundry.json)"]
+        P_CUSTOM["可选自定义配方 custom/recipes(.json)"]
         P_REC_RT["运行期配方: world customRecipesJson / API"]
     end
 
-    subgraph SG_SNAP["2. 离线构建与不可变快照层"]
-        P_BUILD["双入口构建: GM 工作台或 CLI snapshot.mjs"]
-        P_PAIR["源码展开、ours 配方校验与严格双语配对"]
+    subgraph SG_SNAP["2. 离线构建与不可变 Snapshot v2 层"]
+        P_BUILD["双入口构建: GM 工作台或 CLI snapshot.mjs (--corpus-dir)"]
+        P_PROJ["单源投影: 19 类轻量事实索引、自适应分片与来源目录 (schemaVersion: 2)"]
         P_STORE[("本地不可变快照库 Data/neptunium-snapshots")]
-        P_AUDIT["审计清单 audit/skipped.csv · 版本切换"]
     end
 
     subgraph SG_DOM["3. 纯领域核心引擎 (零 Node/Foundry 依赖)"]
-        P_CLI["轻量索引；旧版歧义字段按桶回查同快照分片（LRU）"]
-        P_CONV["19 类实体转换: 英文定规则、语言轨定文本"]
+        P_CLI["轻量索引 + 懒加载 LRU 分片缓存 (UniRecord + Rich-Text AST)"]
+        P_CONV["19 类实体转换: 共享 stats 定规则、AST 多语言轨定文本"]
         P_LAYER["配方/侧载 → 原生底座与显式图标、复用约束"]
         P_COMPOSE["composeDocument：文本 / 机制（含 5.3 闸门）/ 视觉 → 文档与出处"]
         P_CORR["entry-correspondence：快照内引用与离线补译"]
@@ -66,14 +65,13 @@ flowchart TD
         P_ECO_BAB[("Data/translations/neptunium-babele")]
     end
 
-    P_EN --> P_BUILD
-    P_ZH --> P_BUILD
-    P_BUILD --> P_PAIR
-    P_PAIR --> P_STORE
-    P_PAIR --> P_AUDIT
+    P_UNI --> P_BUILD
+    P_CUSTOM --> P_BUILD
+    P_BUILD --> P_PROJ
+    P_PROJ --> P_STORE
     P_STORE -->|"index / shards"| P_CLI
     P_STORE -.->|"全量扫描 / 审计"| P_QA
-    P_CLI -->|"ShardRecord"| P_CONV
+    P_CLI -->|"ShardRecord (uni)"| P_CONV
     P_REC_RT -->|"免重建快照生效"| P_LAYER
     P_CONV --> P_LAYER
     P_CORR -->|"解析快照内依赖引用"| P_IMP
@@ -104,32 +102,29 @@ flowchart TD
 
 | 阶段 | 来源、缺失及失败的处理 |
 | --- | --- |
-| 建索引 | [source-facts](module/scripts/domain/source-facts.mjs)、[法术配对](module/scripts/domain/builder/spell-pairing.mjs)、[怪物配对](module/scripts/domain/builder/monster-pairing.mjs) 区分零值和未声明值。未给环阶写 `null`；缺 CR/类型/体型无数值证据。魔法变体只展开上游声明的名称模板；显式条目与派生条目撞键也写[配对审计](module/scripts/domain/builder/pairing-core.mjs)。无法建立唯一键的记录保留在审计，不创建第二个同键文档。 |
-| 读旧快照 | [snapshot-client](module/scripts/runtime/snapshot-client.mjs) 识别可选 `manifest.indexFactsVersion: 1`。旧的 `levelUnknown` 优先于数字；对旧写入器可能代填的未标记零环、材料零价/未消耗、中型、空 CR 或 humanoid 种族证据，只回查同快照相关桶，并发上限 3，复用 LRU，不落盘；读不到就保留目录行并撤去不确定值。新索引不需为这些字段读取分片。 |
-| 浏览与检索 | [通用页壳](module/scripts/runtime/entity-tab-shell.mjs)、[综合目录](module/scripts/runtime/generic-entity-tab.mjs)、[快照审计](module/scripts/runtime/snapshots-tab.mjs)：默认单语/双语均可见，行、详情与交付摘要说明配对状态；未知环阶不匹配戏法，数值正反序均排在已知值之后。已保存的可用筛选仍会恢复，隐藏控件不参与过滤。无专用交付规格的 reward/object/vehicle/bastion/deck 可查原始两侧，不提供误导性的原生拖放。审核报告缺名称时明确显示整条规范键。 |
-| 转换与交付 | [文本选择与标签](module/scripts/domain/text-renderer.mjs) 先渲染各自语言侧再选正文；回退不是翻译。职业/子职业没有英文原名时只用稳定内部标识，不由中文名或旧键造英文出处。未提供法术环阶不写 `system.level`、不生成戏法/升环缩放；原生文档所需的默认值不是来源事实。[交付摘要](module/scripts/runtime/delivery-summary.mjs) 从 `flags.neptunium.missingSourceFields` 显示缺哪些来源字段；读取或转换失败留在原行就地报错。 |
+| 建索引 | [source-facts](module/scripts/domain/source-facts.mjs)、[source-loader](module/scripts/domain/builder/source-loader.mjs) 与 [snapshot-builder](module/scripts/domain/builder/snapshot-builder.mjs) 直接投影 `5etools-uni` 的 `UniRecord`（以全局唯一 `UniRecord.id` 为键），严格区分零值与未声明值。未给环阶写 `null`；缺 CR/类型/体型无数值证据。魔法变体保留为模板条目（`subprop: "magicvariant"`），不做笛卡尔展开。 |
+| 读快照 | [snapshot-client](module/scripts/runtime/snapshot-client.mjs) 严格校验 Snapshot v2（`schemaVersion: 2`）清单，直接懒加载轻量索引与 LRU 分片，不再对旧版 v1 索引执行分片回查。 |
+| 浏览与检索 | [通用页壳](module/scripts/runtime/entity-tab-shell.mjs)、[综合目录](module/scripts/runtime/generic-entity-tab.mjs)、[快照工作台](module/scripts/runtime/snapshots-tab.mjs)：默认单语/双语均可见，行、详情与交付摘要说明语言状态；未知环阶不匹配戏法，数值正反序均排在已知值之后。已保存的可用筛选仍会恢复，隐藏控件不参与过滤。无专用交付规格的 reward/object/vehicle/bastion/deck 渲染 AST 正文与结构化属性，不提供误导性的原生拖放。审核报告缺名称时明确显示整条规范键。 |
+| 转换与交付 | [文本渲染与语言选择](module/scripts/domain/text-renderer.mjs) 直接渲染 `5etools-uni` Rich-Text AST（`renderAstBlocks` / `renderAstInline`）再选正文，语义管线通过 [ast-linearizer.mjs](module/scripts/domain/semantics/ast-linearizer.mjs) 线性化 AST，不再维护旧版 `{@tag}` 词法 HTML 解析器；回退不是翻译。职业/子职业没有英文原名时只用稳定内部标识，不由中文名或旧键造英文出处。未提供法术环阶不写 `system.level`、不生成戏法/升环缩放；原生文档所需的默认值不是来源事实。[交付摘要](module/scripts/runtime/delivery-summary.mjs) 从 `flags.neptunium.missingSourceFields` 显示缺哪些来源字段；读取或转换失败留在原行就地报错。 |
 | 外部消费者 | [生态桥](module/scripts/runtime/ecosystem-bridge.mjs) 只发布可交付类型；索引部分不可读时发布其余可用类型、返回 `failedIndexes` 并允许重试，全部请求的实体索引失败则撤下旧注册。共享 Quick Insert 中的去重、范围及权限门槛不是本地目录过滤器。 |
-| 离线翻译 | [gap-matcher](tools/lib/babele/gap-matcher.mjs) 严格核对来源、类型和英文名；[gap-generator](tools/lib/babele/gap-generator.mjs) 复核分片实际具有英、中两侧，仅输出已有译文字段。保留精确到本合集/文档的精选或参考译文；不再用异书或跨合集同名传播译文；受保护包不写名称。 |
+| 离线翻译 | [gap-matcher](tools/lib/babele/gap-matcher.mjs) 严格核对来源、类型和英文名；[gap-generator](tools/lib/babele/gap-generator.mjs) 复核分片 `uni.text` 实际具有英、中两侧，仅输出已有译文字段。保留精确到本合集/文档的精选或参考译文；不再用异书或跨合集同名传播译文；受保护包不写名称。 |
 
 
 ## 三、子系统管线拆解
 
-### 子系统一：离线快照构建与版本生命周期
+### 子系统一：离线 Snapshot v2 构建与版本生命周期
 
-快照构建同时支持浏览器内 GM 工作台（[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)）与离线 Node CLI（[snapshot.mjs](tools/snapshot.mjs)），两者共用纯领域构建核心 [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)。构建期间保持现役快照不受影响，落盘时严格最后写入 `manifest.json`，最后才原子更新 `registry.json` 并由运行期失效本地缓存、原地替换虚拟合集。
+快照构建同时支持浏览器内 GM 工作台（[snapshot-manager.mjs](module/scripts/runtime/snapshot-manager.mjs)）与离线 Node CLI（[snapshot.mjs](tools/snapshot.mjs)），两者共用纯领域单源加载器 [source-loader.mjs](module/scripts/domain/builder/source-loader.mjs) 与构建核心 [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs)。构建期间保持现役快照不受影响，落盘时严格最后写入 `manifest.json`，最后才原子更新 `registry.json` 并由运行期失效本地缓存、原地替换虚拟合集。
 
 ```mermaid
 flowchart TD
-    S1_WEB["GM 浏览器目录/ZIP 读取 (browser-source-reader)"] --> S1_VFS
-    S1_CLI["Node 本地目录/ZIP/镜像读取 (tools/lib/sources)"] --> S1_VFS
-    S1_VFS["统一 VirtualSourceFS + source-loader"] --> S1_EXP
-    S1_VFS --> S1_REC["加载与校验 ours/recipes(.json)"]
-    S1_EXP["展开 _copy 继承链与 magicvariant 魔法变体"] --> S1_PAIR
-    S1_REC --> S1_PAIR
-    S1_PAIR["严格三轨配对 (pairing-core · spell/monster/entity)"] --> S1_AUDIT["生成 audit/skipped.csv (冲突与缺漏)"]
-    S1_PAIR --> S1_PACK["19 类来源事实索引（indexFactsVersion: 1）、自适应分片与来源目录"]
-    S1_PAIR --> S1_EXCLUDE["无法建键或键冲突 → 快照审计、计数与浏览器入口"]
-    S1_PACK --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json"]
+    S1_WEB["GM 浏览器单一 local-5etools 目录读取 (browser-source-reader)"] --> S1_VFS
+    S1_CLI["Node 本地 local-5etools 目录读取 (tools/lib/sources)"] --> S1_VFS
+    S1_VFS["统一 VirtualSourceFS + loadUniCorpusFromFS"] --> S1_LOAD
+    S1_VFS --> S1_REC["加载与校验可选 custom/recipes(.json)"]
+    S1_LOAD["读取 catalog/* · entities/* · integrations/foundry.json · audit/manifest.json"] --> S1_PACK
+    S1_REC --> S1_PACK
+    S1_PACK["19 类来源事实索引（UniRecord.id）、自适应分片与来源目录"] --> S1_HASH["计算全量 SHA-256 contentHash 与 manifest.json (schemaVersion: 2)"]
     S1_HASH -->|"浏览器: FilePicker.upload"| S1_FSTORE["foundry-file-store (manifest 最后写入)"]
     S1_HASH -->|"CLI: 原子落盘"| S1_NSTORE["tools/lib/snapshot-store"]
     S1_FSTORE --> S1_REG[("不可变快照目录 + registry.json (禁止覆写既有 ID)")]
@@ -139,15 +134,14 @@ flowchart TD
     S1_CACHE --> S1_SYNC["ecosystem-bridge 原地原子替换虚拟合集"]
 ```
 
-- **预处理与展开**：`_copy` 继承由 [copy-expander.mjs](module/scripts/domain/builder/copy-expander.mjs)、[copy-mod-ops.mjs](module/scripts/domain/builder/copy-mod-ops.mjs) 与 [copy-vars.mjs](module/scripts/domain/builder/copy-vars.mjs) 处理；魔法武器与护甲变体由 [magic-variant-expander.mjs](module/scripts/domain/builder/magic-variant-expander.mjs) 按经典/2024 版本兼容性展开。
-- **零猜测配对**：[pairing-core.mjs](module/scripts/domain/builder/pairing-core.mjs) 通过公共三轨配对引擎 `runThreeTrackPairing` 统一驱动法术/怪物/通用配对器，仅按规范 `(source, name)`、母职业上下文及规则代际（`2014` / `2024` / `unknown`）建立 `bilingual` / `en-only` / `zh-only` 三态；同名歧义与异常页码记录写入 `audit/skipped.csv`。
-- **源文件警告**：加载器跳过格式错误的扩展片段、自制、侧载或配方文件时产出 `{ code, params }` 警告（[source-warning.mjs](module/scripts/domain/builder/source-warning.mjs)），构建器卡片按 `NEPTUNIUM.SourceWarning.<code>` 本地化显示，与转换说明共用 `formatCodedNotice`。
-- **来源目录与自制学派**：[source-catalog.mjs](module/scripts/domain/source-catalog.mjs) 的 `buildSnapshotSourceCatalog` 汇总快照用到的出版来源写入 `index/sources.json`。自制扩充在 `_meta.spellSchools` 声明自有法术学派（第三方扩充位于 `brew/meta/<id>` 片段，本地自制位于文件 `_meta`），加载器把它们附到同一文件声明的每个来源上，目录条目以 `spellSchools`（代码 → 全称、简称）保存。浏览器的学派标签依次采用 `dnd5e` 学派、Neptunium 译名、法术自身来源声明的名称与任一索引来源为该代码声明的名称，最后回落代码。
-- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索、过滤和身份判定所需的轻量元数据，完整转换数据保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（全实体共享单一 LRU，默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；切换快照或存储路径时，`importer.invalidateCache()` 清理快照侧查找缓存。组装按次读取有效组；Neptunium 不再构建或缓存已安装合集的对应索引。
+- **单源直读（零拼接 / 零配对）**：[source-loader.mjs](module/scripts/domain/builder/source-loader.mjs) 直接读取 `5etools-uni` 规范库的 `catalog/{sources,source-aliases,vocabularies}.json`、`entities/{spells/by-level,monsters/by-type,items/by-kind,classes/by-class,*/records}.json`、`integrations/foundry.json` 与 `audit/manifest.json`，并按 `meta.origin` 映射库别（`official` / `third-party` / `ours`）；继承展开、双语对齐与 Rich-Text AST 转换均已在上游 `local-5etools` 完成，Neptunium 不再维护 `_copy`、`magicvariant` 笛卡尔展开或三轨配对代码。
+- **源文件警告**：加载器跳过格式错误的语料、Foundry 集成或配方文件时产出 `{ code, params }` 警告（[source-warning.mjs](module/scripts/domain/builder/source-warning.mjs)），构建器卡片按 `NEPTUNIUM.SourceWarning.<code>` 本地化显示，与转换说明共用 `formatCodedNotice`。
+- **来源目录与自制学派**：[source-catalog.mjs](module/scripts/domain/source-catalog.mjs) 的 `buildSnapshotSourceCatalog` 直接从 `catalog/sources.json` 与已索引来源汇总 `index/sources.json`（含 `catalog/vocabularies.json` 中的自定义学派标签）。浏览器的学派标签依次采用 `dnd5e` 学派、Neptunium 译名、法术自身来源声明的名称与任一索引来源为该代码声明的名称，最后回落代码。
+- **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索、过滤和身份判定所需的轻量元数据，完整 `UniRecord`、传奇组、侧载与匹配配方保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（全实体共享单一 LRU，默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；切换快照或存储路径时，`importer.invalidateCache()` 清理快照侧查找缓存。组装按次读取有效组；Neptunium 不再构建或缓存已安装合集的对应索引。
 
 ---
 
-新建快照不再为外部提供方生成索引行 `hasRecipe` 或清单 `recipeIndexCount`；分片中的配方仍参与导入与组装。旧快照可直接读取，不迁移或覆写。
+Snapshot v2 不再生成旧版 `audit/skipped.csv`、索引行 `hasRecipe` 或清单 `recipeIndexCount`；分片中的配方仍参与导入与组装。
 
 ### 子系统二：成员 → 按维度组装 → 出处与交付摘要
 
@@ -282,8 +276,8 @@ flowchart TD
 
 | 阶段 | 源码与职责 |
 | --- | --- |
-| 构建轻量索引 | [spell-pairing.mjs](module/scripts/domain/builder/spell-pairing.mjs) 区分缺失环阶与戏法；[entity-pairing.mjs](module/scripts/domain/builder/entity-pairing.mjs) 通过母项与来源解析子职全名，并调用 [virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs) 从结构轨提取物品分类、基础物品及加值、种族类型、专长类别与前置条件。字段定义见 [snapshot.d.ts](types/snapshot.d.ts)；不改双语配对键。 |
-| 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`。不补造身份；旧索引歧义值按上文“从快照事实到可见条目”核对，不自动迁移。 |
+| 构建轻量索引 | [snapshot-builder.mjs](module/scripts/domain/builder/snapshot-builder.mjs) 直接投影 `5etools-uni` 轻量索引并区分缺失环阶与戏法，通过 `meta.owner` 解析母职业与子职全名，并调用 [virtual-index-evidence.mjs](module/scripts/domain/virtual-index-evidence.mjs) 从 `UniRecord.stats` 提取物品分类、基础物品及加值、种族类型、专长类别与前置条件。字段定义见 [snapshot.d.ts](types/snapshot.d.ts)。 |
+| 从索引重建虚拟行 | [ecosystem.mjs](module/scripts/domain/ecosystem.mjs) 的三个 `reconstruct*IndexShape` 在内存中生成带英文原名、严格标识、出版书目与类型上下文的行；书目映射不改变 5etools 原始 `source`，不补造身份。 |
 | 注册与验证 | [ecosystem-bridge.mjs](module/scripts/runtime/ecosystem-bridge.mjs) 以同一行构造 Quick Insert 检索项和 Bifrost `pack.index`，先注册有效补充书目，再注册 `delivery: "fallback"` 合集。[消费者回归测试](tests/truesight-identity.test.mjs) 让同级 Truesight 直接描述并投影这些索引，验证免审成员与拒绝原因；[契约第三节](ECOSYSTEM_CONTRACT.md#三虚拟合集与-bifrost-桥接契约) 列出逐类型字段。 |
 
 **世界刷新怎样使用同一份组装结果**：

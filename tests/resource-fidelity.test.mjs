@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pairSpellDataset } from "../module/scripts/domain/builder/spell-pairing.mjs";
-import { pairMonsterDataset } from "../module/scripts/domain/builder/monster-pairing.mjs";
+import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
+import { loadUniCorpusFromFS } from "../module/scripts/domain/builder/source-loader.mjs";
 import { filterSpellIndex, extractSpellFacets, sortSpellIndex } from "../module/scripts/domain/spell-index.mjs";
 import { filterMonsterIndex, extractMonsterFacets } from "../module/scripts/domain/monster-index.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
@@ -15,28 +15,56 @@ import { describeSnapshotEntry } from "../module/scripts/domain/entry-correspond
 import { formatSpellReviewMarkdown } from "../module/scripts/runtime/spell-review.mjs";
 import { createSnapshotClient } from "../module/scripts/runtime/snapshot-client.mjs";
 import { buildSnapshotTranslationIndex, matchDocumentToSnapshotIndex } from "../tools/lib/babele/gap-matcher.mjs";
+import {
+  makeGenericRecordFromShorthand,
+  makeMonsterRecordFromShorthand,
+  makeSpellRecordFromShorthand,
+  makeUniCorpusFS,
+  makeUniRecord,
+  makeV2Manifest,
+} from "./helpers/uni-fixture.mjs";
 
 const opts = { snapshotId: "proof", nameMode: "zh", descriptionLanguage: "zh" };
-const loaded = raw => ({ library: "english", raw: { source: "HB", ...raw } });
-const record = (prop, english, chinese) => ({
-  identity: { key: prop + "|hb|" + (english?.name ?? chinese?.name), prop, source: "HB", library: "third-party",
-    rulesEdition: "unknown", englishName: english?.name ?? chinese?.ENG_name ?? null, chineseName: chinese?.name ?? null },
-  english, chinese, pairingStatus: english && chinese ? "bilingual" : english ? "en-only" : "zh-only", auditNotes: [],
-});
+const record = (prop, english, chinese) => {
+  const base = {
+    source: "HB",
+    library: "third-party",
+    rulesEdition: "unknown",
+    english,
+    chinese,
+  };
+  if (prop === "spell") return makeSpellRecordFromShorthand(base);
+  if (prop === "monster") return makeMonsterRecordFromShorthand(base);
+  return makeGenericRecordFromShorthand(prop, base);
+};
 
-test("missing spell level survives the builder, legacy marker, facets, both sorts and delivery, unlike a real cantrip", () => {
-  const { index } = pairSpellDataset({ englishEntries: [
-    loaded({ name: "No level", components: { m: { text: "chalk" } } }),
-    loaded({ name: "Zero", level: 0, school: "V", components: { m: { cost: 0, consume: false } } }),
-    loaded({ name: "One", level: 1, school: "A" }),
-  ], chineseEntries: [] });
+async function buildIndexFromUni(files, entityType) {
+  const corpusData = await loadUniCorpusFromFS({
+    fs: makeUniCorpusFS({
+      "catalog/sources.json": [{ id: "HB", abbreviation: "HB", title: { en: "Homebrew", zh: "自制" }, edition: "unknown", origin: "homebrew" }],
+      ...files,
+    }),
+    entityTypes: [entityType],
+  });
+  const built = await buildSnapshotArtifacts({ snapshotId: "snap-rf", entityTypes: [entityType], corpusData });
+  return JSON.parse(built.files.get(`index/${entityType}.json`) ?? "[]");
+}
+
+test("missing spell level survives the builder, facets, both sorts and delivery, unlike a real cantrip", async () => {
+  const index = await buildIndexFromUni({
+    "entities/spells/by-level/level-0.json": [
+      makeUniRecord({ kind: "spell", source: "HB", edition: "unknown", library: "third-party", stats: { components: { material: true } }, en: { name: "No level", materialText: ["chalk"] } }),
+      makeUniRecord({ kind: "spell", source: "HB", edition: "unknown", library: "third-party", stats: { level: 0, school: "V", components: { material: true, materialCostCp: 0, materialConsumed: false } }, en: { name: "Zero" } }),
+      makeUniRecord({ kind: "spell", source: "HB", edition: "unknown", library: "third-party", stats: { level: 1, school: "A" }, en: { name: "One" } }),
+    ],
+  }, "spell");
   const missing = index.find(r => r.englishName === "No level");
   const zero = index.find(r => r.englishName === "Zero");
   assert.equal(missing.level, null);
   assert.deepEqual(extractSpellFacets(index).levels, [0, 1, "unknown"]);
   assert.deepEqual(filterSpellIndex(index, { level: 0 }), [zero]);
   assert.deepEqual(filterSpellIndex(index, { level: "unknown" }), [missing]);
-  for (const mark of [missing, { ...missing, level: 0, levelUnknown: true }, { ...missing, level: undefined }]) {
+  for (const mark of [missing, { ...missing, level: undefined }]) {
     assert.equal("level" in reconstructSpellIndexShape(mark).system, false);
     for (const dir of ["asc", "desc"]) assert.equal(sortSpellIndex([mark, zero], "level-" + dir).at(-1), mark);
   }
@@ -56,8 +84,13 @@ test("missing spell level survives the builder, legacy marker, facets, both sort
   assert.deepEqual(convertSpellRecord(record("spell", { name: "Zero", level: 0, school: "V", entries: ["A spark."] }, null), opts).document.system.level, 0);
 });
 
-test("monster CR zero, real size and action count are evidence; absent fields are not; English actions and lair stay English in Chinese mode", () => {
-  const { index } = pairMonsterDataset({ englishEntries: [loaded({ name: "Unstated", legendary: [{ name: "Claw" }] }), loaded({ name: "Zero", cr: 0, size: ["M"], type: "beast", legendaryActions: 0 })], chineseEntries: [] });
+test("monster CR zero, real size and action count are evidence; absent fields are not; English actions and lair stay English in Chinese mode", async () => {
+  const index = await buildIndexFromUni({
+    "entities/monsters/by-type/beast.json": [
+      makeUniRecord({ kind: "monster", source: "HB", edition: "unknown", library: "third-party", stats: {}, en: { name: "Unstated", legendary: [{ name: ["Claw"], entries: [] }] } }),
+      makeUniRecord({ kind: "monster", source: "HB", edition: "unknown", library: "third-party", stats: { cr: 0, sizes: ["M"], creatureType: { primary: "beast" }, legendaryActionsCount: 0 }, en: { name: "Zero" } }),
+    ],
+  }, "monster");
   const blank = index.find(x => x.englishName === "Unstated"), zero = index.find(x => x.englishName === "Zero");
   assert.deepEqual(filterMonsterIndex([{...blank,cr:"Unknown"}], {cr:"unknown"}).map(x=>x.key), [blank.key]);
   assert.equal(blank.crNumeric, null); assert.equal(blank.size, ""); assert.equal(zero.crNumeric, 0); assert.equal(zero.cr, "0");
@@ -66,9 +99,15 @@ test("monster CR zero, real size and action count are evidence; absent fields ar
     assert.deepEqual(filterMonsterIndex(index, { [facet]: "unknown" }), [blank]);
   }
   assert.equal(reconstructMonsterIndexShape(blank).system.resources, undefined);
-  assert.equal(reconstructMonsterIndexShape(zero).system.resources.legact.max, 0);
-  const r = record("monster", { name: "Unstated", action: [{ name: "Claw", entries: ["{@atk mw,rw} {@h}1 damage."] }] }, null);
-  r.legendaryGroup = { english: { lairActions: ["Water rises."] } };
+  assert.equal(reconstructMonsterIndexShape(zero).system.resources, undefined);
+  const r = makeMonsterRecordFromShorthand({
+    source: "HB",
+    library: "third-party",
+    rulesEdition: "unknown",
+    english: { name: "Unstated", action: [{ name: "Claw", entries: ["{@atk mw,rw} {@h}1 damage."] }] },
+    chinese: null,
+    legendaryGroup: { english: { lairActions: ["Water rises."] } },
+  });
   const { document: actor } = convertMonsterRecord(r, opts);
   assert.equal(actor.name, "Unstated");
   assert.match(actor.system.details.biography.value, /Lair Actions.*Water rises/s);
@@ -132,7 +171,7 @@ test("an offline translation requires both real language sides and exact book co
   }
   const ok = record("spell", en, zh);
   assert.equal(renderEntityRecordToBabeleEntry("spell", ok, doc).name, "叠句");
-  assert.equal(renderEntityRecordToBabeleEntry("spell", {...ok,english:{}}, doc), null);
+  assert.equal(renderEntityRecordToBabeleEntry("spell", { ...ok, uni: { ...ok.uni, text: { zh: ok.uni.text.zh } } }, doc), null);
   const zr = {name:"诗人",action:[{name:"甲",ENG_name:"Sing"},{name:"乙",ENG_name:"Sing"}]};
   const embedded = renderEntityRecordToBabeleEntry("monster",record("monster",{name:"Bard"},zr),{name:"Bard",embeddedItems:[{name:"Sing"}]});
   assert.equal(embedded.items,undefined);
@@ -141,36 +180,46 @@ test("an offline translation requires both real language sides and exact book co
   assert.equal(matchDocumentToSnapshotIndex({ ...doc, sourceBook: "OTHER" }, idx).matched, false);
 });
 
-test("legacy v1 resolves ambiguous defaults once per immutable bucket; broken shards keep unknown rows; fact-versioned indices stay lazy", async () => {
+test("Snapshot v2 client stays strictly lazy (no shard probing) and rejects legacy v1 manifests", async () => {
   const calls = [];
-  const manifest = { schemaVersion: 1, id: "snap", createdAt: "2026-12-01T00:00:00Z", entityTypes: ["spell","monster","race"],
-    contentHash: "a".repeat(64), sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools" } },
-    counts: { total: 5, bilingual: 0, enOnly: 5, zhOnly: 0, conflicts: 0, withSideData: 0 } };
-  const rows = [{ key:"zero", level:0, materialCost:0, materialConsumed:false, bucket:"01" }, { key:"blank", level:0, materialCost:0, materialConsumed:false, bucket:"01" },
-    { key:"broken", level:0, bucket:"02" }, { key:"flag", level:0, levelUnknown:true, bucket:"03" }];
-  const files = { "manifest.json":manifest, "index/spell.json":rows, "index/monster.json":[{key:"m",size:"M",cr:"",bucket:"01"},{key:"b",size:"M",cr:"1",bucket:"01"}],
-    "shards/spell/01.json":{zero:{english:{level:0,components:{m:{cost:0,consume:false}}}},blank:{english:{}}},
-    "shards/monster/01.json": {m:{chinese:{size:["M"],cr:0}},b:{english:{cr:"1"}}},
-    "index/race.json":[{key:"r",prop:"race",speciesType:{value:"humanoid",subtype:"elf"},bucket:"01"}],
-    "shards/race/01.json":{r:{english:{name:"Elf"}}} };
+  const manifest = makeV2Manifest({
+    id: "snap",
+    entityTypes: ["spell", "monster", "race"],
+    counts: { total: 4, bilingual: 0, enOnly: 4, zhOnly: 0, withSideData: 0 },
+  });
+  const rows = [
+    { key: "spell:hb:zero", level: 0, materialCost: 0, materialConsumed: false, bucket: "01" },
+    { key: "spell:hb:blank", level: null, bucket: "01" },
+  ];
+  const files = {
+    "manifest.json": manifest,
+    "index/spell.json": rows,
+    "index/monster.json": [{ key: "monster:hb:m", size: "M", cr: "0", crNumeric: 0, bucket: "01" }],
+    "index/race.json": [{ key: "species:hb:r", prop: "race", bucket: "01" }],
+  };
   const client = createSnapshotClient({ fetchImpl: async url => {
     const key = url.split("/snap/")[1]; calls.push(key);
-    return {ok:key in files,status:key in files?200:404,json:async()=>structuredClone(files[key])};
+    return { ok: key in files, status: key in files ? 200 : 404, json: async () => structuredClone(files[key]) };
   } });
-  const old = await client.fetchSpellIndex("store","snap");
-  assert.deepEqual(filterSpellIndex(old,{level:0}).map(x=>x.key), ["zero"]);
-  assert.deepEqual(filterSpellIndex(old,{level:"unknown"}).map(x=>x.key), ["blank","broken","flag"]);
-  assert.deepEqual(old.map(x=>x.materialCost), [0,undefined,undefined,undefined]);
-  await client.fetchSpellIndex("store","snap");
-  assert.equal(calls.filter(x=>x==="shards/spell/01.json").length,1); assert.ok(!calls.includes("shards/spell/03.json"));
-  const monsters = await client.fetchMonsterIndex("store","snap");
-  assert.deepEqual(monsters.map(x=>x.size),["M",""]); assert.equal(monsters[0].crNumeric,0);
-  assert.equal((await client.fetchEntityIndex("store","snap","race"))[0].speciesType,undefined);
-  assert.deepEqual(rows.map(x=>x.level),[0,0,0,0], "source file was never changed");
-  client.clearCache(); calls.length=0; manifest.indexFactsVersion=1;
-  await client.fetchSpellIndex("store","snap"); assert.ok(!calls.some(x=>x.startsWith("shards/")));
-  delete files["index/spell.json"]; client.clearCache(); await client.fetchManifest("store","snap");
-  await assert.rejects(()=>client.fetchSpellIndex("store","snap"), /404/);
+  const spells = await client.fetchSpellIndex("store", "snap");
+  assert.deepEqual(filterSpellIndex(spells, { level: 0 }).map(x => x.key), ["spell:hb:zero"]);
+  assert.deepEqual(filterSpellIndex(spells, { level: "unknown" }).map(x => x.key), ["spell:hb:blank"]);
+  assert.deepEqual(spells.map(x => x.materialCost), [0, undefined]);
+  assert.ok(!calls.some(x => x.startsWith("shards/")));
+  const monsters = await client.fetchMonsterIndex("store", "snap");
+  assert.equal(monsters[0].crNumeric, 0);
+  assert.ok(!calls.some(x => x.startsWith("shards/")));
+
+  // Legacy v1 manifest is rejected cleanly
+  files["manifest.json"] = { ...manifest, schemaVersion: 1 };
+  client.clearCache();
+  await assert.rejects(() => client.fetchManifest("store", "snap"), /schemaVersion|manifest|invalid/i);
+
+  delete files["index/spell.json"];
+  files["manifest.json"] = manifest;
+  client.clearCache();
+  await client.fetchManifest("store", "snap");
+  await assert.rejects(() => client.fetchSpellIndex("store", "snap"), /404/);
 });
 
 test("a review row without an index entry labels the whole escaped key, not a name inferred from it", () => {

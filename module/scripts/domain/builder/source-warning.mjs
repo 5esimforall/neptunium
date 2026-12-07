@@ -9,13 +9,11 @@ import { formatCodedNotice } from "../conversion-notice.mjs";
 export const SOURCE_WARNING_I18N_PREFIX = "NEPTUNIUM.SourceWarning.";
 
 /**
- * English templates for the warnings a snapshot build reports about source files it skipped. `{path}` is the
- * file inside the source folder; `{error}` is the parser or validator message, which stays untranslated.
+ * English templates for the warnings a snapshot build reports about source files it skipped.
  */
 export const SOURCE_WARNING_TEMPLATES = Object.freeze(/** @satisfies {Record<SourceWarningCode, string>} */ ({
-  "brew-fragment-malformed": "Skipped malformed brew fragment \"{path}\": {error}",
-  "ours-brew-malformed": "Skipped malformed ours/brew file \"{path}\": {error}",
-  "side-data-malformed": "Skipped malformed Chinese sideData file \"{path}\": {error}",
+  "corpus-file-malformed": "Skipped malformed 5etools-uni corpus file \"{path}\": {error}",
+  "foundry-integration-malformed": "Skipped malformed Foundry integration file \"{path}\": {error}",
   "recipe-file-malformed": "Skipped malformed recipe file \"{path}\": {error}",
   "recipe-invalid": "Skipped invalid recipe in \"{path}\": {error}",
 }));

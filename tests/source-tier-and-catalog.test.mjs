@@ -14,6 +14,7 @@ import { createExternalHandover } from "../module/scripts/runtime/external-hando
 import { buildDeliverySummary } from "../module/scripts/runtime/delivery-summary.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { astAtk, astHit, astP, astRoll, makeMonsterShardRecord, makeSpellShardRecord } from "./helpers/uni-fixture.mjs";
 
 const EN = JSON.parse(readFileSync(new URL("../module/lang/en.json", import.meta.url), "utf8"));
 
@@ -293,39 +294,29 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
     getSettings: () => settings,
     getPacks: () => packs,
     getTruesightCatalog: () => catalogFixture([
-      ["spell|xphb|fireball", "2024", "Compendium.dnd-players-handbook.spells.Item.xphbFireballBook0", "Compendium.dnd5e.spells24.Item.srd24Fireball001"],
-      ["spell|ghpg|crimson bolt", "2014", "Compendium.grim-hollow.spells.Item.ghValidBolt0001"],
-      ["spell|ghpg|blighted ray", "2014", "Compendium.grim-hollow.spells.Item.ghLegacyRay0001"],
-      ["monster|mm|en:goblin", "2014", "Compendium.dnd5e.monsters.Actor.srdGoblin00001"],
+      ["spell:xphb:fireball", "2024", "Compendium.dnd-players-handbook.spells.Item.xphbFireballBook0", "Compendium.dnd5e.spells24.Item.srd24Fireball001"],
+      ["spell:ghpg:crimson-bolt", "2014", "Compendium.grim-hollow.spells.Item.ghValidBolt0001"],
+      ["spell:ghpg:blighted-ray", "2014", "Compendium.grim-hollow.spells.Item.ghLegacyRay0001"],
+      ["monster:mm:goblin", "2014", "Compendium.dnd5e.monsters.Actor.srdGoblin00001"],
     ]),
   });
 
-  const fireball24 = {
-    identity: {
-      key: "spell|xphb|fireball",
-      prop: "spell",
-      source: "XPHB",
-      rulesEdition: "2024",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
-    english: {
-      name: "Fireball",
-      source: "XPHB",
+  const fireball24 = makeSpellShardRecord({
+    id: "spell:xphb:fireball",
+    source: "XPHB",
+    rulesEdition: "2024",
+    library: "official",
+    stats: {
       level: 3,
-      school: "V",
-      time: [{ number: 1, unit: "action" }],
+      school: "evocation",
+      castingTime: [{ number: 1, unit: "action" }],
       range: { type: "point", distance: { type: "feet", amount: 150 } },
       components: { v: true, s: true },
       duration: [{ type: "instant" }],
-      entries: ["Deals {@damage 8d6} fire damage."],
     },
-    chinese: { name: "火球术", ENG_name: "Fireball", source: "XPHB", entries: ["造成 8d6 火焰伤害。"] },
-    sideData: null,
-    auditNotes: [],
-  };
+    en: { name: "Fireball", entries: [astP("Deals ", astRoll("8d6", "damage"), " fire damage.")] },
+    zh: { name: "火球术", entries: [astP("造成 8d6 火焰伤害。")] },
+  });
 
   // 1. Official book mechanics precede SRD and sets sourcePackId / sourcePackLabel
   const fbBook = await importer.prepareSpellDocument(fireball24);
@@ -356,32 +347,22 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
   assert.equal(fbRecipe.delivery.mechanicsUuid, null);
 
   // 3. A valid 5.3 pack reuses mechanics + pack icon in one pass and records installed-pack provenance
-  const boltRec = {
-    identity: {
-      key: "spell|ghpg|crimson bolt",
-      prop: "spell",
-      source: "GHPG",
-      rulesEdition: "2014",
-      englishName: "Crimson Bolt",
-      chineseName: "猩红矢",
-      library: "third-party",
-    },
-    pairingStatus: "bilingual",
-    english: {
-      name: "Crimson Bolt",
-      source: "GHPG",
+  const boltRec = makeSpellShardRecord({
+    id: "spell:ghpg:crimson-bolt",
+    source: "GHPG",
+    rulesEdition: "2014",
+    library: "third-party",
+    stats: {
       level: 1,
-      school: "V",
-      time: [{ number: 1, unit: "action" }],
+      school: "evocation",
+      castingTime: [{ number: 1, unit: "action" }],
       range: { type: "point", distance: { type: "feet", amount: 90 } },
       components: { v: true },
       duration: [{ type: "instant" }],
-      entries: ["Make a ranged spell attack dealing {@damage 2d10} piercing damage."],
     },
-    chinese: { name: "猩红矢", ENG_name: "Crimson Bolt", source: "GHPG", entries: ["远程法术攻击。"] },
-    sideData: null,
-    auditNotes: [],
-  };
+    en: { name: "Crimson Bolt", entries: [astP("Make a ranged spell attack dealing ", astRoll("2d10", "damage"), " piercing damage.")] },
+    zh: { name: "猩红矢", entries: [astP("远程法术攻击。")] },
+  });
   const boltHot = await importer.prepareSpellDocument(boltRec);
   assert.equal(boltHot.provenance.mechanics.source, "publisher-pack");
   assert.equal(boltHot.document.flags.neptunium.automationSource, "installed-pack");
@@ -399,17 +380,15 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
 
   // 5. A 3.x shell cannot supply mechanics; its illustration is still usable.
   settings.localMechanicsReuseMode = "all";
-  const blightedRec = {
-    ...boltRec,
-    identity: {
-      ...boltRec.identity,
-      key: "spell|ghpg|blighted ray",
-      englishName: "Blighted Ray",
-      chineseName: "枯萎射线",
-    },
-    english: { ...boltRec.english, name: "Blighted Ray" },
-    chinese: { ...boltRec.chinese, name: "枯萎射线", ENG_name: "Blighted Ray" },
-  };
+  const blightedRec = makeSpellShardRecord({
+    id: "spell:ghpg:blighted-ray",
+    source: "GHPG",
+    rulesEdition: "2014",
+    library: "third-party",
+    stats: boltRec.uni.stats,
+    en: { name: "Blighted Ray", entries: boltRec.uni.text.en.entries },
+    zh: { name: "枯萎射线", entries: boltRec.uni.text.zh.entries },
+  });
   const blighted = await importer.prepareSpellDocument(blightedRec);
   assert.equal(blighted.provenance.mechanics.rejected[0].gate, "hot-pack-5.3");
   assert.equal(blighted.delivery.rejectedReason, "legacy-3x-shell");
@@ -425,35 +404,25 @@ test("entry-catalog & importer compose independent dimensions with the 5.3 gate,
 
   // 7. Monsters preserve bilingual statblock/action synthesis even with official pack installed
   settings.localMechanicsReuseMode = "all";
-  const goblin = await importer.prepareMonsterDocument({
-    identity: {
-      key: "monster|mm|en:goblin",
-      prop: "monster",
-      source: "MM",
-      rulesEdition: "2014",
-      englishName: "Goblin",
-      chineseName: "地精",
-      library: "official",
-    },
-    pairingStatus: "bilingual",
-    english: {
-      name: "Goblin",
-      source: "MM",
+  const goblin = await importer.prepareMonsterDocument(makeMonsterShardRecord({
+    id: "monster:mm:goblin",
+    source: "MM",
+    rulesEdition: "2014",
+    library: "official",
+    stats: {
       cr: "1/4",
-      ac: [15],
+      ac: [{ value: 15 }],
       hp: { average: 7, formula: "2d6" },
-      action: [{ name: "Scimitar", entries: ["{@atk mw} {@hit 4} to hit, {@damage 1d6 + 2} slashing damage."] }],
     },
-    chinese: {
+    en: {
+      name: "Goblin",
+      action: [{ name: ["Scimitar"], entries: [astP(astAtk("mw"), " ", astHit(4), " to hit, ", astRoll("1d6 + 2", "damage"), " slashing damage.")] }],
+    },
+    zh: {
       name: "地精",
-      ENG_name: "Goblin",
-      source: "MM",
-      action: [{ name: "弯刀", entries: ["近战武器攻击：+4 命中，1d6+2 挥砍伤害。"] }],
+      action: [{ name: ["弯刀"], entries: [astP("近战武器攻击：+4 命中，1d6+2 挥砍伤害。")] }],
     },
-    legendaryGroup: null,
-    sideData: null,
-    auditNotes: [],
-  });
+  }));
   assert.equal(goblin.document.flags.neptunium.automationSource, "english-structured");
   assert.equal(goblin.document.system.attributes.hp.max, 7);
   assert.equal(goblin.document.img, "tokens/humanoid/goblin-official.webp");

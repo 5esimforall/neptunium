@@ -1,11 +1,6 @@
 // @ts-check
 
-import { collectGenericIndexEvidence } from "../domain/virtual-index-evidence.mjs";
-
-import { sourceSpellLevel, sourceMonsterCr, sourceMonsterSize, sourceMaterialFacts } from "../domain/source-facts.mjs";
-
-import { parseAuditCsv } from "../domain/builder/audit-csv.mjs";
-import { ALL_ENTITY_TYPES, mapWithConcurrency } from "../domain/identity.mjs";
+import { ALL_ENTITY_TYPES } from "../domain/identity.mjs";
 import { isValidSnapshotId, validateSnapshotManifest } from "../domain/snapshot-contract.mjs";
 import { DEFAULT_SNAPSHOT_STORE_PATH, normalizeStoreBasePath } from "../domain/spell-index.mjs";
 import { createLruShardCache } from "../shared/lru-cache.mjs";
@@ -18,7 +13,6 @@ import { createLruShardCache } from "../shared/lru-cache.mjs";
 /** @typedef {import('../../../types/snapshot.d.ts').GenericEntityShardRecord} GenericEntityShardRecord */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterIndexEntry} MonsterIndexEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').MonsterShardRecord} MonsterShardRecord */
-/** @typedef {import('../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotStoreRegistry} SnapshotStoreRegistry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
@@ -58,9 +52,9 @@ function resolveDataUrl(relPath) {
 }
 
 /**
- * Create a lazy, cached HTTP client for immutable local snapshot JSON artifacts.
+ * Create a lazy, cached HTTP client for immutable local v2 snapshot JSON artifacts.
  * Only `registry.json`, active `manifest.json`, lightweight indexes, and requested shard buckets
- * are ever transferred to the Foundry client; all 19 entity types share a single bounded LRU shard cache.
+ * are transferred to the Foundry client; all 19 entity types share a single bounded LRU shard cache.
  * @param {{ fetchImpl?: typeof fetch, shardCacheOptions?: Partial<LruCacheOptions> }} [options]
  */
 export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheOptions = {} } = {}) {
@@ -141,7 +135,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Fetch and parse JSON once (with optional de-duplication for concurrent identical reads).
+   * Fetch and parse JSON once (with de-duplication for concurrent identical reads).
    * @param {string} relPath
    * @param {RequestInit} [init]
    * @returns {Promise<{ ok: true, data: unknown } | { ok: false, status: number, error: string }>}
@@ -216,7 +210,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Fetch and validate `manifest.json` for a specific immutable snapshot (cached).
+   * Fetch and validate `manifest.json` for a specific immutable v2 snapshot (cached).
    * @param {string} storePath
    * @param {string} snapshotId
    * @returns {Promise<SnapshotManifest>}
@@ -241,47 +235,7 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Old v1 writers stored an unmarked 0 or M for two different facts. The raw
-   * side in the same immutable snapshot is authoritative; never rewrite it.
-   * @param {string} base @param {string} id @param {EntityType} prop
-   * @param {Record<string, any>[]} rows
-   */
-  async function recoverLegacyFacts(base, id, prop, rows) {
-    const ambiguous = rows.filter(row => prop === "spell" ? (row.level === 0 && !row.levelUnknown) || row.materialCost === 0 || row.materialConsumed === false
-      : prop === "monster" ? row.size === "M" || row.cr === "" : prop === "race" && row.speciesType?.value === "humanoid");
-    if (!ambiguous.length || (await fetchManifest(base, id).catch(() => null))?.indexFactsVersion === 1) return;
-    /** @type {Map<string, typeof rows>} */
-    const buckets = new Map();
-    for (const row of ambiguous) {
-      if (!buckets.has(row.bucket)) buckets.set(row.bucket, []);
-      buckets.get(row.bucket)?.push(row);
-    }
-    await mapWithConcurrency([...buckets], 3, async ([bucket, group]) => {
-      const shard = await fetchShard(base, id, prop, bucket).catch(() => null);
-      for (const row of group) {
-        const record = /** @type {SpellShardRecord | MonsterShardRecord | undefined} */ (shard?.[row.key]);
-        const raw = record?.english ?? record?.chinese;
-        if (prop === "spell") {
-          if (row.level === 0 && !row.levelUnknown) row.level = sourceSpellLevel({ level: raw?.level });
-          if (row.materialCost === 0 || row.materialConsumed === false) {
-            const facts = sourceMaterialFacts(/** @type {{m?: unknown}|undefined} */ (raw?.components)?.m);
-            if (row.materialCost === 0) delete row.materialCost;
-            if (row.materialConsumed === false) delete row.materialConsumed;
-            Object.assign(row, facts);
-          }
-        } else if (prop === "race") {
-          delete row.speciesType;
-          if (raw) Object.assign(row, collectGenericIndexEvidence(/** @type {GenericEntityIndexEntry} */ (row), raw));
-        } else {
-          if (row.size === "M") row.size = sourceMonsterSize(raw?.size);
-          if (!row.cr) Object.assign(row, sourceMonsterCr(raw?.cr));
-        }
-      }
-    });
-  }
-
-  /**
-   * Shared index fetcher across all 19 `EntityType`s (`[]` on HTTP 404).
+   * Shared index fetcher across all 19 `EntityType`s (`[]` on HTTP 404 when omitted by manifest).
    * @param {string} storePath
    * @param {string} snapshotId
    * @param {EntityType} entityType
@@ -306,7 +260,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
       throw new Error(`${errorLabel} for "${snapshotId}" must be a JSON array.`);
     }
     const entries = /** @type {unknown[]} */ (res.data);
-    await recoverLegacyFacts(base, snapshotId, entityType, /** @type {Record<string, any>[]} */ (entries));
     indexCache.set(cacheKey, entries);
     return entries;
   }
@@ -348,7 +301,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /**
    * Fetch lightweight spell index (`index/spell.json`) for a snapshot (cached).
-   * Returns `[]` cleanly when a monster-only or partial snapshot returns HTTP 404.
    * @param {string} storePath
    * @param {string} snapshotId
    * @returns {Promise<SpellIndexEntry[]>}
@@ -375,7 +327,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /**
    * Fetch lightweight monster index (`index/monster.json`) for a snapshot (cached).
-   * Returns `[]` cleanly when a legacy spell-only snapshot returns HTTP 404.
    * @param {string} storePath
    * @param {string} snapshotId
    * @returns {Promise<MonsterIndexEntry[]>}
@@ -402,7 +353,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /**
    * Fetch source catalog (`index/sources.json`) for a snapshot (cached).
-   * Returns `[]` cleanly when a legacy snapshot without `index/sources.json` returns HTTP 404.
    * @param {string} storePath
    * @param {string} snapshotId
    * @returns {Promise<SourceCatalogEntry[]>}
@@ -431,7 +381,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
 
   /**
    * Fetch lightweight entity index (`index/<entityType>.json`) for any snapshot entity category.
-   * Returns `[]` cleanly when the snapshot omits that entity type (HTTP 404).
    * @param {string} storePath
    * @param {string} snapshotId
    * @param {EntityType} entityType
@@ -467,24 +416,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
   }
 
   /**
-   * Fetch and parse `audit/skipped.csv` for a snapshot. Returns `[]` on HTTP 404.
-   * @param {string} storePath
-   * @param {string} snapshotId
-   * @returns {Promise<PairingAuditRow[]>}
-   */
-  async function fetchAuditCsv(storePath, snapshotId) {
-    const base = validateStoreAndSnapshot(storePath, snapshotId);
-    const res = await getResource(`${base}/${snapshotId}/audit/skipped.csv`, "text", { cache: "no-store" });
-    if (!res.ok) {
-      if (res.status === 404) {
-        return [];
-      }
-      throw new Error(res.error);
-    }
-    return parseAuditCsv(String(res.data ?? ""));
-  }
-
-  /**
    * Return current shared LRU shard cache telemetry across all entity categories.
    * @returns {LruCacheStats}
    */
@@ -503,7 +434,6 @@ export function createSnapshotClient({ fetchImpl = globalThis.fetch, shardCacheO
     fetchMonsterRecord,
     fetchEntityIndex,
     fetchEntityRecord,
-    fetchAuditCsv,
     getShardCacheStats,
   };
 }

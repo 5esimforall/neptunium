@@ -2,33 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createSnapshotClient } from "../module/scripts/runtime/snapshot-client.mjs";
+import { makeV2Manifest } from "./helpers/uni-fixture.mjs";
 
 test("snapshot-client caches index & single shards, and invalidates on clearCache", async () => {
   const fetchCalls = [];
-  const manifest = {
-    schemaVersion: 1,
+  const manifest = makeV2Manifest({
     id: "snap-1",
     createdAt: "2026-11-29T05:00:00.000Z",
-    entityTypes: ["spell"],
-    contentHash: "a".repeat(64),
-    sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools" } },
-    counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
-  };
+    counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, withSideData: 0 },
+    countsByType: { spell: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, withSideData: 0 } },
+  });
   const registry = {
     schemaVersion: 1,
     activeSnapshotId: "snap-1",
     snapshots: [{ id: "snap-1", createdAt: manifest.createdAt, contentHash: manifest.contentHash, counts: manifest.counts }],
   };
   const index = [
-    { key: "spell|phb|fireball", bucket: "0a", source: "PHB" },
-    { key: "spell|phb|wish", bucket: "0a", source: "PHB" },
+    { key: "spell:phb:fireball", bucket: "0a", source: "PHB" },
+    { key: "spell:phb:wish", bucket: "0a", source: "PHB" },
   ];
   const sourceCatalog = [
     { source: "PHB", abbreviation: "PHB'14", chineseName: "玩家手册（2014）", englishName: "Player's Handbook (2014)", library: "official" },
   ];
   const shard0a = {
-    "spell|phb|fireball": { identity: { key: "spell|phb|fireball" }, english: { name: "Fireball" } },
-    "spell|phb|wish": { identity: { key: "spell|phb|wish" }, english: { name: "Wish" } },
+    "spell:phb:fireball": { identity: { key: "spell:phb:fireball" }, uni: { text: { en: { name: "Fireball" } } } },
+    "spell:phb:wish": { identity: { key: "spell:phb:wish" }, uni: { text: { en: { name: "Wish" } } } },
   };
 
   /** @param {string} url */
@@ -60,15 +58,15 @@ test("snapshot-client caches index & single shards, and invalidates on clearCach
   assert.equal(fetchCalls.filter(u => u.endsWith("/index/sources.json")).length, 1);
 
   // Fetching two spells in the same bucket `0a` fetches `0a.json` only once
-  const first = await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell|phb|fireball", "0a");
-  const second = await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell|phb|wish", "0a");
-  assert.equal(first?.english?.name, "Fireball");
-  assert.equal(second?.english?.name, "Wish");
+  const first = await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell:phb:fireball", "0a");
+  const second = await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell:phb:wish", "0a");
+  assert.equal(first?.uni?.text?.en?.name, "Fireball");
+  assert.equal(second?.uni?.text?.en?.name, "Wish");
   assert.equal(fetchCalls.filter(u => u.endsWith("/shards/spell/0a.json")).length, 1);
 
   // Clearing cache triggers fresh fetch on next read
   client.clearCache();
-  await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell|phb|fireball", "0a");
+  await client.fetchSpellRecord("neptunium-snapshots", "snap-1", "spell:phb:fireball", "0a");
   await client.fetchSourceCatalog("neptunium-snapshots", "snap-1");
   assert.equal(fetchCalls.filter(u => u.endsWith("/shards/spell/0a.json")).length, 2);
   assert.equal(fetchCalls.filter(u => u.endsWith("/index/sources.json")).length, 2);

@@ -563,30 +563,18 @@ test("the header keeps browsing tabs on the everyday path and puts management be
   }
 });
 
-test("the closed More toggle marks snapshot state that needs attention, and the audit note shows only with management", async () => {
+test("management tabs reopen with management open and without legacy conflict banners", async () => {
   const restore = installDomStubs();
   try {
-    const { BrowserCls } = createNavigationHarness({ conflicts: 2 });
+    const { BrowserCls } = createNavigationHarness();
     const app = new BrowserCls({ initialTab: "spells" });
     const root = await app._renderHTML();
     const more = findAll(root, n => hasClass(n, "np-more-btn"))[0];
-    const note = viewOf(root, "np-conflict-note");
-    const notice = 'NEPTUNIUM.Snapshot.ConflictNotice:{"count":2}';
-
-    assert.equal(more.dataset.attention, "true");
-    assert.equal(more.dataset.tooltip, notice);
-    assert.equal(note.hidden, true, "browsing tabs stay free of the audit note");
+    assert.equal(more.dataset.attention, undefined);
+    assert.equal(findAll(root, n => hasClass(n, "np-conflict-note")).length, 0);
 
     more.onclick();
-    assert.equal(more.dataset.attention, undefined, "the open management view shows the note itself");
-    assert.equal(note.hidden, false);
-    assert.ok(findAll(note, n => n.textContent === notice).length > 0);
-
-    // The audit button opens the Snapshots tab with management still open
-    findAll(note, n => n.tagName === "BUTTON")[0].onclick();
-    await flush();
-    assert.equal(app.tab, "snapshots");
-    assert.equal(note.hidden, false);
+    assert.equal(more.getAttribute("aria-expanded"), "true");
 
     // A stored management tab reopens with management open
     const reopened = new BrowserCls({ initialTab: "snapshots" });

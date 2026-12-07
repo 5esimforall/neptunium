@@ -16,6 +16,7 @@ import {
 } from "../tools/lib/spell-auditor.mjs";
 import { exportReferenceSpellsFromPacks } from "../tools/probes/export-reference-spells.mjs";
 import { root } from "../tools/workspace.mjs";
+import { makeSpellRecordFromShorthand } from "./helpers/uni-fixture.mjs";
 
 function makeSpellRecord({
   source = "PHB",
@@ -29,22 +30,18 @@ function makeSpellRecord({
   sideData = null,
 }) {
   const enPart = englishName ? englishName.toLowerCase() : `zh:${chineseName}`;
-  return {
-    identity: {
-      key: `spell|${source.toLowerCase()}|${enPart}`,
-      prop: "spell",
-      source,
-      rulesEdition,
-      englishName,
-      chineseName,
-      library,
-    },
+  return makeSpellRecordFromShorthand({
+    id: `spell:${source.toLowerCase()}:${enPart}`,
+    source,
+    rulesEdition,
+    library,
     pairingStatus,
+    englishName,
+    chineseName,
     english,
     chinese,
     sideData,
-    auditNotes: [],
-  };
+  });
 }
 
 function convertAndAudit(record) {
@@ -1362,7 +1359,7 @@ test("Stage 1 auditor precision checks catch all 7 anti-patterns, respect refine
   assert.equal(selfCodes.has("L3_EXCLUSIVE_MODE_COLLAPSE"), true);
 
   // 4. Template triage classification + corpus prioritization + markdown rendering
-  const cands = classifyTemplateCandidates(baseRec.english, selfDmgDoc, selfDmgReport.findings);
+  const cands = classifyTemplateCandidates(baseRec.uni, selfDmgDoc, selfDmgReport.findings);
   assert.equal(cands.includes("exclusive-modes"), true);
 
   const corpus = auditSpellCorpus([

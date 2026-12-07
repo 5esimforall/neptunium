@@ -10,6 +10,7 @@ import {
   runBabeleGapPack,
   runBabeleGapPackCli,
 } from "../tools/babele-gap-pack.mjs";
+import { astP, makeSpellShardRecord, makeV2Manifest } from "./helpers/uni-fixture.mjs";
 
 test("parseCliArgs and normalizeExportedPackInput normalize raw packs, skip assets, and parse automation flags", () => {
   const args = parseCliArgs([
@@ -108,19 +109,13 @@ test("offline babele-gap-pack CLI reads snapshot store, curated/existing dirs, w
       activeSnapshotId: "snap-1",
       snapshots: [{ id: "snap-1", createdAt: "2026-12-01T00:00:00Z", contentHash: "h1", counts: { total: 1 } }],
     }), "utf8");
-    await writeFile(join(snapDir, "manifest.json"), JSON.stringify({
-      schemaVersion: 1,
+    await writeFile(join(snapDir, "manifest.json"), JSON.stringify(makeV2Manifest({
       id: "snap-1",
       createdAt: "2026-12-01T00:00:00Z",
-      sharding: "adaptive",
-      bucketCounts: { spell: 1 },
-      counts: { total: 1 },
-      contentHash: "h1",
-      pairingStats: {},
-    }), "utf8");
+    })), "utf8");
     await writeFile(join(snapDir, "index", "spell.json"), JSON.stringify([
       {
-        key: "spell|phb|fireball",
+        key: "spell:phb:fireball",
         prop: "spell",
         bucket: "00",
         source: "PHB",
@@ -137,16 +132,18 @@ test("offline babele-gap-pack CLI reads snapshot store, curated/existing dirs, w
         duration: "Instantaneous",
         ritual: false,
         concentration: false,
-        hasStructuredAutomation: true,
-        degraded: false,
+        hasSideData: false,
       },
     ]), "utf8");
     await writeFile(join(snapDir, "shards", "spell", "00.json"), JSON.stringify({
-      "spell|phb|fireball": {
-        key: "spell|phb|fireball",
-        english: { name: "Fireball", source: "PHB", level: 3 },
-        chinese: { name: "火球术", source: "PHB", entries: ["炽烈的火球在目标点爆炸。"] },
-      },
+      "spell:phb:fireball": makeSpellShardRecord({
+        id: "spell:phb:fireball",
+        source: "PHB",
+        rulesEdition: "2014",
+        stats: { level: 3, school: "evocation" },
+        en: { name: "Fireball" },
+        zh: { name: "火球术", entries: [astP("炽烈的火球在目标点爆炸。")] },
+      }),
     }), "utf8");
 
     await writeFile(join(existingDir, "cn", "dnd5e.spells.json"), JSON.stringify({

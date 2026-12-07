@@ -9,7 +9,9 @@ import {
 } from "./core-icon-resolver.mjs";
 import { resolveEffectiveAutomation } from "./recipes/index.mjs";
 import {
+  VALID_DAMAGE_TYPES,
   applyAttackOtherActivityPolicy,
+  normalizeDamageTypeToken,
   normalizeDnd5eFormula,
   sanitizeDamagePart,
 } from "./dnd5e/dnd5e-rules.mjs";
@@ -28,8 +30,16 @@ import { fnv1a32 } from "./identity.mjs";
 import { formatPrerequisiteText } from "./prerequisite-renderer.mjs";
 import { detectSaveDamageMode, extractPlayerFeatureSemantics } from "./semantics/index.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { renderEntries, missingSourceText, selectBilingualHtml, sourceLanguage, stripTags } from "./text-renderer.mjs";
+import {
+  flattenAstBlocks,
+  missingSourceText,
+  renderAstBlocks,
+  selectBilingualHtml,
+  sourceLanguage,
+  stripTags,
+} from "./text-renderer.mjs";
 
+/** @typedef {import('../../../types/fiveetools.d.ts').UniLocalizedText} UniLocalizedText */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
@@ -102,36 +112,12 @@ const VALID_POISON_SUBTYPES = Object.freeze(new Set(["contact", "ingested", "inh
 const FOUNDRY_ITEM_UUID_RE = /^(?:Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.Item)?\.[A-Za-z0-9]{16}|Item\.[A-Za-z0-9]{16})$/;
 
 /**
- * Flatten `magicvariant` `inherits` fields onto a working raw item object.
- * @param {Record<string, unknown>} raw
- * @returns {Record<string, unknown>}
- */
-function flattenItemRaw(raw) {
-  if (raw.inherits && typeof raw.inherits === "object" && !Array.isArray(raw.inherits)) {
-    const inh = /** @type {Record<string, unknown>} */ (raw.inherits);
-    const rawEntries = Array.isArray(raw.entries) ? raw.entries : [];
-    const inhEntries = Array.isArray(inh.entries) ? inh.entries : [];
-    const combinedEntries = rawEntries.length > 0 && inhEntries.length > 0
-      ? [...rawEntries, ...inhEntries.filter(e => !rawEntries.some(r => JSON.stringify(r) === JSON.stringify(e)))]
-      : (rawEntries.length > 0 ? rawEntries : inhEntries);
-    return {
-      ...structuredClone(inh),
-      ...structuredClone(raw),
-      name: raw.name ?? inh.name,
-      source: raw.source ?? inh.source,
-      entries: combinedEntries,
-    };
-  }
-  return structuredClone(raw);
-}
-
-/**
- * Extract spell references declared in 5etools `attachedSpells` (array or structured charges/daily/will object).
- * @param {Record<string, unknown> | null | undefined} raw
+ * Extract spell references declared in `stats.attachedSpells` (array or structured charges/daily/will object).
+ * @param {Record<string, unknown> | null | undefined} stats
  * @returns {Array<{ name: string, source: string | null, chargeCost: number | null, mode: string }>}
  */
-export function extractItemAttachedSpellRefs(raw) {
-  const attached = raw?.attachedSpells;
+export function extractItemAttachedSpellRefs(stats) {
+  const attached = stats?.attachedSpells;
   if (!attached) return [];
   /** @type {Array<{ name: string, source: string | null, chargeCost: number | null, mode: string }>} */
   const refs = [];
@@ -205,20 +191,23 @@ function parseSignedBonus(rawBonus) {
 }
 
 /**
- * Normalize 5etools item rarity strings (`"very rare"` -> `"veryRare"`, `"none"` -> `""`).
+ * Normalize `5etools-uni` item rarity strings (`"very-rare"` / `"very rare"` -> `"veryRare"`, `"none"` / `"varies"` -> `""`).
  * @param {unknown} rawRarity
  * @returns {string}
  */
 export function normalizeItemRarity(rawRarity) {
   if (typeof rawRarity !== "string") return "";
   const trimmed = rawRarity.trim();
-  if (!trimmed || trimmed === "none" || trimmed === "unknown" || trimmed === "unknown (magic)") return "";
-  if (trimmed.toLowerCase() === "very rare") return "veryRare";
-  return VALID_RARITIES.has(trimmed) ? trimmed : (VALID_RARITIES.has(trimmed.toLowerCase()) ? trimmed.toLowerCase() : "");
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === "none" || lower === "varies" || lower === "unknown" || lower === "unknown (magic)") {
+    return "";
+  }
+  if (lower === "very-rare" || lower === "very rare" || lower === "veryrare") return "veryRare";
+  return VALID_RARITIES.has(trimmed) ? trimmed : (VALID_RARITIES.has(lower) ? lower : "");
 }
 
 /**
- * Infer `dnd5e` `5.3.3` ammunition `system.type.subtype` so weapon ammo selectors match cleanly (Rule 32).
+ * Infer `dnd5e` `5.3.3` ammunition `system.type.subtype` so weapon ammo selectors match cleanly.
  * @param {string | null} englishName
  * @param {string | null} chineseName
  * @param {string} typeCode
@@ -236,8 +225,8 @@ export function inferAmmoSubtype(englishName, chineseName, typeCode) {
 }
 
 /**
- * Classify a 5etools item into a `dnd5e` `5.3.3` Item document type and `system.type` block.
- * @param {Record<string, unknown>} item
+ * Classify a `5etools-uni` item `stats` object into a `dnd5e` `5.3.3` Item document type and `system.type` block.
+ * @param {Record<string, any>} stats
  * @param {string | null} englishName
  * @param {string | null} chineseName
  * @returns {{
@@ -249,14 +238,17 @@ export function inferAmmoSubtype(englishName, chineseName, typeCode) {
  *   toolAbility: string,
  * }}
  */
-export function classifyItemDocumentType(item, englishName, chineseName) {
-  const rawTypeStr = typeof item.type === "string" ? item.type.trim() : "";
+export function classifyItemDocumentType(stats, englishName, chineseName) {
+  const rawTypeStr = typeof stats?.typeCode === "string"
+    ? stats.typeCode.trim()
+    : (typeof stats?.type === "string" ? stats.type.trim() : "");
   const typeCode = rawTypeStr.split("|")[0]?.trim().toUpperCase() ?? "";
+  const weapon = stats?.weapon && typeof stats.weapon === "object" ? stats.weapon : null;
+  const extra = stats?.extra && typeof stats.extra === "object" ? stats.extra : null;
+
   const isWeapon = typeCode === "M"
     || typeCode === "R"
-    || item.weapon === true
-    || typeof item.weaponCategory === "string"
-    || typeof item.dmg1 === "string";
+    || Boolean(weapon && (weapon.category || weapon.dmg1));
 
   if (typeCode === "A" || typeCode === "AF") {
     return {
@@ -272,9 +264,10 @@ export function classifyItemDocumentType(item, englishName, chineseName) {
     };
   }
 
-  if (item.poison === true) {
-    const rawSubtype = Array.isArray(item.poisonTypes) && typeof item.poisonTypes[0] === "string"
-      ? item.poisonTypes[0].trim().toLowerCase()
+  if (extra?.poison === true || stats?.poison === true) {
+    const rawTypes = extra?.poisonTypes ?? stats?.poisonTypes;
+    const rawSubtype = Array.isArray(rawTypes) && typeof rawTypes[0] === "string"
+      ? rawTypes[0].trim().toLowerCase()
       : "";
     return {
       docType: "consumable",
@@ -290,12 +283,12 @@ export function classifyItemDocumentType(item, englishName, chineseName) {
   }
 
   if (isWeapon) {
-    const isRanged = typeCode === "R" || (typeof item.range === "string" && !typeCode.startsWith("M"));
-    const isMartial = String(item.weaponCategory ?? "").toLowerCase() === "martial";
+    const isRanged = typeCode === "R" || (typeof weapon?.range === "string" && !typeCode.startsWith("M"));
+    const isMartial = String(weapon?.category ?? "").toLowerCase() === "martial";
     const value = isRanged
       ? (isMartial ? "martialR" : "simpleR")
       : (isMartial ? "martialM" : "simpleM");
-    const rawBase = typeof item.baseItem === "string" ? item.baseItem.split("|")[0] : "";
+    const rawBase = typeof stats?.baseItem === "string" ? stats.baseItem.split("|")[0] : "";
     const baseItem = buildAsciiIdentifier(rawBase || englishName) || "";
     return {
       docType: "weapon",
@@ -320,7 +313,7 @@ export function classifyItemDocumentType(item, englishName, chineseName) {
   if (typeCode === "FD") return { docType: "consumable", typeCode, systemType: { value: "food", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   if (typeCode === "EXP") return { docType: "consumable", typeCode, systemType: { value: "trinket", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   if (typeCode === "AT" || typeCode === "INS" || typeCode === "GS" || typeCode === "T") {
-    const toolInfo = resolveToolInfo(englishName ?? (typeof item.name === "string" ? item.name : ""));
+    const toolInfo = resolveToolInfo(englishName ?? "");
     const defaultCat = typeCode === "AT" ? "art" : (typeCode === "INS" ? "music" : (typeCode === "GS" ? "game" : ""));
     return {
       docType: "tool",
@@ -334,17 +327,17 @@ export function classifyItemDocumentType(item, englishName, chineseName) {
       toolAbility: toolInfo?.ability ?? "",
     };
   }
-  if (item.containerCapacity && typeof item.containerCapacity === "object") {
+  if (stats?.containerCapacity && typeof stats.containerCapacity === "object") {
     return { docType: "container", typeCode, systemType: { value: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   }
-  if (typeCode === "W" || item.wondrous || item.reqAttune || item.staff || normalizeItemRarity(item.rarity)) {
+  if (typeCode === "W" || stats?.wondrous || stats?.reqAttune || extra?.staff || normalizeItemRarity(stats?.rarity)) {
     return { docType: "equipment", typeCode, systemType: { value: "trinket", baseItem: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
   }
   return { docType: "loot", typeCode, systemType: { value: "gear", subtype: "" }, isRangedWeapon: false, isPoison: false, toolAbility: "" };
 }
 
 /**
- * Convert 5etools copper `value` into `dnd5e` `price: { value, denomination }`.
+ * Convert copper `valueCp` into `dnd5e` `price: { value, denomination }`.
  * @param {unknown} rawCopperValue
  * @returns {{ value: number, denomination: string }}
  */
@@ -358,28 +351,58 @@ function convertPrice(rawCopperValue) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "item"`) into a compliant Foundry V13 / `dnd5e` `5.3.3` Item document.
+ * Render one language side of item description (`entries` + `additionalEntries`).
+ * @param {UniLocalizedText | null | undefined} textSide
+ * @param {"en" | "zh"} lang
+ * @returns {string}
+ */
+function renderItemTextSide(textSide, lang) {
+  if (!textSide) return "";
+  const main = renderAstBlocks(textSide.entries, { lang });
+  const extra = renderAstBlocks(textSide.additionalEntries, { lang });
+  return `${main}${extra}`;
+}
+
+/**
+ * Resolve weapon damage type from either full lowercase token (`"piercing"`) or single-letter code (`"P"`).
+ * @param {unknown} rawDmgType
+ * @returns {string}
+ */
+function resolveWeaponDamageType(rawDmgType) {
+  if (typeof rawDmgType !== "string" || !rawDmgType.trim()) return "";
+  const trimmed = rawDmgType.trim();
+  const byCode = ITEM_DMG_CODE_MAP[/** @type {keyof typeof ITEM_DMG_CODE_MAP} */ (trimmed.toUpperCase())];
+  if (byCode) return byCode;
+  const normalized = normalizeDamageTypeToken(trimmed);
+  return VALID_DAMAGE_TYPES.has(normalized) ? normalized : "";
+}
+
+/**
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "item"`) into a Foundry V13 / `dnd5e` `5.3.3` Item document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertItemRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertItemRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertItemRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertItemRecord requires a non-empty options.snapshotId.");
   }
 
-  const rawSource = record.english ?? record.chinese;
-  if (!rawSource || typeof rawSource !== "object") {
-    throw new Error(`Item "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Item "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
-  const structural = flattenItemRaw(rawSource);
-  const enFlat = record.english ? flattenItemRaw(record.english) : null;
-  const zhFlat = record.chinese ? flattenItemRaw(record.chinese) : null;
+  const weapon = stats.weapon && typeof stats.weapon === "object" ? stats.weapon : null;
+  const armor = stats.armor && typeof stats.armor === "object" ? stats.armor : null;
+  const bonuses = stats.bonuses && typeof stats.bonuses === "object" ? stats.bonuses : null;
 
   /** @type {ConversionNotice[]} */
   const warnings = [];
@@ -388,15 +411,15 @@ export function convertItemRecord(record, options) {
   const degraded = false;
 
   const nameMode = options.nameMode ?? "zh";
-  const descriptionLanguage = sourceLanguage(record, options.descriptionLanguage);
+  const descriptionLanguage = sourceLanguage(uni.text, options.descriptionLanguage);
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
-  const displayName = stripTags(formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "")).trim();
-  const enHtml = enFlat && Array.isArray(enFlat.entries) ? renderEntries(enFlat.entries, { lang: "en" }) : "";
-  const zhHtml = zhFlat && Array.isArray(zhFlat.entries) ? renderEntries(zhFlat.entries, { lang: "zh" }) : "";
+  const displayName = stripTags(formatDisplayName({ englishName, chineseName, nameMode }) || enText?.name || zhText?.name || "").trim();
+  const enHtml = renderItemTextSide(enText, "en");
+  const zhHtml = renderItemTextSide(zhText, "zh");
   const desc = selectBilingualHtml(enHtml, zhHtml, descriptionLanguage);
 
-  const classified = classifyItemDocumentType(structural, englishName, chineseName);
+  const classified = classifyItemDocumentType(stats, englishName, chineseName);
   /** @type {Dnd5eGenericItemDocumentData["type"]} */
   let docType = classified.docType;
 
@@ -408,8 +431,6 @@ export function convertItemRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: enFlat,
-    chineseRaw: zhFlat,
     extraRecipes: options.extraRecipes,
     context: {
       isSpell: false,
@@ -432,7 +453,7 @@ export function convertItemRecord(record, options) {
     isPoison: classified.isPoison,
     englishName,
     chineseName,
-    rawBaseItem: structural.baseItem,
+    rawBaseItem: stats.baseItem,
   });
   const img = resolveEntityIconWithPrecedence({
     sideDataImg: effectiveSideData?.img,
@@ -446,41 +467,38 @@ export function convertItemRecord(record, options) {
   const asciiIdent = buildAsciiIdentifier(englishName)
     || `item-${fnv1a32(record.identity.key).toString(16).padStart(8, "0")}`;
 
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
-  const rarity = normalizeItemRarity(structural.rarity);
+  const rarity = normalizeItemRarity(stats.rarity);
   const isMagical = Boolean(
     rarity
-    || structural.wondrous
-    || structural.reqAttune
-    || structural.bonusWeapon
-    || structural.bonusAc
-    || structural.bonusShield
-    || structural.bonusSpellAttack,
+    || stats.wondrous
+    || stats.reqAttune
+    || bonuses?.bonusWeapon
+    || bonuses?.bonusAc
+    || bonuses?.bonusShield
+    || bonuses?.bonusSpellAttack,
   );
 
   /** @type {string[]} */
   const properties = [];
   if (isMagical) properties.push("mgc");
-  if (classified.typeCode === "SCF" || structural.scfType) {
+  if (classified.typeCode === "SCF" || stats.scfType) {
     properties.push("foc");
   }
-  if (structural.stealth === true) {
+  if (armor?.stealthDisadvantage === true) {
     properties.push("stealthDisadvantage");
   }
   if (
     docType === "container"
-    && (structural.weightless === true
-      || (/** @type {Record<string, unknown>} */ (structural.containerCapacity))?.weightless === true)
+    && (stats.weightless === true
+      || (/** @type {Record<string, unknown>} */ (stats.containerCapacity))?.weightless === true)
   ) {
     properties.push("weightlessContents");
   }
 
-  if (Array.isArray(structural.property)) {
-    for (const rawProp of structural.property) {
+  if (Array.isArray(weapon?.properties)) {
+    for (const rawProp of weapon.properties) {
       const code = typeof rawProp === "string"
         ? rawProp.split("|")[0]?.trim().toUpperCase() ?? ""
         : (rawProp && typeof rawProp === "object" && typeof (/** @type {Record<string, unknown>} */ (rawProp)).uid === "string"
@@ -494,8 +512,8 @@ export function convertItemRecord(record, options) {
   }
 
   let mastery = "";
-  if (Array.isArray(structural.mastery) && structural.mastery.length > 0) {
-    const firstM = structural.mastery[0];
+  if (Array.isArray(weapon?.mastery) && weapon.mastery.length > 0) {
+    const firstM = weapon.mastery[0];
     const rawMastery = typeof firstM === "string"
       ? firstM.split("|")[0]?.trim().toLowerCase() ?? ""
       : (firstM && typeof firstM === "object" && typeof (/** @type {Record<string, unknown>} */ (firstM)).uid === "string"
@@ -506,17 +524,13 @@ export function convertItemRecord(record, options) {
     }
   }
 
-  // Render each source's field before selecting; a missing translation never changes its labels.
-  const requirements = selectBilingualHtml(
-    formatPrerequisiteText(enFlat?.reqAttune ?? enFlat?.prerequisite, "en"),
-    formatPrerequisiteText(zhFlat?.reqAttune ?? zhFlat?.prerequisite, "zh"),
-    descriptionLanguage === "en" ? "en" : "zh",
-  ).html;
-  const rawAttune = structural.reqAttune ?? zhFlat?.reqAttune ?? enFlat?.reqAttune;
+  const reqLang = descriptionLanguage === "en" ? "en" : "zh";
+  const requirements = formatPrerequisiteText(stats.reqAttune ?? stats.prerequisite, reqLang);
+  const rawAttune = stats.reqAttune;
   const attunement = rawAttune === "optional" ? "optional" : (rawAttune ? "required" : "");
 
   // Uses / charges
-  const rawCharges = structural.charges;
+  const rawCharges = stats.charges;
   const cleanedChargesStr = typeof rawCharges === "string"
     ? rawCharges.replace(/\{@(?:dice|damage)\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1").trim()
     : "";
@@ -528,11 +542,11 @@ export function convertItemRecord(record, options) {
 
   /** @type {import('../../../types/foundry-dnd5e.d.ts').Dnd5eUsesRecoveryRule[]} */
   const recovery = [];
-  if (usesMax && typeof structural.recharge === "string") {
-    const period = RECHARGE_RECOVERY_MAP[/** @type {keyof typeof RECHARGE_RECOVERY_MAP} */ (structural.recharge)] ?? "dawn";
-    const rawRechargeAmount = typeof structural.rechargeAmount === "string"
-      ? structural.rechargeAmount.replace(/\{@(?:dice|damage)\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1").trim()
-      : (typeof structural.rechargeAmount === "number" ? String(structural.rechargeAmount) : "");
+  if (usesMax && typeof stats.recharge === "string") {
+    const period = RECHARGE_RECOVERY_MAP[/** @type {keyof typeof RECHARGE_RECOVERY_MAP} */ (stats.recharge)] ?? "dawn";
+    const rawRechargeAmount = typeof stats.rechargeAmount === "string"
+      ? stats.rechargeAmount.replace(/\{@(?:dice|damage)\s+([^|}]+)(?:\|[^}]*)?\}/gi, "$1").trim()
+      : (typeof stats.rechargeAmount === "number" ? String(stats.rechargeAmount) : "");
     if (rawRechargeAmount) {
       recovery.push({
         period,
@@ -557,12 +571,12 @@ export function convertItemRecord(record, options) {
     source: sourceMeta,
     identified: true,
     unidentified: { description: "" },
-    quantity: typeof structural.packContents === "number" ? structural.packContents : 1,
+    quantity: typeof stats.packContents === "number" ? stats.packContents : 1,
     weight: {
-      value: typeof structural.weight === "number" && Number.isFinite(structural.weight) ? structural.weight : 0,
+      value: typeof stats.weightLb === "number" && Number.isFinite(stats.weightLb) ? stats.weightLb : 0,
       units: "lb",
     },
-    price: convertPrice(structural.value),
+    price: convertPrice(stats.valueCp),
     rarity,
     properties,
     type: classified.systemType,
@@ -578,8 +592,8 @@ export function convertItemRecord(record, options) {
   }
   if (docType === "container") {
     system.quantity = 1;
-    const cap = structural.containerCapacity && typeof structural.containerCapacity === "object"
-      ? /** @type {Record<string, unknown>} */ (structural.containerCapacity)
+    const cap = stats.containerCapacity && typeof stats.containerCapacity === "object"
+      ? /** @type {Record<string, unknown>} */ (stats.containerCapacity)
       : {};
     const wtVal = Array.isArray(cap.weight) && typeof cap.weight[0] === "number" ? cap.weight[0] : null;
     const volVal = Array.isArray(cap.volume) && typeof cap.volume[0] === "number" ? cap.volume[0] : null;
@@ -600,11 +614,10 @@ export function convertItemRecord(record, options) {
   }
 
   if (docType === "weapon") {
-    // Rule 16: Parse weapon range ("80/320") and reach accurately
     let rangeShort = null;
     let rangeLong = null;
-    if (typeof structural.range === "string" && structural.range.trim()) {
-      const parts = structural.range.trim().split("/");
+    if (typeof weapon?.range === "string" && weapon.range.trim()) {
+      const parts = weapon.range.trim().split("/");
       const s = Number.parseInt(parts[0] ?? "", 10);
       const l = Number.parseInt(parts[1] ?? "", 10);
       if (Number.isFinite(s)) rangeShort = s;
@@ -621,18 +634,16 @@ export function convertItemRecord(record, options) {
       reach,
     };
 
-    const dmgTypeKey = typeof structural.dmgType === "string"
-      ? (ITEM_DMG_CODE_MAP[/** @type {keyof typeof ITEM_DMG_CODE_MAP} */ (structural.dmgType.trim().toUpperCase())] ?? "")
-      : "";
-    const basePart = typeof structural.dmg1 === "string" && structural.dmg1.trim()
-      ? sanitizeDamagePart(parseDiceFormula(structural.dmg1.trim(), dmgTypeKey ? [dmgTypeKey] : ["bludgeoning"]), {
+    const dmgTypeKey = resolveWeaponDamageType(weapon?.dmgType);
+    const basePart = typeof weapon?.dmg1 === "string" && weapon.dmg1.trim()
+      ? sanitizeDamagePart(parseDiceFormula(weapon.dmg1.trim(), dmgTypeKey ? [dmgTypeKey] : ["bludgeoning"]), {
           isSpell: false,
           warnings,
           contextLabel: "weapon.damage.base",
         })
       : makeEmptyDamagePart();
-    const versatilePart = typeof structural.dmg2 === "string" && structural.dmg2.trim()
-      ? sanitizeDamagePart(parseDiceFormula(structural.dmg2.trim(), dmgTypeKey ? [dmgTypeKey] : basePart.types), {
+    const versatilePart = typeof weapon?.dmg2 === "string" && weapon.dmg2.trim()
+      ? sanitizeDamagePart(parseDiceFormula(weapon.dmg2.trim(), dmgTypeKey ? [dmgTypeKey] : basePart.types), {
           isSpell: false,
           warnings,
           contextLabel: "weapon.damage.versatile",
@@ -644,7 +655,7 @@ export function convertItemRecord(record, options) {
       versatile: versatilePart,
     };
 
-    const magicalBonus = parseSignedBonus(structural.bonusWeapon ?? structural.bonusWeaponAttack);
+    const magicalBonus = parseSignedBonus(bonuses?.bonusWeapon ?? bonuses?.bonusWeaponAttack);
     if (magicalBonus !== null) {
       system.magicalBonus = magicalBonus;
     }
@@ -679,17 +690,17 @@ export function convertItemRecord(record, options) {
     atkAct.otherActivityId = "none";
     generatedActivities[atkId] = atkAct;
   } else if (docType === "equipment") {
-    const magicalBonus = parseSignedBonus(structural.bonusAc ?? structural.bonusShield);
-    const acVal = typeof structural.ac === "number" ? structural.ac : (classified.typeCode === "S" ? 2 : null);
+    const magicalBonus = parseSignedBonus(bonuses?.bonusAc ?? bonuses?.bonusShield);
+    const acVal = typeof armor?.ac === "number" ? armor.ac : (classified.typeCode === "S" ? 2 : null);
     system.armor = {
       value: acVal,
       magicalBonus,
       dex: classified.typeCode === "MA" ? 2 : (classified.typeCode === "HA" ? 0 : null),
     };
-    const strReq = typeof structural.strength === "number"
-      ? structural.strength
-      : (typeof structural.strength === "string" && /^\d+$/.test(structural.strength.trim())
-        ? Number.parseInt(structural.strength.trim(), 10)
+    const strReq = typeof armor?.strength === "number"
+      ? armor.strength
+      : (typeof armor?.strength === "string" && /^\d+$/.test(armor.strength.trim())
+        ? Number.parseInt(armor.strength.trim(), 10)
         : null);
     if (strReq !== null) {
       system.strength = strReq;
@@ -711,14 +722,21 @@ export function convertItemRecord(record, options) {
     };
   }
 
-  // Extract prose mechanics (save / heal / conditional damage) for non-ammo items with entries
+  // Extract prose mechanics (save / heal / conditional damage) for non-ammo items with AST entries
+  const primaryTextSide = enText ?? zhText;
+  const combinedEntries = [
+    ...(Array.isArray(primaryTextSide?.entries) ? primaryTextSide.entries : []),
+    ...(Array.isArray(primaryTextSide?.additionalEntries) ? primaryTextSide.additionalEntries : []),
+  ];
   if (
     classified.typeCode !== "A"
     && classified.typeCode !== "AF"
-    && Array.isArray(structural.entries)
-    && structural.entries.length > 0
+    && combinedEntries.length > 0
   ) {
-    const sem = extractPlayerFeatureSemantics(enFlat ?? zhFlat ?? structural);
+    const sem = extractPlayerFeatureSemantics({
+      name: primaryTextSide?.name ?? "",
+      entries: combinedEntries,
+    });
     hasUnconditionalOnHitSave = Boolean(sem.hasUnconditionalOnHitSave);
     if (sem.clauses.length > 0 || sem.save) {
       const mapped = mapSemanticsToActivities(sem, {
@@ -732,7 +750,6 @@ export function convertItemRecord(record, options) {
           : [],
       });
       if (docType === "weapon") {
-        // Keep primary weapon `includeBase` attack; merge any rider save/conditional damage activities from prose
         const primaryAtk = Object.values(generatedActivities)[0];
         for (const [actId, act] of Object.entries(mapped.activities)) {
           if (act.type === "attack" && primaryAtk && act.damage?.parts?.length) {
@@ -750,9 +767,9 @@ export function convertItemRecord(record, options) {
     }
   }
 
-  // Generate native `cast` activities for magic staves/wands/scrolls carrying `attachedSpells` when `resolveSpellUuid` succeeds (Rule 11 safe)
-  if (typeof options.resolveSpellUuid === "function" && structural.attachedSpells) {
-    const spellRefs = extractItemAttachedSpellRefs(structural);
+  // Generate native `cast` activities for magic staves/wands/scrolls carrying `attachedSpells` when `resolveSpellUuid` succeeds
+  if (typeof options.resolveSpellUuid === "function" && stats.attachedSpells) {
+    const spellRefs = extractItemAttachedSpellRefs(stats);
     let castSort = 200000;
     for (const spRef of spellRefs) {
       const uuid = options.resolveSpellUuid({
@@ -807,7 +824,7 @@ export function convertItemRecord(record, options) {
     defaultSpellSlot: false,
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
-    defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
+    defaultOnSave: detectSaveDamageMode(flattenAstBlocks(combinedEntries)),
     resolveSpellUuid: options.resolveSpellUuid,
     locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
@@ -820,7 +837,7 @@ export function convertItemRecord(record, options) {
     { unconditionalOnHitSave: hasUnconditionalOnHitSave, warnings },
   );
 
-  // Enforce Rule 32 guard even after sideData overrides
+  // Enforce ammo guard even after sideData overrides
   if (classified.typeCode === "A" || classified.typeCode === "AF") {
     docType = "consumable";
     const tObj = system.type && typeof system.type === "object"
@@ -840,7 +857,7 @@ export function convertItemRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (enFlat ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {
@@ -857,7 +874,7 @@ export function convertItemRecord(record, options) {
       chineseName,
       conversionHash: "",
       textLanguage: desc.usedLanguage,
-      missingSourceFields: missingSourceText(record, enHtml, zhHtml),
+      missingSourceFields: missingSourceText(uni.text, enHtml, zhHtml),
       automationSource,
       ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
       ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),

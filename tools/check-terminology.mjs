@@ -6,10 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   auditAutomationTerminology,
-  extractSiteZipTerms,
+  extractUniCorpusTerms,
   flattenLocalizationTree,
 } from "./lib/terminology-checker.mjs";
-import { openZipArchive } from "./lib/zip-reader.mjs";
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -63,27 +62,23 @@ function parseArgs(argv) {
  */
 function printHelp() {
   console.log(
-    "Usage: node tools/check-terminology.mjs [--site-zip <path>] [--dnd5e-cn <path>] [--strict-sources] [--json]",
+    "Usage: node tools/check-terminology.mjs [--corpus-dir <path>] [--dnd5e-cn <path>] [--strict-sources] [--json]",
   );
 }
 
 /**
  * Discover default local authoritative reference paths relative to the workspace root.
  * @param {string} [projectRoot]
- * @returns {Promise<{ siteZip: string | null, dnd5eCn: string | null }>}
+ * @returns {Promise<{ corpusDir: string | null, dnd5eCn: string | null }>}
  */
 export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) {
-  const candidateSiteZips = [
-    resolve(projectRoot, "../../KuroNeko/local-5etools/.cache/zh-upstream/5etools-local/site.zip"),
-    resolve(projectRoot, "../../KuroNeko/local-5etools/5etools-local/site.zip"),
-  ];
-  let siteZip = null;
-  for (const candidate of candidateSiteZips) {
-    if (await fileExists(candidate)) {
-      siteZip = candidate;
-      break;
-    }
-  }
+  const candidateCorpusDir = resolve(projectRoot, "../../KuroNeko/local-5etools");
+  const corpusDir = (
+    await fileExists(join(candidateCorpusDir, "catalog", "vocabularies.json"))
+    && await fileExists(join(candidateCorpusDir, "entities", "conditions", "records.json"))
+  )
+    ? candidateCorpusDir
+    : null;
 
   let dnd5eCn = null;
   const dshDir = resolve(projectRoot, "../../.dsh");
@@ -106,14 +101,14 @@ export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) 
     }
   }
 
-  return { siteZip, dnd5eCn };
+  return { corpusDir, dnd5eCn };
 }
 
 /**
- * Load parsed `5e_chn/cn.json` and/or `site.zip` terminology tables from resolved file paths.
- * @param {{ siteZip?: string | null, dnd5eCn?: string | null }} paths
+ * Load parsed `5e_chn/cn.json` and/or `5etools-uni` (`local-5etools`) terminology tables from resolved paths.
+ * @param {{ corpusDir?: string | null, dnd5eCn?: string | null }} paths
  */
-export async function loadReferenceSources({ siteZip = null, dnd5eCn = null }) {
+export async function loadReferenceSources({ corpusDir = null, dnd5eCn = null }) {
   /** @type {Record<string, string> | null} */
   let dnd5eCnFlat = null;
   if (dnd5eCn) {
@@ -121,29 +116,24 @@ export async function loadReferenceSources({ siteZip = null, dnd5eCn = null }) {
     dnd5eCnFlat = flattenLocalizationTree(rawCn);
   }
 
-  /** @type {import('./lib/terminology-checker.mjs').SiteZipTerms | null} */
-  let siteTerms = null;
-  if (siteZip) {
-    const archive = await openZipArchive(siteZip);
-    try {
-      const [conditionsJson, skillsJson, actionsJson, variantRulesJson] = await Promise.all([
-        archive.readJson("data/conditionsdiseases.json"),
-        archive.readJson("data/skills.json"),
-        archive.readJson("data/actions.json"),
-        archive.readJson("data/variantrules.json"),
-      ]);
-      siteTerms = extractSiteZipTerms({
-        conditionsJson,
-        skillsJson,
-        actionsJson,
-        variantRulesJson,
-      });
-    } finally {
-      await archive.close();
-    }
+  /** @type {import('./lib/terminology-checker.mjs').UniCorpusTerms | null} */
+  let corpusTerms = null;
+  if (corpusDir) {
+    const [conditionsRecords, skillsSensesRecords, actionsRecords, variantRulesRecords] = await Promise.all([
+      readFile(join(corpusDir, "entities", "conditions", "records.json"), "utf8").then(s => JSON.parse(s)),
+      readFile(join(corpusDir, "entities", "skills-senses", "records.json"), "utf8").then(s => JSON.parse(s)),
+      readFile(join(corpusDir, "entities", "actions", "records.json"), "utf8").then(s => JSON.parse(s)),
+      readFile(join(corpusDir, "entities", "variant-rules", "records.json"), "utf8").then(s => JSON.parse(s)),
+    ]);
+    corpusTerms = extractUniCorpusTerms({
+      conditionsRecords,
+      skillsSensesRecords,
+      actionsRecords,
+      variantRulesRecords,
+    });
   }
 
-  return { dnd5eCnFlat, siteTerms };
+  return { dnd5eCnFlat, corpusTerms };
 }
 
 /**
@@ -159,30 +149,30 @@ export async function runCheckTerminologyCli(argv) {
   }
 
   const defaults = await discoverDefaultReferencePaths(PROJECT_ROOT);
-  const siteZip = typeof flags["site-zip"] === "string" ? resolve(flags["site-zip"]) : defaults.siteZip;
+  const corpusDir = typeof flags["corpus-dir"] === "string" ? resolve(flags["corpus-dir"]) : defaults.corpusDir;
   const dnd5eCn = typeof flags["dnd5e-cn"] === "string" ? resolve(flags["dnd5e-cn"]) : defaults.dnd5eCn;
 
-  if (siteZip && !(await fileExists(siteZip))) {
-    throw new Error(`Missing --site-zip file: ${siteZip}`);
+  if (corpusDir && !(await fileExists(join(corpusDir, "entities", "conditions", "records.json")))) {
+    throw new Error(`Missing 5etools-uni corpus records under --corpus-dir: ${corpusDir}`);
   }
   if (dnd5eCn && !(await fileExists(dnd5eCn))) {
     throw new Error(`Missing --dnd5e-cn file: ${dnd5eCn}`);
   }
-  if (flags["strict-sources"] && (!siteZip || !dnd5eCn)) {
+  if (flags["strict-sources"] && (!corpusDir || !dnd5eCn)) {
     throw new Error(
-      `Missing required authoritative source(s) in --strict-sources mode: siteZip=${siteZip ?? "<none>"}, dnd5eCn=${dnd5eCn ?? "<none>"}`,
+      `Missing required authoritative source(s) in --strict-sources mode: corpusDir=${corpusDir ?? "<none>"}, dnd5eCn=${dnd5eCn ?? "<none>"}`,
     );
   }
 
-  const { dnd5eCnFlat, siteTerms } = await loadReferenceSources({ siteZip, dnd5eCn });
-  const report = auditAutomationTerminology({ dnd5eCnFlat, siteTerms });
+  const { dnd5eCnFlat, corpusTerms } = await loadReferenceSources({ corpusDir, dnd5eCn });
+  const report = auditAutomationTerminology({ dnd5eCnFlat, corpusTerms });
   const missingKeyFailure = Boolean(flags["strict-sources"]) && report.missingReferenceKeys.length > 0;
   const ok = report.ok && !missingKeyFailure;
 
   if (flags.json) {
-    console.log(JSON.stringify({ ...report, ok, paths: { dnd5eCn, siteZip } }, null, 2));
+    console.log(JSON.stringify({ ...report, ok, paths: { dnd5eCn, corpusDir } }, null, 2));
   } else {
-    console.log(`Terminology sources: 5e_chn=${dnd5eCn ?? "<not found>"}, site.zip=${siteZip ?? "<not found>"}`);
+    console.log(`Terminology sources: 5e_chn=${dnd5eCn ?? "<not found>"}, 5etools-uni=${corpusDir ?? "<not found>"}`);
     console.log(
       `Checked ${report.checkedCount} assertions | mismatches=${report.mismatches.length} | missingKeys=${report.missingReferenceKeys.length}`,
     );

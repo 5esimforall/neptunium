@@ -152,33 +152,23 @@ test("buildSnapshotSourceCatalog builds deterministic catalog across reversed in
     { source: "ENOnlyBrew", library: "third-party" },
     { source: "OursAEDG", library: "ours" },
   ];
-  const enBooks = [
-    { source: "XPHB", name: "Player's Handbook (2024)" },
-    { source: "CoS", name: "Curse of Strahd" },
-    { source: "UnusedBook", name: "Should Not Appear" },
-  ];
-  const zhBooks = [
-    { source: "XPHB", name: "玩家手册（2024）", ENG_name: "Player's Handbook (2024)" },
-    { source: "CoS", name: "施特拉德的诅咒", ENG_name: "Curse of Strahd" },
-  ];
-  const metas = [
-    { sourceMeta: { json: "BloodSS", abbreviation: "BSS", full: "日与影之血" }, library: "third-party" },
-    { sourceMeta: { json: "ENOnlyBrew", abbreviation: "EOB", full: "English Only Tome" }, library: "third-party" },
-    { sourceMeta: { json: "OursAEDG", abbreviation: "AEDG", full: "以太疆域：溺神之梦（法术）" }, library: "ours" },
-    { sourceMeta: { json: "UnusedBrew", abbreviation: "UB", full: "Unused" }, library: "third-party" },
+  const catalogSources = [
+    { id: "XPHB", abbreviation: "PHB'24", title: { en: "Player's Handbook (2024)", zh: "玩家手册（2024）" }, origin: "official", edition: "2024" },
+    { id: "CoS", abbreviation: "CoS", title: { en: "Curse of Strahd", zh: "施特拉德的诅咒" }, origin: "official", edition: "2014" },
+    { id: "UnusedBook", title: { en: "Should Not Appear" }, origin: "official" },
+    { id: "BloodSS", abbreviation: "BSS", title: { zh: "日与影之血" }, origin: "homebrew" },
+    { id: "ENOnlyBrew", abbreviation: "EOB", title: { en: "English Only Tome" }, origin: "homebrew" },
+    { id: "OursAEDG", abbreviation: "AEDG", title: { zh: "以太疆域：溺神之梦（法术）" }, origin: "custom" },
+    { id: "UnusedBrew", abbreviation: "UB", title: { en: "Unused" }, origin: "homebrew" },
   ];
 
   const cat1 = buildSnapshotSourceCatalog({
     usedSources: used,
-    englishBooks: enBooks,
-    chineseBooks: zhBooks,
-    sourceMetas: metas,
+    catalogSources,
   });
   const cat2 = buildSnapshotSourceCatalog({
     usedSources: [...used].reverse(),
-    englishBooks: [...enBooks].reverse(),
-    chineseBooks: [...zhBooks].reverse(),
-    sourceMetas: [...metas].reverse(),
+    catalogSources: [...catalogSources].reverse(),
   });
 
   assert.deepEqual(cat1, cat2);

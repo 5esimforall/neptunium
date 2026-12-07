@@ -12,12 +12,12 @@ import {
   compareAgainstReferenceSpells,
   renderSpellAuditMarkdown,
 } from "./lib/spell-auditor.mjs";
-import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs";
+import { loadUniCorpus } from "./lib/sources.mjs";
 
 /** @typedef {import('../types/snapshot.d.ts').SpellShardRecord} SpellShardRecord */
 /** @typedef {import('./lib/spell-auditor.mjs').SpellAuditInputEntry} SpellAuditInputEntry */
 
-const BOOLEAN_FLAGS = new Set(["help", "offline", "json", "fail-on-error"]);
+const BOOLEAN_FLAGS = new Set(["help", "json", "fail-on-error"]);
 const REPEATABLE_FLAGS = new Set(["reference-json", "reference-dir"]);
 
 /**
@@ -111,30 +111,20 @@ export async function loadSpellRecordsFromSnapshotDir(snapshotDir) {
 }
 
 /**
- * Build paired `SpellShardRecord[]` directly from local Chinese sources and optional English ZIP.
+ * Build `SpellShardRecord[]` directly from a `5etools-uni` corpus directory (`--corpus-dir`).
  * @param {{
- *   chineseDir: string,
- *   englishZip?: string | null,
- *   offline?: boolean,
+ *   corpusDir: string,
  * }} params
  * @returns {Promise<{ snapshotId: string, records: SpellShardRecord[] }>}
  */
-export async function buildSpellRecordsFromSources({ chineseDir, englishZip = null, offline = false }) {
+export async function buildSpellRecordsFromSources({ corpusDir }) {
   const snapshotId = "audit-spells";
-  const [chineseData, englishData] = await Promise.all([
-    loadChineseAllSources({ chineseDir, entityTypes: ["spell"] }),
-    loadEnglishAllSources({
-      zipPath: englishZip,
-      offline: offline || !englishZip,
-      entityTypes: ["spell"],
-    }),
-  ]);
+  const corpusData = await loadUniCorpus({ corpusDir, entityTypes: ["spell"] });
 
   const artifacts = await buildSnapshotArtifacts({
     snapshotId,
     entityTypes: ["spell"],
-    chineseData,
-    englishData,
+    corpusData,
   });
 
   /** @type {SpellShardRecord[]} */
@@ -244,11 +234,11 @@ export async function loadReferenceSpellsFromPaths({ referenceJsonFiles = [], re
  */
 export async function runAuditSpellsCli(argv) {
   const { flags, referenceJsonFiles, referenceDirs } = parseArgs(argv);
-  if (flags.help || (!flags.snapshot && !flags["chinese-dir"])) {
+  if (flags.help || (!flags.snapshot && !flags["corpus-dir"])) {
     console.log(
       "Usage:\n"
         + "  node tools/audit-spells.mjs --snapshot <snapshot-dir> [options]\n"
-        + "  node tools/audit-spells.mjs --chinese-dir <dir> [--english-zip <zip> | --offline] [options]\n\n"
+        + "  node tools/audit-spells.mjs --corpus-dir <dir> [options]\n\n"
         + "Options:\n"
         + "  --library <official,third-party,ours>   Filter by source library\n"
         + "  --edition <2014,2024,unknown>           Filter by rules edition\n"
@@ -286,9 +276,7 @@ export async function runAuditSpellsCli(argv) {
   const loaded = typeof flags.snapshot === "string"
     ? await loadSpellRecordsFromSnapshotDir(flags.snapshot)
     : await buildSpellRecordsFromSources({
-        chineseDir: String(flags["chinese-dir"]),
-        englishZip: typeof flags["english-zip"] === "string" ? flags["english-zip"] : null,
-        offline: Boolean(flags.offline),
+        corpusDir: String(flags["corpus-dir"]),
       });
 
   const filteredRecords = loaded.records.filter(rec => {
@@ -297,7 +285,7 @@ export async function runAuditSpellsCli(argv) {
     if (sourceFilter && !sourceFilter.has(rec.identity.source.toLowerCase())) return false;
     if (pairingFilter && !pairingFilter.has(rec.pairingStatus.toLowerCase())) return false;
     if (archetypeFilter) {
-      const arch = classifySpellArchetype(rec.english ?? rec.chinese);
+      const arch = classifySpellArchetype(rec.uni);
       if (!archetypeFilter.has(arch.toLowerCase())) return false;
     }
     return true;

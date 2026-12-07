@@ -31,7 +31,7 @@ Neptunium 生成的每一份持久化 `Item`、`Actor`、`RollTable` 与 `Journa
 | --- | --- | --- |
 | `schemaVersion` | `1` | 元数据结构主版本；外部消费方在读取前应校验 `schemaVersion === 1`。 |
 | `snapshotId` | `string` | 最近导入或完整刷新采用的不可变快照标识（如 `2026-04`）；单维度刷新只更新实际采用维度的出处。 |
-| `key` | `string` | 规范复合身份键，格式为 `<prop>\|<source>\|<name>` 或 `<prop>\|<source>\|<qualifier>\|<name>`（如 `spell\|phb\|fireball`、`classFeature\|phb\|fighter:phb:2\|action surge`；仅中文条目以 `zh:` 为名称前缀，不含 `library` 段）。 |
+| `key` | `string` | 快照条目全局唯一身份键，在 Snapshot v2 中直接采用 `5etools-uni` 的 `UniRecord.id`（格式 `<kind>:<source>:<slug>`，如 `spell:xphb:fireball`、`monster:xmm:adult-red-dragon`、`class-feature:phb:fighter-action-surge`）。 |
 | `prop` | `EntityType` | 5etools 源实体类别（`spell`、`monster`、`item`、`feat`、`class`、`subclass`、`classFeature`、`subclassFeature`、`race`、`background`、`optionalfeature`、`action`、`condition`、`table` 等）。 |
 | `source` | `string` | 出版物或自家扩充来源代号（如 `PHB`、`XPHB`、`MM`、`XMM`）。 |
 | `rulesEdition` | `"2014" \| "2024" \| "unknown"` | 严格隔离的规则代际标记，避免 2014 与 2024 同名条目串台。 |
@@ -105,7 +105,7 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 
 **缺字段不构成证据。** 轻量虚拟行保持原 UUID、`prop/key` 与 `pairingStatus`。未知环阶无 `system.level`，0 只代表有来源的戏法。材料价与耗材标记各自可缺；传奇动作的存在不推出次数 3（或无动作即 0），只有显式数值才有 `system.resources.legact.max`。未知 CR/体型/类型为无值；种族不默认 humanoid。中文内部关联用的哈希不是英文名，不入原名 flags 或检索证据。Quick Insert 副标题标示配对状态；它仅发布受当前权限和显式范围允许且支持拖放的条目，不是完整快照目录。
 
-新快照用可选的 `indexFactsVersion: 1` 区分来源值。兼容旧快照时，读取器仅就未标记零环、可疑的材料默认值、中型、空 CR、默认 humanoid 在同快照分片核实；分片不可读不把未知变为肯定，也不移除该行。按类型读索引失败时，状态可附带 `failedIndexes`；其他已读类型仍发布，下次同步可重试。交付文档内的 `missingSourceFields` 是诊断，不是 Truesight 身份字段；不能用 Foundry 初始化后的默认值反填快照。
+Snapshot v2（`schemaVersion: 2`）直接从 `5etools-uni` 的 `UniRecord.stats` 与 `UniRecord.meta` 投影完整来源事实索引，客户端全程懒加载，不再对旧版 v1 快照执行分片回查。按类型读索引失败时，状态可附带 `failedIndexes`；其他已读类型仍发布，下次同步可重试。交付文档内的 `missingSourceFields` 是诊断，不是 Truesight 身份字段；不能用 Foundry 初始化后的默认值反填快照。
 
 
 ### 3. 瞬态虚拟 UUID 与持久化剥离规则
@@ -128,8 +128,7 @@ Truesight 在同一身份桶内核对英文键、规则代际和已解析书目�
 | `getStatus()` | 只读 | 返回模块版本、就绪状态、激活快照 ID、存储路径及 `localMechanicsReuseMode`、`allowPlayerBrowse` 等核心开关摘要。 |
 | `getEcosystemStatus()` | 只读 | 返回最近一次 Quick Insert / Truesight 同步结果与已注册出版物计数；部分索引不可读时包含 `failedIndexes`。 |
 | `listSnapshots()` | 只读 | 读取快照存储目录的 `registry.json` 与本地快照列表。 |
-| `inspectSnapshotAudit(snapshotId)` | 只读 | 读取指定快照的 `audit/skipped.csv` 并返回按状态、实体与原因聚合的审计摘要。 |
-| `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于轻量索引离线检索；旧快照歧义值仅按本节兼容规则核实。 |
+| `searchSpells` / `searchMonsters` / `searchEntities` | 只读 | 基于 Snapshot v2 轻量索引离线检索。 |
 | `previewSpell` / `previewMonster` / `previewEntity` | 只读 | 只读组装单条原生文档，同时返回逐维度出处 `provenance`（文本、机制、视觉、外部移交及拒绝原因）与投影 `delivery`（含 `visualSources`）；原单一候选诊断 `correspondence` 不再返回。Item 预览可传 `externalAutomation: "excluded"` 排除外部自动化；不探测，移交状态为 `not-applicable`。完整出处不写入 flags，预览不创建文档或移交。 |
 | `convert*Record` | 纯函数 | 暴露法术、怪物、物品、职业、子职、特性、种族、背景、随机表与日志的纯领域转换器。 |
 | `resolveSnapshotEntryForDocument(doc, {snapshotId?, includeUnclaimed?}?)` | 只读 | 用自身 `flags.neptunium` 或 Truesight 有效组内唯一的 Neptunium 虚拟 UUID 查快照。成功返回 `{resolved:true, via:"provenance"或"truesight", snapshotId, prop, key, entry}`；失败返回 `{resolved:false, reason, memberStatus?}`。未标记文档需传实时文档或含真实 `uuid` 的对象；此入口默认允许识别它们。 |

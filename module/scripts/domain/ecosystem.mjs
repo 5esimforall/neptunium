@@ -86,6 +86,16 @@ export const SIZE_5ETOOLS_TO_DND5E = Object.freeze({
   L: "lg",
   H: "huge",
   G: "grg",
+  TINY: "tiny",
+  SMALL: "sm",
+  MEDIUM: "med",
+  LARGE: "lg",
+  HUGE: "huge",
+  GARGANTUAN: "grg",
+  SM: "sm",
+  MED: "med",
+  LG: "lg",
+  GRG: "grg",
 });
 
 const BOOK_LABEL_RESERVED_KEYS = new Set(
@@ -245,7 +255,9 @@ export function reconstructSpellIndexShape(entry, options = {}) {
   const source = virtualIndexSource(entry);
   const level = sourceSpellLevel(entry);
   const code = String(entry.school ?? "").trim();
-  const school = SPELL_SCHOOL_MAP[code.toUpperCase()] ?? (NATIVE_SCHOOLS.has(code.toLowerCase()) ? code.toLowerCase() : "");
+  const school = SPELL_SCHOOL_MAP[code.toUpperCase()]
+    ?? SPELL_SCHOOL_MAP[code.toLowerCase()]
+    ?? (NATIVE_SCHOOLS.has(code.toLowerCase()) ? code.toLowerCase() : "");
 
   /** @type {string[] | undefined} */
   let properties;
@@ -410,7 +422,7 @@ function genericIndexContext(entry, physical) {
 export function reconstructGenericEntityIndexShape(entry, options = {}) {
   const nameMode = options.nameMode ?? "zh";
   const physical = entry.prop === "item" ? entry.itemIdentity ?? physicalItemIndexIdentity(
-    { type: entry.itemType, rarity: entry.rarity }, entry,
+    { typeCode: entry.itemType, rarity: entry.rarity }, entry,
   ) : undefined;
   const { subType, img: heuristicImg } = resolveVirtualEntityPreviewMeta(entry, physical?.type);
   const img = (typeof options.defaultImg === "string" && options.defaultImg.trim())

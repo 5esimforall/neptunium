@@ -1,7 +1,5 @@
 // @ts-check
 
-import { selectBilingualHtml } from "./text-renderer.mjs";
-
 import { converterComposeHints } from "./compose-base.mjs";
 import { mapSemanticsToActivities } from "./dnd5e/activity-mapper.mjs";
 import { resolveAutomationLocale } from "./dnd5e/automation-labels.mjs";
@@ -12,9 +10,7 @@ import {
   resolveSubclassDefaultIcon,
 } from "./core-icon-resolver.mjs";
 import { resolveEffectiveAutomation } from "./recipes/index.mjs";
-import {
-  applyAttackOtherActivityPolicy,
-} from "./dnd5e/dnd5e-rules.mjs";
+import { applyAttackOtherActivityPolicy } from "./dnd5e/dnd5e-rules.mjs";
 import {
   ABILITY_CODE_MAP,
   ABILITY_KEYS,
@@ -43,9 +39,11 @@ import {
 import { formatPrerequisiteText } from "./prerequisite-renderer.mjs";
 import { detectSaveDamageMode, extractPlayerFeatureSemantics } from "./semantics/index.mjs";
 import { mergeSideData } from "./side-data.mjs";
-import { stripTags } from "./text-renderer.mjs";
+import { flattenAstBlocks, flattenAstInline, stripTags } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniAstInline} UniAstInline */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniLocalizedText} UniLocalizedText */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eGenericItemDocumentData} Dnd5eGenericItemDocumentData */
@@ -62,7 +60,7 @@ const CASTER_PROGRESSION_MAP = Object.freeze({
   artificer: "artificer",
 });
 
-/** Map 5etools `optionalfeature` / `optionalfeatureProgression` codes to `dnd5e` `5.3.3` class feature subtypes. */
+/** Map `optionalfeature` / `optionalfeatureProgression` codes to `dnd5e` `5.3.3` class feature subtypes. */
 const OPTIONAL_FEATURE_SUBTYPE_MAP = Object.freeze({
   EI: "eldritchInvocation",
   MM: "metamagic",
@@ -84,7 +82,7 @@ const OPTIONAL_FEATURE_SUBTYPE_MAP = Object.freeze({
   SHP: "huntersPrey",
 });
 
-/** Map specific 5etools weapon names in `startingProficiencies.weapons` to `dnd5e` `5.3.3` Trait keys. */
+/** Map specific weapon names in `startingProficiencies.weapons` to `dnd5e` `5.3.3` Trait keys. */
 const SPECIFIC_WEAPON_TRAIT_MAP = Object.freeze({
   club: "weapon:sim:club",
   dagger: "weapon:sim:dagger",
@@ -126,7 +124,7 @@ const SPECIFIC_WEAPON_TRAIT_MAP = Object.freeze({
   whip: "weapon:mar:whip",
 });
 
-/** Canonicalize 5etools class table scale column identifiers to match `dnd5e` `5.3.3` `@scale.<owner>.<id>`. */
+/** Canonicalize class table scale column identifiers to match `dnd5e` `5.3.3` `@scale.<owner>.<id>`. */
 const SCALE_COLUMN_IDENTIFIER_MAP = Object.freeze({
   "infused-items": "infused",
   "weapon-mastery": "mastery",
@@ -135,7 +133,7 @@ const SCALE_COLUMN_IDENTIFIER_MAP = Object.freeze({
 });
 
 /**
- * Map a 5etools `optionalfeature` type code (e.g. `"EI"`, `"MM"`, `"MV:B"`, `"FS:F"`) to a `dnd5e` `5.3.3` subtype.
+ * Map an `optionalfeature` type code (e.g. `"EI"`, `"MM"`, `"MV:B"`, `"FS:F"`) to a `dnd5e` `5.3.3` subtype.
  * @param {string} rawCode
  * @returns {string}
  */
@@ -160,7 +158,7 @@ export function mapFeatSubtype(category) {
 }
 
 /**
- * Map a single 5etools `startingProficiencies.weapons` string (including `{@item dagger|phb|daggers}`) to a `dnd5e` Trait key.
+ * Map a single `startingProficiencies.weapons` string to a `dnd5e` Trait key.
  * @param {string} rawWeapon
  * @returns {string | null}
  */
@@ -178,7 +176,7 @@ function mapWeaponProficiencyToken(rawWeapon) {
 }
 
 /**
- * Build compliant `dnd5e` `5.3.3` `ItemChoice` advancements from 5etools `optionalfeatureProgression` blocks
+ * Build compliant `dnd5e` `5.3.3` `ItemChoice` advancements from `optionalfeatureProgression` blocks
  * (converting cumulative counts into per-level deltas).
  * @param {unknown} rawProgressions
  * @param {string} canonicalKey
@@ -278,14 +276,13 @@ export function resolveCanonicalClassIdentifier(englishName, chineseName, fallba
  * @returns {string}
  */
 function resolveParentClassIdentifier(record) {
-  const parent = record.featureOwner ? record.featureOwner.className : (record.english ?? record.chinese)?.className;
+  const parent = record.featureOwner?.className ?? record.uni?.meta?.owner?.classSlug ?? null;
   if (typeof parent !== "string" || !parent.trim()) return "";
-  // Legacy qualifiers could contain a dictionary translation. Never parse a key as parent evidence.
   return resolveCanonicalClassIdentifier(/\p{Script=Han}/u.test(parent) ? null : parent, parent, record.identity.key);
 }
 
 /**
- * Parse a 5etools `classFeatures` array entry (`string` or `{ classFeature, gainSubclassFeature }`).
+ * Parse a `classFeatures` array entry (`string` or `{ classFeature, gainSubclassFeature }`).
  * Format: `"Name|ClassName|ClassSource|Level"`
  * @param {unknown} entry
  * @param {string} defaultSource
@@ -318,7 +315,7 @@ function parseClassFeatureRef(entry, defaultSource) {
 }
 
 /**
- * Parse a 5etools `subclassFeatures` array entry.
+ * Parse a `subclassFeatures` array entry.
  * Format: `"Name|ClassName|ClassSource|SubclassShortName|SubclassSource|Level"`
  * @param {unknown} entry
  * @param {string} defaultSource
@@ -388,18 +385,24 @@ function isEpicBoonPlaceholderName(featureName) {
  * }}
  */
 export function extractClassDependencyRefs(prop, record) {
-  const structural = record?.english ?? record?.chinese;
+  const uni = record?.uni;
+  const stats = uni?.stats;
   /** @type {Array<{ prop: "classFeature" | "subclassFeature", name: string, source: string, className: string, classSource: string, subclassShortName?: string, subclassSource?: string, level: number, rulesEdition: RulesEdition }>} */
   const features = [];
-  if (!structural || typeof structural !== "object") {
+  if (!stats || typeof stats !== "object") {
     return { features, spells: [] };
   }
   const rulesEdition = record.identity.rulesEdition;
   const defaultSource = record.identity.source;
-  const fallbackClass = record.identity.englishName || record.identity.chineseName || "";
+  const fallbackClass = record.featureOwner?.className
+    || record.identity.englishName
+    || record.identity.chineseName
+    || uni.meta?.owner?.classSlug
+    || "";
+  const fallbackShort = uni.text?.en?.shortName ?? uni.text?.zh?.shortName ?? "";
 
-  if (prop === "class" && Array.isArray(structural.classFeatures)) {
-    for (const rawCf of structural.classFeatures) {
+  if (prop === "class" && Array.isArray(stats.classFeatures)) {
+    for (const rawCf of stats.classFeatures) {
       const parsed = parseClassFeatureRef(rawCf, defaultSource);
       if (!parsed || parsed.gainSubclassFeature || isAsiPlaceholderName(parsed.name)) continue;
       features.push({
@@ -412,17 +415,17 @@ export function extractClassDependencyRefs(prop, record) {
         rulesEdition,
       });
     }
-  } else if (prop === "subclass" && Array.isArray(structural.subclassFeatures)) {
-    for (const rawScf of structural.subclassFeatures) {
+  } else if (prop === "subclass" && Array.isArray(stats.subclassFeatures)) {
+    for (const rawScf of stats.subclassFeatures) {
       const parsed = parseSubclassFeatureRef(rawScf, defaultSource);
       if (!parsed) continue;
       features.push({
         prop: "subclassFeature",
         name: parsed.name,
         source: parsed.subclassSource,
-        className: parsed.className || String(structural.className ?? ""),
+        className: parsed.className || fallbackClass,
         classSource: parsed.classSource,
-        subclassShortName: parsed.subclassShortName || String(structural.shortName ?? ""),
+        subclassShortName: parsed.subclassShortName || fallbackShort,
         subclassSource: parsed.subclassSource,
         level: parsed.level,
         rulesEdition,
@@ -430,7 +433,7 @@ export function extractClassDependencyRefs(prop, record) {
     }
   }
 
-  const spells = extractAdditionalSpellRefs(structural.additionalSpells, rulesEdition).map(s => ({
+  const spells = extractAdditionalSpellRefs(stats.additionalSpells, rulesEdition).map(s => ({
     name: s.name,
     source: s.source,
     rulesEdition: s.rulesEdition,
@@ -440,26 +443,37 @@ export function extractClassDependencyRefs(prop, record) {
 }
 
 /**
- * Extract limited-use configuration (`uses` + `itemUses` consumption) from prose on a class/subclass/feat feature (Rule 8).
- * @param {Record<string, unknown>} raw
+ * Extract limited-use configuration (`uses` + `itemUses` consumption) from AST prose on a feature.
+ * @param {UniLocalizedText | null | undefined} textSide
  * @returns {{ usesMax: string, recoveryPeriod: string } | null}
  */
-function inferFeatureProseUses(raw) {
-  const flatText = JSON.stringify(raw.entries ?? []);
-  if (/number of times equal to your proficiency bonus|等同于你熟练加值的次数|熟练加值次/i.test(flatText)) {
-    const isShort = /short or long rest|短休或长休/i.test(flatText);
-    return { usesMax: "@prof", recoveryPeriod: isShort ? "sr" : "lr" };
+function inferFeatureProseUses(textSide) {
+  const flatText = flattenAstBlocks(textSide?.entries);
+  if (flatText) {
+    if (/number of times equal to your proficiency bonus|等同于你熟练加值的次数|熟练加值次/i.test(flatText)) {
+      const isShort = /short or long rest|短休或长休/i.test(flatText);
+      return { usesMax: "@prof", recoveryPeriod: isShort ? "sr" : "lr" };
+    }
+    if (/once you use this (?:feature|trait|benefit)|can't do so again until you finish a (short or )?long rest|一旦你使用(?:了)?此(?:特性|能力)/i.test(flatText)) {
+      const isShort = /short or long rest|短休或长休/i.test(flatText);
+      return { usesMax: "1", recoveryPeriod: isShort ? "sr" : "lr" };
+    }
   }
-  if (/once you use this (?:feature|trait|benefit)|can't do so again until you finish a (short or )?long rest|一旦你使用(?:了)?此(?:特性|能力)/i.test(flatText)) {
-    const isShort = /short or long rest|短休或长休/i.test(flatText);
-    return { usesMax: "1", recoveryPeriod: isShort ? "sr" : "lr" };
+  const titleText = typeof textSide?.name === "string" ? textSide.name : "";
+  const titleMatch = /[（(]\s*(\d+)\s*\/\s*(Day|Short Rest|Long Rest|日|天|短休|长休)\s*[)）]/i.exec(titleText);
+  if (titleMatch) {
+    const unit = titleMatch[2].toLowerCase();
+    const recoveryPeriod = unit === "short rest" || unit === "短休"
+      ? "sr"
+      : (unit === "long rest" || unit === "长休" ? "lr" : "day");
+    return { usesMax: titleMatch[1], recoveryPeriod };
   }
   return null;
 }
 
 /**
- * Extract `ScaleValue` advancements from 5etools `classTableGroups` (`Rages`, `Rage Damage`, `Martial Arts`, `Sneak Attack`, etc.).
- * Skips spell slot progression tables (`rowsSpellProgression`).
+ * Extract `ScaleValue` advancements from `5etools-uni` `tableGroups` (`Rages`, `Rage Damage`, `Martial Arts`, `Sneak Attack`, etc.).
+ * Skips spell slot progression tables (`title` matching Spell Slots, or ordinal/numeric slot columns).
  * @param {unknown} rawTableGroups
  * @param {string} canonicalKey
  * @returns {Record<string, unknown>[]}
@@ -488,11 +502,19 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
     if (Array.isArray(gObj.rowsSpellProgression) || !Array.isArray(gObj.colLabels) || !Array.isArray(gObj.rows)) {
       continue;
     }
+    if (typeof gObj.title === "string" && /spell slots|法术位/i.test(gObj.title)) {
+      continue;
+    }
     const labels = gObj.colLabels;
     const rows = gObj.rows;
 
     for (let colIdx = 0; colIdx < labels.length; colIdx += 1) {
-      const cleanTitle = stripTags(String(labels[colIdx] ?? "")).trim();
+      const rawLabel = labels[colIdx];
+      const cleanTitle = Array.isArray(rawLabel)
+        ? flattenAstInline(/** @type {UniAstInline[]} */ (rawLabel)).trim()
+        : stripTags(String(rawLabel ?? "")).trim();
+      if (!cleanTitle || /^\d+(?:st|nd|rd|th)?$/i.test(cleanTitle)) continue;
+
       const rawIdent = buildAsciiIdentifier(cleanTitle);
       if (!rawIdent || skipIdents.has(rawIdent)) continue;
       const ident = SCALE_COLUMN_IDENTIFIER_MAP[/** @type {keyof typeof SCALE_COLUMN_IDENTIFIER_MAP} */ (rawIdent)] ?? rawIdent;
@@ -520,8 +542,8 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
             cellKind = "number";
             parsedEntry = { value: cell };
           }
-        } else if (typeof cell === "string") {
-          const s = stripTags(cell).trim();
+        } else if (typeof cell === "string" || Array.isArray(cell)) {
+          const s = (Array.isArray(cell) ? flattenAstInline(cell) : stripTags(cell)).trim();
           const diceM = /^(\d+)d(\d+)$/i.exec(s);
           const distM = /^\+?(\d+)\s*ft\.?$/i.exec(s);
           const numM = /^\+?(\d+)$/.exec(s);
@@ -538,7 +560,7 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
             cellKind = "number";
             parsedEntry = { value: 999 };
           }
-        } else if (cell && typeof cell === "object" && !Array.isArray(cell)) {
+        } else if (cell && typeof cell === "object") {
           const cObj = /** @type {Record<string, unknown>} */ (cell);
           if (cObj.type === "dice" && Array.isArray(cObj.toRoll) && cObj.toRoll[0]) {
             const r0 = /** @type {Record<string, unknown>} */ (cObj.toRoll[0]);
@@ -587,23 +609,26 @@ function extractClassTableScaleValues(rawTableGroups, canonicalKey) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "class"`) into a compliant Foundry V13 / `dnd5e` `5.3.3` Class Item document.
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "class"`) into a Foundry V13 / `dnd5e` `5.3.3` Class Item document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertClassRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertClassRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertClassRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertClassRecord requires a non-empty options.snapshotId.");
   }
 
-  const structural = record.english ?? record.chinese;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Class "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Class "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
   /** @type {ConversionNotice[]} */
@@ -616,8 +641,8 @@ export function convertClassRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const nameMode = options.nameMode ?? "zh";
   const descriptionLanguage = options.descriptionLanguage ?? "zh";
-  const displayName = formatDisplayName({ englishName, chineseName, nameMode }) || String(structural.name ?? "");
-  const desc = renderEntityHtmlDescription(record.english, record.chinese, descriptionLanguage);
+  const displayName = formatDisplayName({ englishName, chineseName, nameMode }) || enText?.name || zhText?.name || "";
+  const desc = renderEntityHtmlDescription(enText, zhText, descriptionLanguage);
 
   const resolvedAuto = resolveEffectiveAutomation({
     prop: "class",
@@ -627,8 +652,6 @@ export function convertClassRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: record.english,
-    chineseRaw: record.chinese,
     extraRecipes: options.extraRecipes,
     context: { isSpell: false },
   });
@@ -637,7 +660,7 @@ export function convertClassRecord(record, options) {
 
   const identifier = resolveCanonicalClassIdentifier(
     englishName,
-    chineseName || (typeof structural.name === "string" ? structural.name : null),
+    chineseName || enText?.name || zhText?.name || null,
     record.identity.key,
   );
   const enrichedClassImg = resolveClassDefaultIcon({
@@ -653,29 +676,26 @@ export function convertClassRecord(record, options) {
     warnings,
     contextPrefix: `class "${displayName}"`,
   });
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
-  const hdObj = structural.hd && typeof structural.hd === "object" && !Array.isArray(structural.hd)
-    ? /** @type {Record<string, unknown>} */ (structural.hd)
+  const hdObj = stats.hd && typeof stats.hd === "object" && !Array.isArray(stats.hd)
+    ? /** @type {Record<string, unknown>} */ (stats.hd)
     : {};
   const hdFaces = typeof hdObj.faces === "number" && [4, 6, 8, 10, 12, 20].includes(hdObj.faces)
     ? hdObj.faces
     : null;
 
-  const rawProg = typeof structural.casterProgression === "string" ? structural.casterProgression.trim().toLowerCase() : "";
+  const rawProg = typeof stats.casterProgression === "string" ? stats.casterProgression.trim().toLowerCase() : "";
   /** @type {string} */
   const progression = CASTER_PROGRESSION_MAP[/** @type {keyof typeof CASTER_PROGRESSION_MAP} */ (rawProg)] ?? "none";
-  const spellAbility = typeof structural.spellcastingAbility === "string"
-    ? (ABILITY_CODE_MAP[structural.spellcastingAbility.trim().toLowerCase()] ?? "")
+  const spellAbility = typeof stats.spellcastingAbility === "string"
+    ? (ABILITY_CODE_MAP[stats.spellcastingAbility.trim().toLowerCase()] ?? "")
     : "";
 
   /** @type {string[]} */
   const primaryAbilities = [];
-  if (Array.isArray(structural.primaryAbility)) {
-    for (const pa of structural.primaryAbility) {
+  if (Array.isArray(stats.primaryAbility)) {
+    for (const pa of stats.primaryAbility) {
       if (pa && typeof pa === "object") {
         for (const k of Object.keys(pa)) {
           const mapped = ABILITY_CODE_MAP[k.toLowerCase()];
@@ -686,6 +706,7 @@ export function convertClassRecord(record, options) {
   }
 
   // Build 1-20 native Advancements
+  const tableGroups = enText?.tableGroups ?? zhText?.tableGroups;
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [
     {
@@ -694,12 +715,15 @@ export function convertClassRecord(record, options) {
       configuration: {},
       value: {},
     },
-    ...extractClassTableScaleValues(structural.classTableGroups, record.identity.key),
+    ...extractClassTableScaleValues(tableGroups, record.identity.key),
   ];
 
   // Saving throw proficiencies at level 1
-  if (Array.isArray(structural.proficiency) && structural.proficiency.length > 0) {
-    const saveGrants = structural.proficiency
+  const saveProfs = Array.isArray(stats.savingThrowProficiencies)
+    ? stats.savingThrowProficiencies
+    : (Array.isArray(stats.proficiency) ? stats.proficiency : []);
+  if (saveProfs.length > 0) {
+    const saveGrants = saveProfs
       .map(s => (typeof s === "string" ? ABILITY_CODE_MAP[s.trim().toLowerCase()] : ""))
       .filter(Boolean)
       .map(ab => `saves:${ab}`);
@@ -722,8 +746,8 @@ export function convertClassRecord(record, options) {
   }
 
   // Starting armor / weapon / tool / skill proficiencies at level 1
-  if (structural.startingProficiencies && typeof structural.startingProficiencies === "object") {
-    const sp = /** @type {Record<string, unknown>} */ (structural.startingProficiencies);
+  if (stats.startingProficiencies && typeof stats.startingProficiencies === "object") {
+    const sp = /** @type {Record<string, unknown>} */ (stats.startingProficiencies);
     /** @type {string[]} */
     const grants = [];
     /** @type {Array<{ count: number, pool: string[] }>} */
@@ -828,8 +852,8 @@ export function convertClassRecord(record, options) {
   /** @type {Map<number, string[]>} */
   const grantedUuidsByLevel = new Map();
 
-  if (Array.isArray(structural.classFeatures)) {
-    for (const rawCf of structural.classFeatures) {
+  if (Array.isArray(stats.classFeatures)) {
+    for (const rawCf of stats.classFeatures) {
       const parsed = parseClassFeatureRef(rawCf, record.identity.source);
       if (!parsed) continue;
       if (parsed.gainSubclassFeature && subclassLevel === null) {
@@ -865,15 +889,17 @@ export function convertClassRecord(record, options) {
     }
   }
 
-  if (subclassLevel !== null) generatedAdvancements.push({
-    _id: deterministicFoundryId(`${record.identity.key}|adv|subclass`),
-    type: "Subclass",
-    level: subclassLevel,
-    title: typeof structural.subclassTitle === "string" ? structural.subclassTitle : (desc.usedLanguage === "en" ? "Subclass" : "子职业"),
-    hint: "",
-    configuration: {},
-    value: {},
-  });
+  if (subclassLevel !== null) {
+    generatedAdvancements.push({
+      _id: deterministicFoundryId(`${record.identity.key}|adv|subclass`),
+      type: "Subclass",
+      level: subclassLevel,
+      title: typeof stats.subclassTitle === "string" ? stats.subclassTitle : (desc.usedLanguage === "en" ? "Subclass" : "子职业"),
+      hint: "",
+      configuration: {},
+      value: {},
+    });
+  }
 
   for (const lv of [...asiLevels].sort((a, b) => a - b)) {
     /** @type {Record<string, number>} */
@@ -913,8 +939,8 @@ export function convertClassRecord(record, options) {
   }
 
   generatedAdvancements.push(
-    ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
-    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+    ...buildOptionalFeatureChoiceAdvancements(stats.optionalfeatureProgression, record.identity.key),
+    ...buildAdditionalSpellGrants(stats.additionalSpells, {
       language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -981,7 +1007,7 @@ export function convertClassRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1004,8 +1030,11 @@ export function convertClassRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
-        missingSourceFields: [...desc.missingText, ...(!hdFaces ? ["hd"] : []),
-          ...(Array.isArray(structural.classFeatures) && structural.classFeatures.some(ref => !parseClassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : [])],
+        missingSourceFields: [
+          ...desc.missingText,
+          ...(!hdFaces ? ["hd"] : []),
+          ...(Array.isArray(stats.classFeatures) && stats.classFeatures.some(ref => !parseClassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : []),
+        ],
         automationSource,
         ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
@@ -1028,23 +1057,26 @@ export function convertClassRecord(record, options) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`prop === "subclass"`) into a compliant Foundry V13 / `dnd5e` `5.3.3` Subclass Item document.
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`prop === "subclass"`) into a Foundry V13 / `dnd5e` `5.3.3` Subclass Item document.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertSubclassRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertSubclassRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertSubclassRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   const snapshotId = typeof options?.snapshotId === "string" ? options.snapshotId.trim() : "";
   if (!snapshotId) {
     throw new Error("convertSubclassRecord requires a non-empty options.snapshotId.");
   }
 
-  const structural = record.english ?? record.chinese;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Subclass "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Subclass "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
   /** @type {ConversionNotice[]} */
@@ -1056,17 +1088,13 @@ export function convertSubclassRecord(record, options) {
   const englishName = record.identity.englishName;
   const chineseName = record.identity.chineseName;
   const displayName = formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-    || String(structural.name ?? "");
-  const desc = renderEntityHtmlDescription(
-    record.english,
-    record.chinese,
-    options.descriptionLanguage ?? "zh",
-  );
+    || enText?.name || zhText?.name || "";
+  const desc = renderEntityHtmlDescription(enText, zhText, options.descriptionLanguage ?? "zh");
 
   const classIdentifier = resolveParentClassIdentifier(record);
-  const rawShortEn = record.english && typeof record.english.shortName === "string"
-    ? record.english.shortName
-    : "";
+  const rawShortEn = typeof enText?.shortName === "string" ? enText.shortName : "";
+  const rawShortAny = rawShortEn || (typeof zhText?.shortName === "string" ? zhText.shortName : "");
+  const parentClassName = record.featureOwner?.className ?? uni.meta?.owner?.classSlug ?? null;
   const identifier = resolveSafeAsciiIdentifier(englishName || rawShortEn, "sub", record.identity.key);
 
   const resolvedAuto = resolveEffectiveAutomation({
@@ -1079,8 +1107,6 @@ export function convertSubclassRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: record.english,
-    chineseRaw: record.chinese,
     extraRecipes: options.extraRecipes,
     context: { isSpell: false },
   });
@@ -1089,9 +1115,9 @@ export function convertSubclassRecord(record, options) {
 
   const enrichedSubclassImg = resolveSubclassDefaultIcon({
     identifier,
-    shortName: rawShortEn || (typeof structural.shortName === "string" ? structural.shortName : null),
+    shortName: rawShortAny || null,
     classIdentifier,
-    className: typeof structural.className === "string" ? structural.className : null,
+    className: parentClassName,
     englishName,
     chineseName,
   });
@@ -1104,35 +1130,33 @@ export function convertSubclassRecord(record, options) {
     contextPrefix: `subclass "${displayName}"`,
   });
 
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
-  const rawProg = typeof structural.casterProgression === "string" ? structural.casterProgression.trim().toLowerCase() : "";
+  const rawProg = typeof stats.casterProgression === "string" ? stats.casterProgression.trim().toLowerCase() : "";
   const progression = CASTER_PROGRESSION_MAP[/** @type {keyof typeof CASTER_PROGRESSION_MAP} */ (rawProg)] ?? "none";
-  const spellAbility = typeof structural.spellcastingAbility === "string"
-    ? (ABILITY_CODE_MAP[structural.spellcastingAbility.trim().toLowerCase()] ?? "")
+  const spellAbility = typeof stats.spellcastingAbility === "string"
+    ? (ABILITY_CODE_MAP[stats.spellcastingAbility.trim().toLowerCase()] ?? "")
     : "";
 
+  const tableGroups = enText?.tableGroups ?? zhText?.tableGroups;
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [
-    ...extractClassTableScaleValues(structural.subclassTableGroups, record.identity.key),
+    ...extractClassTableScaleValues(tableGroups, record.identity.key),
   ];
   /** @type {Map<number, string[]>} */
   const featureUuidsByLevel = new Map();
 
-  if (Array.isArray(structural.subclassFeatures) && typeof options.resolveFeatureUuid === "function") {
-    for (const rawScf of structural.subclassFeatures) {
+  if (Array.isArray(stats.subclassFeatures) && typeof options.resolveFeatureUuid === "function") {
+    for (const rawScf of stats.subclassFeatures) {
       const parsed = parseSubclassFeatureRef(rawScf, record.identity.source);
       if (!parsed) continue;
       const uuid = options.resolveFeatureUuid({
         prop: "subclassFeature",
         name: parsed.name,
         source: parsed.subclassSource,
-        className: parsed.className || String(structural.className ?? ""),
+        className: parsed.className || parentClassName || "",
         classSource: parsed.classSource,
-        subclassShortName: parsed.subclassShortName || String(structural.shortName ?? ""),
+        subclassShortName: parsed.subclassShortName || rawShortAny,
         subclassSource: parsed.subclassSource,
         level: parsed.level,
         rulesEdition: record.identity.rulesEdition,
@@ -1163,8 +1187,8 @@ export function convertSubclassRecord(record, options) {
   }
 
   generatedAdvancements.push(
-    ...buildOptionalFeatureChoiceAdvancements(structural.optionalfeatureProgression, record.identity.key),
-    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+    ...buildOptionalFeatureChoiceAdvancements(stats.optionalfeatureProgression, record.identity.key),
+    ...buildAdditionalSpellGrants(stats.additionalSpells, {
       language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -1216,7 +1240,7 @@ export function convertSubclassRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData} */
   const document = {
@@ -1239,7 +1263,10 @@ export function convertSubclassRecord(record, options) {
         chineseName,
         conversionHash: "",
         textLanguage: desc.usedLanguage,
-        missingSourceFields: [...desc.missingText, ...(Array.isArray(structural.subclassFeatures) && structural.subclassFeatures.some(ref => !parseSubclassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : [])],
+        missingSourceFields: [
+          ...desc.missingText,
+          ...(Array.isArray(stats.subclassFeatures) && stats.subclassFeatures.some(ref => !parseSubclassFeatureRef(ref, record.identity.source)) ? ["featureRef"] : []),
+        ],
         automationSource,
         ...(usedRecipeAutomation && resolvedAuto.recipeId ? { recipeId: resolvedAuto.recipeId } : {}),
         ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
@@ -1262,16 +1289,16 @@ export function convertSubclassRecord(record, options) {
 }
 
 /**
- * Convert a paired `GenericEntityShardRecord` (`classFeature`, `subclassFeature`, `feat`, `optionalfeature`)
- * into a compliant Foundry V13 / `dnd5e` `5.3.3` Feature Item document.
- * Delegates `race` / `background` cleanly to `origin-converter.mjs` for backward compatibility.
+ * Convert a `5etools-uni` `GenericEntityShardRecord` (`classFeature`, `subclassFeature`, `feat`, `optionalfeature`)
+ * into a Foundry V13 / `dnd5e` `5.3.3` Feature Item document.
+ * Delegates `race` / `background` cleanly to `origin-converter.mjs`.
  * @param {GenericEntityShardRecord} record
  * @param {GenericItemConversionOptions} options
  * @returns {GenericItemConversionResult}
  */
 export function convertFeatureRecord(record, options) {
-  if (!record || typeof record !== "object" || !record.identity) {
-    throw new Error("convertFeatureRecord requires a valid GenericEntityShardRecord with identity.");
+  if (!record || typeof record !== "object" || !record.identity || !record.uni) {
+    throw new Error("convertFeatureRecord requires a valid GenericEntityShardRecord with identity and uni.");
   }
   if (record.identity.prop === "race") return convertRaceRecord(record, options);
   if (record.identity.prop === "background") return convertBackgroundRecord(record, options);
@@ -1280,9 +1307,12 @@ export function convertFeatureRecord(record, options) {
     throw new Error("convertFeatureRecord requires a non-empty options.snapshotId.");
   }
 
-  const structural = record.english ?? record.chinese;
-  if (!structural || typeof structural !== "object") {
-    throw new Error(`Feature "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  const stats = uni.stats ?? {};
+  const enText = uni.text?.en ?? null;
+  const zhText = uni.text?.zh ?? null;
+  if (!enText && !zhText) {
+    throw new Error(`Feature "${record.identity.key}" has neither English nor Chinese text.`);
   }
 
   const prop = record.identity.prop;
@@ -1296,18 +1326,16 @@ export function convertFeatureRecord(record, options) {
   const chineseName = record.identity.chineseName;
   const displayName = stripTags(
     formatDisplayName({ englishName, chineseName, nameMode: options.nameMode ?? "zh" })
-      || String(structural.name ?? ""),
+      || enText?.name || zhText?.name || "",
   ).trim();
-  const desc = renderEntityHtmlDescription(
-    record.english,
-    record.chinese,
-    options.descriptionLanguage ?? "zh",
-  );
+  const desc = renderEntityHtmlDescription(enText, zhText, options.descriptionLanguage ?? "zh");
 
   const isClassFeature = prop === "classFeature" || prop === "subclassFeature";
   const parentClassSlug = isClassFeature
     ? resolveParentClassIdentifier(record)
     : undefined;
+  const ownerClassName = record.featureOwner?.className ?? uni.meta?.owner?.classSlug ?? null;
+  const ownerSubclassShort = record.featureOwner?.subclassName ?? uni.meta?.owner?.subclassSlug ?? null;
 
   const resolvedAuto = resolveEffectiveAutomation({
     prop,
@@ -1315,14 +1343,12 @@ export function convertFeatureRecord(record, options) {
     englishName,
     chineseName,
     className: parentClassSlug,
-    subclassName: prop === "subclassFeature" && typeof structural.subclassShortName === "string"
-      ? structural.subclassShortName
+    subclassName: prop === "subclassFeature" && typeof ownerSubclassShort === "string"
+      ? ownerSubclassShort
       : undefined,
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: record.english,
-    chineseRaw: record.chinese,
     extraRecipes: options.extraRecipes,
     context: {
       isSpell: false,
@@ -1337,10 +1363,10 @@ export function convertFeatureRecord(record, options) {
     englishName,
     chineseName,
     parentClassSlug: parentClassSlug ?? null,
-    className: typeof structural.className === "string" ? structural.className : null,
-    featureTypes: Array.isArray(structural.featureType) ? structural.featureType.map(String) : null,
-    featCategory: typeof structural.category === "string" ? structural.category : null,
-    facilityOrders: Array.isArray(structural.orders) ? structural.orders.map(String) : null,
+    className: ownerClassName,
+    featureTypes: Array.isArray(stats.featureType) ? stats.featureType.map(String) : null,
+    featCategory: typeof stats.category === "string" ? stats.category : null,
+    facilityOrders: Array.isArray(stats.orders) ? stats.orders.map(String) : null,
   });
   const img = resolveEntityIconWithPrecedence({
     sideDataImg: effectiveSideData?.img,
@@ -1352,23 +1378,15 @@ export function convertFeatureRecord(record, options) {
   });
 
   const identifier = resolveSafeAsciiIdentifier(englishName, "feat", record.identity.key);
-  const sourceMeta = convertSourceMeta(
-    record.identity,
-    { page: typeof structural.page === "number" ? structural.page : undefined },
-  );
+  const sourceMeta = convertSourceMeta(record.identity, uni);
 
   const reqLang = desc.usedLanguage === "en" ? "en" : "zh";
-  let requirements = selectBilingualHtml(
-    formatPrerequisiteText(record.english?.prerequisite, "en"),
-    formatPrerequisiteText(record.chinese?.prerequisite, "zh"), reqLang,
-  ).html;
+  let requirements = formatPrerequisiteText(stats.prerequisite, reqLang);
   if (!requirements && isClassFeature) {
-    const clsLabel = (reqLang === "zh" ? record.chinese?.className : record.english?.className) ?? structural.className;
-    const subLabel = (reqLang === "zh" ? record.chinese?.subclassShortName : record.english?.subclassShortName) ?? structural.subclassShortName;
-    const lv = typeof structural.level === "number" ? structural.level : null;
+    const lv = typeof stats.level === "number" ? stats.level : null;
     requirements = [
-      typeof clsLabel === "string" ? clsLabel.trim() : "",
-      typeof subLabel === "string" && subLabel.trim() ? `(${subLabel.trim()})` : "",
+      typeof ownerClassName === "string" ? ownerClassName.trim() : "",
+      typeof ownerSubclassShort === "string" && ownerSubclassShort.trim() ? `(${ownerSubclassShort.trim()})` : "",
       lv !== null ? String(lv) : "",
     ]
       .filter(Boolean)
@@ -1377,7 +1395,7 @@ export function convertFeatureRecord(record, options) {
 
   /** @type {Record<string, unknown>[]} */
   const generatedAdvancements = [
-    ...buildAdditionalSpellGrants(structural.additionalSpells, {
+    ...buildAdditionalSpellGrants(stats.additionalSpells, {
       language: desc.usedLanguage,
       canonicalKey: record.identity.key,
       defaultSource: record.identity.source,
@@ -1387,7 +1405,8 @@ export function convertFeatureRecord(record, options) {
     }),
   ];
 
-  const inferredUses = inferFeatureProseUses(structural);
+  const primaryText = enText ?? zhText;
+  const inferredUses = inferFeatureProseUses(primaryText);
   const usesMax = inferredUses?.usesMax ?? "";
   const recovery = inferredUses
     ? [{ period: inferredUses.recoveryPeriod, type: "recoverAll" }]
@@ -1399,8 +1418,11 @@ export function convertFeatureRecord(record, options) {
   let generatedEffects = [];
   let hasUnconditionalOnHitSave = false;
 
-  if (Array.isArray(structural.entries) && structural.entries.length > 0) {
-    const sem = extractPlayerFeatureSemantics(record.english ?? record.chinese ?? structural);
+  if (Array.isArray(primaryText?.entries) && primaryText.entries.length > 0) {
+    const sem = extractPlayerFeatureSemantics({
+      name: primaryText.name ?? "",
+      entries: primaryText.entries,
+    });
     hasUnconditionalOnHitSave = Boolean(sem.hasUnconditionalOnHitSave);
     if (sem.clauses.length > 0 || sem.save || usesMax) {
       const mapped = mapSemanticsToActivities(sem, {
@@ -1422,9 +1444,9 @@ export function convertFeatureRecord(record, options) {
   const featTypeVal = isClassFeature
     ? "class"
     : (prop === "optionalfeature" ? "class" : "feat");
-  const featSubtype = prop === "optionalfeature" && Array.isArray(structural.featureType) && structural.featureType[0]
-    ? mapOptionalFeatureSubtype(String(structural.featureType[0]))
-    : (prop === "feat" ? mapFeatSubtype(structural.category) : "");
+  const featSubtype = prop === "optionalfeature" && Array.isArray(stats.featureType) && stats.featureType[0]
+    ? mapOptionalFeatureSubtype(String(stats.featureType[0]))
+    : (prop === "feat" ? mapFeatSubtype(stats.category) : "");
 
   /** @type {Record<string, unknown>} */
   const system = {
@@ -1435,9 +1457,9 @@ export function convertFeatureRecord(record, options) {
     properties: [],
     requirements,
     prerequisites: {
-      level: typeof structural.level === "number" ? structural.level : null,
+      level: typeof stats.level === "number" ? stats.level : null,
       items: [],
-      repeatable: Boolean(structural.repeatable),
+      repeatable: Boolean(stats.repeatable),
     },
     uses: { spent: 0, max: usesMax, recovery },
     activities: generatedActivities,
@@ -1459,7 +1481,7 @@ export function convertFeatureRecord(record, options) {
     rulesEdition: record.identity.rulesEdition,
     isSpell: false,
     isClassOrSubclassFeature: isClassFeature,
-    defaultOnSave: detectSaveDamageMode(JSON.stringify(structural.entries ?? [])),
+    defaultOnSave: detectSaveDamageMode(flattenAstBlocks(primaryText?.entries)),
     resolveSpellUuid: options.resolveSpellUuid,
     locale: resolveAutomationLocale(desc.usedLanguage),
     parentEnglishName: englishName,
@@ -1479,7 +1501,7 @@ export function convertFeatureRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (enText ? "english-structured" : "chinese-structured"));
 
   /** @type {Dnd5eGenericItemDocumentData["flags"]} */
   const flags = {

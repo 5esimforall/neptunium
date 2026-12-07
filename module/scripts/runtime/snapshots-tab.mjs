@@ -1,31 +1,23 @@
 // @ts-check
 
-import { formatAuditCsv } from "../domain/builder/audit-csv.mjs";
-import { DEFAULT_ENGLISH_REPO, DEFAULT_ENGLISH_REV } from "../domain/builder/source-loader.mjs";
-import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../domain/identity.mjs";
+import { ALL_ENTITY_TYPES } from "../domain/identity.mjs";
 import { isValidSnapshotId } from "../domain/snapshot-contract.mjs";
 import { assessSnapshotHealth } from "../domain/snapshot-health.mjs";
-import { inspectSelectedChineseFiles } from "./browser-source-reader.mjs";
-import { createScrollFeed, sliceFeedBatch } from "../shared/scroll-feed.mjs";
+import { inspectSelectedCorpusFiles } from "./browser-source-reader.mjs";
 import { createBusyControls, readScrollTop, writeScrollTop } from "./runtime-utils.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserBusyState} BrowserBusyState */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFeedback} BrowserFeedback */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFileLike} BrowserFileLike */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ChineseSourceSelectionSummary} ChineseSourceSelectionSummary */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').CorpusSourceSelectionSummary} CorpusSourceSelectionSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').RegistryFetchResult} RegistryFetchResult */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotAuditSummary} SnapshotAuditSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').SnapshotManager} SnapshotManager */
-/** @typedef {import('../../../types/snapshot.d.ts').PairingAuditRow} PairingAuditRow */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotCounts} SnapshotCounts */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotHealthFinding} SnapshotHealthFinding */
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotRegistryEntry} SnapshotRegistryEntry */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceWarning} SourceWarning */
-
-/** Audit rows rendered per batch; scrolling near the end of the table appends the next batch. */
-const AUDIT_BATCH_SIZE = 50;
 
 /**
  * Localize a snapshot timestamp (ISO 8601) for the interface language as a medium date and short time.
@@ -50,31 +42,8 @@ export function formatSnapshotTimestamp(iso, lang, options = {}) {
 }
 
 /**
- * Trigger a browser text file download safely when DOM APIs support object URLs.
- * @param {string} filename
- * @param {string} text
- * @param {string} mimeType
- */
-function defaultDownloadText(filename, text, mimeType) {
-  if (typeof Blob === "undefined" || typeof URL?.createObjectURL !== "function") return;
-  if (typeof document === "undefined" || typeof document.createElement !== "function") return;
-  const blob = new Blob([text], { type: mimeType });
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const link = /** @type {HTMLAnchorElement} */ (document.createElement("a"));
-    link.href = objectUrl;
-    link.download = filename;
-    document.body?.appendChild?.(link);
-    link.click?.();
-    link.remove?.();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL?.(objectUrl), 1000);
-  }
-}
-
-/**
  * Create the interactive controller and DOM subtree for the Neptunium Snapshots workbench tab
- * (in-Foundry GM snapshot builder, logical archive/restore, multi-entity breakdown, and audit inspector).
+ * (in-Foundry GM single-source `5etools-uni` snapshot builder, logical archive/restore, and multi-entity breakdown).
  * @param {{
  *   el: (tag: string, text?: string | null, cls?: string | null) => HTMLElement,
  *   fillSelect: (selectEl: HTMLSelectElement, allLabel: string, items: Array<{ value: string, label: string, title?: string }>, currentValue: string) => void,
@@ -90,7 +59,6 @@ function defaultDownloadText(filename, text, mimeType) {
  *   feedback: BrowserFeedback,
  *   reloadAll: () => Promise<void>,
  *   onMutationComplete: () => void,
- *   downloadText?: (filename: string, text: string, mimeType: string) => void,
  * }} ctx
  */
 export function createSnapshotsTabController(ctx) {
@@ -109,7 +77,6 @@ export function createSnapshotsTabController(ctx) {
     feedback,
     reloadAll,
     onMutationComplete,
-    downloadText = defaultDownloadText,
   } = ctx;
 
   /** @type {RegistryFetchResult | null} */
@@ -123,37 +90,17 @@ export function createSnapshotsTabController(ctx) {
   let builderManuallyToggled = false;
   let building = false;
   /** @type {readonly BrowserFileLike[] | null} */
-  let pickedChineseFiles = null;
-  /** @type {ChineseSourceSelectionSummary | null} */
-  let pickedChineseSummary = null;
-  /** @type {"offline" | "local-zip" | "github"} */
-  let englishMode = "github";
-  /** @type {BrowserFileLike | null} */
-  let pickedEnglishZip = null;
+  let pickedCorpusFiles = null;
+  /** @type {CorpusSourceSelectionSummary | null} */
+  let pickedCorpusSummary = null;
   /** @type {SnapshotBuildProgress | null} */
   let buildProgress = null;
   /** @type {SourceWarning[]} */
   let buildWarnings = [];
 
-  // Audit inspector state
-  /** @type {SnapshotAuditSummary | null} */
-  let auditSummary = null;
-  let auditLoading = false;
-  /** @type {string | null} */
-  let auditTargetId = null;
-  /** Audit rows that pass the current filters, in table order. @type {PairingAuditRow[]} */
-  let auditVisibleRows = [];
-  const auditFilter = {
-    status: "",
-    prop: "",
-    text: "",
-  };
   /** @type {Set<string>} */
   const expandedBreakdowns = new Set();
-  /** @type {string | null} */
-  let renderedAuditSig = null;
   let savedViewScrollTop = 0;
-  let savedAuditScrollTop = 0;
 
   const view = el("section", null, "np-view np-snapshots-view");
 
@@ -170,7 +117,7 @@ export function createSnapshotsTabController(ctx) {
   const idLabel = el("label", t("Snapshot.Builder.SnapshotId"), "np-builder-field");
   const idInput = /** @type {HTMLInputElement} */ (el("input", null, "np-input np-builder-id-input"));
   idInput.type = "text";
-  idInput.placeholder = "snap-2026-11-30";
+  idInput.placeholder = "snap-2026-12-07";
   idLabel.append(idInput);
 
   const scopeLabel = el("label", t("Snapshot.Builder.EntityScope"), "np-builder-field");
@@ -182,59 +129,22 @@ export function createSnapshotsTabController(ctx) {
   scopeSelect.value = "all";
   scopeLabel.append(scopeSelect);
 
-  const zhField = el("div", null, "np-builder-field np-builder-field-wide");
-  zhField.append(el("span", t("Snapshot.Builder.ChineseFolder"), "np-builder-field-title"));
-  const zhRow = el("div", null, "np-picker-row");
-  const zhDirInput = /** @type {HTMLInputElement} */ (el("input", null, "np-hidden-file-input np-chinese-dir-input"));
-  zhDirInput.type = "file";
-  zhDirInput.hidden = true;
-  zhDirInput.setAttribute("webkitdirectory", "");
-  zhDirInput.setAttribute("multiple", "");
-  const zhPickBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.Builder.ChooseChineseFolder"), "np-btn np-btn-secondary np-pick-chinese-btn"));
-  zhPickBtn.type = "button";
-  const zhStatusSpan = el("span", t("Snapshot.Builder.ChineseUnselected"), "np-picker-status np-chinese-status");
-  zhRow.append(zhDirInput, zhPickBtn, zhStatusSpan);
-  zhField.append(zhRow);
+  const corpusField = el("div", null, "np-builder-field np-builder-field-wide");
+  corpusField.append(el("span", t("Snapshot.Builder.CorpusFolder"), "np-builder-field-title"));
+  const corpusRow = el("div", null, "np-picker-row");
+  const corpusDirInput = /** @type {HTMLInputElement} */ (el("input", null, "np-hidden-file-input np-corpus-dir-input"));
+  corpusDirInput.type = "file";
+  corpusDirInput.hidden = true;
+  corpusDirInput.setAttribute("webkitdirectory", "");
+  corpusDirInput.setAttribute("multiple", "");
+  const corpusPickBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.Builder.ChooseCorpusFolder"), "np-btn np-btn-secondary np-pick-corpus-btn"));
+  corpusPickBtn.type = "button";
+  const corpusStatusSpan = el("span", t("Snapshot.Builder.CorpusUnselected"), "np-picker-status np-corpus-status");
+  corpusRow.append(corpusDirInput, corpusPickBtn, corpusStatusSpan);
+  const corpusHint = el("p", t("Snapshot.Builder.CorpusHint"), "np-muted");
+  corpusField.append(corpusRow, corpusHint);
 
-  const enField = el("div", null, "np-builder-field np-builder-field-wide");
-  enField.append(el("span", t("Snapshot.Builder.EnglishSource"), "np-builder-field-title"));
-  const enModeSelect = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-english-mode-select"));
-  fillSelect(enModeSelect, t("Snapshot.Builder.EnglishGithub"), [
-    { value: "local-zip", label: t("Snapshot.Builder.EnglishLocalZip") },
-    { value: "offline", label: t("Snapshot.Builder.EnglishOffline") },
-  ], "");
-  enModeSelect.firstElementChild?.setAttribute("value", "github");
-  enModeSelect.value = "github";
-
-  const enZipRow = el("div", null, "np-picker-row np-english-zip-row");
-  const enZipInput = /** @type {HTMLInputElement} */ (el("input", null, "np-hidden-file-input np-english-zip-input"));
-  enZipInput.type = "file";
-  enZipInput.hidden = true;
-  enZipInput.setAttribute("accept", ".zip");
-  const enZipBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.Builder.ChooseEnglishZip"), "np-btn np-btn-secondary np-pick-english-zip-btn"));
-  enZipBtn.type = "button";
-  const enZipStatus = el("span", t("Snapshot.Builder.EnglishZipUnselected"), "np-picker-status np-english-zip-status");
-  enZipRow.append(enZipInput, enZipBtn, enZipStatus);
-
-  const enGithubRow = el("div", null, "np-github-row");
-  const repoLabel = el("label", t("Snapshot.Builder.GithubRepo"), "np-control-label");
-  const repoInput = /** @type {HTMLInputElement} */ (el("input", null, "np-input np-github-repo-input"));
-  repoInput.type = "text";
-  repoInput.value = DEFAULT_ENGLISH_REPO;
-  repoLabel.append(repoInput);
-  const revLabel = el("label", t("Snapshot.Builder.GithubRev"), "np-control-label");
-  const revInput = /** @type {HTMLInputElement} */ (el("input", null, "np-input np-github-rev-input"));
-  revInput.type = "text";
-  revInput.value = DEFAULT_ENGLISH_REV;
-  revLabel.append(revInput);
-  const githubHint = el("p", t("Snapshot.Builder.GithubHint"), "np-muted");
-  enGithubRow.append(repoLabel, revLabel, githubHint);
-
-  const enOfflineWarn = el("p", t("Snapshot.Builder.OfflineNotice"), "np-warning-box np-english-offline-warning");
-  enOfflineWarn.hidden = true;
-  enField.append(enModeSelect, enZipRow, enGithubRow, enOfflineWarn);
-
-  builderGrid.append(idLabel, scopeLabel, zhField, enField);
+  builderGrid.append(idLabel, scopeLabel, corpusField);
 
   const builderActions = el("div", null, "np-builder-actions");
   const activateLabel = el("label", null, "np-checkbox-label");
@@ -260,15 +170,14 @@ export function createSnapshotsTabController(ctx) {
 
   builderBody.append(builderGrid, builderActions, progressBox, warningsBox);
 
-  // Builder inputs follow the shared busy flag; Build also waits for a valid ID and both sources.
+  // Builder inputs follow the shared busy flag; Build waits for a valid ID and a valid local-5etools selection.
   const builderBusy = createBusyControls(busy);
-  for (const control of [idInput, scopeSelect, zhPickBtn, enModeSelect, enZipBtn, repoInput, revInput, activateCheckbox]) {
+  for (const control of [idInput, scopeSelect, corpusPickBtn, activateCheckbox]) {
     builderBusy.bind(control);
   }
   builderBusy.bind(buildBtn, () => (
     isValidSnapshotId(idInput.value.trim())
-    && Boolean(pickedChineseSummary?.valid)
-    && (englishMode !== "local-zip" || Boolean(pickedEnglishZip))
+    && Boolean(pickedCorpusSummary?.valid)
   ));
   /** Snapshot card actions follow the shared busy flag; each list render binds its new buttons. */
   const cardBusy = createBusyControls(busy);
@@ -289,96 +198,13 @@ export function createSnapshotsTabController(ctx) {
   const snapshotsList = el("div", null, "np-snapshot-list");
   const snapshotsNote = el("p", t("Snapshot.CliHint"), "np-cli-hint");
 
-  // --- 3. Inline Audit Inspector ---
-  const auditPanel = el("section", null, "np-audit-panel");
-  auditPanel.hidden = true;
-
-  const auditHead = el("div", null, "np-audit-head");
-  const auditTitle = el("h3", "", "np-audit-title");
-  const auditHeadActions = el("div", null, "np-audit-head-actions");
-  const auditDownloadBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.Audit.DownloadCsv"), "np-btn np-btn-secondary np-audit-download-btn"));
-  auditDownloadBtn.type = "button";
-  const auditCloseBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.Audit.Close"), "np-btn np-btn-secondary np-audit-close-btn"));
-  auditCloseBtn.type = "button";
-  auditHeadActions.append(auditDownloadBtn, auditCloseBtn);
-  auditHead.append(auditTitle, auditHeadActions);
-
-  const auditSummaryPills = el("div", null, "np-pills np-audit-pills");
-
-  const auditFilterBar = el("div", null, "np-filter-bar np-audit-filters");
-  const auditSearch = /** @type {HTMLInputElement} */ (el("input", null, "np-search np-audit-search"));
-  auditSearch.type = "search";
-  auditSearch.placeholder = t("Snapshot.Audit.SearchPlaceholder");
-  const auditStatusSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-audit-status-select"));
-  const auditPropSel = /** @type {HTMLSelectElement} */ (el("select", null, "np-select np-audit-prop-select"));
-  const auditCountSummary = el("span", "", "np-count-summary");
-  auditFilterBar.append(auditSearch, auditStatusSel, auditPropSel, auditCountSummary);
-
-  const auditBody = el("div", null, "np-audit-body");
-  /** @type {HTMLElement | null} */
-  let auditTableBody = null;
-  /** Renders the filtered audit rows batch by batch: the first batch rebuilds the table, later batches append rows. */
-  const auditFeed = createScrollFeed({
-    scroller: auditBody,
-    batchSize: AUDIT_BATCH_SIZE,
-    load: (start, count) => sliceFeedBatch(auditVisibleRows, start, count),
-    render: ({ items, start }) => {
-      if (start === 0) {
-        auditBody.replaceChildren();
-        auditTableBody = null;
-        if (items.length === 0) {
-          auditBody.append(el("p", t(auditLoading ? "Snapshot.Audit.Loading" : "Snapshot.Audit.Empty"), "np-muted"));
-          return;
-        }
-        const table = el("table", null, "np-audit-table");
-        const thead = el("thead");
-        const headRow = el("tr");
-        for (const colKey of [
-          "Snapshot.Audit.Col.Prop",
-          "Snapshot.Audit.Col.Library",
-          "Snapshot.Audit.Col.Source",
-          "Snapshot.Audit.Col.Chinese",
-          "Snapshot.Audit.Col.English",
-          "Snapshot.Audit.Col.Status",
-          "Snapshot.Audit.Col.Reason",
-        ]) {
-          headRow.append(el("th", t(colKey)));
-        }
-        thead.append(headRow);
-        auditTableBody = el("tbody");
-        table.append(thead, auditTableBody);
-        auditBody.append(table);
-      }
-      for (const row of items) auditTableBody?.append(buildAuditRow(row));
-    },
-  });
-
-  auditPanel.append(auditHead, auditSummaryPills, auditFilterBar, auditBody);
-
-  view.append(builderCard, listToolbar, snapshotsList, auditPanel, snapshotsNote);
+  view.append(builderCard, listToolbar, snapshotsList, snapshotsNote);
 
   /** @param {string} prop */
   function entityLabel(prop) {
     const key = `Entity.${prop}`;
     const localized = t(key);
     return localized === `NEPTUNIUM.${key}` ? prop : localized;
-  }
-
-  /** @param {string} lib */
-  function auditLibraryLabel(lib) {
-    const key = `Library.${lib}`;
-    const localized = t(key);
-    return localized === `NEPTUNIUM.${key}` ? lib : localized;
-  }
-
-  /** @param {string} status */
-  function auditStatusLabel(status) {
-    if (status === "conflict" || status === "skipped") {
-      return t(`Snapshot.Audit.Status.${status}`);
-    }
-    const key = `Pairing.${status}`;
-    const localized = t(key);
-    return localized === `NEPTUNIUM.${key}` ? status : localized;
   }
 
   /** @param {SnapshotRegistryEntry} entry */
@@ -407,33 +233,19 @@ export function createSnapshotsTabController(ctx) {
       builderDetails.open = emptyStore;
     }
 
-    if (!pickedChineseSummary) {
-      zhStatusSpan.textContent = t("Snapshot.Builder.ChineseUnselected");
-    } else if (pickedChineseSummary.valid) {
-      zhStatusSpan.textContent = tf("Snapshot.Builder.ChineseValid", {
-        label: pickedChineseSummary.label,
-        brew: pickedChineseSummary.brewFileCount,
-        ours: pickedChineseSummary.oursFileCount,
+    if (!pickedCorpusSummary) {
+      corpusStatusSpan.textContent = t("Snapshot.Builder.CorpusUnselected");
+    } else if (pickedCorpusSummary.valid) {
+      corpusStatusSpan.textContent = tf("Snapshot.Builder.CorpusValid", {
+        label: pickedCorpusSummary.label,
+        entities: pickedCorpusSummary.entityFileCount,
+        recipes: pickedCorpusSummary.recipeFileCount,
       });
     } else {
-      zhStatusSpan.textContent = tf("Snapshot.Builder.ChineseInvalid", {
-        label: pickedChineseSummary.label,
-        files: pickedChineseSummary.totalFiles,
+      corpusStatusSpan.textContent = tf("Snapshot.Builder.CorpusInvalid", {
+        label: pickedCorpusSummary.label,
+        files: pickedCorpusSummary.totalFiles,
       });
-    }
-
-    enZipRow.hidden = englishMode !== "local-zip";
-    enGithubRow.hidden = englishMode !== "github";
-    enOfflineWarn.hidden = englishMode !== "offline";
-    if (pickedEnglishZip) {
-      const sizeBytes = typeof pickedEnglishZip.size === "number" ? pickedEnglishZip.size : 0;
-      const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
-      enZipStatus.textContent = tf("Snapshot.Builder.EnglishZipSelected", {
-        name: pickedEnglishZip.name,
-        sizeMb,
-      });
-    } else {
-      enZipStatus.textContent = t("Snapshot.Builder.EnglishZipUnselected");
     }
 
     builderBusy.sync();
@@ -499,7 +311,6 @@ export function createSnapshotsTabController(ctx) {
       "Snapshot.TableHeader.Bilingual",
       "Snapshot.TableHeader.EnOnly",
       "Snapshot.TableHeader.ZhOnly",
-      "Snapshot.TableHeader.Conflicts",
     ]) {
       headRow.append(el("th", t(labelKey)));
     }
@@ -516,7 +327,6 @@ export function createSnapshotsTabController(ctx) {
         el("td", String(c.bilingual)),
         el("td", String(c.enOnly)),
         el("td", String(c.zhOnly)),
-        el("td", String(c.conflicts)),
       );
       tbody.append(row);
     }
@@ -672,14 +482,6 @@ export function createSnapshotsTabController(ctx) {
         }
       }
 
-      if (snapshotManager) {
-        const auditBtn = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.InspectAuditButton"), "np-btn np-btn-secondary np-inspect-audit-btn"));
-        auditBtn.type = "button";
-        cardBusy.bind(auditBtn, () => !auditLoading);
-        auditBtn.onclick = () => openAuditInspector(item.id);
-        actions.append(auditBtn);
-      }
-
       top.append(titleBlock, actions);
       card.append(top);
       for (const finding of assessSnapshotHealth(item)) {
@@ -765,197 +567,26 @@ export function createSnapshotsTabController(ctx) {
     writeScrollTop(view, prevViewScroll);
   }
 
-  /**
-   * @param {{ resetScroll?: boolean }} [options]
-   */
-  function renderAuditInspector(options = {}) {
-    if (!auditTargetId) {
-      auditPanel.hidden = true;
-      renderedAuditSig = null;
-      savedAuditScrollTop = 0;
-      return;
-    }
-
-    auditPanel.hidden = false;
-    auditTitle.textContent = tf("Snapshot.Audit.Title", { id: auditTargetId });
-    auditDownloadBtn.disabled = auditLoading || !auditSummary;
-
-    if (!auditLoading && !auditSummary) {
-      auditPanel.hidden = true;
-      renderedAuditSig = null;
-      savedAuditScrollTop = 0;
-      return;
-    }
-
-    const nextSig = [
-      auditTargetId,
-      auditLoading ? "loading" : "ready",
-      auditSummary ? `${auditSummary.snapshotId}:${auditSummary.rows.length}` : "",
-      auditFilter.status,
-      auditFilter.prop,
-      auditFilter.text,
-    ].join("|");
-
-    if (renderedAuditSig === nextSig && !options.resetScroll) {
-      return;
-    }
-
-    const prevAuditScroll = options.resetScroll ? 0 : readScrollTop(auditBody);
-    const keptAuditRows = options.resetScroll ? 0 : auditFeed.loadedCount;
-
-    if (auditLoading) {
-      auditSummaryPills.replaceChildren();
-      auditCountSummary.textContent = "";
-      auditVisibleRows = [];
-      void auditFeed.reset();
-      renderedAuditSig = nextSig;
-      writeScrollTop(auditBody, prevAuditScroll);
-      if (options.resetScroll) savedAuditScrollTop = 0;
-      return;
-    }
-
-    if (!auditSummary) {
-      auditPanel.hidden = true;
-      renderedAuditSig = null;
-      savedAuditScrollTop = 0;
-      return;
-    }
-
-    auditSummaryPills.replaceChildren(
-      el("span", tf("Snapshot.Audit.SummaryTotal", { count: auditSummary.rows.length }), "np-pill"),
-      ...Object.entries(auditSummary.byStatus)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([status, count]) =>
-          el("span", `${auditStatusLabel(status)}: ${count}`, `np-pill np-audit-status-${status}`),
-        ),
-    );
-
-    const statuses = Object.keys(auditSummary.byStatus).sort();
-    fillSelect(
-      auditStatusSel,
-      t("Snapshot.Audit.StatusAll"),
-      [{ value: "excluded", label: t("Snapshot.Audit.Excluded") }, ...statuses.map(st => ({ value: st, label: `${auditStatusLabel(st)} (${auditSummary?.byStatus[st] ?? 0})` }))],
-      auditFilter.status,
-    );
-
-    const props = Object.keys(auditSummary.byProp).sort();
-    fillSelect(
-      auditPropSel,
-      t("Snapshot.Audit.PropAll"),
-      props.map(pr => ({ value: pr, label: `${entityLabel(pr)} (${auditSummary?.byProp[pr] ?? 0})` })),
-      auditFilter.prop,
-    );
-
-    const searchTokens = normalizeKeyPart(auditFilter.text).split(/\s+/).filter(Boolean);
-    const filtered = auditSummary.rows.filter(row => {
-      if (auditFilter.status === "excluded" ? !["skipped", "conflict"].includes(row.status) : auditFilter.status && row.status !== auditFilter.status) return false;
-      if (auditFilter.prop && row.prop !== auditFilter.prop) return false;
-      if (searchTokens.length > 0) {
-        const hay = `${row.source} ${row.chineseName} ${row.englishName} ${row.reason} ${row.prop}`.toLowerCase();
-        if (!searchTokens.every(tok => hay.includes(tok))) return false;
-      }
-      return true;
-    });
-
-    auditCountSummary.textContent = tf("Snapshot.Audit.CountSummary", {
-      shown: filtered.length,
-      total: auditSummary.rows.length,
-    });
-
-    auditVisibleRows = filtered;
-    void auditFeed.reset({ minCount: keptAuditRows });
-    renderedAuditSig = nextSig;
-    writeScrollTop(auditBody, prevAuditScroll);
-    if (options.resetScroll) savedAuditScrollTop = 0;
-  }
-
-  /**
-   * @param {PairingAuditRow} row
-   * @returns {HTMLElement}
-   */
-  function buildAuditRow(row) {
-    const tr = el("tr");
-    tr.append(
-      el("td", entityLabel(row.prop)),
-      el("td", auditLibraryLabel(row.library)),
-      el("td", row.source || t("SourceField.Unknown")),
-      el("td", row.chineseName || "-"),
-      el("td", row.englishName || "-"),
-      el("td", auditStatusLabel(row.status), `np-audit-status-${row.status}`),
-      el("td", ["duplicate-canonical-key", "missing-name-or-source"].includes(row.reason)
-        ? t(`Snapshot.Audit.Reason.${row.reason}`) : row.reason || "-"),
-    );
-    return tr;
-  }
-
-  /** @param {string} snapshotId */
-  async function openAuditInspector(snapshotId, status = "") {
-    if (!snapshotManager) return;
-    feedback.clear();
-    auditTargetId = snapshotId;
-    auditSummary = null;
-    auditLoading = true;
-    auditFilter.status = status;
-    auditFilter.prop = "";
-    auditFilter.text = "";
-    auditSearch.value = "";
-    cardBusy.sync();
-    renderAuditInspector({ resetScroll: true });
-
-    try {
-      const summary = await snapshotManager.inspectSnapshotAudit(snapshotId);
-      if (auditTargetId !== snapshotId) return;
-      auditSummary = summary;
-    } catch (error) {
-      if (auditTargetId !== snapshotId) return;
-      feedback.failure(error instanceof Error ? error.message : String(error));
-      auditTargetId = null;
-    } finally {
-      if (auditTargetId === snapshotId || auditTargetId === null) {
-        auditLoading = false;
-        cardBusy.sync();
-        renderAuditInspector({ resetScroll: true });
-      }
-    }
-  }
-
   // Wire builder events
   idInput.oninput = () => {
     idEditedByUser = true;
     updateBuilderState();
   };
 
-  zhPickBtn.onclick = () => {
-    /** @type {HTMLInputElement & { click?: () => void }} */ (zhDirInput).click?.();
+  corpusPickBtn.onclick = () => {
+    /** @type {HTMLInputElement & { click?: () => void }} */ (corpusDirInput).click?.();
   };
 
-  zhDirInput.onchange = () => {
-    const rawFiles = /** @type {Iterable<BrowserFileLike> | null} */ (/** @type {unknown} */ (zhDirInput.files));
+  corpusDirInput.onchange = () => {
+    const rawFiles = /** @type {Iterable<BrowserFileLike> | null} */ (/** @type {unknown} */ (corpusDirInput.files));
     const list = rawFiles ? Array.from(rawFiles) : [];
-    pickedChineseFiles = list.length > 0 ? list : null;
-    pickedChineseSummary = list.length > 0 ? inspectSelectedChineseFiles(list) : null;
-    updateBuilderState();
-  };
-
-  enModeSelect.onchange = () => {
-    const val = enModeSelect.value;
-    englishMode = val === "local-zip" || val === "offline" ? val : "github";
-    updateBuilderState();
-  };
-
-  enZipBtn.onclick = () => {
-    /** @type {HTMLInputElement & { click?: () => void }} */ (enZipInput).click?.();
-  };
-
-  enZipInput.onchange = () => {
-    const rawFiles = /** @type {Iterable<BrowserFileLike> | null} */ (/** @type {unknown} */ (enZipInput.files));
-    const list = rawFiles ? Array.from(rawFiles) : [];
-    pickedEnglishZip = list[0] ?? null;
+    pickedCorpusFiles = list.length > 0 ? list : null;
+    pickedCorpusSummary = list.length > 0 ? inspectSelectedCorpusFiles(list) : null;
     updateBuilderState();
   };
 
   buildBtn.onclick = async () => {
-    if (!snapshotManager || busy.active || building || !pickedChineseFiles || !pickedChineseSummary?.valid) return;
+    if (!snapshotManager || busy.active || building || !pickedCorpusFiles || !pickedCorpusSummary?.valid) return;
     const targetId = idInput.value.trim();
     if (!isValidSnapshotId(targetId)) return;
 
@@ -974,11 +605,7 @@ export function createSnapshotsTabController(ctx) {
       const result = await snapshotManager.buildSnapshot({
         snapshotId: targetId,
         entityTypes,
-        chineseFiles: pickedChineseFiles,
-        englishMode,
-        englishZipFile: pickedEnglishZip,
-        englishRepo: repoInput.value.trim() || DEFAULT_ENGLISH_REPO,
-        englishRev: revInput.value.trim() || DEFAULT_ENGLISH_REV,
+        corpusFiles: pickedCorpusFiles,
         activate: Boolean(activateCheckbox.checked),
         onProgress: progress => {
           buildProgress = progress;
@@ -1004,38 +631,10 @@ export function createSnapshotsTabController(ctx) {
     }
   };
 
-  // Wire registry & audit events
+  // Wire registry events
   showArchivedCheckbox.onchange = () => {
     showArchived = Boolean(showArchivedCheckbox.checked);
     renderSnapshotsList();
-  };
-
-  auditCloseBtn.onclick = () => {
-    auditTargetId = null;
-    auditSummary = null;
-    renderAuditInspector();
-  };
-
-  auditDownloadBtn.onclick = () => {
-    if (!auditSummary) return;
-    downloadText(
-      `${auditSummary.snapshotId}-audit.csv`,
-      formatAuditCsv(auditSummary.rows),
-      "text/csv;charset=utf-8",
-    );
-  };
-
-  auditSearch.oninput = () => {
-    auditFilter.text = auditSearch.value;
-    renderAuditInspector({ resetScroll: true });
-  };
-  auditStatusSel.onchange = () => {
-    auditFilter.status = auditStatusSel.value;
-    renderAuditInspector({ resetScroll: true });
-  };
-  auditPropSel.onchange = () => {
-    auditFilter.prop = auditPropSel.value;
-    renderAuditInspector({ resetScroll: true });
   };
 
   /**
@@ -1051,24 +650,19 @@ export function createSnapshotsTabController(ctx) {
     const prevViewScroll = readScrollTop(view);
     updateBuilderState();
     renderSnapshotsList();
-    renderAuditInspector();
     writeScrollTop(view, prevViewScroll);
   }
 
-  // Expose store path tooltip/metadata read cleanly if inspected
   void getSettings;
 
   return {
-    openAuditInspector,
     element: view,
     setState,
     captureScroll() {
       savedViewScrollTop = readScrollTop(view);
-      savedAuditScrollTop = readScrollTop(auditBody);
     },
     restoreScroll() {
       writeScrollTop(view, savedViewScrollTop);
-      writeScrollTop(auditBody, savedAuditScrollTop);
     },
     render,
   };

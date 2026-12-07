@@ -25,6 +25,7 @@ import {
   parseIntegerFacet,
   translateCode,
 } from "./entity-tab-shell.mjs";
+import { renderAstBlocks, selectBilingualHtml, sourceLanguage } from "../domain/text-renderer.mjs";
 import { buildDeliverySummary } from "./delivery-summary.mjs";
 
 /** @typedef {import('./browser-ui-state.mjs').BrowserCompendiumTabState} BrowserCompendiumTabState */
@@ -397,17 +398,37 @@ export function createGenericEntityTabController(ctx) {
     },
     renderDocument: (detailPane, previewResult, { loadPreview, setRichHtml }) => {
       if ("catalogRecord" in previewResult) {
-        const { identity, english, chinese, pairingStatus } = previewResult.catalogRecord;
+        const { identity, uni, pairingStatus } = previewResult.catalogRecord;
         detailPane.append(
           el("h2", identity.chineseName || identity.englishName || tf("Browser.CanonicalKey", { key: identity.key })),
           createSourceBadge(identity.source, { library: identity.library }),
           el("span", pairingLabel(pairingStatus), "np-pill"),
           el("p", t("Browser.CatalogOnlyHint")),
         );
-        for (const [label, raw] of [[t("DescLang.zh"), chinese], [t("DescLang.en"), english]]) {
-          if (!raw) continue;
+        /** @param {import('../../../types/fiveetools.d.ts').UniLocalizedText | null | undefined} side @param {"en" | "zh"} lang */
+        const renderCatalogSide = (side, lang) => {
+          if (!side) return "";
+          const blocks = [
+            ...(Array.isArray(side.entries) ? side.entries : []),
+            ...(Array.isArray(side.additionalEntries) ? side.additionalEntries : []),
+            ...(Array.isArray(side.fluff?.entries) ? side.fluff.entries : []),
+          ];
+          return renderAstBlocks(blocks, { lang });
+        };
+        const enHtml = renderCatalogSide(uni?.text?.en, "en");
+        const zhHtml = renderCatalogSide(uni?.text?.zh, "zh");
+        const selected = selectBilingualHtml(enHtml, zhHtml, sourceLanguage(uni?.text, ctx.getDescLang()));
+        if (selected.html) {
+          const descDiv = el("div", null, "np-description");
+          setRichHtml(descDiv, selected.html);
+          detailPane.append(descDiv);
+        }
+        const statsEntries = uni?.stats && typeof uni.stats === "object"
+          ? Object.entries(uni.stats).filter(([, v]) => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))
+          : [];
+        if (statsEntries.length > 0) {
           const section = el("details");
-          section.append(el("summary", String(label)), el("pre", JSON.stringify(raw, null, 2)));
+          section.append(el("summary", t("Field.RawStats")), el("pre", JSON.stringify(Object.fromEntries(statsEntries), null, 2)));
           detailPane.append(section);
         }
         return null;

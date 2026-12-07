@@ -157,16 +157,6 @@ function createBrowserHarness() {
 
   let loadRecordCalls = 0;
 
-  const auditRows = Array.from({ length: 65 }, (_, i) => ({
-    prop: "spell",
-    library: "official",
-    source: "PHB",
-    chineseName: `法术${i}`,
-    englishName: `Spell ${i}`,
-    status: i % 2 === 0 ? "bilingual" : "en-only",
-    reason: "",
-  }));
-
   const snapshotClient = {
     clearCache() {},
     async fetchRegistry() {
@@ -174,18 +164,18 @@ function createBrowserHarness() {
         ok: true,
         storePath: "neptunium-snapshots",
         registry: {
-          schemaVersion: 1,
+          schemaVersion: 2,
           activeSnapshotId: "snap-scroll",
           snapshots: [
             {
               id: "snap-scroll",
               createdAt: "2026-12-01T00:00:00Z",
               contentHash: "a".repeat(64),
-              counts: { total: 195, bilingual: 195, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+              counts: { total: 195, bilingual: 195, enOnly: 0, zhOnly: 0, withSideData: 0 },
               countsByType: {
-                spell: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
-                monster: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
-                item: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+                spell: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, withSideData: 0 },
+                monster: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, withSideData: 0 },
+                item: { total: 65, bilingual: 65, enOnly: 0, zhOnly: 0, withSideData: 0 },
               },
             },
           ],
@@ -194,13 +184,13 @@ function createBrowserHarness() {
     },
     async fetchManifest() {
       return {
-        schemaVersion: 1,
+        schemaVersion: 2,
         id: "snap-scroll",
         createdAt: "2026-12-01T00:00:00Z",
         entityTypes: ["spell", "monster", "item"],
         contentHash: "a".repeat(64),
-        sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
-        counts: { total: 195, bilingual: 195, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+        sources: { corpus: { kind: "5etools-uni" } },
+        counts: { total: 195, bilingual: 195, enOnly: 0, zhOnly: 0, withSideData: 0 },
       };
     },
     async fetchSourceCatalog() { return []; },
@@ -231,14 +221,6 @@ function createBrowserHarness() {
 
   const snapshotManager = {
     suggestSnapshotId() { return "snap-next"; },
-    async inspectSnapshotAudit(snapshotId) {
-      return {
-        snapshotId,
-        rows: auditRows,
-        byStatus: { bilingual: 33, "en-only": 32 },
-        byProp: { spell: 65 },
-      };
-    },
   };
 
   const BrowserCls = createNeptuniumBrowserClass({
@@ -587,33 +569,25 @@ test("Snapshots tab preserves scroll positions across toggles, unrelated renders
     const snapshotsTabBtn = tabButtons[3];
 
     const snapshotsView = findAll(root, n => hasClass(n, "np-snapshots-view"))[0];
-    const auditBtn = findAll(snapshotsView, n => hasClass(n, "np-inspect-audit-btn"))[0];
-    await auditBtn.onclick();
-
     const breakdownDetails = findAll(snapshotsView, n => hasClass(n, "np-entity-breakdown"))[0];
     breakdownDetails.open = true;
     breakdownDetails.ontoggle();
 
-    const auditBody = findAll(snapshotsView, n => hasClass(n, "np-audit-body"))[0];
     snapshotsView.scrollTop = 240;
-    auditBody.scrollTop = 150;
-    const auditReplaceBefore = auditBody.replaceChildrenCount;
 
-    // Toggle Show Archived checkbox (rebuilds snapshotsList) -> view scrollTop, auditBody scrollTop, and breakdown open state preserved
+    // Toggle Show Archived checkbox (rebuilds snapshotsList) -> view scrollTop and breakdown open state preserved
     const showArchivedChk = findAll(snapshotsView, n => hasClass(n, "np-show-archived-checkbox"))[0];
     showArchivedChk.checked = true;
     showArchivedChk.onchange();
     assert.equal(snapshotsView.scrollTop, 240);
-    assert.equal(auditBody.scrollTop, 150);
     const breakdownAfter = findAll(snapshotsView, n => hasClass(n, "np-entity-breakdown"))[0];
     assert.equal(breakdownAfter.open, true);
 
-    // Switch to Spells tab, interact with a spell row, and switch back -> Snapshots scrollTop & auditBody DOM preserved
+    // Switch to Spells tab, interact with a spell row, and switch back -> Snapshots scrollTop & breakdown state preserved
     spellsTabBtn.onclick();
     await flushMicrotasks();
     assert.equal(snapshotsView.hidden, true);
     assert.equal(snapshotsView.scrollTop, 0);
-    assert.equal(auditBody.scrollTop, 0);
 
     const spellView = findAll(root, n => hasClass(n, "np-spells-view"))[0];
     const spellRows = findAll(spellView, n => hasClass(n, "np-row"));
@@ -623,23 +597,7 @@ test("Snapshots tab preserves scroll positions across toggles, unrelated renders
     snapshotsTabBtn.onclick();
     await flushMicrotasks();
     assert.equal(snapshotsView.scrollTop, 240);
-    assert.equal(auditBody.scrollTop, 150);
-    assert.equal(auditBody.replaceChildrenCount, auditReplaceBefore);
-
-    // Scrolling to the end of the audit table appends the remaining rows to the same table
-    const auditTable = findAll(auditBody, n => hasClass(n, "np-audit-table"))[0];
-    const auditRowCount = () => findAll(auditBody, n => n.tagName === "TR").length - 1;
-    assert.equal(auditRowCount(), 50);
-    scrollStubToEnd(auditBody);
-    assert.equal(auditRowCount(), 65);
-    assert.equal(findAll(auditBody, n => hasClass(n, "np-audit-table"))[0], auditTable);
-    assert.equal(auditBody.replaceChildrenCount, auditReplaceBefore);
-
-    // Filtering the audit table renders it again from its first batch with the scroll offset reset
-    const auditSearch = findAll(snapshotsView, n => hasClass(n, "np-audit-search"))[0];
-    auditSearch.value = "1";
-    auditSearch.oninput();
-    assert.equal(auditBody.scrollTop, 0);
+    assert.equal(findAll(snapshotsView, n => hasClass(n, "np-entity-breakdown"))[0].open, true);
   } finally {
     restore();
   }

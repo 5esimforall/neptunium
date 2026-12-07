@@ -3,7 +3,7 @@
 /** @typedef {import('../../../types/snapshot.d.ts').SnapshotManifest} SnapshotManifest */
 /** @typedef {import('../../../types/snapshot.d.ts').ManifestValidationResult} ManifestValidationResult */
 
-export const SNAPSHOT_SCHEMA_VERSION = 1;
+export const SNAPSHOT_SCHEMA_VERSION = 2;
 
 const SNAPSHOT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
@@ -29,7 +29,7 @@ function isNonNegativeInt(value) {
 }
 
 /**
- * Validate a parsed snapshot manifest structure without throwing.
+ * Validate a parsed v2 snapshot manifest structure without throwing.
  * @param {unknown} raw
  * @returns {ManifestValidationResult}
  */
@@ -70,14 +70,11 @@ export function validateSnapshotManifest(raw) {
   if (!sources || typeof sources !== "object" || Array.isArray(sources)) {
     errors.push("Manifest sources must be an object.");
   } else {
-    const sourceRecord = /** @type {Record<string, unknown>} */ (sources);
-    for (const side of ["english", "chinese"]) {
-      const info = sourceRecord[side];
-      if (!info || typeof info !== "object" || Array.isArray(info)) {
-        errors.push(`Manifest sources.${side} must be an object.`);
-      } else if (typeof (/** @type {Record<string, unknown>} */ (info)).kind !== "string" || !(/** @type {Record<string, unknown>} */ (info)).kind) {
-        errors.push(`Manifest sources.${side}.kind must be a non-empty string.`);
-      }
+    const corpus = (/** @type {Record<string, unknown>} */ (sources)).corpus;
+    if (!corpus || typeof corpus !== "object" || Array.isArray(corpus)) {
+      errors.push("Manifest sources.corpus must be an object.");
+    } else if ((/** @type {Record<string, unknown>} */ (corpus)).kind !== "5etools-uni") {
+      errors.push('Manifest sources.corpus.kind must be "5etools-uni".');
     }
   }
 
@@ -88,7 +85,7 @@ export function validateSnapshotManifest(raw) {
       return;
     }
     const countRecord = /** @type {Record<string, unknown>} */ (rawCounts);
-    const countKeys = ["total", "bilingual", "enOnly", "zhOnly", "conflicts", "withSideData"];
+    const countKeys = ["total", "bilingual", "enOnly", "zhOnly", "withSideData"];
     for (const key of countKeys) {
       if (!isNonNegativeInt(countRecord[key])) {
         errors.push(`${label}.${key} must be a non-negative integer.`);
@@ -131,10 +128,6 @@ export function validateSnapshotManifest(raw) {
         }
       }
     }
-  }
-
-  if (manifest.recipeIndexCount !== undefined && !isNonNegativeInt(manifest.recipeIndexCount)) {
-    errors.push("Manifest recipeIndexCount must be a non-negative integer when present.");
   }
 
   return { ok: errors.length === 0, errors };

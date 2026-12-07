@@ -35,6 +35,7 @@ const NEPTUNIUM_RARITY_KEYS = Object.freeze({
  */
 const NEPTUNIUM_SCHOOL_KEYS = Object.freeze({
   P: "Psionic",
+  PSIONIC: "Psionic",
 });
 
 /** Matches an untranslated Foundry i18n key such as `DND5E.Action` or `TYPES.Item.weapon`. */
@@ -189,7 +190,8 @@ export function createDnd5eLabelResolver(deps = {}) {
       const raw = typeof school === "string" ? school.trim() : "";
       if (!raw) return "";
       const code = raw.toUpperCase();
-      const dnd5eKey = SPELL_SCHOOL_MAP[code] ?? raw.toLowerCase();
+      const lower = raw.toLowerCase();
+      const dnd5eKey = SPELL_SCHOOL_MAP[code] ?? SPELL_SCHOOL_MAP[lower] ?? lower;
       const systemLabel = finish(readEntryText(readTableEntry(table("spellSchools"), dnd5eKey), ["label"]));
       if (systemLabel) return systemLabel;
       const neptuniumKey = NEPTUNIUM_SCHOOL_KEYS[code];

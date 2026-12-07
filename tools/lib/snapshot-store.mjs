@@ -3,7 +3,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parseAuditCsv } from "../../module/scripts/domain/builder/audit-csv.mjs";
 import {
   isValidSnapshotId,
   validateSnapshotManifest,
@@ -91,7 +90,7 @@ async function syncRegistry(storeDir, activeSnapshotId, archivedSnapshotIds) {
 }
 
 /**
- * Scan valid snapshot folders inside `storeDir`.
+ * Scan valid v2 snapshot folders inside `storeDir`.
  * @param {string} storeDir
  * @param {string | null} activeSnapshotId
  * @returns {Promise<{ snapshots: SnapshotListItem[], warnings: string[] }>}
@@ -239,14 +238,12 @@ export async function setActiveSnapshot(storeDir, snapshotId) {
 }
 
 /**
- * Inspect manifest, shard count, and summarized audit stats for a snapshot.
- * Counts shards across all present entity directories under `shards/`.
+ * Inspect manifest and shard count for a v2 snapshot.
  * @param {string} storeDir
  * @param {string} snapshotId
- * @param {{ sampleLimit?: number }} [options]
  * @returns {Promise<SnapshotInspectResult>}
  */
-export async function inspectSnapshot(storeDir, snapshotId, { sampleLimit = 20 } = {}) {
+export async function inspectSnapshot(storeDir, snapshotId) {
   if (!isValidSnapshotId(snapshotId)) {
     throw new Error(`Invalid snapshot ID "${snapshotId}".`);
   }
@@ -273,30 +270,12 @@ export async function inspectSnapshot(storeDir, snapshotId, { sampleLimit = 20 }
     }
   }
 
-  const auditPath = join(snapDir, "audit", "skipped.csv");
-  const auditRows = (await exists(auditPath))
-    ? parseAuditCsv(await readFile(auditPath, "utf8"))
-    : [];
-
-  /** @type {Record<string, number>} */
-  const auditByStatus = {};
-  /** @type {Record<string, number>} */
-  const auditByReason = {};
-  for (const row of auditRows) {
-    auditByStatus[row.status] = (auditByStatus[row.status] ?? 0) + 1;
-    auditByReason[row.reason] = (auditByReason[row.reason] ?? 0) + 1;
-  }
-
   return {
     storeDir,
     id: snapshotId,
     active: registry.activeSnapshotId === snapshotId,
     manifest,
     shardCount,
-    auditCount: auditRows.length,
-    auditByStatus,
-    auditByReason,
-    sampleAudit: auditRows.slice(0, sampleLimit),
   };
 }
 

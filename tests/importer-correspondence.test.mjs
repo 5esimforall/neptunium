@@ -7,6 +7,31 @@ import { catalogFixture } from "./helpers/truesight-catalog.mjs";
 import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { root } from "../tools/workspace.mjs";
+import {
+  makeGenericRecordFromShorthand,
+  makeMonsterRecordFromShorthand,
+  makeSpellRecordFromShorthand,
+} from "./helpers/uni-fixture.mjs";
+
+const rec = r => {
+  const opts = {
+    id: r.identity.key,
+    subprop: r.subprop ?? r.identity.subprop ?? null,
+    source: r.identity.source,
+    rulesEdition: r.identity.rulesEdition,
+    englishName: r.identity.englishName,
+    chineseName: r.identity.chineseName,
+    library: r.identity.library,
+    pairingStatus: r.pairingStatus,
+    english: r.english,
+    chinese: r.chinese,
+    legendaryGroup: r.legendaryGroup ?? null,
+    sideData: r.sideData ?? (r.english?.foundryImg ? { name: r.english.name, source: r.identity.source, img: r.english.foundryImg } : null),
+  };
+  if (r.identity.prop === "spell") return makeSpellRecordFromShorthand(opts);
+  if (r.identity.prop === "monster") return makeMonsterRecordFromShorthand(opts);
+  return makeGenericRecordFromShorthand(r.identity.prop, opts);
+};
 
 test("importer loads only grouped documents and composes same-edition official mechanics and art without visual-sibling fallback", async () => {
   let spells24GetDocumentCalls = 0;
@@ -121,7 +146,7 @@ test("importer loads only grouped documents and composes same-edition official m
   });
 
   // 1. The 2014 spell has a grouped official-book document.
-  const mindWhip = await importer.prepareSpellDocument({
+  const mindWhip = await importer.prepareSpellDocument(rec({
     identity: {
       key: "spell|tce|tasha's mind whip",
       prop: "spell",
@@ -146,7 +171,7 @@ test("importer loads only grouped documents and composes same-edition official m
     chinese: { name: "塔莎心灵鞭挞", ENG_name: "Tasha's Mind Whip", source: "TCE", entries: ["造成 3d6 心灵伤害。"] },
     sideData: null,
     auditNotes: [],
-  });
+  }));
 
   assert.equal(mindWhip.provenance.mechanics.source, "official-book");
   assert.equal(mindWhip.provenance.visual.uuid, mindWhip.srdSourceUuid);
@@ -157,7 +182,7 @@ test("importer loads only grouped documents and composes same-edition official m
   assert.equal(mindWhip.document.flags.neptunium.sourcePackId, "dnd-tashas-cauldron.tcoe-character-options");
 
   // 2. 2014 PHB Counterspell misses 2014 (no 2014 PHB pack installed) and does NOT borrow cross-edition 2024 art/mechanics
-  const counterspell14 = await importer.prepareSpellDocument({
+  const counterspell14 = await importer.prepareSpellDocument(rec({
     identity: {
       key: "spell|phb|counterspell",
       prop: "spell",
@@ -182,7 +207,7 @@ test("importer loads only grouped documents and composes same-edition official m
     chinese: { name: "法术反制", ENG_name: "Counterspell", source: "PHB", entries: ["打断施法。"] },
     sideData: null,
     auditNotes: [],
-  });
+  }));
 
   assert.equal(spells24GetDocumentCalls, 0);
   assert.equal(counterspell14.provenance.mechanics.source, "english-structured");
@@ -193,7 +218,7 @@ test("importer loads only grouped documents and composes same-edition official m
   assert.equal(counterspell14.document.flags.neptunium.automationSource, "english-structured");
 
   // 3. +1 Flame Tongue Longsword does NOT match base Longsword via visual-sibling; explicit sideData.img overrides builtin icon
-  const flameSwordRecord = {
+  const flameSwordRecord = rec({
     identity: {
       key: "item|dmg|+1 flame tongue longsword",
       prop: "item",
@@ -219,7 +244,7 @@ test("importer loads only grouped documents and composes same-edition official m
     chinese: { name: "+1 焰舌长剑", ENG_name: "+1 Flame Tongue Longsword", source: "DMG", entries: ["额外造成 2d6 火焰伤害。"] },
     sideData: null,
     auditNotes: [],
-  };
+  });
 
   const flameSwordPrepared = await importer.prepareEntityDocument("item", flameSwordRecord);
   assert.equal(unrelatedItemLoads, 0, "an ungrouped pack is not inspected for art");
@@ -235,7 +260,7 @@ test("importer loads only grouped documents and composes same-edition official m
   assert.equal(explicitSideImgSword.document.img, "icons/weapons/swords/greatsword-flaming-red.webp");
 
   // 4. 2024 Bastion facility reuses dnd-dungeon-masters-guide.bastions
-  const bastionPrepared = await importer.prepareEntityDocument("bastion", {
+  const bastionPrepared = await importer.prepareEntityDocument("bastion", rec({
     identity: {
       key: "bastion|xdmg|arcane study",
       prop: "bastion",
@@ -249,14 +274,14 @@ test("importer loads only grouped documents and composes same-edition official m
     english: { name: "Arcane Study", source: "XDMG", level: 5, entries: ["A quiet study for arcane research."] },
     chinese: { name: "奥术书房", ENG_name: "Arcane Study", source: "XDMG", entries: ["用于奥术研究的静谧书房。"] },
     auditNotes: [],
-  });
+  }));
   assert.equal(bastionPrepared.provenance.mechanics.uuid, bastionPrepared.srdSourceUuid);
   assert.equal(bastionPrepared.srdSourceUuid, "Compendium.dnd-dungeon-masters-guide.bastions.Item.dmgBastArcStudy0");
   assert.equal(bastionPrepared.document.img, "modules/dnd-dungeon-masters-guide/assets/bastions/arcane-study.webp");
   assert.equal(bastionPrepared.document.flags.neptunium.automationSource, "official-book");
 
   // 5. Monster prepareMonsterDocument inherits portrait, token, AND embedded Fire Breath icon without altering damage
-  const hellHoundPrepared = await importer.prepareMonsterDocument({
+  const hellHoundPrepared = await importer.prepareMonsterDocument(rec({
     identity: {
       key: "monster|mm|en:hell hound",
       prop: "monster",
@@ -286,7 +311,7 @@ test("importer loads only grouped documents and composes same-edition official m
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  });
+  }));
   assert.equal(hellHoundPrepared.provenance.mechanics.source, "english-structured");
   assert.equal(hellHoundPrepared.provenance.visual.assets.token.uuid, hellHoundPrepared.srdSourceUuid);
   assert.equal(hellHoundPrepared.document.img, "tokens/fiend/hell-hound.webp");
@@ -370,7 +395,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
     ]),
   });
 
-  const bloodBoltRecord = {
+  const bloodBoltRecord = rec({
     identity: {
       key: "spell|ghpg|blood bolt",
       prop: "spell",
@@ -395,7 +420,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
     chinese: { name: "鲜血箭", ENG_name: "Blood Bolt", source: "GHPG", entries: ["远程法术攻击造成 3d6 黯蚀伤害。"] },
     sideData: null,
     auditNotes: [],
-  };
+  });
 
   // official-only: the same member can supply art, but not mechanics.
   const underOfficialOnly = await importer.prepareSpellDocument(bloodBoltRecord);
@@ -418,7 +443,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
   assert.equal(unknown.provenance.mechanics.source, "english-structured");
   assert.equal(unknown.provenance.visual.source, "base");
 
-  const bruiserPrepared = await importer.prepareMonsterDocument({
+  const bruiserPrepared = await importer.prepareMonsterDocument(rec({
     identity: {
       key: "monster|pug|en:street bruiser",
       prop: "monster",
@@ -446,7 +471,7 @@ test("unified localMechanicsReuseMode controls third-party 5.3 pack reuse, skips
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  });
+  }));
   assert.equal(bruiserPrepared.document.img, "modules/pugilist-pack/assets/street-bruiser.webp");
   assert.equal(bruiserPrepared.document.prototypeToken.texture.src, "modules/pugilist-pack/assets/street-bruiser-token.webp");
   assert.equal(bruiserPrepared.document.items[0].img, "modules/pugilist-pack/assets/haymaker.webp");
@@ -489,7 +514,7 @@ test("a reviewed peer supplies mechanics and art independently of its display na
     getTruesightCatalog: () => truesightCatalog,
   });
 
-  const tsPreparedWhip = await importer.prepareSpellDocument({
+  const tsPreparedWhip = await importer.prepareSpellDocument(rec({
     identity: {
       key: "spell|tce|tasha's mind whip",
       prop: "spell",
@@ -514,7 +539,7 @@ test("a reviewed peer supplies mechanics and art independently of its display na
     chinese: { name: "塔莎心灵鞭挞", ENG_name: "Tasha's Mind Whip", source: "TCE", entries: ["造成 3d6 心灵伤害。"] },
     sideData: null,
     auditNotes: [],
-  });
+  }));
   assert.equal(tsPreparedWhip.provenance.mechanics.source, "publisher-pack");
   assert.equal(tsPreparedWhip.provenance.visual.uuid, tsPreparedWhip.srdSourceUuid);
   assert.equal(tsPreparedWhip.srdSourceUuid, "Compendium.custom-trusted.spells.Item.customWhip000001");
@@ -632,7 +657,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
 
   // Reuses 2014 SRD activities; does NOT cross editions to 2024 .webp art!
   // Also tests that rejected external sideData.img ("https://...") degrades cleanly while keeping 2014 mechanics.
-  const pulse = await importer.prepareSpellDocument({
+  const pulse = await importer.prepareSpellDocument(rec({
     identity: {
       key: "spell|phb|arcane pulse",
       prop: "spell",
@@ -657,7 +682,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     chinese: { name: "奥术脉冲", ENG_name: "Arcane Pulse", source: "PHB", entries: ["释放力场脉冲。"] },
     sideData: { name: "Arcane Pulse", source: "PHB", img: "https://invalid.example.com/external.png" },
     auditNotes: [],
-  });
+  }));
 
   assert.equal(pulse.provenance.mechanics.source, "official-srd");
   assert.equal(pulse.provenance.visual.source, "base");
@@ -667,7 +692,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
   assert.equal(pulse.document.img, "icons/magic/symbols/runes-carved-stone-purple.webp", "Must keep builtin force icon when 2014 SRD only has generic SVG and never cross editions to 2024");
 
   // Conversely, a valid repaired upstream foundryImg ("broach-crown-gold.webp" -> "brooch-crown-gold.webp") IS honored as explicit!
-  const withRepairedFoundryImg = await importer.prepareSpellDocument({
+  const withRepairedFoundryImg = await importer.prepareSpellDocument(rec({
     identity: {
       key: "spell|phb|arcane pulse",
       prop: "spell",
@@ -693,7 +718,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     chinese: { name: "奥术脉冲", ENG_name: "Arcane Pulse", source: "PHB", entries: ["释放脉冲。"] },
     sideData: null,
     auditNotes: [],
-  });
+  }));
   assert.equal(withRepairedFoundryImg.document.img, "icons/commodities/treasure/brooch-crown-gold.webp");
 
   // A Bastion converted as Item:feat round-trips by its actual provenance.
@@ -748,7 +773,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
   }
 
   // Concrete 2014 official spell does NOT borrow visuals from unlinked "unknown"-edition community pack ("visual-sibling" removed)
-  const silveryBarbs = await bastionRoundTripImporter.prepareSpellDocument({
+  const silveryBarbs = await bastionRoundTripImporter.prepareSpellDocument(rec({
     identity: {
       key: "spell|scc|silvery barbs",
       prop: "spell",
@@ -773,7 +798,7 @@ test("same-edition SRD monochrome SVG stays without cross-edition fallback upgra
     chinese: { name: "银光锐语", ENG_name: "Silvery Barbs", source: "SCC", entries: ["重掷取低。"] },
     sideData: null,
     auditNotes: [],
-  });
+  }));
   assert.equal(silveryBarbs.provenance.visual.source, "base");
   assert.notEqual(silveryBarbs.document.img, "icons/magic/light/projectiles-salvo-silver.webp");
 });

@@ -8,6 +8,21 @@ import {
   parseChallengeRating,
 } from "../module/scripts/domain/monster-converter.mjs";
 import { parseCreatureFeatureUses } from "../module/scripts/domain/monster-features.mjs";
+import { makeMonsterRecordFromShorthand } from "./helpers/uni-fixture.mjs";
+
+const mon = r => makeMonsterRecordFromShorthand({
+  id: r.identity.key,
+  source: r.identity.source,
+  rulesEdition: r.identity.rulesEdition,
+  englishName: r.identity.englishName,
+  chineseName: r.identity.chineseName,
+  library: r.identity.library,
+  pairingStatus: r.pairingStatus,
+  english: r.english,
+  chinese: r.chinese,
+  legendaryGroup: r.legendaryGroup ?? null,
+  sideData: r.sideData ?? null,
+});
 
 test("parseChallengeRating and computeProficiencyBonus handle fractions, objects, and brew fallbacks", () => {
   assert.equal(parseChallengeRating(17), 17);
@@ -28,7 +43,7 @@ test("parseChallengeRating and computeProficiencyBonus handle fractions, objects
 });
 
 test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, multi-damage weapon, recharge breath, legendary resources, and lair bio", () => {
-  const dragonRecord = {
+  const dragonRecord = mon({
     identity: {
       key: "monster|mm|en:adult-red-dragon",
       prop: "monster",
@@ -98,7 +113,7 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
     },
     sideData: null,
     auditNotes: [],
-  };
+  });
 
   const res = convertMonsterRecord(dragonRecord, { snapshotId: "snap-m4", nameMode: "bilingual", descriptionLanguage: "zh" });
   assert.equal(res.degraded, false);
@@ -154,7 +169,7 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
   assert.equal(breath?.type, "feat");
   assert.equal(breath?.system.identifier, "fire-breath");
   assert.equal(breath?.flags.neptunium.englishName, "Fire Breath");
-  assert.equal(breath?.flags.neptunium.rawEnglishName, "Fire Breath {@recharge 5}");
+  assert.equal(breath?.flags.neptunium.rawEnglishName, "Fire Breath (Recharge 5–6)");
   assert.equal(breath?.system.uses.max, "1");
   assert.equal(breath?.system.uses.recovery[0].period, "recharge");
   assert.equal(breath?.system.uses.recovery[0].formula, "5");
@@ -182,7 +197,7 @@ test("convertMonsterRecord converts Adult Red Dragon with exact saves, skills, m
 });
 
 test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only safe degradation", () => {
-  const archmageRecord = {
+  const archmageRecord = mon({
     identity: {
       key: "monster|mm|en:archmage",
       prop: "monster",
@@ -230,7 +245,7 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
       effects: [{ foundryId: "eff1", name: "Shielded", mode: "ADD", changes: [] }],
     },
     auditNotes: [],
-  };
+  });
 
   const converted = convertMonsterRecord(archmageRecord, { snapshotId: "snap-m4" });
   assert.equal(converted.document.system.attributes.spellcasting, "int");
@@ -250,7 +265,7 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
   assert.deepEqual(frequencyOf("fire bolt"), { kind: "cantrip" });
   assert.deepEqual(frequencyOf("time stop"), { kind: "level", level: 9 });
 
-  const zhOnly = convertMonsterRecord({
+  const zhOnly = convertMonsterRecord(mon({
     identity: {
       key: "monster|hb|zh:自制首领",
       prop: "monster",
@@ -275,7 +290,7 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  }, { snapshotId: "snap-m4" });
+  }), { snapshotId: "snap-m4" });
 
   assert.equal(zhOnly.degraded, false);
   assert.equal(zhOnly.document.flags.neptunium.automationSource, "chinese-structured");
@@ -287,7 +302,7 @@ test("convertMonsterRecord handles 2024 XMM spellcasting, sideData, and zh-only 
 });
 
 test("convertMonsterRecord handles Plutonium AC formulas, flat damage attacks, non-proficient attacks, bypasses, telepathy, Magic Weapons, and Pact slots", () => {
-  const beast = convertMonsterRecord({
+  const beast = convertMonsterRecord(mon({
     identity: {
       key: "monster|xphb|en:beast-of-the-land",
       prop: "monster",
@@ -335,7 +350,7 @@ test("convertMonsterRecord handles Plutonium AC formulas, flat damage attacks, n
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  }, { snapshotId: "snap-m4" }).document;
+  }), { snapshotId: "snap-m4" }).document;
 
   assert.equal(beast.system.attributes.ac.calc, "custom");
   assert.equal(beast.system.attributes.ac.formula, "13 + @attributes.prof");
@@ -365,7 +380,7 @@ test("convertMonsterRecord handles Plutonium AC formulas, flat damage attacks, n
 });
 
 test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.items (both matched feature overrides and standalone items)", () => {
-  const converted = convertMonsterRecord({
+  const converted = convertMonsterRecord(mon({
     identity: {
       key: "monster|mm|en:hell-hound",
       prop: "monster",
@@ -430,7 +445,7 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
       ],
     },
     auditNotes: [],
-  }, { snapshotId: "snap-side" });
+  }), { snapshotId: "snap-side" });
 
   const doc = converted.document;
   assert.equal(doc.img, "icons/creatures/magical/construct-gargoyle-stone-gray.webp");
@@ -458,7 +473,7 @@ test("convertMonsterRecord merges sideData.img, sideData.flags, and sideData.ite
 });
 
 test("convertMonsterRecord normalizes Chinese senses, languages, natural AC, nonmagical bypasses, conditions, Magic Weapons, and concentration", () => {
-  const zhBoss = convertMonsterRecord({
+  const zhBoss = convertMonsterRecord(mon({
     identity: {
       key: "monster|ours|zh:深渊古龙",
       prop: "monster",
@@ -512,7 +527,7 @@ test("convertMonsterRecord normalizes Chinese senses, languages, natural AC, non
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  }, { snapshotId: "snap-zh-m" }).document;
+  }), { snapshotId: "snap-zh-m" }).document;
 
   assert.equal(zhBoss.flags.neptunium.degraded, false);
   assert.equal(zhBoss.flags.neptunium.automationSource, "chinese-structured");
@@ -549,7 +564,7 @@ test("convertMonsterRecord normalizes Chinese senses, languages, natural AC, non
   assert.ok(claw?.system.properties.includes("mgc"));
 
   // Ensure enemy-debuff concentration trait alone does NOT set concentration attributes on self
-  const debuffOnly = convertMonsterRecord({
+  const debuffOnly = convertMonsterRecord(mon({
     identity: {
       key: "monster|ours|zh:干扰怪",
       prop: "monster",
@@ -574,6 +589,6 @@ test("convertMonsterRecord normalizes Chinese senses, languages, natural AC, non
     legendaryGroup: null,
     sideData: null,
     auditNotes: [],
-  }, { snapshotId: "snap-zh-m" }).document;
+  }), { snapshotId: "snap-zh-m" }).document;
   assert.equal(debuffOnly.system.attributes.concentration, undefined);
 });

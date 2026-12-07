@@ -9,6 +9,7 @@ import { buildDeliverySummary } from "../module/scripts/runtime/delivery-summary
 import { createEntryCatalog } from "../module/scripts/runtime/entry-catalog.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { StubDomElement } from "./helpers/dom-stub.mjs";
+import { makeSpellRecordFromShorthand } from "./helpers/uni-fixture.mjs";
 
 const snapshotId = "compose-import";
 const settings = {
@@ -19,11 +20,17 @@ const identity = {
   key: "spell|xphb|signal", prop: "spell", source: "XPHB", rulesEdition: "2024",
   englishName: "Signal", chineseName: "信号", library: "official",
 };
-const record = {
-  identity, pairingStatus: "bilingual", auditNotes: [],
+const record = makeSpellRecordFromShorthand({
+  id: identity.key,
+  source: identity.source,
+  rulesEdition: identity.rulesEdition,
+  englishName: identity.englishName,
+  chineseName: identity.chineseName,
+  library: identity.library,
+  pairingStatus: "bilingual",
   english: { name: "Signal", source: "XPHB", level: 1, school: "V", entries: ["Send a visible signal."] },
   chinese: { name: "信号", source: "XPHB", entries: ["发出一道信号。"] },
-};
+});
 const source = { book: "XPHB", rules: "2024" };
 const packUuid = (pack, id) => `Compendium.${pack}.Item.${id}`;
 const pack = (collection, label, documents, calls = []) => ({

@@ -5,11 +5,26 @@ import { lintConvertedCorpus } from "../tools/lib/corpus-linter.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertBackgroundRecord, convertRaceRecord } from "../module/scripts/domain/origin-converter.mjs";
 import { convertJournalRecord, convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
+import { makeGenericRecordFromShorthand } from "./helpers/uni-fixture.mjs";
+
+const rec = r => makeGenericRecordFromShorthand(r.identity.prop, {
+  id: r.identity.key,
+  subprop: r.subprop ?? r.identity.subprop ?? null,
+  source: r.identity.source,
+  rulesEdition: r.identity.rulesEdition,
+  englishName: r.identity.englishName,
+  chineseName: r.identity.chineseName,
+  library: r.identity.library,
+  pairingStatus: r.pairingStatus,
+  english: r.english,
+  chinese: r.chinese,
+  sideData: r.sideData ?? null,
+});
 
 test("convertItemRecord handles containers, tools, poisons, magicvariant fallback, foci, and attachedSpells cast safety", () => {
   // 1. Container: Bag of Holding (weightlessContents + capacity + quantity 1)
   const bag = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|xdmg|bag of holding",
         prop: "item",
@@ -38,7 +53,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
         entries: ["这个袋子的内部空间远大于其外部尺寸。"],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(bag.type, "container");
@@ -48,7 +63,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
 
   // 2. Tool: Thieves' Tools (baseItem + ability)
   const thievesTools = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|xphb|thieves' tools",
         prop: "item",
@@ -70,7 +85,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
       },
       chinese: { name: "盗贼工具", ENG_name: "Thieves' Tools", source: "XPHB", entries: ["撬锁或解除陷阱。"] },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(thievesTools.type, "tool");
@@ -79,7 +94,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
 
   // 3. Poison consumable subtype + SCF focus property + Armor strength/stealthDisadvantage
   const poison = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|dmg|wyvern poison",
         prop: "item",
@@ -102,14 +117,14 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
       },
       chinese: { name: "双足飞龙毒药", ENG_name: "Wyvern Poison", source: "DMG", entries: ["DC 15 体质豁免，失败受 {@damage 7d6} 毒素伤害，成功减半。"] },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(poison.type, "consumable");
   assert.deepEqual(poison.system.type, { value: "poison", subtype: "injury" });
 
   const focus = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|xphb|crystal",
         prop: "item",
@@ -124,14 +139,14 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
       english: { name: "Crystal", source: "XPHB", type: "SCF|XPHB", scfType: "arcane", value: 1000, weight: 1 },
       chinese: { name: "水晶", ENG_name: "Crystal", source: "XPHB" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(focus.type, "equipment");
   assert.ok(focus.system.properties.includes("foc"));
 
   const plate = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|xphb|plate armor",
         prop: "item",
@@ -146,7 +161,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
       english: { name: "Plate Armor", source: "XPHB", type: "HA|XPHB", ac: 18, strength: "15", stealth: true, weight: 65, value: 150000 },
       chinese: { name: "板甲", ENG_name: "Plate Armor", source: "XPHB" },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(plate.type, "equipment");
@@ -156,7 +171,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
 
   // 4. Magicvariant fallback merges inherits.entries
   const genericVariant = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|dmg|variant|vicious weapon",
         prop: "item",
@@ -186,14 +201,14 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
         },
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.match(genericVariant.system.description.value, /额外造成 7 点伤害/);
 
   // 5. Magic Staff with attachedSpells -> native cast activities (rejecting virtual UUIDs!)
   const staff = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|xdmg|staff of fire",
         prop: "item",
@@ -234,7 +249,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
         entries: ["握持此法杖期间你具有火焰伤害抗性。"],
       },
       auditNotes: [],
-    },
+    }),
     {
       snapshotId: "snap-m5",
       resolveSpellUuid: ({ name }) => {
@@ -263,7 +278,7 @@ test("convertItemRecord handles containers, tools, poisons, magicvariant fallbac
 });
 
 test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, traits, ASI, and bonus feats", () => {
-  const baseDwarf = {
+  const baseDwarf = rec({
     identity: {
       key: "race|phb|dwarf",
       prop: "race",
@@ -293,10 +308,10 @@ test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, t
       entries: [{ type: "entries", name: "矮人韧性", entries: ["对毒素伤害具有抗性。"] }],
     },
     auditNotes: [],
-  };
+  });
 
   const hillDwarf = convertRaceRecord(
-    {
+    rec({
       identity: {
         key: "race|phb|subrace:dwarf:phb|hill",
         prop: "race",
@@ -324,7 +339,7 @@ test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, t
         entries: [{ type: "entries", name: "矮人坚韧", entries: ["你的生命值上限加 1。"] }],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5", parentRace: baseDwarf },
   ).document;
 
@@ -349,7 +364,7 @@ test("convertRaceRecord handles subrace parent merging, speeds, senses.ranges, t
 
 test("convertBackgroundRecord handles 2024 weighted ASI, Origin Feat ItemGrant, traits, and equipment prose", () => {
   const acolyte24 = convertBackgroundRecord(
-    {
+    rec({
       identity: {
         key: "background|xphb|acolyte",
         prop: "background",
@@ -387,7 +402,7 @@ test("convertBackgroundRecord handles 2024 weighted ASI, Origin Feat ItemGrant, 
         entries: ["你曾投身于神殿的侍奉工作。"],
       },
       auditNotes: [],
-    },
+    }),
     {
       snapshotId: "snap-m5",
       resolveFeatureUuid: ({ name }) =>
@@ -397,7 +412,7 @@ test("convertBackgroundRecord handles 2024 weighted ASI, Origin Feat ItemGrant, 
 
   assert.equal(acolyte24.type, "background");
   assert.equal(acolyte24.name, "侍僧");
-  assert.match(acolyte24.system.description.value, /Starting Equipment/);
+  assert.match(acolyte24.system.description.value, /起始装备/);
   assert.match(acolyte24.system.description.value, /50 GP/);
   const skillAdv = acolyte24.system.advancement.find(a => a.title === "技能熟练项");
   assert.deepEqual(skillAdv.configuration.grants, ["skills:ins", "skills:rel"]);
@@ -416,7 +431,7 @@ test("convertBackgroundRecord handles 2024 weighted ASI, Origin Feat ItemGrant, 
 
 test("convertTableRecord emits compliant Foundry V13 RollTables and convertJournalRecord emits JournalEntries (never fake Items)", () => {
   const wildMagic = convertTableRecord(
-    {
+    rec({
       identity: {
         key: "table|xphb|wild magic surge",
         prop: "table",
@@ -449,7 +464,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
         ],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
 
@@ -465,7 +480,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
   assert.equal(wildMagic.flags.neptunium.prop, "table");
 
   const dashAction = convertJournalRecord(
-    {
+    rec({
       identity: {
         key: "action|xphb|dash",
         prop: "action",
@@ -490,7 +505,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
         entries: ["执行疾走动作时，你在本回合获得额外的移动力。"],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(dashAction.type, undefined, "JournalEntry must never carry fake Item type");
@@ -500,7 +515,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
   assert.equal(dashAction.flags.neptunium.prop, "action");
 
   const blinded = convertJournalRecord(
-    {
+    rec({
       identity: {
         key: "condition|xphb|blinded",
         prop: "condition",
@@ -515,7 +530,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
       english: { name: "Blinded", source: "XPHB", entries: ["You can't see and automatically fail any ability check that requires sight."] },
       chinese: { name: "目盲", ENG_name: "Blinded", source: "XPHB", entries: ["你无法视物，自动失败所有需要视觉的属性检定。"] },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-m5" },
   ).document;
   assert.equal(blinded.type, undefined);
@@ -538,7 +553,7 @@ test("convertTableRecord emits compliant Foundry V13 RollTables and convertJourn
 
 test("zh-only items, races (with Chinese languages), backgrounds, tables, and journals emit chinese-structured without degradation", () => {
   const zhItem = convertItemRecord(
-    {
+    rec({
       identity: {
         key: "item|ours|zh:炎阳剑",
         prop: "item",
@@ -562,7 +577,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
         entries: ["命中时额外造成 1d6 点火焰伤害。"],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-zh-m5" },
   );
   assert.equal(zhItem.degraded, false);
@@ -570,7 +585,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
   assert.deepEqual(zhItem.document.flags.neptunium.degradationReasons, []);
 
   const zhRace = convertRaceRecord(
-    {
+    rec({
       identity: {
         key: "race|ours|zh:星界精灵",
         prop: "race",
@@ -592,7 +607,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
         entries: ["你来自星海。"],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-zh-m5" },
   );
   assert.equal(zhRace.degraded, false);
@@ -602,7 +617,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
   assert.deepEqual(zhLangAdv.configuration.grants, ["languages:standard:common", "languages:standard:elvish"]);
 
   const zhBg = convertBackgroundRecord(
-    {
+    rec({
       identity: {
         key: "background|ours|zh:星海旅者",
         prop: "background",
@@ -621,7 +636,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
         entries: ["你游历于位面之间。"],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-zh-m5" },
   );
   assert.equal(zhBg.degraded, false);
@@ -629,7 +644,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
   assert.deepEqual(zhBg.document.flags.neptunium.degradationReasons, []);
 
   const zhTable = convertTableRecord(
-    {
+    rec({
       identity: {
         key: "table|ours|zh:位面奇遇",
         prop: "table",
@@ -648,7 +663,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
         rows: [["1", "遇见星界旅商"], ["2-4", "安全通过"]],
       },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-zh-m5" },
   );
   assert.equal(zhTable.degraded, false);
@@ -656,7 +671,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
   assert.deepEqual(zhTable.document.flags.neptunium.degradationReasons, []);
 
   const zhJournal = convertJournalRecord(
-    {
+    rec({
       identity: {
         key: "condition|ours|zh:虚空侵蚀",
         prop: "condition",
@@ -671,7 +686,7 @@ test("zh-only items, races (with Chinese languages), backgrounds, tables, and jo
       english: null,
       chinese: { name: "虚空侵蚀", source: "OursTest", entries: ["你在回合结束时受到寒冷。"] },
       auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-zh-m5" },
   );
   assert.equal(zhJournal.degraded, false);

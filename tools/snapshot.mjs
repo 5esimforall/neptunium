@@ -1,14 +1,10 @@
 // @ts-check
 
-import { pathToFileURL } from "node:url";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
 import { ALL_ENTITY_TYPES, normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
-import {
-  DEFAULT_ENGLISH_REPO,
-  DEFAULT_ENGLISH_REV,
-  loadChineseAllSources,
-  loadEnglishAllSources,
-} from "./lib/sources.mjs";
+import { loadUniCorpus } from "./lib/sources.mjs";
 import {
   deleteSnapshot,
   inspectSnapshot,
@@ -19,15 +15,15 @@ import {
 
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
 
-const BOOLEAN_FLAGS = new Set(["json", "offline"]);
+const BOOLEAN_FLAGS = new Set(["json"]);
+const DEFAULT_CORPUS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../KuroNeko/local-5etools");
 
 const ENTITY_BY_LOWER = new Map(ALL_ENTITY_TYPES.map(t => [normalizeKeyPart(t), t]));
 
 const USAGE = `Neptunium Snapshot CLI
 
 Usage:
-  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev> | --offline] [--entities all|spell,monster,...] [--sharding adaptive|fixed256] [--json]
-  node tools/snapshot.mjs fetch --store <dir> --id <snapshot-id> --chinese-dir <dir> [--english-zip <zip> | --english-repo <owner/repo> --english-rev <rev> | --offline] [--entities all|spell,monster,...] [--sharding adaptive|fixed256] [--json]
+  node tools/snapshot.mjs build --store <dir> --id <snapshot-id> [--corpus-dir <dir>] [--entities all|spell,monster,...] [--sharding adaptive|fixed256] [--json]
   node tools/snapshot.mjs list --store <dir> [--json]
   node tools/snapshot.mjs inspect --store <dir> --id <snapshot-id> [--json]
   node tools/snapshot.mjs activate --store <dir> --id <snapshot-id>
@@ -137,10 +133,10 @@ function parseEntitySelection(rawEntities) {
 /**
  * Execute the snapshot CLI with injectable I/O hooks for tests.
  * @param {readonly string[]} argv
- * @param {{ fetchImpl?: typeof fetch, stdout?: (msg: string) => void }} [options]
+ * @param {{ stdout?: (msg: string) => void }} [options]
  * @returns {Promise<number>}
  */
-export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => process.stdout.write(`${msg}\n`) } = {}) {
+export async function runSnapshotCli(argv, { stdout = msg => process.stdout.write(`${msg}\n`) } = {}) {
   const { command, flags } = parseCliArgs(argv);
   if (command === "help") {
     stdout(USAGE.trimEnd());
@@ -150,21 +146,9 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
   const storeDir = requireFlag(flags, "store");
 
   switch (command) {
-    case "build":
-    case "fetch": {
+    case "build": {
       const snapshotId = requireFlag(flags, "id");
-      const chineseDir = requireFlag(flags, "chinese-dir");
-      const englishZip = optionalFlag(flags, "english-zip");
-      const offline = flags.offline === true;
-      const englishRepo = optionalFlag(flags, "english-repo") ?? DEFAULT_ENGLISH_REPO;
-      const englishRev = optionalFlag(flags, "english-rev") ?? DEFAULT_ENGLISH_REV;
-
-      if (englishZip && (flags["english-repo"] || flags["english-rev"])) {
-        throw new Error('Flags "--english-zip" and "--english-repo/--english-rev" are mutually exclusive.');
-      }
-      if (offline && (englishZip || flags["english-repo"] || flags["english-rev"])) {
-        throw new Error('Flag "--offline" cannot be combined with "--english-zip" or "--english-repo/--english-rev".');
-      }
+      const corpusDir = optionalFlag(flags, "corpus-dir") ?? DEFAULT_CORPUS_DIR;
 
       const rawEntities = optionalFlag(flags, "entities");
       const { entityTypes, isDefaultLegacyPair } = parseEntitySelection(rawEntities);
@@ -178,24 +162,13 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         rawSharding ?? (isDefaultLegacyPair ? "fixed256" : "adaptive")
       );
 
-      const [chineseData, englishData] = await Promise.all([
-        loadChineseAllSources({ chineseDir, entityTypes }),
-        loadEnglishAllSources({
-          zipPath: englishZip,
-          repo: englishRepo,
-          rev: englishRev,
-          fetchImpl,
-          entityTypes,
-          offline,
-        }),
-      ]);
+      const corpusData = await loadUniCorpus({ corpusDir, entityTypes });
 
       const artifacts = await buildSnapshotArtifacts({
         snapshotId,
         entityTypes,
         shardingMode,
-        chineseData,
-        englishData,
+        corpusData,
       });
 
       const manifest = await writeImmutableSnapshot({
@@ -210,7 +183,7 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         const c = manifest.counts;
         const typesNote = manifest.entityTypes.join(",");
         stdout(
-          `Built snapshot "${manifest.id}" [${typesNote}] (${manifest.contentHash.slice(0, 12)}): total=${c.total}, bilingual=${c.bilingual}, enOnly=${c.enOnly}, zhOnly=${c.zhOnly}, conflicts=${c.conflicts}, withSideData=${c.withSideData}`,
+          `Built snapshot "${manifest.id}" [${typesNote}] (${manifest.contentHash.slice(0, 12)}): total=${c.total}, bilingual=${c.bilingual}, enOnly=${c.enOnly}, zhOnly=${c.zhOnly}, withSideData=${c.withSideData}`,
         );
       }
       return 0;
@@ -231,7 +204,7 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
             ? Object.entries(byType).map(([prop, pc]) => `${prop}=${pc.total}`).join(" ")
             : `spells=${c.total}`;
           stdout(
-            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  total=${c.total} (bilingual=${c.bilingual}, en=${c.enOnly}, zh=${c.zhOnly}, conflicts=${c.conflicts}) [${typeParts}]`,
+            `${marker} ${item.id}  created=${item.manifest.createdAt}  hash=${item.manifest.contentHash.slice(0, 12)}  total=${c.total} (bilingual=${c.bilingual}, en=${c.enOnly}, zh=${c.zhOnly}) [${typeParts}]`,
           );
         }
         for (const warning of res.warnings) {
@@ -253,10 +226,6 @@ export async function runSnapshotCli(argv, { fetchImpl = fetch, stdout = msg => 
         stdout(`  Types:   ${info.manifest.entityTypes.join(", ")}`);
         stdout(`  Shards:  ${info.shardCount} files`);
         stdout(`  Counts:  ${JSON.stringify(info.manifest.counts)}`);
-        stdout(`  Audit:   ${info.auditCount} rows (${JSON.stringify(info.auditByStatus)})`);
-        for (const [reason, count] of Object.entries(info.auditByReason).sort((a, b) => b[1] - a[1])) {
-          stdout(`    - ${reason}: ${count}`);
-        }
       }
       return 0;
     }

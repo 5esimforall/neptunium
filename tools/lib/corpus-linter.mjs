@@ -242,23 +242,82 @@ function collectCoreIconFields(node, path = []) {
 }
 
 /**
- * Flatten raw 5etools `entries` into a plain-text string independently for source-vs-converted verification.
+ * Flatten raw `5etools-uni` Rich-Text AST blocks/inlines (or legacy entry arrays) into a plain-text string
+ * independently for source-vs-converted verification.
  * @param {unknown} raw
  * @returns {string}
  */
 function extractRawPlainText(raw) {
   if (!raw) return "";
   if (typeof raw === "string") return raw;
-  if (Array.isArray(raw)) return raw.map(extractRawPlainText).filter(Boolean).join("\n");
+  if (Array.isArray(raw)) {
+    const isInlineArray = raw.every(item => typeof item === "string" || (item && typeof item === "object" && !Array.isArray(item) && !["p", "list", "li", "section", "group", "table", "inset", "quote", "hr", "image", "ref-feature"].includes(String((/** @type {Record<string, unknown>} */ (item)).t ?? ""))));
+    return raw.map(extractRawPlainText).filter(Boolean).join(isInlineArray ? "" : "\n");
+  }
   if (typeof raw === "object") {
     const obj = /** @type {Record<string, unknown>} */ (raw);
+    const t = typeof obj.t === "string" ? obj.t : "";
+    if (t === "recharge") {
+      const min = typeof obj.min === "number" ? String(obj.min) : "";
+      return `{@recharge${min ? ` ${min}` : ""}}`;
+    }
+    if (t === "roll") {
+      return typeof obj.label === "string" && obj.label ? obj.label : String(obj.formula ?? "");
+    }
+    if (t === "hit") {
+      const b = typeof obj.bonus === "number" ? (obj.bonus >= 0 ? `+${obj.bonus}` : String(obj.bonus)) : String(obj.bonus ?? "");
+      return b;
+    }
+    if (t === "dc") {
+      return `DC ${String(obj.value ?? "")}`;
+    }
+    if (t === "ref" || t === "vocab") {
+      if (obj.label !== undefined) return extractRawPlainText(obj.label);
+      return String(obj.id ?? obj.text ?? "");
+    }
     const chunks = [];
+    if (obj.name !== undefined) chunks.push(extractRawPlainText(obj.name));
+    if (obj.title !== undefined) chunks.push(extractRawPlainText(obj.title));
+    if (obj.label !== undefined) chunks.push(extractRawPlainText(obj.label));
     if (typeof obj.entry === "string") chunks.push(obj.entry);
+    if (Array.isArray(obj.c)) chunks.push(extractRawPlainText(obj.c));
+    if (Array.isArray(obj.headerEntries)) chunks.push(extractRawPlainText(obj.headerEntries));
     if (Array.isArray(obj.entries)) chunks.push(extractRawPlainText(obj.entries));
+    if (Array.isArray(obj.footerEntries)) chunks.push(extractRawPlainText(obj.footerEntries));
     if (Array.isArray(obj.items)) chunks.push(extractRawPlainText(obj.items));
+    if (Array.isArray(obj.rows)) chunks.push(extractRawPlainText(obj.rows));
+    if (Array.isArray(obj.cells)) chunks.push(extractRawPlainText(obj.cells));
     return chunks.filter(Boolean).join("\n");
   }
   return "";
+}
+
+/**
+ * Extract `stats` and primary localized `text` block from either a `5etools-uni` `UniRecord` or a plain test fixture.
+ * @param {Record<string, unknown> | null | undefined} sourceRow
+ * @returns {{ stats: Record<string, any> | null, text: Record<string, any> | null }}
+ */
+function unwrapSourceRow(sourceRow) {
+  if (!sourceRow || typeof sourceRow !== "object") {
+    return { stats: null, text: null };
+  }
+  const hasUniShape = Boolean(
+    (sourceRow.stats && typeof sourceRow.stats === "object")
+    || (sourceRow.text && typeof sourceRow.text === "object"),
+  );
+  if (!hasUniShape) {
+    return {
+      stats: /** @type {Record<string, any>} */ (sourceRow),
+      text: /** @type {Record<string, any>} */ (sourceRow),
+    };
+  }
+  const textBag = /** @type {{ en?: Record<string, any>, zh?: Record<string, any> } | undefined} */ (sourceRow.text);
+  return {
+    stats: sourceRow.stats && typeof sourceRow.stats === "object"
+      ? /** @type {Record<string, any>} */ (sourceRow.stats)
+      : null,
+    text: textBag?.en ?? textBag?.zh ?? null,
+  };
 }
 
 /**
@@ -294,6 +353,7 @@ function detectExpectedTurnDeadline(text) {
  */
 export function lintSingleDocument(doc, options = {}) {
   const { sourceRow = null, parentActor = null, scaleOwners = null } = options;
+  const { stats: sourceStats, text: sourceText } = unwrapSourceRow(sourceRow);
   /** @type {CorpusLintIssue[]} */
   const issues = [];
   const docType = typeof doc.type === "string" ? doc.type : "";
@@ -349,9 +409,12 @@ export function lintSingleDocument(doc, options = {}) {
     if (hasScalingCantrip) {
       const spellLv = (/** @type {any} */ (system.attributes))?.spell?.level;
       if (!spellLv || Number(spellLv) <= 0) {
-        const scHeaders = Array.isArray(sourceRow?.spellcasting)
-          ? sourceRow.spellcasting.map(s => extractRawPlainText((/** @type {any} */ (s))?.headerEntries)).join(" ")
-          : "";
+        const scList = Array.isArray(sourceText?.spellcasting)
+          ? sourceText.spellcasting
+          : (Array.isArray(sourceRow?.spellcasting) ? sourceRow.spellcasting : []);
+        const scHeaders = scList
+          .map((/** @type {any} */ s) => extractRawPlainText(s?.headerEntries))
+          .join(" ");
         const explicitCaster = /\d+\s*级施法者|\d+(?:st|nd|rd|th)-level spellcaster/i.test(scHeaders);
         emit(10, "Actor has scaling cantrip but attributes.spell.level is 0.", {
           severity: explicitCaster ? "error" : "warning",
@@ -463,8 +526,11 @@ export function lintSingleDocument(doc, options = {}) {
   }
 
   // Rule 32: Source item type A / AF must be consumable ammo with non-empty subtype
-  if (sourceRow && typeof sourceRow.type === "string") {
-    const rawTypePrefix = sourceRow.type.split("|")[0]?.trim().toUpperCase();
+  const rawTypeCode = typeof sourceStats?.typeCode === "string"
+    ? sourceStats.typeCode
+    : (typeof sourceRow?.type === "string" ? sourceRow.type : "");
+  if (rawTypeCode) {
+    const rawTypePrefix = rawTypeCode.split("|")[0]?.trim().toUpperCase();
     if (rawTypePrefix === "A" || rawTypePrefix === "AF") {
       const sysType = system.type && typeof system.type === "object"
         ? /** @type {Record<string, unknown>} */ (system.type)
@@ -589,7 +655,8 @@ export function lintSingleDocument(doc, options = {}) {
   const activityList = Object.values(activitiesObj).filter(a => a && typeof a === "object");
 
   if (docType === "spell") {
-    if (Array.isArray(sourceRow?.duration) && sourceRow.duration.some((/** @type {any} */ d) => d?.concentration === true)) {
+    const rawDuration = Array.isArray(sourceStats?.duration) ? sourceStats.duration : sourceRow?.duration;
+    if (Array.isArray(rawDuration) && rawDuration.some((/** @type {any} */ d) => d?.concentration === true)) {
       const props = Array.isArray(system.properties) ? system.properties : [];
       if (!props.includes("concentration")) {
         emit(21, "Source spell requires Concentration, but system.properties lacks 'concentration'.", {
@@ -633,16 +700,19 @@ export function lintSingleDocument(doc, options = {}) {
         });
       }
     }
-    if (sourceRow && typeof sourceRow.range === "string" && sourceRow.range.includes("/")) {
-      const [expShort, expLong] = sourceRow.range.split("/").map(s => Number.parseInt(s.trim(), 10));
+    const rawWeaponRange = typeof sourceStats?.weapon?.range === "string"
+      ? String(sourceStats.weapon.range)
+      : (typeof sourceRow?.range === "string" ? sourceRow.range : "");
+    if (rawWeaponRange && rawWeaponRange.includes("/")) {
+      const [expShort, expLong] = rawWeaponRange.split("/").map((/** @type {string} */ s) => Number.parseInt(s.trim(), 10));
       const actualRange = /** @type {any} */ (system.range) ?? {};
       if (Number.isFinite(expShort) && actualRange.value !== expShort) {
-        emit(16, `Weapon range.value (${actualRange.value}) disagrees with source range "${sourceRow.range}".`, {
+        emit(16, `Weapon range.value (${actualRange.value}) disagrees with source range "${rawWeaponRange}".`, {
           field: "system.range.value",
         });
       }
       if (Number.isFinite(expLong) && actualRange.long !== expLong) {
-        emit(16, `Weapon range.long (${actualRange.long}) disagrees with source range "${sourceRow.range}".`, {
+        emit(16, `Weapon range.long (${actualRange.long}) disagrees with source range "${rawWeaponRange}".`, {
           field: "system.range.long",
         });
       }
@@ -795,7 +865,8 @@ export function lintSingleDocument(doc, options = {}) {
 
   // Rule 9: NPC Legendary Resistance duplicate uses & Legendary Action multi-action cost
   if (parentActor) {
-    const rawNameAndDisplay = `${String(sourceRow?.name ?? "")} ${String(npFlags.rawEnglishName ?? "")} ${String(doc.name ?? "")}`;
+    const sourceNameText = extractRawPlainText(sourceText?.name ?? sourceRow?.name);
+    const rawNameAndDisplay = `${sourceNameText} ${String(npFlags.rawEnglishName ?? "")} ${String(doc.name ?? "")}`;
     if (/传奇抗性|Legendary Resistance/i.test(rawNameAndDisplay)) {
       if (String((/** @type {any} */ (system.uses))?.max ?? "").trim()) {
         emit(9, "Legendary Resistance defines item uses.max alongside actor resources.legres.", {
@@ -828,13 +899,13 @@ export function lintSingleDocument(doc, options = {}) {
 
   // Source-prose cross-checks for Rules 2 (half damage on save) & 8 (recharge/per-day missing consumption)
   if (sourceRow && activityList.length > 0) {
-    const rawProse = extractRawPlainText(sourceRow.entries);
+    const rawProse = extractRawPlainText(sourceText?.entries ?? sourceRow.entries);
     const saves = activityList.filter(a => a.type === "save");
     if (saves.length === 1 && rawProse) {
       const saveAct = saves[0];
       const saveDmg = /** @type {any} */ (saveAct.damage);
       const hasSaveParts = Array.isArray(saveDmg?.parts) && saveDmg.parts.length > 0;
-      const proseHalf = /成功[^。；.]{0,16}(?:伤害(?:值)?减半|一半(?:的)?伤害|(?<!速度)减半)|on a successful save[^.]{0,35}half as much damage/i.test(rawProse);
+      const proseHalf = /成功[^。；.]{0,16}(?:伤害(?:值)?减半|一半(?:的)?伤害|(?<!速度)减半)|on a successful save[^.]{0,35}(?:half as much damage|the damage is halved|takes? half (?:as much )?damage)/i.test(rawProse);
       const proseNoDmg = /成功[^。；.]{0,20}(?:无伤害|不受伤害)|on a successful save[^.]{0,30}no damage/i.test(rawProse);
       if (hasSaveParts && proseHalf && saveDmg.onSave !== "half") {
         emit(2, 'Source prose specifies half damage on a successful save, but save.damage.onSave is not "half".', {
@@ -847,7 +918,7 @@ export function lintSingleDocument(doc, options = {}) {
       }
     }
 
-    const rawHeader = `${String(sourceRow.name ?? "")} ${String(doc.name ?? "")}`;
+    const rawHeader = `${extractRawPlainText(sourceText?.name ?? sourceRow.name)} ${String(doc.name ?? "")}`;
     if (!/传奇抗性|Legendary Resistance/i.test(rawHeader)) {
       const hasRechargeOrDaily = /\{@recharge\b|（\d+\s*\/\s*(?:日|短休|长休)）|\(\d+\/(?:Day|Short Rest|Long Rest)\)/i.test(rawHeader);
       if (hasRechargeOrDaily) {

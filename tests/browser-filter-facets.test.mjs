@@ -13,6 +13,7 @@ import {
   parseIntegerFacet,
 } from "../module/scripts/runtime/entity-tab-shell.mjs";
 import { StubDomElement, findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { astP, makeGenericShardRecord, makeSpellShardRecord } from "./helpers/uni-fixture.mjs";
 
 const el = (tag, text = null, cls = null) => {
   const node = new StubDomElement(tag);
@@ -829,55 +830,75 @@ test("activating a tab whose restored selection the restored filters exclude sel
 test("browser shows unknown separately from a cantrip, even beside a failed monster index; source defaults never leak into the detail", async () => {
   const restore = installDomStubs();
   try {
-    const row = (key, level, extra={}) => ({key, level, source:"XPHB", school:"V", englishName:key, chineseName:null, pairingStatus:"en-only", rulesEdition:"2024", library:"official", ...extra});
-    const spell = [row("No Level",0,{levelUnknown:true}),row("True Zero",0)];
-    const records = Object.fromEntries(spell.map(entry => [entry.key,{ identity:{...entry,prop:"spell"}, pairingStatus:"en-only",
-      english:{name:entry.key,school:"V",source:"XPHB",entries:["A spark."],...(entry.levelUnknown?{}:{level:0})},chinese:null,auditNotes:[] }]));
-    const Browser = createBrowserHarness({indexes:{spell},records,failingIndexes:new Set(["monster"])});
-    const app = new Browser({initialTab:"spells"});
+    const row = (key, level, extra = {}) => ({ key, level, source: "XPHB", school: "V", englishName: key, chineseName: null, pairingStatus: "en-only", rulesEdition: "2024", library: "official", ...extra });
+    const spell = [row("spell:xphb:no-level", null, { englishName: "No Level" }), row("spell:xphb:true-zero", 0, { englishName: "True Zero" })];
+    const records = Object.fromEntries(spell.map(entry => [
+      entry.key,
+      makeSpellShardRecord({
+        id: entry.key,
+        source: "XPHB",
+        rulesEdition: "2024",
+        pairingStatus: "en-only",
+        stats: { school: "evocation", ...(entry.level === null ? {} : { level: entry.level }) },
+        en: { name: entry.englishName, entries: [astP("A spark.")] },
+        zh: null,
+      }),
+    ]));
+    const Browser = createBrowserHarness({ indexes: { spell }, records, failingIndexes: new Set(["monster"]) });
+    const app = new Browser({ initialTab: "spells" });
     const root = await app._renderHTML(); await flush();
-    const view = viewOf(root,"np-spells-view"), select = facetControl(view,"level");
-    assert.deepEqual(select.children.map(x=>x.value),["","0","unknown"]);
-    assert.match(select.children.at(-1).textContent,/SourceField.Unknown/);
-    const keys = () => findAll(view,n=>hasClass(n,"np-row")).map(n=>n.dataset.key);
-    assert.deepEqual(keys(),["No Level","True Zero"]);
-    assert.ok(findAll(view,n=>hasClass(n,"np-pairing-en-only")).length >= 2);
-    select.value="unknown";select.onchange();await flush();assert.deepEqual(keys(),["No Level"]);
-    assert.ok(findAll(detailOf(view),n=>n.textContent === "NEPTUNIUM.SourceField.Unknown").length);
-    assert.ok(findAll(detailOf(view),n=>String(n.textContent).includes("Delivery.SourceMissing")).length);
-    select.value="0";select.onchange();assert.deepEqual(keys(),["True Zero"]);
-    clearButtonOf(view).onclick();assert.equal(keys().length,2);
-    const state = createDefaultBrowserUiState();state.spells.filters.level="unknown";
-    assert.equal(normalizeBrowserUiState(state).spells.filters.level,"unknown"); await flush();
+    const view = viewOf(root, "np-spells-view"), select = facetControl(view, "level");
+    assert.deepEqual(select.children.map(x => x.value), ["", "0", "unknown"]);
+    assert.match(select.children.at(-1).textContent, /SourceField.Unknown/);
+    const keys = () => findAll(view, n => hasClass(n, "np-row")).map(n => n.dataset.key);
+    assert.deepEqual(keys(), ["spell:xphb:no-level", "spell:xphb:true-zero"]);
+    assert.ok(findAll(view, n => hasClass(n, "np-pairing-en-only")).length >= 2);
+    select.value = "unknown"; select.onchange(); await flush(); assert.deepEqual(keys(), ["spell:xphb:no-level"]);
+    assert.ok(findAll(detailOf(view), n => n.textContent === "NEPTUNIUM.SourceField.Unknown").length);
+    assert.ok(findAll(detailOf(view), n => String(n.textContent).includes("Delivery.SourceMissing")).length);
+    select.value = "0"; select.onchange(); assert.deepEqual(keys(), ["spell:xphb:true-zero"]);
+    clearButtonOf(view).onclick(); assert.equal(keys().length, 2);
+    const state = createDefaultBrowserUiState(); state.spells.filters.level = "unknown";
+    assert.equal(normalizeBrowserUiState(state).spells.filters.level, "unknown"); await flush();
   } finally { restore(); }
 });
 
-test("catalog-only categories expose raw records without a fake native import or drag", async () => {
+test("catalog-only categories expose AST narrative and stats without a fake native import or drag", async () => {
   const restore = installDomStubs();
   try {
-    const entry = {key:"vehicle|hb|coach",prop:"vehicle",source:"HB",rulesEdition:"unknown",library:"ours",englishName:"Coach",chineseName:null,pairingStatus:"en-only"};
-    const Browser = createBrowserHarness({indexes:{vehicle:[entry]},records:{[entry.key]:{identity:entry,pairingStatus:"en-only",english:{name:"Coach"},chinese:null}}});
-    const app = new Browser({initialTab:"compendium"});
-    const root = await app._renderHTML();await app.navigate({tab:"vehicle",key:entry.key});await flush();
-    const view = viewOf(root,"np-compendium-view");
-    assert.ok(findAll(view,n=>hasClass(n,"np-row")).some(row=>row.dataset.key===entry.key && !row.draggable));
-    assert.ok(findAll(detailOf(view),n=>n.tagName==="PRE")[0].textContent.includes("Coach"));
-    assert.equal(findAll(detailOf(view),n=>hasClass(n,"np-drag-controls")).length,0);
-  } finally {restore();}
+    const entry = { key: "vehicle:hb:coach", prop: "vehicle", source: "HB", rulesEdition: "unknown", library: "ours", englishName: "Coach", chineseName: null, pairingStatus: "en-only" };
+    const Browser = createBrowserHarness({
+      indexes: { vehicle: [entry] },
+      records: {
+        [entry.key]: makeGenericShardRecord({
+          prop: "vehicle",
+          id: entry.key,
+          source: "HB",
+          rulesEdition: "unknown",
+          library: "ours",
+          pairingStatus: "en-only",
+          stats: { capacity: 6 },
+          en: { name: "Coach", entries: [astP("A horse-drawn coach.")] },
+          zh: null,
+        }),
+      },
+    });
+    const app = new Browser({ initialTab: "compendium" });
+    const root = await app._renderHTML(); await app.navigate({ tab: "vehicle", key: entry.key }); await flush();
+    const view = viewOf(root, "np-compendium-view");
+    assert.ok(findAll(view, n => hasClass(n, "np-row")).some(row => row.dataset.key === entry.key && !row.draggable));
+    assert.ok(findAll(detailOf(view), n => String(n.innerHTML || n.textContent || "").includes("horse-drawn coach")).length > 0);
+    assert.ok(findAll(detailOf(view), n => n.tagName === "PRE")[0].textContent.includes("6"));
+    assert.equal(findAll(detailOf(view), n => hasClass(n, "np-drag-controls")).length, 0);
+  } finally { restore(); }
 });
 
-test("a catalog conflict opens the audit with the excluded row, its name and localized reason", async () => {
+test("Snapshot v2 browser omits legacy conflict banners and audit buttons", async () => {
   const restore = installDomStubs();
   try {
-    const audit = [{ library:"official",prop:"spell",source:"PHB",status:"conflict",reason:"duplicate-canonical-key",englishName:"Same Key",chineseName:"" }];
-    const app = new (createBrowserHarness({audit}))({initialTab:"spells"});
-    const root = await app._renderHTML();const banner = viewOf(root,"np-conflict-note");
-    assert.equal(banner.hidden,true,"the audit note waits behind More on browsing tabs");
-    findAll(root,n=>hasClass(n,"np-more-btn"))[0].onclick();
-    assert.equal(banner.hidden,false);
-    findAll(banner,n=>n.tagName==="BUTTON")[0].onclick();await flush();
-    assert.equal(app.tab,"snapshots");
-    assert.ok(findAll(root,n=>n.tagName==="TD" && n.textContent==="Same Key").length);
-    assert.ok(findAll(root,n=>n.tagName==="TD" && n.textContent.includes("Snapshot.Audit.Reason.duplicate-canonical-key")).length);
-  } finally {restore();}
+    const app = new (createBrowserHarness({}))({ initialTab: "spells" });
+    const root = await app._renderHTML();
+    assert.equal(findAll(root, n => hasClass(n, "np-conflict-note")).length, 0);
+    assert.equal(findAll(root, n => hasClass(n, "np-inspect-audit-btn")).length, 0);
+  } finally { restore(); }
 });

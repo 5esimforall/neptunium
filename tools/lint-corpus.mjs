@@ -20,7 +20,7 @@ import { convertMonsterRecord } from "../module/scripts/domain/monster-converter
 import { convertBackgroundRecord, convertRaceRecord } from "../module/scripts/domain/origin-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { convertJournalRecord, convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
-import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs";
+import { loadUniCorpus } from "./lib/sources.mjs";
 
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
@@ -67,7 +67,7 @@ function parseArgs(argv) {
     }
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (key === "json" || key === "offline") {
+    if (key === "json") {
       flags[key] = true;
       continue;
     }
@@ -113,31 +113,21 @@ async function readRecordsFromSnapshotDir(snapshotDir, wantTypes) {
 }
 
 /**
- * Build paired shard records in memory from `--chinese-dir` and optional `--english-zip`.
+ * Build shard records in memory from a `5etools-uni` corpus directory (`--corpus-dir`).
  * @param {{
- *   chineseDir: string,
- *   englishZip?: string | null,
- *   offline?: boolean,
+ *   corpusDir: string,
  *   wantTypes: readonly EntityType[],
  * }} params
  * @returns {Promise<{ snapshotId: string, recordsByType: Map<EntityType, Record<string, any>[]> }>}
  */
-async function buildRecordsFromSources({ chineseDir, englishZip = null, offline = false, wantTypes }) {
+async function buildRecordsFromSources({ corpusDir, wantTypes }) {
   const snapshotId = "lint-corpus";
-  const [chineseData, englishData] = await Promise.all([
-    loadChineseAllSources({ chineseDir, entityTypes: wantTypes }),
-    loadEnglishAllSources({
-      zipPath: englishZip,
-      offline: offline || !englishZip,
-      entityTypes: wantTypes,
-    }),
-  ]);
+  const corpusData = await loadUniCorpus({ corpusDir, entityTypes: wantTypes });
 
   const artifacts = await buildSnapshotArtifacts({
     snapshotId,
     entityTypes: wantTypes,
-    chineseData,
-    englishData,
+    corpusData,
   });
 
   /** @type {Map<EntityType, Record<string, any>[]>} */
@@ -181,7 +171,9 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     return res;
   };
 
-  // Index converted spells by `(edition, normName)` for monster innate spell embedding checks
+  // Index converted spells by exact `UniRecord.id` and `(edition, normName)` for monster innate spell embedding checks
+  /** @type {Map<string, Dnd5eSpellDocumentData>} */
+  const spellDocByKey = new Map();
   /** @type {Map<string, Dnd5eSpellDocumentData>} */
   const spellDocByEditionAndName = new Map();
   for (const rawRec of recordsByType.get("spell") ?? []) {
@@ -189,8 +181,11 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertSpellRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
+    if (rec.identity?.key) {
+      spellDocByKey.set(rec.identity.key, res.document);
+    }
     if (rec.identity?.englishName) {
       const k = `${rec.identity.rulesEdition}|${normalizeKeyPart(rec.identity.englishName)}`;
       if (!spellDocByEditionAndName.has(k)) {
@@ -204,11 +199,13 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertMonsterRecord(rec, { snapshotId }));
     // Materialize up to 8 referenced innate/atwill/spellcasting spells to verify Rule 55 & Rule 10 across corpus
     for (const spRef of res.spellReferences.slice(0, 8)) {
-      const edOrder = rec.identity.rulesEdition === "2024" ? ["2024", "2014"] : ["2014", "2024"];
-      let matchedSpell = null;
-      for (const ed of edOrder) {
-        matchedSpell = spellDocByEditionAndName.get(`${ed}|${normalizeKeyPart(spRef.englishName)}`);
-        if (matchedSpell) break;
+      let matchedSpell = spRef.spellKey ? (spellDocByKey.get(spRef.spellKey) ?? null) : null;
+      if (!matchedSpell) {
+        const edOrder = rec.identity.rulesEdition === "2024" ? ["2024", "2014"] : ["2014", "2024"];
+        for (const ed of edOrder) {
+          matchedSpell = spellDocByEditionAndName.get(`${ed}|${normalizeKeyPart(spRef.englishName)}`) ?? null;
+          if (matchedSpell) break;
+        }
       }
       if (!matchedSpell) continue;
       const cloned = structuredClone(matchedSpell);
@@ -231,7 +228,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     }
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -240,7 +237,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertItemRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -249,7 +246,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertClassRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -258,7 +255,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertSubclassRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -268,7 +265,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
       const res = collectNotices(convertFeatureRecord(rec, { snapshotId }));
       convertedEntries.push({
         document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-        sourceRow: rec.english ?? rec.chinese ?? null,
+        sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
       });
     }
   }
@@ -278,16 +275,19 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertBackgroundRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
-  // Index base races for subrace parent lookup
+  // Index base species for subspecies parent lookup
+  /** @type {Map<string, GenericEntityShardRecord>} */
+  const baseRaceById = new Map();
   /** @type {Map<string, GenericEntityShardRecord>} */
   const baseRaceBySourceAndName = new Map();
   const raceRecords = /** @type {GenericEntityShardRecord[]} */ (recordsByType.get("race") ?? []);
   for (const rec of raceRecords) {
     if (rec.subprop === "subrace" || rec.identity?.subprop === "subrace") continue;
+    if (rec.identity?.key) baseRaceById.set(rec.identity.key, rec);
     const src = normalizeKeyPart(rec.identity?.source);
     const name = normalizeKeyPart(rec.identity?.englishName || rec.identity?.chineseName);
     if (src && name) baseRaceBySourceAndName.set(`${src}|${name}`, rec);
@@ -295,15 +295,20 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
   for (const rec of raceRecords) {
     let parentRace = null;
     if (rec.subprop === "subrace" || rec.identity?.subprop === "subrace") {
-      const raw = rec.english ?? rec.chinese;
-      const rSrc = normalizeKeyPart(raw?.raceSource ?? rec.identity?.source);
-      const rName = normalizeKeyPart(raw?.raceName);
-      if (rSrc && rName) parentRace = baseRaceBySourceAndName.get(`${rSrc}|${rName}`) ?? null;
+      const parentId = rec.parentSpeciesId ?? rec.uni?.meta?.owner?.parentId ?? null;
+      if (parentId) {
+        parentRace = baseRaceById.get(parentId) ?? null;
+      }
+      if (!parentRace) {
+        const rSrc = normalizeKeyPart(rec.uni?.meta?.owner?.speciesSource ?? rec.identity?.source);
+        const rSlug = normalizeKeyPart(rec.uni?.meta?.owner?.speciesSlug);
+        if (rSrc && rSlug) parentRace = baseRaceBySourceAndName.get(`${rSrc}|${rSlug}`) ?? null;
+      }
     }
     const res = collectNotices(convertRaceRecord(rec, { snapshotId, parentRace }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -313,7 +318,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
       const res = collectNotices(convertJournalRecord(rec, { snapshotId }));
       convertedEntries.push({
         document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-        sourceRow: rec.english ?? rec.chinese ?? null,
+        sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
       });
     }
   }
@@ -323,7 +328,7 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
     const res = collectNotices(convertTableRecord(rec, { snapshotId }));
     convertedEntries.push({
       document: /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (res.document)),
-      sourceRow: rec.english ?? rec.chinese ?? null,
+      sourceRow: /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (rec.uni ?? null)),
     });
   }
 
@@ -340,10 +345,10 @@ export function convertAndLintRecords({ snapshotId, recordsByType }) {
  */
 export async function runLintCorpusCli(argv) {
   const flags = parseArgs(argv);
-  if (flags.help || (!flags.snapshot && !flags["chinese-dir"])) {
+  if (flags.help || (!flags.snapshot && !flags["corpus-dir"])) {
     console.log(
       "Usage:\n"
-        + "  node tools/lint-corpus.mjs --chinese-dir <dir> [--english-zip <zip> | --offline] [--entities spell,monster,...] [--report <file.json>] [--json]\n"
+        + "  node tools/lint-corpus.mjs --corpus-dir <dir> [--entities spell,monster,...] [--report <file.json>] [--json]\n"
         + "  node tools/lint-corpus.mjs --snapshot <snapshot-dir> [--entities spell,monster,...] [--report <file.json>] [--json]",
     );
     return flags.help ? 0 : 1;
@@ -361,9 +366,7 @@ export async function runLintCorpusCli(argv) {
   const loaded = typeof flags.snapshot === "string"
     ? await readRecordsFromSnapshotDir(flags.snapshot, wantTypes)
     : await buildRecordsFromSources({
-        chineseDir: String(flags["chinese-dir"]),
-        englishZip: typeof flags["english-zip"] === "string" ? flags["english-zip"] : null,
-        offline: Boolean(flags.offline),
+        corpusDir: String(flags["corpus-dir"]),
         wantTypes,
       });
 

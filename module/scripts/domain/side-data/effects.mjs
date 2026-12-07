@@ -15,7 +15,7 @@ import {
   sanitizeIconPath,
 } from "../dnd5e/dnd5e-rules.mjs";
 import { fnv1a32 } from "../identity.mjs";
-import { renderEntries } from "../text-renderer.mjs";
+import { escapeHtml, renderAstBlocks, stripTags } from "../text-renderer.mjs";
 
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectChange} Dnd5eActiveEffectChange */
@@ -48,7 +48,7 @@ export function stringifyChangeValue(value) {
 }
 
 /**
- * Render a `chatFlavor` or short text snippet through `renderEntries` when 5etools tags are present,
+ * Render a `chatFlavor` or short text snippet safely without leaking `{@...}` tags,
  * unwrapping single `<p>...</p>` wrappers for plain single-line text.
  * @param {string} rawText
  * @returns {string}
@@ -56,9 +56,7 @@ export function stringifyChangeValue(value) {
 export function sanitizeShortText(rawText) {
   if (!rawText || typeof rawText !== "string") return "";
   if (!rawText.includes("{@")) return rawText;
-  const rendered = renderEntries([rawText]).trim();
-  const singlePara = /^<p>([\s\S]*?)<\/p>$/i.exec(rendered);
-  return singlePara && !/<p>/i.test(singlePara[1]) ? singlePara[1].trim() : rendered;
+  return stripTags(rawText).trim();
 }
 
 /**
@@ -189,7 +187,12 @@ export function convertSideDataEffects(
       description = sanitizeShortText(raw.description);
     }
     if (!description && Array.isArray(raw.descriptionEntries)) {
-      description = renderEntries(raw.descriptionEntries);
+      description = raw.descriptionEntries
+        .map(entry => (typeof entry === "string"
+          ? `<p>${escapeHtml(stripTags(entry))}</p>`
+          : renderAstBlocks(entry)))
+        .filter(Boolean)
+        .join("");
     }
 
     const flags = raw.flags && typeof raw.flags === "object" && !Array.isArray(raw.flags)

@@ -30,6 +30,7 @@ import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosys
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { createSnapshotClient } from "../module/scripts/runtime/snapshot-client.mjs";
 import { installDocumentDropInterceptor } from "../module/scripts/shared/drop-interceptor.mjs";
+import { astAtk, astHit, astP, astRoll, makeMonsterShardRecord, makeSpellShardRecord } from "./helpers/uni-fixture.mjs";
 
 const SIBLING_TRUESIGHT_PUBLICATIONS = join(root, "../truesight/module/scripts/catalog/publications.mjs");
 const SIBLING_TRUESIGHT_IDENTITY = join(root, "../truesight/module/scripts/catalog/identity.mjs");
@@ -1176,84 +1177,64 @@ test("drop interceptors resolve adaptive (<256) shard buckets via manifest when 
   const adaptiveMonsterBucket = shardBucket(monsterKey, 4);
 
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: "snap-adaptive",
     createdAt: "2026-11-30T00:00:00.000Z",
     entityTypes: ["spell", "monster"],
     shardingMode: "adaptive",
     shardBucketsByType: { spell: 1, monster: 4 },
     contentHash: "c".repeat(64),
-    sources: { english: { kind: "local-zip" }, chinese: { kind: "local-5etools-zh" } },
-    counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
+    sources: { corpus: { kind: "5etools-uni" } },
+    counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, withSideData: 0 },
   };
 
-  const spellRecord = {
-    identity: {
-      key: spellKey,
-      prop: "spell",
-      source: "PHB",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Fireball",
-      chineseName: "火球术",
-    },
-    english: {
-      name: "Fireball",
-      source: "PHB",
+  const spellRecord = makeSpellShardRecord({
+    id: spellKey,
+    source: "PHB",
+    edition: "2014",
+    library: "official",
+    stats: {
       level: 3,
       school: "V",
-      time: [{ number: 1, unit: "action" }],
+      castingTime: [{ number: 1, unit: "action" }],
       range: { type: "point", distance: { type: "feet", amount: 150 } },
-      components: { v: true, s: true, m: "bat guano" },
+      components: { vocal: true, somatic: true, material: true, materialText: "bat guano" },
       duration: [{ type: "instant" }],
-      entries: ["A bright streak flashes."],
     },
-    chinese: {
-      name: "火球术",
-      ENG_name: "Fireball",
-      source: "PHB",
-      level: 3,
-      school: "V",
-      entries: ["一道明亮的闪光飞射而出。"],
-    },
-    sideData: null,
-    conflicts: [],
-  };
+    en: { name: "Fireball", entries: [astP("A bright streak flashes.")] },
+    zh: { name: "火球术", entries: [astP("一道明亮的闪光飞射而出。")] },
+  });
 
-  const monsterRecord = {
-    identity: {
-      key: monsterKey,
-      prop: "monster",
-      source: "MM",
-      rulesEdition: "2014",
-      library: "official",
-      pairingStatus: "bilingual",
-      englishName: "Goblin",
-      chineseName: "地精",
-    },
-    english: {
-      name: "Goblin",
-      source: "MM",
-      size: ["S"],
-      type: { type: "humanoid", tags: ["goblinoid"] },
+  const monsterRecord = makeMonsterShardRecord({
+    id: monsterKey,
+    source: "MM",
+    edition: "2014",
+    library: "official",
+    stats: {
+      sizes: ["S"],
+      creatureType: { primary: "humanoid", tags: ["goblinoid"] },
       alignment: ["N", "E"],
-      ac: [15],
+      ac: [{ value: 15 }],
       hp: { average: 7, formula: "2d6" },
       speed: { walk: 30 },
-      str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8,
+      abilities: { str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8 },
       cr: "1/4",
-      action: [{ name: "Scimitar", entries: ["{@atk mw} {@hit 4} to hit, reach 5 ft., one target. {@h}5 ({@damage 1d6 + 2}) slashing damage."] }],
     },
-    chinese: {
+    en: {
+      name: "Goblin",
+      actions: [{
+        name: "Scimitar",
+        entries: [astP(astAtk("mw"), " ", astHit(4), " to hit, reach 5 ft., one target. ", { t: "hit-prefix" }, "5 (", astRoll("1d6 + 2", "damage"), ") slashing damage.")],
+      }],
+    },
+    zh: {
       name: "地精",
-      ENG_name: "Goblin",
-      source: "MM",
-      action: [{ name: "弯刀", ENG_name: "Scimitar", entries: ["{@atk mw} 命中{@hit 4}，触及5尺，单一目标。{@h}5（{@damage 1d6 + 2}）挥砍伤害。"] }],
+      actions: [{
+        name: "弯刀",
+        entries: [astP(astAtk("mw"), " 命中", astHit(4), "，触及5尺，单一目标。", { t: "hit-prefix" }, "5（", astRoll("1d6 + 2", "damage"), "）挥砍伤害。")],
+      }],
     },
-    sideData: null,
-    conflicts: [],
-  };
+  });
 
   const fetchedUrls = [];
   const snapshotClient = createSnapshotClient({
@@ -1637,40 +1618,22 @@ test(
     const { installLookupFallback } = await import(pathToFileURL(SIBLING_ZH_ALIASES_MEDKIT).href);
 
     // 1. Convert a pure-Chinese spell via real convertSpellRecord (nameMode: "zh" -> no Babele flags, no English in name!)
-    const { document: importedFireball } = convertSpellRecord({
-      identity: {
-        key: "spell|phb|en:fireball",
-        prop: "spell",
-        source: "PHB",
-        rulesEdition: "2014",
-        library: "official",
-        pairingStatus: "bilingual",
-        englishName: "Fireball",
-        chineseName: "火球术",
-      },
-      pairingStatus: "bilingual",
-      english: {
-        name: "Fireball",
-        source: "PHB",
+    const { document: importedFireball } = convertSpellRecord(makeSpellShardRecord({
+      id: "spell:phb:fireball",
+      source: "PHB",
+      edition: "2014",
+      library: "official",
+      stats: {
         level: 3,
         school: "V",
-        time: [{ number: 1, unit: "action" }],
+        castingTime: [{ number: 1, unit: "action" }],
         range: { type: "point", distance: { type: "feet", amount: 150 } },
-        components: { v: true, s: true, m: "bat guano" },
+        components: { vocal: true, somatic: true, material: true, materialText: "bat guano" },
         duration: [{ type: "instant" }],
-        entries: ["A bright streak flashes."],
       },
-      chinese: {
-        name: "火球术",
-        ENG_name: "Fireball",
-        source: "PHB",
-        level: 3,
-        school: "V",
-        entries: ["一道明亮的闪光飞射而出。"],
-      },
-      sideData: null,
-      conflicts: [],
-    }, { snapshotId: "snap-closed-loop", nameMode: "zh", descriptionLanguage: "zh" });
+      en: { name: "Fireball", entries: [astP("A bright streak flashes.")] },
+      zh: { name: "火球术", entries: [astP("一道明亮的闪光飞射而出。")] },
+    }), { snapshotId: "snap-closed-loop", nameMode: "zh", descriptionLanguage: "zh" });
 
     assert.equal(importedFireball.name, "火球术");
     assert.equal(importedFireball.flags.babele, undefined);

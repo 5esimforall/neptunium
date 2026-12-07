@@ -117,6 +117,14 @@ export const SPELL_SCHOOL_MAP = Object.freeze({
   I: "ill",
   N: "nec",
   T: "trs",
+  abjuration: "abj",
+  conjuration: "con",
+  divination: "div",
+  enchantment: "enc",
+  evocation: "evo",
+  illusion: "ill",
+  necromancy: "nec",
+  transmutation: "trs",
 });
 
 /** @type {Readonly<Record<string, string>>} */
@@ -175,6 +183,16 @@ export const SIZE_MAP = Object.freeze({
   L: { size: "lg", tokenDim: 2 },
   H: { size: "huge", tokenDim: 3 },
   G: { size: "grg", tokenDim: 4 },
+  tiny: { size: "tiny", tokenDim: 0.5 },
+  small: { size: "sm", tokenDim: 1 },
+  medium: { size: "med", tokenDim: 1 },
+  large: { size: "lg", tokenDim: 2 },
+  huge: { size: "huge", tokenDim: 3 },
+  gargantuan: { size: "grg", tokenDim: 4 },
+  sm: { size: "sm", tokenDim: 1 },
+  med: { size: "med", tokenDim: 1 },
+  lg: { size: "lg", tokenDim: 2 },
+  grg: { size: "grg", tokenDim: 4 },
 });
 
 export const STANDARD_MONSTER_TYPES = new Set([
@@ -198,6 +216,7 @@ export const STANDARD_MONSTER_TYPES = new Set([
 export const SKILL_MAP = Object.freeze({
   acrobatics: { key: "acr", ability: "dex" },
   "animal handling": { key: "ani", ability: "wis" },
+  "animal-handling": { key: "ani", ability: "wis" },
   arcana: { key: "arc", ability: "int" },
   athletics: { key: "ath", ability: "str" },
   deception: { key: "dec", ability: "cha" },
@@ -212,6 +231,7 @@ export const SKILL_MAP = Object.freeze({
   persuasion: { key: "per", ability: "cha" },
   religion: { key: "rel", ability: "int" },
   "sleight of hand": { key: "slt", ability: "dex" },
+  "sleight-of-hand": { key: "slt", ability: "dex" },
   stealth: { key: "ste", ability: "dex" },
   survival: { key: "sur", ability: "wis" },
 });
@@ -715,8 +735,9 @@ export function buildAsciiIdentifier(englishName, extraReserved = null) {
 
 /**
  * Build `dnd5e` `system.source` object from canonical identity + page number.
+ * Accepts either a `UniRecord` (`uni.meta.page`) or a metadata object (`{ page }`).
  * @param {Pick<SpellShardRecord["identity"], "library" | "rulesEdition" | "source">} identity
- * @param {{ page?: number } | null | undefined} structuralEntity
+ * @param {{ meta?: { page?: number | null }, page?: number | null } | null | undefined} structuralEntity
  * @returns {Dnd5eSpellSource}
  */
 export function convertSourceMeta(identity, structuralEntity) {
@@ -724,10 +745,11 @@ export function convertSourceMeta(identity, structuralEntity) {
   const rules = identity.rulesEdition === "2014" || identity.rulesEdition === "2024"
     ? identity.rulesEdition
     : "";
+  const page = structuralEntity?.meta?.page ?? structuralEntity?.page;
 
   return {
     book: isOfficial ? (BOOK_LABEL_MAP[identity.source] ?? identity.source) : "",
-    page: structuralEntity?.page != null ? String(structuralEntity.page) : "",
+    page: page != null ? String(page) : "",
     custom: isOfficial ? "" : identity.source,
     license: "",
     rules,

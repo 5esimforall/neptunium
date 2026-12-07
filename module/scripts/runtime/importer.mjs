@@ -366,15 +366,21 @@ export function createSpellImporter(deps) {
   }
 
   /**
-   * Resolve a referenced spell in `spellIndex` via `buildSnapshotCorrespondenceIndex` + `matchSnapshotReference`
-   * (with CJK fallback when a `zh-only` spell is referenced by Chinese name).
-   * @param {{ englishName: string, source?: string | null }} ref
+   * Resolve a referenced spell in `spellIndex` via exact `spellKey` (`5etools-uni` ID) first,
+   * falling back to `buildSnapshotCorrespondenceIndex` + `matchSnapshotReference` and CJK lookup.
+   * @param {{ spellKey?: string | null, englishName: string, source?: string | null }} ref
    * @param {SnapshotCorrespondenceIndex} spellPool
    * @param {RulesEdition} edition
    * @param {ReadonlySourceAliasLookup} sourceAliasMap
    * @returns {SpellIndexEntry | null}
    */
   function matchSpellRefInSnapshotPool(ref, spellPool, edition, sourceAliasMap) {
+    if (typeof ref.spellKey === "string" && ref.spellKey.trim()) {
+      const targetKey = ref.spellKey.trim();
+      const exact = spellPool.entries.find(c => c.key === targetKey);
+      if (exact) return /** @type {SpellIndexEntry} */ (exact.raw);
+    }
+
     const rawName = (ref.englishName ?? "").trim();
     if (!rawName) return null;
 
@@ -835,7 +841,7 @@ export function createSpellImporter(deps) {
   async function resolveEntityDependencies(entityType, record, ctx) {
     const allowOfficialMechanics = normalizeLocalMechanicsReuseMode(getSettings().localMechanicsReuseMode) !== "off";
     const rulesEdition = record.identity.rulesEdition;
-    const structural = record.english ?? record.chinese ?? {};
+    const stats = record.uni?.stats ?? {};
 
     /** @type {Array<{ prop: "classFeature" | "subclassFeature" | "feat", name: string, baseName?: string, source: string, className?: string, subclassShortName?: string, level?: number, rulesEdition: RulesEdition }>} */
     const featureRefs = [];
@@ -847,17 +853,17 @@ export function createSpellImporter(deps) {
       featureRefs.push(...extracted.features);
       spellRefs.push(...extracted.spells);
     } else if (entityType === "background") {
-      for (const f of extractFeatGrantRefs(structural.feats, rulesEdition)) {
+      for (const f of extractFeatGrantRefs(stats.feats, rulesEdition)) {
         featureRefs.push({ prop: "feat", name: f.name, baseName: f.baseName, source: f.source, rulesEdition: f.rulesEdition });
       }
-      spellRefs.push(...extractAdditionalSpellRefs(structural.additionalSpells, rulesEdition));
+      spellRefs.push(...extractAdditionalSpellRefs(stats.additionalSpells, rulesEdition));
     } else if (entityType === "race") {
-      for (const f of extractFeatGrantRefs(structural.feats, rulesEdition)) {
+      for (const f of extractFeatGrantRefs(stats.feats, rulesEdition)) {
         featureRefs.push({ prop: "feat", name: f.name, baseName: f.baseName, source: f.source, rulesEdition: f.rulesEdition });
       }
-      spellRefs.push(...extractAdditionalSpellRefs(structural.additionalSpells, rulesEdition));
+      spellRefs.push(...extractAdditionalSpellRefs(stats.additionalSpells, rulesEdition));
     } else if (entityType === "item") {
-      for (const sp of extractItemAttachedSpellRefs(structural)) {
+      for (const sp of extractItemAttachedSpellRefs(stats)) {
         spellRefs.push({
           name: sp.name,
           source: sp.source || (rulesEdition === "2024" ? "XPHB" : "PHB"),
@@ -1066,30 +1072,51 @@ export function createSpellImporter(deps) {
     if (typeof snapshotClient.fetchEntityIndex !== "function" || typeof snapshotClient.fetchEntityRecord !== "function") {
       return null;
     }
-    const raw = record.english ?? record.chinese;
-    const raceName = typeof raw?.raceName === "string" ? raw.raceName.trim() : "";
-    if (!raceName) return null;
+    const parentId = (typeof record.parentSpeciesId === "string" && record.parentSpeciesId.trim())
+      ? record.parentSpeciesId.trim()
+      : (typeof record.uni?.meta?.owner?.parentId === "string" && record.uni.meta.owner.parentId.trim()
+        ? record.uni.meta.owner.parentId.trim()
+        : null);
+    const ownerSlug = typeof record.uni?.meta?.owner?.speciesSlug === "string"
+      ? record.uni.meta.owner.speciesSlug.replace(/-/g, " ").trim()
+      : "";
+    const ownerSource = typeof record.uni?.meta?.owner?.speciesSource === "string"
+      ? record.uni.meta.owner.speciesSource.trim()
+      : record.identity.source;
+    if (!parentId && !ownerSlug) return null;
+
     try {
       const raceDescs = await entryCatalog.getSnapshotDescriptorsForProp(storePath, snapshotId, "race", sourceAliasMap);
       const baseRaceEntries = raceDescs
         .map(d => /** @type {GenericEntityIndexEntry} */ (d.raw))
         .filter(e => e.subprop !== "subrace");
-      const basePool = buildSnapshotCorrespondenceIndex({ entitiesByType: { race: baseRaceEntries } }, { sourceAliasMap });
 
-      if (!hasCjk(raceName)) {
-        const res = matchSnapshotReference(
-          describeSnapshotEntry({ prop: "race", name: raceName, source: String(raw?.raceSource ?? record.identity.source ?? ""),
-            rulesEdition: record.identity.rulesEdition }, { sourceAliasMap }),
-          basePool, { allowOtherEditions: true },
-        );
-        if (res.matched) {
-          const parentEntry = /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
-          return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", parentEntry.key, parentEntry.bucket);
+      if (parentId) {
+        const exactParent = baseRaceEntries.find(e => e.key === parentId);
+        if (exactParent) {
+          return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", exactParent.key, exactParent.bucket);
         }
       }
 
-      const normRace = normalizeKeyPart(raceName);
-      const normSrc = normalizeKeyPart(raw?.raceSource ?? record.identity.source);
+      if (!ownerSlug) return null;
+      const basePool = buildSnapshotCorrespondenceIndex({ entitiesByType: { race: baseRaceEntries } }, { sourceAliasMap });
+      const res = matchSnapshotReference(
+        describeSnapshotEntry({
+          prop: "race",
+          name: ownerSlug,
+          source: ownerSource,
+          rulesEdition: record.identity.rulesEdition,
+        }, { sourceAliasMap }),
+        basePool,
+        { allowOtherEditions: true },
+      );
+      if (res.matched) {
+        const parentEntry = /** @type {GenericEntityIndexEntry} */ (res.candidate.raw);
+        return snapshotClient.fetchEntityRecord(storePath, snapshotId, "race", parentEntry.key, parentEntry.bucket);
+      }
+
+      const normRace = normalizeKeyPart(ownerSlug);
+      const normSrc = normalizeKeyPart(ownerSource);
       const fallbackEntry = baseRaceEntries.find(e =>
         (normalizeKeyPart(e.englishName) === normRace || normalizeKeyPart(e.chineseName) === normRace)
         && (!normSrc || normalizeKeyPart(e.source) === normSrc),

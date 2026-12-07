@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { isConditionalChineseRider, isConditionalEnglishRider } from "../module/scripts/domain/semantics/index.mjs";
+import { makeMonsterRecordFromShorthand } from "./helpers/uni-fixture.mjs";
 
 test("isConditionalChineseRider and isConditionalEnglishRider distinguish unconditional extra damage from conditional riders", () => {
   // Unconditional Chinese rider tails
@@ -26,16 +27,13 @@ test("isConditionalChineseRider and isConditionalEnglishRider distinguish uncond
 
 test("convertMonsterRecord merges unconditional extra damage into primary attack and splits conditional riders into manual buttons", () => {
   const res = convertMonsterRecord(
-    {
-      identity: {
-        key: "monster|ours|zh:审判骑士",
-        prop: "monster",
-        source: "OursTest",
-        rulesEdition: "2024",
-        englishName: "Inquisitor Knight",
-        chineseName: "审判骑士",
-        library: "ours",
-      },
+    makeMonsterRecordFromShorthand({
+      id: "monster:ourstest:inquisitor-knight",
+      source: "OursTest",
+      rulesEdition: "2024",
+      englishName: "Inquisitor Knight",
+      chineseName: "审判骑士",
+      library: "ours",
       pairingStatus: "zh-only",
       english: null,
       chinese: {
@@ -77,10 +75,7 @@ test("convertMonsterRecord merges unconditional extra damage into primary attack
           },
         ],
       },
-      legendaryGroup: null,
-      sideData: null,
-      auditNotes: [],
-    },
+    }),
     { snapshotId: "snap-cn-clauses" },
   );
 

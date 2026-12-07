@@ -8,6 +8,11 @@ import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { convertClassRecord } from "../module/scripts/domain/class-converter.mjs";
 import { convertJournalRecord, convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
+import {
+  makeGenericRecordFromShorthand,
+  makeMonsterRecordFromShorthand,
+  makeSpellRecordFromShorthand,
+} from "./helpers/uni-fixture.mjs";
 
 const preferences = { localMechanicsReuseMode: "all", nameMode: "zh", descriptionLanguage: "zh" };
 const options = { ...preferences, snapshotId: "snap-compose" };
@@ -17,13 +22,20 @@ const activities = { packActivity: { _id: "packActivity", type: "attack", name: 
 const probe = { rulesEdition: "2024", available: true, preferredSource: "CPR", sources: ["CPR", "GPS"] };
 
 function record(prop, englishName, chineseName, fields = {}) {
-  return {
-    identity: { prop, key: [prop, "xphb", englishName].join("|"), source: "XPHB", rulesEdition: "2024", library: "official", englishName, chineseName },
+  const opts = {
+    id: [prop, "xphb", englishName].join("|"),
+    source: "XPHB",
+    rulesEdition: "2024",
+    library: "official",
+    englishName,
+    chineseName,
     pairingStatus: "bilingual",
     english: { name: englishName, source: "XPHB", ...fields },
-    chinese: { name: chineseName, ENG_name: englishName, source: "XPHB", entries: ["桌面中文说明。"] },
-    auditNotes: [],
+    chinese: { name: chineseName, ENG_name: englishName, source: "XPHB", entries: ["桌面中文说明。"], ...(fields.zhExtra ?? {}) },
   };
+  if (prop === "spell") return makeSpellRecordFromShorthand(opts);
+  if (prop === "monster") return makeMonsterRecordFromShorthand(opts);
+  return makeGenericRecordFromShorthand(prop, opts);
 }
 
 function base(documentName, converted) {
@@ -43,8 +55,8 @@ function actorBase() {
   const r = record("monster", "Wolf", "狼", {
     cr: "1/4", ac: [13], hp: { average: 11, formula: "2d8 + 2" },
     action: [{ name: "Bite", entries: ["{@atk mw} {@hit 4}, {@h}7 ({@damage 2d4 + 2}) piercing damage."] }],
+    zhExtra: { action: [{ name: "啮咬", entries: ["撕咬敌人。"] }] },
   });
-  r.chinese.action = [{ name: "啮咬", entries: ["撕咬敌人。"] }];
   return base("Actor", convertMonsterRecord(r, options));
 }
 

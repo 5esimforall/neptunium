@@ -14,6 +14,7 @@ import { buildConversionWarningBox } from "../module/scripts/runtime/entity-tab-
 import { auditSpellCorpus } from "../tools/lib/spell-auditor.mjs";
 import { convertAndLintRecords } from "../tools/lint-corpus.mjs";
 import { findAll, installDomStubs } from "./helpers/dom-stub.mjs";
+import { astP, makeSpellShardRecord } from "./helpers/uni-fixture.mjs";
 
 const EN = JSON.parse(readFileSync(new URL("../module/lang/en.json", import.meta.url), "utf8"));
 const CN = JSON.parse(readFileSync(new URL("../module/lang/cn.json", import.meta.url), "utf8"));
@@ -74,31 +75,25 @@ test("lang files mirror every conversion notice template with matching placehold
 });
 
 function makeOddRangeRecord() {
-  return {
-    identity: {
-      key: "spell|brew|odd range",
-      prop: "spell",
-      source: "BREW",
-      rulesEdition: "2014",
-      library: "third-party",
-      englishName: "Odd Range",
-      chineseName: "怪异距离",
-    },
+  const rec = makeSpellShardRecord({
+    id: "spell:brew:odd-range",
+    source: "BREW",
+    rulesEdition: "2014",
+    library: "third-party",
     pairingStatus: "en-only",
-    english: {
-      name: "Odd Range",
-      source: "BREW",
+    stats: {
       level: 1,
       school: "Q",
-      time: [{ number: 1, unit: "fortnight" }],
+      castingTime: [{ number: 1, unit: "fortnight" }],
       range: { type: "point", distance: { type: "leagues", amount: 3 } },
-      components: { v: true },
+      components: { vocal: true },
       duration: [{ type: "timed", duration: { type: "eon", amount: 1 } }],
-      entries: ["Odd."],
     },
-    chinese: null,
-    sideData: null,
-  };
+    en: { name: "Odd Range", entries: [astP("Odd.")] },
+    zh: null,
+  });
+  rec.identity.chineseName = "怪异距离";
+  return rec;
 }
 
 test("spell converter emits coded notices with display params", () => {

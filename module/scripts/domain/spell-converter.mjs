@@ -1,7 +1,6 @@
 // @ts-check
 
-import { sourceSpellLevel, sourceMaterialFacts } from "./source-facts.mjs";
-
+import { sourceMaterialFacts, sourceSpellLevel } from "./source-facts.mjs";
 import { converterComposeHints } from "./compose-base.mjs";
 import { conversionNotice } from "./conversion-notice.mjs";
 import { detectSaveDamageMode, extractSpellSemantics } from "./semantics/index.mjs";
@@ -18,8 +17,6 @@ import {
   buildAsciiIdentifier,
   computeConversionHash,
   convertSourceMeta,
-  deterministicFoundryId,
-  flattenEntryText,
   formatDisplayName,
 } from "./conversion-utils.mjs";
 import {
@@ -34,7 +31,13 @@ import {
   normalizeDamageTypeToken,
   sanitizeInnateSpellActivities,
 } from "./dnd5e/dnd5e-rules.mjs";
-import { renderSpellDescription, sourceLanguage, stripTags } from "./text-renderer.mjs";
+import {
+  flattenAstBlocks,
+  flattenAstInline,
+  renderSpellDescription,
+  sourceLanguage,
+  stripTags,
+} from "./text-renderer.mjs";
 
 export {
   BOOK_LABEL_MAP,
@@ -44,7 +47,7 @@ export {
   convertSourceMeta,
 };
 
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').ConversionNotice} ConversionNotice */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActiveEffectData} Dnd5eActiveEffectData */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').Dnd5eActivity} Dnd5eActivity */
@@ -82,17 +85,15 @@ export function buildSpellIdentifier(englishName) {
 }
 
 /**
- * Convert 5etools `time[0]` to `dnd5e` activation structure (`Bundle.js:134798`).
- * @param {Raw5etoolsSpell} structuralSpell
- * @param {Raw5etoolsSpell | null} chineseSpell
- * @param {string} descriptionLanguage
+ * Convert `5etools-uni` `stats.castingTime[0]` to `dnd5e` activation structure.
+ * @param {UniRecord} uni
  * @param {ConversionNotice[]} warnings
  * @returns {{ type: string, value: number | null, condition: string }}
  */
-function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, warnings) {
-  const rawTime = Array.isArray(structuralSpell.time) && structuralSpell.time[0]
-    && typeof structuralSpell.time[0] === "object"
-    ? /** @type {Record<string, unknown>} */ (structuralSpell.time[0])
+function convertActivation(uni, warnings) {
+  const castingTime = uni.stats?.castingTime;
+  const rawTime = Array.isArray(castingTime) && castingTime[0] && typeof castingTime[0] === "object"
+    ? /** @type {Record<string, unknown>} */ (castingTime[0])
     : null;
 
   if (!rawTime) {
@@ -117,25 +118,13 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
     value = 1;
   }
 
-  const zhTime0 = Array.isArray(chineseSpell?.time) && chineseSpell.time[0]
-    && typeof chineseSpell.time[0] === "object"
-    ? /** @type {Record<string, unknown>} */ (chineseSpell.time[0])
-    : null;
-
-  let condition = "";
-  if (descriptionLanguage !== "en" && typeof zhTime0?.condition === "string" && zhTime0.condition.trim()) {
-    condition = stripTags(zhTime0.condition.trim());
-  } else if (typeof rawTime.condition === "string") {
-    condition = stripTags(rawTime.condition.trim());
-  }
-
+  const condition = typeof rawTime.condition === "string" ? stripTags(rawTime.condition.trim()) : "";
   return { type, value, condition };
 }
 
 /**
- * Convert 5etools `range` + Stage-1 extracted AoE/target semantics onto `dnd5e` `system.range` and `system.target`
- * (`Bundle.js:134533..134728`).
- * @param {Raw5etoolsSpell} structuralSpell
+ * Convert `5etools-uni` `stats.range` + Stage-1 extracted AoE/target semantics onto `dnd5e` `system.range` and `system.target`.
+ * @param {UniRecord} uni
  * @param {TargetAreaIr | null} approxTarget
  * @param {ConversionNotice[]} warnings
  * @returns {{
@@ -143,9 +132,10 @@ function convertActivation(structuralSpell, chineseSpell, descriptionLanguage, w
  *   target: Dnd5eSpellSystemData["target"],
  * }}
  */
-function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
-  const rawRange = structuralSpell.range && typeof structuralSpell.range === "object" && !Array.isArray(structuralSpell.range)
-    ? /** @type {Record<string, unknown>} */ (structuralSpell.range)
+function convertRangeAndTarget(uni, approxTarget, warnings) {
+  const stats = uni.stats ?? {};
+  const rawRange = stats.range && typeof stats.range === "object" && !Array.isArray(stats.range)
+    ? /** @type {Record<string, unknown>} */ (stats.range)
     : null;
 
   /** @type {{ value: string, units: string, special: string }} */
@@ -234,9 +224,10 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
     template.width = approx.template.width;
   }
 
-  const areaTags = new Set(Array.isArray(structuralSpell.areaTags) ? structuralSpell.areaTags : []);
+  const areaTags = new Set(Array.isArray(stats.areaTags) ? stats.areaTags : []);
   if (!template.type && (areaTags.has("S") || areaTags.has("R")) && (range.units === "ft" || range.units === "mi") && range.value) {
-    const plainProse = stripTags(flattenEntryText(structuralSpell.entries));
+    const primaryText = uni.text?.en ?? uni.text?.zh;
+    const plainProse = flattenAstBlocks(primaryText?.entries, { lang: uni.text?.en ? "en" : "zh" });
     if (/\bwithin range\b|(?:射程|范围)内[^。；]{0,6}(?:的)?(?:除你之外)?(?:每个|每名|所有)生物/i.test(plainProse)) {
       template.type = areaTags.has("S") ? "sphere" : "radius";
       template.size = range.value;
@@ -252,7 +243,7 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
 
   if (!affects.type) {
     if (areaTags.has("ST") || areaTags.has("MT")) {
-      affects.type = structuralSpell.miscTags?.includes("OBJ") ? "creatureOrObject" : "creature";
+      affects.type = Array.isArray(stats.miscTags) && stats.miscTags.includes("OBJ") ? "creatureOrObject" : "creature";
     } else if (range.units === "self" && !template.type) {
       affects.type = "self";
     } else if (template.type) {
@@ -270,8 +261,8 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
 }
 
 /**
- * Convert 5etools `duration[0]` into `dnd5e` duration + seconds + concentration flag (`Bundle.js:134505`).
- * @param {Raw5etoolsSpell} structuralSpell
+ * Convert `5etools-uni` `stats.duration[0]` into `dnd5e` duration + seconds + concentration flag.
+ * @param {UniRecord} uni
  * @param {ConversionNotice[]} warnings
  * @returns {{
  *   duration: { value: string, units: string, special: string },
@@ -279,22 +270,22 @@ function convertRangeAndTarget(structuralSpell, approxTarget, warnings) {
  *   seconds: number | null,
  * }}
  */
-function convertDuration(structuralSpell, warnings) {
-  const d0 = Array.isArray(structuralSpell.duration) && structuralSpell.duration[0]
-    && typeof structuralSpell.duration[0] === "object"
-    ? /** @type {Record<string, unknown>} */ (structuralSpell.duration[0])
+function convertDuration(uni, warnings) {
+  const durList = uni.stats?.duration;
+  const d0 = Array.isArray(durList) && durList[0] && typeof durList[0] === "object"
+    ? /** @type {Record<string, unknown>} */ (durList[0])
     : null;
 
   if (!d0) {
     warnings.push(conversionNotice("spell-duration-missing"));
     return {
       duration: { value: "", units: "spec", special: "" },
-      concentration: false,
+      concentration: Boolean(uni.stats?.concentration),
       seconds: null,
     };
   }
 
-  const concentration = d0.concentration === true;
+  const concentration = d0.concentration === true || Boolean(uni.stats?.concentration);
   const durType = typeof d0.type === "string" ? d0.type.trim().toLowerCase() : "";
 
   if (durType === "instant") {
@@ -342,33 +333,24 @@ function convertDuration(structuralSpell, warnings) {
 }
 
 /**
- * Convert spell material component text, consumption, and copper-to-gold cost (`Bundle.js:134786`).
- * @param {Raw5etoolsSpell} structuralSpell
- * @param {Raw5etoolsSpell | null} chineseSpell
+ * Convert `5etools-uni` spell material component AST text, consumption, and copper-to-gold cost.
+ * @param {UniRecord} uni
  * @param {string} descriptionLanguage
  * @returns {{ value: string, consumed?: boolean, cost?: number, supply: number }}
  */
-function convertMaterials(structuralSpell, chineseSpell, descriptionLanguage) {
-  const rawMat = structuralSpell.components?.m;
-  const zhMat = chineseSpell?.components?.m;
+function convertMaterials(uni, descriptionLanguage) {
+  const zhText = flattenAstInline(uni.text?.zh?.materialText, { lang: "zh" }).trim();
+  const enText = flattenAstInline(uni.text?.en?.materialText, { lang: "en" }).trim();
+  const useZh = Boolean(zhText) && (descriptionLanguage !== "en" || !enText);
+  const value = useZh ? zhText : enText;
 
-  /** @param {unknown} m */
-  const readText = m => {
-    if (typeof m === "string") return m.trim();
-    if (m && typeof m === "object" && !Array.isArray(m)) {
-      const text = (/** @type {Record<string, unknown>} */ (m)).text;
-      return typeof text === "string" ? text.trim() : "";
-    }
-    return "";
+  const { materialCost, materialConsumed } = sourceMaterialFacts(uni.stats?.components);
+  return {
+    value,
+    ...(materialCost !== undefined ? { cost: materialCost } : {}),
+    ...(materialConsumed !== undefined ? { consumed: materialConsumed } : {}),
+    supply: 0,
   };
-
-  const zhText = readText(zhMat);
-  const structuralText = readText(rawMat);
-  const useZh = Boolean(zhText) && (descriptionLanguage !== "en" || structuralSpell === chineseSpell || !structuralText);
-  const value = stripTags(useZh ? zhText : structuralText, { lang: useZh ? "zh" : "en" });
-  const { materialCost, materialConsumed } = sourceMaterialFacts(rawMat);
-  return { value, ...(materialCost !== undefined ? { cost: materialCost } : {}),
-    ...(materialConsumed !== undefined ? { consumed: materialConsumed } : {}), supply: 0 };
 }
 
 /**
@@ -409,7 +391,7 @@ function buildGeneratedSpellAutomation(semantics, ctx) {
 }
 
 /**
- * Convert a paired `SpellShardRecord` cleanly into native Foundry V13 / `dnd5e` `5.3.x` spell document JSON.
+ * Convert a `5etools-uni` `SpellShardRecord` cleanly into native Foundry V13 / `dnd5e` `5.3.x` spell document JSON.
  * Pure domain function with zero Node or Foundry global dependencies.
  * @param {SpellShardRecord} record
  * @param {SpellConversionOptions} options
@@ -424,13 +406,14 @@ export function convertSpellRecord(record, options) {
     throw new Error("convertSpellRecord requires a non-empty options.snapshotId.");
   }
 
-  const structuralSpell = record.english ?? record.chinese;
-  if (!structuralSpell || typeof structuralSpell !== "object") {
-    throw new Error(`Spell "${record.identity.key}" has neither English nor Chinese data.`);
+  const uni = record.uni;
+  if (!uni || typeof uni !== "object") {
+    throw new Error(`Spell "${record.identity.key}" is missing its 5etools-uni record.`);
   }
+  const stats = uni.stats ?? {};
 
-  const rawLevel = structuralSpell.level;
-  if (rawLevel != null && sourceSpellLevel(structuralSpell) === null) {
+  const rawLevel = stats.level;
+  if (rawLevel != null && sourceSpellLevel(stats) === null) {
     throw new Error(`Spell "${record.identity.key}" has invalid spell level "${String(rawLevel)}".`);
   }
 
@@ -440,7 +423,7 @@ export function convertSpellRecord(record, options) {
   const degradationReasons = [];
   let degraded = false;
 
-  let level = sourceSpellLevel(structuralSpell);
+  let level = sourceSpellLevel(stats);
   if (level === null) {
     degraded = true;
     degradationReasons.push("spell-level-missing");
@@ -452,46 +435,47 @@ export function convertSpellRecord(record, options) {
     degradationReasons.push("epic-level-clamped");
   }
 
-  const rawSchoolCode = (structuralSpell.school ?? "").trim().toUpperCase();
-  const school = SPELL_SCHOOL_MAP[rawSchoolCode] ?? "";
-  if (!rawSchoolCode) {
+  const rawSchool = typeof stats.school === "string" ? stats.school.trim() : "";
+  const school = SPELL_SCHOOL_MAP[rawSchool.toUpperCase()] ?? SPELL_SCHOOL_MAP[rawSchool.toLowerCase()] ?? "";
+  if (!rawSchool) {
     warnings.push(conversionNotice("spell-school-missing"));
   } else if (!school) {
-    warnings.push(conversionNotice("spell-school-unknown", { school: structuralSpell.school ?? rawSchoolCode }));
+    warnings.push(conversionNotice("spell-school-unknown", { school: rawSchool }));
   }
 
   const nameMode = options.nameMode ?? "zh";
-  const descriptionLanguage = sourceLanguage(record, options.descriptionLanguage);
+  const descriptionLanguage = sourceLanguage(uni.text, options.descriptionLanguage);
   const desc = renderSpellDescription(record, { descriptionLanguage });
   const automationLocale = resolveAutomationLocale(desc.usedLanguage);
-  const englishName = record.identity.englishName ?? record.english?.name ?? null;
-  const chineseName = record.identity.chineseName ?? record.chinese?.name ?? null;
+  const englishName = record.identity.englishName ?? uni.text?.en?.name ?? null;
+  const chineseName = record.identity.chineseName ?? uni.text?.zh?.name ?? null;
   const displayName = formatSpellDisplayName({ englishName, chineseName, nameMode });
 
   if (!displayName) {
     throw new Error(`Spell "${record.identity.key}" produced an empty display name.`);
   }
 
-  const semantics = extractSpellSemantics(structuralSpell, {
+  const hasEnglish = Boolean(uni.text?.en);
+  const semantics = extractSpellSemantics(uni, {
     level,
-    isEnglishAuthoritative: Boolean(record.english),
+    isEnglishAuthoritative: hasEnglish,
   });
-  const activation = convertActivation(structuralSpell, record.chinese, descriptionLanguage, warnings);
-  const { range, target } = convertRangeAndTarget(structuralSpell, semantics.target ?? null, warnings);
-  const { duration, concentration, seconds } = convertDuration(structuralSpell, warnings);
-  const materials = convertMaterials(structuralSpell, record.chinese, descriptionLanguage);
-  const sourceMeta = convertSourceMeta(record.identity, structuralSpell);
+  const activation = convertActivation(uni, warnings);
+  const { range, target } = convertRangeAndTarget(uni, semantics.target ?? null, warnings);
+  const { duration, concentration, seconds } = convertDuration(uni, warnings);
+  const materials = convertMaterials(uni, descriptionLanguage);
+  const sourceMeta = convertSourceMeta(record.identity, uni.meta);
 
+  const compObj = stats.components && typeof stats.components === "object" && !Array.isArray(stats.components)
+    ? /** @type {Record<string, unknown>} */ (stats.components)
+    : {};
   /** @type {string[]} */
   const properties = [];
-  if (structuralSpell.components?.v) properties.push("vocal");
-  if (structuralSpell.components?.s) properties.push("somatic");
-  if (structuralSpell.components?.m) properties.push("material");
+  if (compObj.vocal) properties.push("vocal");
+  if (compObj.somatic) properties.push("somatic");
+  if (compObj.material) properties.push("material");
   if (concentration) properties.push("concentration");
-  const metaObj = structuralSpell.meta && typeof structuralSpell.meta === "object" && !Array.isArray(structuralSpell.meta)
-    ? /** @type {Record<string, unknown>} */ (structuralSpell.meta)
-    : null;
-  if (metaObj?.ritual === true) properties.push("ritual");
+  if (stats.ritual === true) properties.push("ritual");
 
   const resolvedAuto = resolveEffectiveAutomation({
     prop: "spell",
@@ -501,12 +485,10 @@ export function convertSpellRecord(record, options) {
     library: record.identity.library,
     recordSideData: record.sideData,
     recordRecipe: record.recipe,
-    englishRaw: record.english,
-    chineseRaw: record.chinese,
     extraRecipes: options.extraRecipes,
     useUpstreamSpellSideData: options.useUpstreamSpellSideData,
     context: {
-      level: level ?? 0, // No inferred slot consumption without a source level.
+      level: level ?? 0,
       durationSeconds: seconds,
       isSpell: true,
       activation,
@@ -517,8 +499,8 @@ export function convertSpellRecord(record, options) {
 
   /** @type {string[]} */
   const spellDamageTypes = [];
-  if (Array.isArray(structuralSpell.damageInflict)) {
-    for (const rawDt of structuralSpell.damageInflict) {
+  if (Array.isArray(stats.damageInflict)) {
+    for (const rawDt of stats.damageInflict) {
       const mappedDt = normalizeDamageTypeToken(rawDt);
       if (VALID_DAMAGE_TYPES.has(mappedDt) && !spellDamageTypes.includes(mappedDt)) {
         spellDamageTypes.push(mappedDt);
@@ -537,11 +519,11 @@ export function convertSpellRecord(record, options) {
       }
     }
   }
-  const spellIsHealing = (Array.isArray(structuralSpell.miscTags) && structuralSpell.miscTags.includes("HL"))
+  const spellIsHealing = (Array.isArray(stats.miscTags) && stats.miscTags.includes("HL"))
     || Boolean(semantics.clauses?.some(cl => cl.role === "heal"));
 
   const enrichedSpellImg = resolveSpellDefaultIcon({
-    school: school || rawSchoolCode,
+    school: school || rawSchool,
     englishName,
     chineseName,
     damageTypes: spellDamageTypes.length > 0 ? spellDamageTypes : null,
@@ -561,7 +543,7 @@ export function convertSpellRecord(record, options) {
     && duration.units !== "inst"
     && !(duration.units === "round" && seconds !== null && seconds <= 6),
   );
-  const hasMultipleCastingTimes = Array.isArray(structuralSpell.time) && structuralSpell.time.length > 1;
+  const hasMultipleCastingTimes = Array.isArray(stats.castingTime) && stats.castingTime.length > 1;
 
   const generated = buildGeneratedSpellAutomation(semantics, {
     level,
@@ -615,7 +597,7 @@ export function convertSpellRecord(record, options) {
     fallbackImg: img,
     rulesEdition: record.identity.rulesEdition,
     isSpell: true,
-    defaultOnSave: semantics?.defaultOnSave ?? detectSaveDamageMode(JSON.stringify(structuralSpell.entries ?? [])),
+    defaultOnSave: semantics?.defaultOnSave ?? detectSaveDamageMode(flattenAstBlocks((uni.text?.en ?? uni.text?.zh)?.entries)),
     entityDamageTypes: spellDamageTypes,
     isOngoingDuration,
     hasMultipleCastingTimes,
@@ -637,7 +619,7 @@ export function convertSpellRecord(record, options) {
     ? "recipe"
     : (merged.usedSideDataAutomation
       ? "side-data"
-      : (record.english ? "english-structured" : "chinese-structured"));
+      : (hasEnglish ? "english-structured" : "chinese-structured"));
 
   /** @type {Record<string, unknown>} */
   const flags = {
@@ -659,9 +641,13 @@ export function convertSpellRecord(record, options) {
       ...(usedRecipeAutomation && resolvedAuto.recipeOrigin ? { recipeOrigin: resolvedAuto.recipeOrigin } : {}),
       degraded,
       degradationReasons: [...new Set(degradationReasons)],
-      missingSourceFields: [...(level === null ? ["level"] : []), ...(!rawSchoolCode ? ["school"] : []),
-        ...(structuralSpell.components?.m && materials.cost === undefined ? ["materialCost"] : []),
-        ...(structuralSpell.components?.m && materials.consumed === undefined ? ["materialConsumed"] : []), ...desc.missingText],
+      missingSourceFields: [
+        ...(level === null ? ["level"] : []),
+        ...(!rawSchool ? ["school"] : []),
+        ...(compObj.material && materials.cost === undefined ? ["materialCost"] : []),
+        ...(compObj.material && materials.consumed === undefined ? ["materialConsumed"] : []),
+        ...desc.missingText,
+      ],
     },
   };
 

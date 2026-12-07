@@ -46,6 +46,31 @@ export function isMonsterSortMode(value) {
 }
 
 const CANONICAL_SIZE_ORDER = ["T", "S", "M", "L", "H", "G"];
+/** @type {Readonly<Record<string, string>>} */
+const SIZE_TO_SHORT_CODE = Object.freeze({
+  T: "T",
+  TINY: "T",
+  S: "S",
+  SM: "S",
+  SMALL: "S",
+  M: "M",
+  MED: "M",
+  MEDIUM: "M",
+  L: "L",
+  LG: "L",
+  LARGE: "L",
+  H: "H",
+  HUGE: "H",
+  G: "G",
+  GRG: "G",
+  GARGANTUAN: "G",
+});
+
+/** @param {string} raw */
+function normalizeSizeFacet(raw) {
+  const upper = raw.trim().toUpperCase();
+  return SIZE_TO_SHORT_CODE[upper] ?? upper;
+}
 
 /**
  * Parse a CR label (`"1/8"`, `"1/4"`, `"1/2"`, `"17"`) for numeric comparison and sorting.
@@ -84,7 +109,7 @@ export function filterMonsterIndex(entries, filter = {}, options = {}) {
   const minCr = typeof filter.minCr === "number" && Number.isFinite(filter.minCr) ? filter.minCr : null;
   const maxCr = typeof filter.maxCr === "number" && Number.isFinite(filter.maxCr) ? filter.maxCr : null;
   const typeFilter = filter.type ? filter.type.trim().toLowerCase() : null;
-  const sizeFilter = filter.size ? filter.size.trim().toUpperCase() : null;
+  const sizeFilter = filter.size ? normalizeSizeFacet(filter.size) : null;
   const sourceFilter = filter.source ? filter.source.trim().toUpperCase() : null;
   const editionFilter = filter.rulesEdition ?? null;
   const libraryFilter = filter.library ?? null;
@@ -97,7 +122,7 @@ export function filterMonsterIndex(entries, filter = {}, options = {}) {
     if (minCr !== null && (entry.crNumeric == null || entry.crNumeric < minCr)) return false;
     if (maxCr !== null && (entry.crNumeric == null || entry.crNumeric > maxCr)) return false;
     if (typeFilter !== null && (sourceLabel(entry.type) || UNKNOWN_FACET).toLowerCase() !== typeFilter) return false;
-    if (sizeFilter !== null && (sourceLabel(entry.size) || UNKNOWN_FACET).toUpperCase() !== sizeFilter) return false;
+    if (sizeFilter !== null && normalizeSizeFacet(sourceLabel(entry.size) || UNKNOWN_FACET) !== sizeFilter) return false;
     if (sourceFilter !== null && entry.source.toUpperCase() !== sourceFilter) return false;
     if (editionFilter !== null && entry.rulesEdition !== editionFilter) return false;
     if (libraryFilter !== null && entry.library !== libraryFilter) return false;
@@ -170,8 +195,8 @@ export function extractMonsterFacets(entries) {
     }),
     types: [...types].sort((a, b) => a.localeCompare(b, "en")),
     sizes: [...sizes].sort((a, b) => {
-      const ia = CANONICAL_SIZE_ORDER.indexOf(a.toUpperCase());
-      const ib = CANONICAL_SIZE_ORDER.indexOf(b.toUpperCase());
+      const ia = CANONICAL_SIZE_ORDER.indexOf(normalizeSizeFacet(a));
+      const ib = CANONICAL_SIZE_ORDER.indexOf(normalizeSizeFacet(b));
       if (ia !== -1 && ib !== -1 && ia !== ib) return ia - ib;
       if (ia !== -1) return -1;
       if (ib !== -1) return 1;

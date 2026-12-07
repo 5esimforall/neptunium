@@ -17,7 +17,6 @@ import {
 } from "../dnd5e/dnd5e-rules.mjs";
 import { splitSentences, unwrapFormattingTags } from "./prose-sentences.mjs";
 
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').BuffChangeIr} BuffChangeIr */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').BuffEffectIr} BuffEffectIr */
 
@@ -467,7 +466,7 @@ function extractChoiceResistanceEffects(allTexts) {
  * Emits a single effect carrying multiple `changes[]` for compound buffs (*Haste*, *Warding Bond*, *Investiture*),
  * or selectable single-type damage resistance choices (*Protection from Energy*).
  * Mutually exclusive multi-mode/branch prose is intentionally left empty here and handled by explicit recipes.
- * @param {Raw5etoolsSpell} structuralSpell
+ * @param {{ duration?: unknown, miscTags?: unknown, entries?: unknown }} structuralSpell
  * @returns {BuffEffectIr[]}
  */
 export function extractSpellBuffEffects(structuralSpell) {

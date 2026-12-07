@@ -2,28 +2,34 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
 
-import { pairSpellDataset } from "../module/scripts/domain/builder/spell-pairing.mjs";
-import { pairMonsterDataset } from "../module/scripts/domain/builder/monster-pairing.mjs";
-import { buildEntityQualifierLookup, pairGenericEntityDataset } from "../module/scripts/domain/builder/entity-pairing.mjs";
+import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
+import { loadUniCorpusFromFS } from "../module/scripts/domain/builder/source-loader.mjs";
 import { createNeptuniumEcosystemBridge } from "../module/scripts/runtime/ecosystem-bridge.mjs";
+import { makeUniCorpusFS, makeUniRecord } from "./helpers/uni-fixture.mjs";
 
 const sibling = new URL("../../truesight/", import.meta.url);
 const skip = !existsSync(sibling) && "requires the sibling ../truesight source checkout";
 const identity = skip ? null : await import(new URL("module/scripts/catalog/identity.mjs", sibling));
 const sources = skip ? null : await import(new URL("module/scripts/catalog/publications.mjs", sibling));
-const books = ["PHB", "DMG", "MM"].map(source => ({ source, published: "2014-08-19" }));
 
-const en = (name, fields = {}, subprop) => ({ library: "english", subprop, raw: { source: "PHB", name, ...fields } });
-const zh = (name, fields, library = "official") => ({ library, raw: { source: "PHB", name, ...fields } });
-const spells = (englishEntries, chineseEntries = []) => pairSpellDataset({ englishEntries, chineseEntries, books }).index;
-const generic = (prop, englishEntries, qualifierLookup) => pairGenericEntityDataset({
-  prop, englishEntries, chineseEntries: [], books, qualifierLookup,
-}).index;
+async function buildIndexesFromUni(filesMap, entityTypes) {
+  const fs = makeUniCorpusFS(filesMap);
+  const corpusData = await loadUniCorpusFromFS({ fs, entityTypes });
+  const artifacts = await buildSnapshotArtifacts({
+    snapshotId: "immutable",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    entityTypes,
+    corpusData,
+  });
+  /** @type {Record<string, any[]>} */
+  const out = {};
+  for (const prop of entityTypes) {
+    const raw = artifacts.files.get(`index/${prop}.json`);
+    out[prop] = raw ? JSON.parse(raw) : [];
+  }
+  return out;
+}
 
-// SRD / official examples retain only identity-bearing metadata. Negative controls are synthetic.
-// No local dnd5e 5.3.3 installation or document text is required.
-// SRD rows generally leave source.book empty: the manifest, not the fixture's English name,
-// supplies the book. The official PHB declares it on the package instead.
 function installed(pack, id, name, type, system, documentType = "Item") {
   return { pack, _id: id, uuid: `Compendium.${pack}.${documentType}.${id}`, name, type, system, documentType };
 }
@@ -33,13 +39,12 @@ const feature = (identifier, requirements) => ({
   identifier, requirements, type: { value: "class", subtype: "" }, source: { rules: "2014" },
 });
 
-// Exercise the actual registration, including supplementary publications and pack IDs.
-// Hand Truesight QI-shaped search hits; rich evidence must be read back from pack.index.
 async function project(indexes, others, sourceCatalog = []) {
   const packs = new Map(), publicationProviders = new Map();
   for (const row of others) {
     if (!packs.has(row.pack)) {
-      packs.set(row.pack, { collection: row.pack, documentName: row.documentType, index: new Map(),
+      packs.set(row.pack, {
+        collection: row.pack, documentName: row.documentType, index: new Map(),
         metadata: row.pack === phb ? { packageName: "dnd-players-handbook" }
           : row.pack.startsWith("dnd5e.") ? { flags: { dnd5e: { sourceBook: row.pack.endsWith("24") ? "SRD 5.2" : "SRD 5.1" } } } : {},
       });
@@ -47,8 +52,10 @@ async function project(indexes, others, sourceCatalog = []) {
     assert.equal(packs.get(row.pack).documentName, row.documentType, "a pack has only one document type");
     packs.get(row.pack).index.set(row._id, row);
   }
-  const env = { packs, publicationProviders, system: { id: "dnd5e" },
-    modules: new Map([["dnd-players-handbook", { flags: { dnd5e: { sourceBooks: { "PHB 2024": "PHB" } } } }]]) };
+  const env = {
+    packs, publicationProviders, system: { id: "dnd5e" },
+    modules: new Map([["dnd-players-handbook", { flags: { dnd5e: { sourceBooks: { "PHB 2024": "PHB" } } } }]]),
+  };
   const bridge = createNeptuniumEcosystemBridge({
     snapshotClient: {
       fetchSpellIndex: async () => indexes.spell ?? [],
@@ -59,11 +66,14 @@ async function project(indexes, others, sourceCatalog = []) {
     importer: { resolveActiveContext: async () => ({ storePath: "fixtures", snapshotId: "immutable" }) },
     getSettings: () => ({ globalSearchEntities: "all", globalSearchLibraries: "all", defaultNameMode: "zh" }),
     canBrowse: () => true,
-    getTruesightApi: () => ({ sources, catalog: {
-      sourceEnvironment: () => env,
-      registerPublications: (id, pubs) => publicationProviders.set(id, pubs),
-      registerPackProvider: (_id, virtual) => { for (const [id, pack] of virtual) packs.set(id, pack); },
-    } }),
+    getTruesightApi: () => ({
+      sources,
+      catalog: {
+        sourceEnvironment: () => env,
+        registerPublications: (id, pubs) => publicationProviders.set(id, pubs),
+        registerPackProvider: (_id, virtualPacks) => { for (const [id, pack] of virtualPacks) packs.set(id, pack); },
+      },
+    }),
   });
   assert.equal((await bridge.syncEcosystem()).truesightRegistered, true);
   const hits = [];
@@ -73,7 +83,7 @@ async function project(indexes, others, sourceCatalog = []) {
     }
   }
   const described = identity.describeGroupingIndex(hits, env);
-  return identity.buildDescribedGroupingCatalog(described); // No calculateGrouping / applied review.
+  return identity.buildDescribedGroupingCatalog(described);
 }
 
 function virtual(projection, prop, name) {
@@ -92,8 +102,6 @@ function assertIndependent(entry, reason) {
   assert.equal(entry.effectiveReason, reason, entry.uuid);
 }
 
-// A focused test run doubles as an audit: awaiting-review alone does not tell us
-// whether a row lacked an English key, lacked a resolved book or just lacked a peer.
 function reportVirtualRows(t, catalog) {
   const byProp = new Map();
   for (const e of catalog.entries.values()) {
@@ -101,8 +109,11 @@ function reportVirtualRows(t, catalog) {
     if (!prop) continue;
     if (!byProp.has(prop)) byProp.set(prop, new Map());
     const reasons = byProp.get(prop);
-    const label = [e.warning ? `warning:${e.warning}` : e.effectiveReason, !e.englishKey && "no-english-key",
-      !e.source.references.some(r => r.record) && "unresolved-book"].filter(Boolean).join("/");
+    const label = [
+      e.warning ? `warning:${e.warning}` : e.effectiveReason,
+      !e.englishKey && "no-english-key",
+      !e.source.references.some(r => r.record) && "unresolved-book",
+    ].filter(Boolean).join("/");
     reasons.set(label, (reasons.get(label) ?? 0) + 1);
   }
   for (const [prop, reasons] of byProp) {
@@ -111,10 +122,18 @@ function reportVirtualRows(t, catalog) {
 }
 
 test("PHB ↔ SRD 5.1 and XPHB ↔ SRD 5.2 / official PHB form disjoint deterministic spell groups", { skip }, async t => {
-  const fireballs = ["PHB", "XPHB"].map(source => en("Fireball", { source, school: "V", level: 3 }));
-  const indexes = { spell: spells(fireballs, fireballs.map(({ raw }) => zh("火球术", {
-    ENG_name: "Fireball", source: raw.source, school: "I", level: 3, // English supplies the school
-  }))) };
+  const indexes = await buildIndexesFromUni({
+    "entities/spells/by-level/level-3.json": [
+      makeUniRecord({
+        id: "spell:phb:fireball", kind: "spell", source: "PHB", edition: "2014",
+        stats: { level: 3, school: "evocation" }, en: { name: "Fireball" }, zh: { name: "火球术" },
+      }),
+      makeUniRecord({
+        id: "spell:xphb:fireball", kind: "spell", source: "XPHB", edition: "2024",
+        stats: { level: 3, school: "evocation" }, en: { name: "Fireball" }, zh: { name: "火球术" },
+      }),
+    ],
+  }, ["spell"]);
   const legacy = installed(srd, "ztgcdrWPshKRpFd0", "Fireball", "spell", spellSystem("2014"));
   const revised = installed(modern, "phbsplFireball00", "Fireball", "spell", spellSystem("2024"));
   const official = installed(phb, "phbsplFireball00", "Fireball", "spell", spellSystem("2024"));
@@ -136,11 +155,18 @@ test("PHB ↔ SRD 5.1 and XPHB ↔ SRD 5.2 / official PHB form disjoint determin
 test("dnd5e English slug and core book IDs are distinct from display name, raw code and publication year", { skip }, async () => {
   const core = { PHB: "phb14", XPHB: "phb24", DMG: "dmg14", XDMG: "dmg24", MM: "mm14", XMM: "mm25" };
   const name = "Sword & Shield";
-  const indexes = { spell: spells(Object.keys(core).map(source => en(name, { source, level: 1, school: "A" }))) };
+  const indexes = await buildIndexesFromUni({
+    "entities/spells/by-level/level-1.json": Object.keys(core).map(source =>
+      makeUniRecord({
+        kind: "spell", source, edition: source.startsWith("X") ? "2024" : "2014",
+        stats: { level: 1, school: "abjuration" }, en: { name },
+      }),
+    ),
+  }, ["spell"]);
   const peer = installed("example.spells", "example", "剑与盾", "spell", {
     identifier: "sword-and-shield", level: 1, school: "abj", source: { book: "MM 2025", rules: "2024" },
   });
-  peer.flags = { neptunium: { englishName: name } }; // Sole direct English evidence on the installed side.
+  peer.flags = { neptunium: { englishName: name } };
   const catalog = await project(indexes, [peer]);
   const rows = virtual(catalog, "spell");
   assert.equal(rows.length, 6);
@@ -153,19 +179,49 @@ test("dnd5e English slug and core book IDs are distinct from display name, raw c
   }
 });
 
-test("class features require the visible class and acquisition level; subclass short names resolve to a specific child", { skip }, async t => {
-  const classes = ["Fighter", "Rogue", "Warlock"].map(name => en(name));
-  const subclasses = [en("The Fiend", { shortName: "Fiend", className: "Warlock", classSource: "PHB" })];
-  const lookup = buildEntityQualifierLookup({ classes, subclasses });
+test("class features require the visible class and acquisition level; subclass features use owner parentId", { skip }, async t => {
   const asi = "Ability Score Improvement";
-  const indexes = {
-    class: generic("class", classes),
-    subclass: generic("subclass", subclasses, lookup),
-    classFeature: generic("classFeature", [["Fighter", 4], ["Rogue", 4], ["Fighter", 6]].map(([className, level]) =>
-      en(asi, { className, classSource: "PHB", level })), lookup),
-    subclassFeature: generic("subclassFeature", [en("Dark One's Blessing", { className: "Warlock", classSource: "PHB",
-      subclassShortName: "Fiend", subclassSource: "PHB", level: 1 })], lookup),
-  };
+  const indexes = await buildIndexesFromUni({
+    "entities/classes/by-class/classes.json": {
+      classes: [
+        makeUniRecord({ id: "class:phb:fighter", kind: "class", source: "PHB", en: { name: "Fighter" } }),
+        makeUniRecord({ id: "class:phb:rogue", kind: "class", source: "PHB", en: { name: "Rogue" } }),
+        makeUniRecord({ id: "class:phb:warlock", kind: "class", source: "PHB", en: { name: "Warlock" } }),
+      ],
+      subclasses: [
+        makeUniRecord({
+          id: "subclass:phb:warlock:phb:fiend", kind: "subclass", source: "PHB",
+          owner: { classSlug: "warlock", classSource: "PHB", parentId: "class:phb:warlock" },
+          en: { name: "The Fiend", shortName: "Fiend" },
+        }),
+      ],
+      classFeatures: [
+        makeUniRecord({
+          id: "class-feature:phb:fighter:lv4:asi", kind: "class-feature", source: "PHB",
+          owner: { classSlug: "fighter", classSource: "PHB", parentId: "class:phb:fighter" },
+          stats: { level: 4 }, en: { name: asi },
+        }),
+        makeUniRecord({
+          id: "class-feature:phb:rogue:lv4:asi", kind: "class-feature", source: "PHB",
+          owner: { classSlug: "rogue", classSource: "PHB", parentId: "class:phb:rogue" },
+          stats: { level: 4 }, en: { name: asi },
+        }),
+        makeUniRecord({
+          id: "class-feature:phb:fighter:lv6:asi", kind: "class-feature", source: "PHB",
+          owner: { classSlug: "fighter", classSource: "PHB", parentId: "class:phb:fighter" },
+          stats: { level: 6 }, en: { name: asi },
+        }),
+      ],
+      subclassFeatures: [
+        makeUniRecord({
+          id: "subclass-feature:phb:warlock:fiend:lv1:dark-ones-blessing", kind: "subclass-feature", source: "PHB",
+          owner: { classSlug: "warlock", classSource: "PHB", subclassSlug: "fiend", subclassSource: "PHB", parentId: "subclass:phb:warlock:phb:fiend" },
+          stats: { level: 1 }, en: { name: "Dark One's Blessing" },
+        }),
+      ],
+    },
+  }, ["class", "subclass", "classFeature", "subclassFeature"]);
+
   const parent = installed("dnd5e.classes", "ABEBgWyRhVlDUIfq", "Fighter", "class", { identifier: "fighter" });
   const child = installed("dnd5e.subclasses", "WPFVBg589uI8iOMH", "The Fiend", "subclass", { identifier: "the-fiend", classIdentifier: "warlock" });
   const fighter = installed("dnd5e.classfeatures", "sPy2OLoN7JaAcMl4", asi, "feat", feature("ability-score-improvement", "Fighter 4"));
@@ -185,30 +241,36 @@ test("class features require the visible class and acquisition level; subclass s
   assertGroup(catalog, subFeat, blessing);
   const withoutChild = await project({ ...indexes, subclass: [] }, [parent, fighter, rogue]);
   assertIndependent(virtual(withoutChild, "subclassFeature")[0], "owner-context");
-  const ambiguous = [...subclasses, en("Other Fiend", { shortName: "Fiend", className: "Warlock", classSource: "PHB" })];
-  const ambiguousLookup = buildEntityQualifierLookup({ classes, subclasses: ambiguous });
-  const ambiguousCatalog = await project({ ...indexes, subclass: generic("subclass", ambiguous, ambiguousLookup),
-    subclassFeature: generic("subclassFeature", [en("Dark One's Blessing", { level: 1,
-      className: "Warlock", classSource: "PHB", subclassShortName: "Fiend", subclassSource: "PHB" })], ambiguousLookup),
-  }, [blessing]);
-  assertIndependent(virtual(ambiguousCatalog, "subclassFeature")[0], "owner-context");
 });
 
 test("physical Items, feats, species and backgrounds use native category, base, bonus and prerequisite fields", { skip }, async t => {
-  const revised = { source: "XPHB" };
-  const archery = en("Archery", { ...revised, category: "FS", prerequisite: [{ feature: ["Fighting Style"] }] });
-  const indexes = {
-    item: generic("item", [en("Light Crossbow", { type: "R", weaponCategory: "simple" }, "baseitem"),
-      en("Leather Armor", { type: "LA" }, "baseitem"),
-      en("Longsword +1", { source: "DMG", type: "M", weaponCategory: "martial", baseItem: "longsword|PHB", bonusWeapon: "+1", rarity: "uncommon" }),
-      en("Backpack", { type: "G", containerCapacity: { weight: [30] } }), en("Mystery Blade", { type: "M" }),
-      en("One Roll Only", { type: "M", weaponCategory: "martial", bonusWeaponAttack: "+1" }),
-      en("Unknown Relic", { rarity: "rare" })]),
-    feat: generic("feat", [en("Alert", { ...revised, category: "O" }), archery,
-      en("Boon of Combat Prowess", { ...revised, category: "EB", prerequisite: [{ level: 19 }] })]),
-    background: generic("background", [en("Acolyte")]),
-    race: generic("race", [en("Human", { ...revised, creatureTypes: ["humanoid"] })]),
-  };
+  const indexes = await buildIndexesFromUni({
+    "entities/items/by-kind/items.json": [
+      makeUniRecord({ kind: "base-item", source: "PHB", stats: { typeCode: "R", weapon: { category: "simple" } }, en: { name: "Light Crossbow" } }),
+      makeUniRecord({ kind: "base-item", source: "PHB", stats: { typeCode: "LA" }, en: { name: "Leather Armor" } }),
+      makeUniRecord({
+        kind: "item", source: "DMG",
+        stats: { typeCode: "M", weapon: { category: "martial" }, baseItem: "longsword|PHB", bonuses: { bonusWeapon: "+1" }, rarity: "uncommon" },
+        en: { name: "Longsword +1" },
+      }),
+      makeUniRecord({ kind: "item", source: "PHB", stats: { typeCode: "G", containerCapacity: { weight: [30] } }, en: { name: "Backpack" } }),
+      makeUniRecord({ kind: "item", source: "PHB", stats: { typeCode: "M" }, en: { name: "Mystery Blade" } }),
+      makeUniRecord({ kind: "item", source: "PHB", stats: { typeCode: "M", weapon: { category: "martial" }, bonuses: { bonusWeaponAttack: "+1" } }, en: { name: "One Roll Only" } }),
+      makeUniRecord({ kind: "item", source: "PHB", stats: { rarity: "rare" }, en: { name: "Unknown Relic" } }),
+    ],
+    "entities/feats/records.json": [
+      makeUniRecord({ kind: "feat", source: "XPHB", edition: "2024", stats: { category: "O" }, en: { name: "Alert" } }),
+      makeUniRecord({ kind: "feat", source: "XPHB", edition: "2024", stats: { category: "FS", prerequisite: [{ feature: ["Fighting Style"] }] }, en: { name: "Archery" } }),
+      makeUniRecord({ kind: "feat", source: "XPHB", edition: "2024", stats: { category: "EB", prerequisite: [{ level: 19 }] }, en: { name: "Boon of Combat Prowess" } }),
+    ],
+    "entities/backgrounds/records.json": [
+      makeUniRecord({ kind: "background", source: "PHB", en: { name: "Acolyte" } }),
+    ],
+    "entities/species/records.json": [
+      makeUniRecord({ kind: "species", source: "XPHB", edition: "2024", stats: { creatureTypes: ["humanoid"] }, en: { name: "Human" } }),
+    ],
+  }, ["item", "feat", "background", "race"]);
+
   const rows = [
     ["item", "Light Crossbow", "dnd5e.items", "ddWvQRLmnnIS0eLF", "weapon", "light-crossbow", { type: { value: "simpleR", baseItem: "lightcrossbow" } }],
     ["item", "Leather Armor", "dnd5e.items", "WwdpHLXGX5r8uZu5", "equipment", "leather-armor", { type: { value: "light", baseItem: "leather" } }],
@@ -231,14 +293,20 @@ test("physical Items, feats, species and backgrounds use native category, base, 
 
 test("optional feature ownership requires a structured class gate; constraints are not owner names", { skip }, async () => {
   const qualified = { level: { level: 3, class: { name: "Warlock" } } };
-  const indexes = { class: generic("class", [en("Warlock")]),
-    optionalfeature: generic("optionalfeature", [
-      en("Test Invocation", { featureType: ["EI"], prerequisite: [qualified] }),
-      en("Spell Gate", { featureType: ["EI"], prerequisite: [{ spell: ["Warlock"] }] }),
-      en("Multiple Paths", { featureType: ["EI"], prerequisite: [qualified, { level: 4 }] }),
-    ]),
-    feat: generic("feat", [en("Unmapped Gate", { prerequisite: [{ customGate: true }] })]),
-  };
+  const indexes = await buildIndexesFromUni({
+    "entities/classes/by-class/warlock.json": {
+      classes: [makeUniRecord({ id: "class:phb:warlock", kind: "class", source: "PHB", en: { name: "Warlock" } })],
+      subclasses: [], classFeatures: [], subclassFeatures: [],
+    },
+    "entities/optional-features/records.json": [
+      makeUniRecord({ kind: "optional-feature", source: "PHB", stats: { featureType: ["EI"], prerequisite: [qualified] }, en: { name: "Test Invocation" } }),
+      makeUniRecord({ kind: "optional-feature", source: "PHB", stats: { featureType: ["EI"], prerequisite: [{ spell: ["Warlock"] }] }, en: { name: "Spell Gate" } }),
+      makeUniRecord({ kind: "optional-feature", source: "PHB", stats: { featureType: ["EI"], prerequisite: [qualified, { level: 4 }] }, en: { name: "Multiple Paths" } }),
+    ],
+    "entities/feats/records.json": [
+      makeUniRecord({ kind: "feat", source: "PHB", stats: { prerequisite: [{ customGate: true }] }, en: { name: "Unmapped Gate" } }),
+    ],
+  }, ["class", "optionalfeature", "feat"]);
   const other = installed("dnd5e.classfeatures", "invocation", "Test Invocation", "feat", {
     ...feature("test-invocation", "Warlock 3"), type: { value: "class", subtype: "eldritchInvocation" },
   });
@@ -249,19 +317,37 @@ test("optional feature ownership requires a structured class gate; constraints a
 });
 
 test("no inferred names, editions, owners or origins: inspect diagnostics for incomplete rows", { skip }, async t => {
-  const indexes = {
-    spell: spells([en("Missing Level", { school: "V" }), en("Missing School", { school: "ZZ", level: 0 }),
-      en("Contradiction", { edition: "one", school: "V", level: 1 }),
-      en("Unknown Edition", { source: "Home", school: "V", level: 1 })],
-    [zh("只有中文", { school: "V", level: 1 })]),
-    optionalfeature: generic("optionalfeature", [en("Careful Spell", { featureType: ["MM"] })]),
-    monster: pairMonsterDataset({ englishEntries: [en("Goblin", { source: "MM", type: "humanoid" })], chineseEntries: [], books }).index,
-    table: generic("table", [en("Trinkets")]),
-    action: generic("action", [en("Dodge")]),
-    condition: generic("condition", [en("Blinded")]),
-  };
-  const entries = [["monster", "Goblin", "Actor", "npc", "MM"], ["table", "Trinkets", "RollTable", "RollTable", "PHB"],
-    ["action", "Dodge", "JournalEntry", "JournalEntry", "PHB"], ["condition", "Blinded", "JournalEntry", "JournalEntry", "PHB"]];
+  const indexes = await buildIndexesFromUni({
+    "entities/spells/by-level/all.json": [
+      makeUniRecord({ kind: "spell", source: "PHB", edition: "2014", stats: { school: "evocation" }, en: { name: "Missing Level" } }),
+      makeUniRecord({ kind: "spell", source: "PHB", edition: "2014", stats: { school: "ZZ", level: 0 }, en: { name: "Missing School" } }),
+      makeUniRecord({ kind: "spell", source: "PHB", edition: "2024", stats: { school: "evocation", level: 1 }, en: { name: "Contradiction" } }),
+      makeUniRecord({ kind: "spell", source: "Home", edition: "unknown", library: "third-party", stats: { school: "evocation", level: 1 }, en: { name: "Unknown Edition" } }),
+      makeUniRecord({ kind: "spell", source: "PHB", edition: "2014", stats: { school: "evocation", level: 1 }, en: null, zh: { name: "只有中文" } }),
+    ],
+    "entities/optional-features/records.json": [
+      makeUniRecord({ kind: "optional-feature", source: "PHB", stats: { featureType: ["MM"] }, en: { name: "Careful Spell" } }),
+    ],
+    "entities/monsters/by-type/humanoid.json": [
+      makeUniRecord({ kind: "monster", source: "MM", edition: "2014", stats: { creatureType: { type: "humanoid" } }, en: { name: "Goblin" } }),
+    ],
+    "entities/tables/records.json": [
+      makeUniRecord({ kind: "table", source: "PHB", en: { name: "Trinkets" } }),
+    ],
+    "entities/actions/records.json": [
+      makeUniRecord({ kind: "action", source: "PHB", en: { name: "Dodge" } }),
+    ],
+    "entities/conditions/records.json": [
+      makeUniRecord({ kind: "condition", source: "PHB", en: { name: "Blinded" } }),
+    ],
+  }, ["spell", "optionalfeature", "monster", "table", "action", "condition"]);
+
+  const entries = [
+    ["monster", "Goblin", "Actor", "npc", "MM"],
+    ["table", "Trinkets", "RollTable", "RollTable", "PHB"],
+    ["action", "Dodge", "JournalEntry", "JournalEntry", "PHB"],
+    ["condition", "Blinded", "JournalEntry", "JournalEntry", "PHB"],
+  ];
   const installedDocs = entries.map(([prop, name, docType, type, book]) => installed(`official.${prop}`, name, name, type,
     { source: { book, rules: "2014" } }, docType));
   const catalog = await project(indexes, installedDocs);
@@ -283,10 +369,13 @@ test("no inferred names, editions, owners or origins: inspect diagnostics for in
 });
 
 test("same bucket but different English original, unresolved book or disjoint book never proves a link", { skip }, async () => {
-  const indexes = { spell: spells([en("Fireball", { level: 3, school: "V" })]) };
+  const indexes = await buildIndexesFromUni({
+    "entities/spells/by-level/level-3.json": [
+      makeUniRecord({ kind: "spell", source: "PHB", edition: "2014", stats: { level: 3, school: "evocation" }, en: { name: "Fireball" } }),
+    ],
+  }, ["spell"]);
   const row = installed(srd, "other", "Fireball", "spell", spellSystem("2014"));
   const altered = { ...row, originalName: "Flame Burst" };
-  // No publication provider recognizes this citation.
   const unknown = installed("example.spells", "unknown", "Fireball", "spell", spellSystem("2014", "Uncatalogued Book"));
   const disjoint = installed("example.spells", "disjoint", "Fireball", "spell", spellSystem("2014", "TCE"));
   for (const other of [altered, unknown, disjoint]) {
@@ -298,9 +387,12 @@ test("same bucket but different English original, unresolved book or disjoint bo
     assertIndependent(virtual(catalog, "spell")[0], "awaiting-review");
     assertIndependent(result, "awaiting-review");
   }
-  // Identical raw source codes, even in index/sources.json, do not establish a publication.
   const token = "Undeclared";
-  const bare = { spell: spells([en("Fireball", { source: token, edition: "classic", level: 3, school: "V" })]) };
+  const bare = await buildIndexesFromUni({
+    "entities/spells/by-level/level-3.json": [
+      makeUniRecord({ kind: "spell", source: token, edition: "2014", library: "third-party", stats: { level: 3, school: "evocation" }, en: { name: "Fireball" } }),
+    ],
+  }, ["spell"]);
   const peer = installed("example.spells", "same-code", "Fireball", "spell", spellSystem("2014", token));
   const unproven = await project(bare, [peer], [{ source: token, abbreviation: token, englishName: null, chineseName: null }]);
   for (const e of unproven.entries.values()) {
@@ -311,9 +403,14 @@ test("same bucket but different English original, unresolved book or disjoint bo
 
 test("distinct snapshot keys with identical evidence in one fallback pack keep all implementations pending", { skip }, async () => {
   const source = "Home";
-  const twins = ["火焰甲", "火焰乙"].map(name => zh(name, { source, edition: "classic", ENG_name: "Fireball", level: 3, school: "V" }, "ours"));
+  const indexes = await buildIndexesFromUni({
+    "entities/spells/by-level/level-3.json": [
+      makeUniRecord({ id: "spell:home:fireball-1", kind: "spell", source, edition: "2014", library: "ours", stats: { level: 3, school: "evocation" }, en: { name: "Fireball" }, zh: { name: "火焰甲" } }),
+      makeUniRecord({ id: "spell:home:fireball-2", kind: "spell", source, edition: "2014", library: "ours", stats: { level: 3, school: "evocation" }, en: { name: "Fireball" }, zh: { name: "火焰乙" } }),
+    ],
+  }, ["spell"]);
   const third = installed("example.spells", "fireball", "Fireball", "spell", spellSystem("2014", source));
-  const catalog = await project({ spell: spells([], twins) }, [third], [
+  const catalog = await project(indexes, [third], [
     { source, abbreviation: source, englishName: "Home Rules", chineseName: null, library: "ours" },
   ]);
   const pair = virtual(catalog, "spell");

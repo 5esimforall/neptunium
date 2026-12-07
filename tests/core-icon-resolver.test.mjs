@@ -64,6 +64,11 @@ import {
 } from "../module/scripts/domain/origin-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
 import { convertTableRecord } from "../module/scripts/domain/table-journal-converter.mjs";
+import {
+  makeGenericRecordFromShorthand,
+  makeMonsterRecordFromShorthand,
+  makeSpellRecordFromShorthand,
+} from "./helpers/uni-fixture.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const RESOLVER_SRC_PATH = resolve(__dirname, "../module/scripts/domain/core-icon-resolver.mjs");
@@ -212,16 +217,13 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
 
   // Precedence check through convertSpellRecord:
   // 1) Heuristic school SVG when uncurated, opaque name, and no damage/healing/sideData/defaultImg
-  const opaqueSpellRecord = {
-    identity: {
-      key: "spell|brew|unmapped cantrip",
-      prop: "spell",
-      source: "BREW",
-      rulesEdition: "2014",
-      englishName: "Unmapped Cantrip",
-      chineseName: "未知戏法",
-      library: "ours",
-    },
+  const opaqueSpellRecord = makeSpellRecordFromShorthand({
+    id: "spell:brew:unmapped-cantrip",
+    source: "BREW",
+    rulesEdition: "2014",
+    englishName: "Unmapped Cantrip",
+    chineseName: "未知戏法",
+    library: "ours",
     pairingStatus: "bilingual",
     english: {
       name: "Unmapped Cantrip",
@@ -235,24 +237,20 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
     },
     chinese: null,
     sideData: null,
-    auditNotes: [],
-  };
+  });
   assert.equal(
     convertSpellRecord(/** @type {any} */ (opaqueSpellRecord), { snapshotId: "snap-1" }).document.img,
     "systems/dnd5e/icons/svg/schools/evocation.svg",
   );
 
   // 2) Curated official spell (Fireball / 火球术) and bilingual semantic rules beat school SVG
-  const baseSpellRecord = {
-    identity: {
-      key: "spell|phb|fireball",
-      prop: "spell",
-      source: "PHB",
-      rulesEdition: "2014",
-      englishName: "Fireball",
-      chineseName: "火球术",
-      library: "official",
-    },
+  const baseSpellRecord = makeSpellRecordFromShorthand({
+    id: "spell:phb:fireball",
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Fireball",
+    chineseName: "火球术",
+    library: "official",
     pairingStatus: "bilingual",
     english: {
       name: "Fireball",
@@ -266,26 +264,33 @@ test("spell icon resolution covers all 8 schools and enforces 5-tier precedence"
     },
     chinese: null,
     sideData: null,
-    auditNotes: [],
-  };
+  });
   assert.equal(
     convertSpellRecord(/** @type {any} */ (baseSpellRecord), { snapshotId: "snap-1" }).document.img,
     "icons/magic/fire/projectile-fireball-smoke-strong-orange.webp",
   );
 
   const semanticSpell = convertSpellRecord(
-    /** @type {any} */ ({
-      ...baseSpellRecord,
-      identity: {
-        ...baseSpellRecord.identity,
-        key: "spell|kccc|prismatic bolt",
+    /** @type {any} */ (makeSpellRecordFromShorthand({
+      id: "spell:kccc:prismatic-bolt",
+      source: "KCCC",
+      rulesEdition: "2014",
+      library: "third-party",
+      englishName: "Prismatic Bolt",
+      chineseName: "七彩箭",
+      pairingStatus: "bilingual",
+      english: {
+        name: "Prismatic Bolt",
         source: "KCCC",
-        library: "third-party",
-        englishName: "Prismatic Bolt",
-        chineseName: "七彩箭",
+        level: 3,
+        school: "V",
+        time: [{ number: 1, unit: "action" }],
+        range: { type: "point", distance: { type: "feet", amount: 150 } },
+        duration: [{ type: "instant" }],
+        entries: ["8d6 fire damage."],
       },
-      english: { ...baseSpellRecord.english, name: "Prismatic Bolt", source: "KCCC" },
-    }),
+      chinese: null,
+    })),
     { snapshotId: "snap-1" },
   ).document;
   assert.equal(semanticSpell.img, "icons/magic/control/buff-luck-fortune-rainbow.webp");
@@ -518,21 +523,16 @@ test("classes, subclasses, species, backgrounds, and bastion facilities resolve 
 
   // Bastion facility icons via convertFeatureRecord
   const arcaneStudy = convertFeatureRecord(
-    /** @type {any} */ ({
-      identity: {
-        key: "bastion|xdmg|arcane study",
-        prop: "bastion",
-        source: "XDMG",
-        rulesEdition: "2024",
-        englishName: "Arcane Study",
-        chineseName: "奥术书房",
-        library: "official",
-      },
-      pairingStatus: "bilingual",
+    /** @type {any} */ (makeGenericRecordFromShorthand("bastion", {
+      id: "facility:xdmg:arcane-study",
+      source: "XDMG",
+      rulesEdition: "2024",
+      englishName: "Arcane Study",
+      chineseName: "奥术书房",
+      library: "official",
       english: { name: "Arcane Study", source: "XDMG", orders: ["craft"], entries: ["A quiet study."] },
       chinese: { name: "奥术书房", ENG_name: "Arcane Study", source: "XDMG", entries: ["安静的书房。"] },
-      auditNotes: [],
-    }),
+    })),
     { snapshotId: "snap-bastion" },
   ).document;
   assert.equal(arcaneStudy.img, "systems/dnd5e/icons/svg/facilities/craft.svg");
@@ -602,16 +602,13 @@ test("monster natural weapons, differentiated breath weapons, traits, and ecosys
 
   // End-to-end convertMonsterRecord + corpus-linter check
   const whiteDragon = convertMonsterRecord(
-    /** @type {any} */ ({
-      identity: {
-        key: "monster|xmm|adult white dragon",
-        prop: "monster",
-        source: "XMM",
-        rulesEdition: "2024",
-        englishName: "Adult White Dragon",
-        chineseName: "成年白龙",
-        library: "official",
-      },
+    /** @type {any} */ (makeMonsterRecordFromShorthand({
+      id: "monster:xmm:adult-white-dragon",
+      source: "XMM",
+      rulesEdition: "2024",
+      englishName: "Adult White Dragon",
+      chineseName: "成年白龙",
+      library: "official",
       pairingStatus: "bilingual",
       english: {
         name: "Adult White Dragon",
@@ -629,10 +626,7 @@ test("monster natural weapons, differentiated breath weapons, traits, and ecosys
         ],
       },
       chinese: null,
-      legendaryGroup: null,
-      sideData: null,
-      auditNotes: [],
-    }),
+    })),
     { snapshotId: "snap-dragon" },
   ).document;
 
@@ -731,82 +725,98 @@ test("monster natural weapons, differentiated breath weapons, traits, and ecosys
     { document: whiteDragon },
     {
       document: convertItemRecord(
-        /** @type {any} */ ({
-          identity: {
-            key: "item|xdmg|brooch of shielding",
-            prop: "item",
-            source: "XDMG",
-            rulesEdition: "2024",
-            englishName: "Brooch of Shielding",
-            chineseName: "护盾胸针",
-            library: "official",
-          },
+        /** @type {any} */ (makeGenericRecordFromShorthand("item", {
+          id: "item:xdmg:brooch-of-shielding",
+          source: "XDMG",
+          rulesEdition: "2024",
+          englishName: "Brooch of Shielding",
+          chineseName: "护盾胸针",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Brooch of Shielding", source: "XDMG", wondrous: true, rarity: "uncommon", entries: ["Force resistance."] },
           chinese: null,
           sideData: { name: "Brooch of Shielding", source: "XDMG", img: "icons/commodities/treasure/broach-shield-grey.webp" },
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },
     {
       document: convertClassRecord(
-        /** @type {any} */ ({
-          identity: { key: "class|xphb|paladin", prop: "class", source: "XPHB", rulesEdition: "2024", englishName: "Paladin", chineseName: "圣武士", library: "official" },
+        /** @type {any} */ (makeGenericRecordFromShorthand("class", {
+          id: "class:xphb:paladin",
+          source: "XPHB",
+          rulesEdition: "2024",
+          englishName: "Paladin",
+          chineseName: "圣武士",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Paladin", source: "XPHB", hd: { number: 1, faces: 10 }, proficiency: ["wis", "cha"] },
           chinese: null,
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },
     {
       document: convertSubclassRecord(
-        /** @type {any} */ ({
-          identity: { key: "subclass|xphb|paladin:xphb|devotion", prop: "subclass", source: "XPHB", rulesEdition: "2024", englishName: "Oath of Devotion", chineseName: "奉献之誓", library: "official", qualifier: "paladin:xphb" },
+        /** @type {any} */ (makeGenericRecordFromShorthand("subclass", {
+          id: "subclass:xphb:paladin:devotion",
+          source: "XPHB",
+          rulesEdition: "2024",
+          englishName: "Oath of Devotion",
+          chineseName: "奉献之誓",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Oath of Devotion", shortName: "Devotion", className: "Paladin", classSource: "XPHB", source: "XPHB" },
           chinese: null,
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },
     {
       document: convertRaceRecord(
-        /** @type {any} */ ({
-          identity: { key: "race|xphb|tiefling", prop: "race", source: "XPHB", rulesEdition: "2024", englishName: "Tiefling", chineseName: "提夫林", library: "official" },
+        /** @type {any} */ (makeGenericRecordFromShorthand("race", {
+          id: "species:xphb:tiefling",
+          source: "XPHB",
+          rulesEdition: "2024",
+          englishName: "Tiefling",
+          chineseName: "提夫林",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Tiefling", source: "XPHB", size: ["M"], speed: 30 },
           chinese: null,
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },
     {
       document: convertBackgroundRecord(
-        /** @type {any} */ ({
-          identity: { key: "background|xphb|sage", prop: "background", source: "XPHB", rulesEdition: "2024", englishName: "Sage", chineseName: "智者", library: "official" },
+        /** @type {any} */ (makeGenericRecordFromShorthand("background", {
+          id: "background:xphb:sage",
+          source: "XPHB",
+          rulesEdition: "2024",
+          englishName: "Sage",
+          chineseName: "智者",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Sage", source: "XPHB", entries: ["You spent your formative years traveling between manors and monasteries."] },
           chinese: null,
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },
     {
       document: convertTableRecord(
-        /** @type {any} */ ({
-          identity: { key: "table|xphb|trinkets", prop: "table", source: "XPHB", rulesEdition: "2024", englishName: "Trinkets", chineseName: "饰品", library: "official" },
+        /** @type {any} */ (makeGenericRecordFromShorthand("table", {
+          id: "table:xphb:trinkets",
+          source: "XPHB",
+          rulesEdition: "2024",
+          englishName: "Trinkets",
+          chineseName: "饰品",
+          library: "official",
           pairingStatus: "bilingual",
           english: { name: "Trinkets", source: "XPHB", colLabels: ["1d8", "Trinket"], rows: [["1", "A clockwork goldbeetle."], ["2–8", "A tiny silver bell."]] },
           chinese: null,
-          auditNotes: [],
-        }),
+        })),
         { snapshotId: "snap-lint" },
       ).document,
     },

@@ -188,9 +188,23 @@ export function createMonsterTabController(ctx) {
     return localized && localized !== clean ? localized : (rawType || "-");
   };
 
+  /** @type {Readonly<Record<string, string>>} */
+  const SIZE_CODE_ALIASES = {
+    TINY: "T",
+    SMALL: "S",
+    SM: "S",
+    MEDIUM: "M",
+    MED: "M",
+    LARGE: "L",
+    LG: "L",
+    HUGE: "H",
+    GARGANTUAN: "G",
+    GRG: "G",
+  };
   const sizeLabel = (/** @type {string} */ rawSize) => {
     if (!sourceLabel(rawSize)) return t("SourceField.Unknown");
-    const code = rawSize.trim().toUpperCase();
+    const upper = rawSize.trim().toUpperCase();
+    const code = SIZE_CODE_ALIASES[upper] ?? upper;
     const localized = translateCode(t, "Size", code);
     return localized && localized !== code ? localized : (rawSize || "-");
   };

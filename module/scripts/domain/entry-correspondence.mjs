@@ -762,26 +762,74 @@ function hasEquipmentName(name, category) {
   return (category === "weapon" ? STANDARD_WEAPON_REGEXES : STANDARD_ARMOR_REGEXES).some(re => re.test(norm));
 }
 
+/** Map `5etools-uni` ID prefixes (`spell:...`, `base-item:...`, etc.) to Neptunium `EntityType`. */
+const UNI_KEY_PREFIX_TO_ENTITY_TYPE = Object.freeze({
+  spell: "spell",
+  monster: "monster",
+  item: "item",
+  "base-item": "item",
+  "magic-variant": "item",
+  feat: "feat",
+  class: "class",
+  subclass: "subclass",
+  "class-feature": "classFeature",
+  "subclass-feature": "subclassFeature",
+  species: "race",
+  subspecies: "race",
+  race: "race",
+  subrace: "race",
+  background: "background",
+  optfeature: "optionalfeature",
+  "optional-feature": "optionalfeature",
+  optionalfeature: "optionalfeature",
+  action: "action",
+  condition: "condition",
+  disease: "condition",
+  status: "condition",
+  reward: "reward",
+  boon: "reward",
+  cult: "reward",
+  object: "object",
+  vehicle: "vehicle",
+  "vehicle-upgrade": "vehicle",
+  bastion: "bastion",
+  facility: "bastion",
+  deck: "deck",
+  card: "deck",
+  table: "table",
+});
+
 /**
  * Classify a Snapshot `item` entry into a `CorrespondenceCategoryBucket` and indicate whether subtype metadata was explicit.
  * @param {string | null} itemTypeRaw
- * @param {Record<string, unknown> | null} rawObj
+ * @param {Record<string, unknown> | null} statsObj
  * @param {string | null} englishName
  * @returns {{ categoryBucket: CorrespondenceCategoryBucket, hasExplicitSubtype: boolean }}
  */
-function classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName) {
+function classifySnapshotItemBucket(itemTypeRaw, statsObj, englishName) {
   const typeCode = typeof itemTypeRaw === "string"
     ? itemTypeRaw.split("|")[0]?.trim().toUpperCase() ?? ""
     : "";
+  const weaponObj = asInspectableRecord(statsObj?.weapon);
+  const armorObj = asInspectableRecord(statsObj?.armor);
+  const extraObj = asInspectableRecord(statsObj?.extra);
 
   const isWeapon = typeCode === "M"
     || typeCode === "R"
-    || rawObj?.weapon === true
-    || typeof rawObj?.weaponCategory === "string"
-    || typeof rawObj?.dmg1 === "string";
+    || Boolean(weaponObj && (weaponObj.category || weaponObj.dmg1))
+    || statsObj?.weapon === true
+    || typeof statsObj?.weaponCategory === "string"
+    || typeof statsObj?.dmg1 === "string";
   if (isWeapon) return { categoryBucket: "weapon", hasExplicitSubtype: true };
 
-  if (typeCode === "LA" || typeCode === "MA" || typeCode === "HA" || typeCode === "S" || rawObj?.armor === true) {
+  if (
+    typeCode === "LA"
+    || typeCode === "MA"
+    || typeCode === "HA"
+    || typeCode === "S"
+    || Boolean(armorObj && (armorObj.ac != null || armorObj.shield))
+    || statsObj?.armor === true
+  ) {
     return { categoryBucket: "armor", hasExplicitSubtype: true };
   }
 
@@ -793,7 +841,8 @@ function classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName) {
     || typeCode === "WD"
     || typeCode === "FD"
     || typeCode === "EXP"
-    || rawObj?.poison === true
+    || extraObj?.poison === true
+    || statsObj?.poison === true
   ) {
     return { categoryBucket: "consumable", hasExplicitSubtype: true };
   }
@@ -802,7 +851,7 @@ function classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName) {
     return { categoryBucket: "tool", hasExplicitSubtype: true };
   }
 
-  if (typeCode === "CONT" || (rawObj?.containerCapacity && typeof rawObj.containerCapacity === "object")) {
+  if (typeCode === "CONT" || (statsObj?.containerCapacity && typeof statsObj.containerCapacity === "object")) {
     return { categoryBucket: "container", hasExplicitSubtype: true };
   }
 
@@ -811,7 +860,7 @@ function classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName) {
     || typeCode === "RG"
     || typeCode === "RD"
     || typeCode === "SCF"
-    || Boolean(rawObj?.wondrous || rawObj?.reqAttune || rawObj?.staff)
+    || Boolean(statsObj?.wondrous || statsObj?.reqAttune || extraObj?.staff || statsObj?.staff)
   ) {
     return { categoryBucket: "equipment", hasExplicitSubtype: true };
   }
@@ -835,11 +884,11 @@ function classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName) {
  * Map a Snapshot `EntityType` (and item metadata) to `CorrespondenceCategoryBucket`.
  * @param {EntityType} prop
  * @param {string | null} itemTypeRaw
- * @param {Record<string, unknown> | null} rawObj
+ * @param {Record<string, unknown> | null} statsObj
  * @param {string | null} englishName
  * @returns {{ categoryBucket: CorrespondenceCategoryBucket, hasExplicitSubtype: boolean }}
  */
-function resolveSnapshotCategory(prop, itemTypeRaw, rawObj, englishName) {
+function resolveSnapshotCategory(prop, itemTypeRaw, statsObj, englishName) {
   switch (prop) {
     case "spell":
       return { categoryBucket: "spell", hasExplicitSubtype: true };
@@ -875,7 +924,7 @@ function resolveSnapshotCategory(prop, itemTypeRaw, rawObj, englishName) {
     case "deck":
       return { categoryBucket: "deck", hasExplicitSubtype: true };
     case "item":
-      return classifySnapshotItemBucket(itemTypeRaw, rawObj, englishName);
+      return classifySnapshotItemBucket(itemTypeRaw, statsObj, englishName);
     default:
       return { categoryBucket: "unknown", hasExplicitSubtype: false };
   }
@@ -893,14 +942,17 @@ function resolveSnapshotCategory(prop, itemTypeRaw, rawObj, englishName) {
 export function describeSnapshotEntry(input, options = {}) {
   const rec = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (input));
   const identity = asInspectableRecord(rec.identity);
-  const englishRaw = asInspectableRecord(rec.english);
-  const chineseRaw = asInspectableRecord(rec.chinese);
-  const structuralRaw = englishRaw ?? chineseRaw;
-  const inheritsRaw = asInspectableRecord(structuralRaw?.inherits);
+  const uni = asInspectableRecord(rec.uni);
+  const uniMeta = asInspectableRecord(uni?.meta);
+  const uniStats = asInspectableRecord(uni?.stats);
+  const uniText = asInspectableRecord(uni?.text);
+  const enText = asInspectableRecord(uniText?.en);
+  const zhText = asInspectableRecord(uniText?.zh);
+  const uniOwner = asInspectableRecord(uniMeta?.owner);
 
   const key = typeof identity?.key === "string"
     ? identity.key
-    : (typeof rec.key === "string" ? rec.key : null);
+    : (typeof rec.key === "string" ? rec.key : (typeof uni?.id === "string" ? uni.id : null));
 
   /** @type {EntityType} */
   let prop = "item";
@@ -908,6 +960,10 @@ export function describeSnapshotEntry(input, options = {}) {
     prop = /** @type {EntityType} */ (identity.prop);
   } else if (typeof rec.prop === "string") {
     prop = /** @type {EntityType} */ (rec.prop);
+  } else if (key?.includes(":")) {
+    const prefix = key.split(":")[0].toLowerCase();
+    const mapped = UNI_KEY_PREFIX_TO_ENTITY_TYPE[/** @type {keyof typeof UNI_KEY_PREFIX_TO_ENTITY_TYPE} */ (prefix)];
+    if (mapped) prop = mapped;
   } else if (key?.startsWith("spell|") || (typeof rec.school === "string" && typeof rec.level === "number")) {
     prop = "spell";
   } else if (key?.startsWith("monster|") || ("crNumeric" in rec && "cr" in rec)) {
@@ -919,7 +975,7 @@ export function describeSnapshotEntry(input, options = {}) {
   const bucket = typeof rec.bucket === "string" && rec.bucket ? rec.bucket : null;
   const rawSource = typeof identity?.source === "string"
     ? identity.source
-    : (typeof rec.source === "string" ? rec.source : (typeof structuralRaw?.source === "string" ? structuralRaw.source : null));
+    : (typeof rec.source === "string" ? rec.source : (typeof uniMeta?.source === "string" ? uniMeta.source : null));
 
   const sourceCodes = resolveSourceCodes(rawSource, {
     sourceAliasMap: options.sourceAliasMap,
@@ -928,7 +984,7 @@ export function describeSnapshotEntry(input, options = {}) {
 
   const hasExplicitEdition = (identity && typeof identity.rulesEdition === "string")
     || typeof rec.rulesEdition === "string";
-  const rawEdition = /** @type {RulesEdition | undefined} */ (identity?.rulesEdition ?? rec.rulesEdition);
+  const rawEdition = /** @type {RulesEdition | undefined} */ (identity?.rulesEdition ?? rec.rulesEdition ?? uniMeta?.edition);
   /** @type {RulesEdition} */
   const rulesEdition = rawEdition === "2014" || rawEdition === "2024"
     ? rawEdition
@@ -942,9 +998,8 @@ export function describeSnapshotEntry(input, options = {}) {
 
   const englishNameCandidate = identity?.englishName
     ?? rec.englishName
-    ?? (rec.pairingStatus !== "zh-only" && !(chineseRaw && !englishRaw) && typeof rec.name === "string" && !hasCjk(rec.name) ? rec.name : null)
-    ?? (typeof englishRaw?.name === "string" ? englishRaw.name : null)
-    ?? (typeof chineseRaw?.ENG_name === "string" ? chineseRaw.ENG_name : null);
+    ?? (rec.pairingStatus !== "zh-only" && !(zhText && !enText) && typeof rec.name === "string" && !hasCjk(rec.name) ? rec.name : null)
+    ?? (typeof enText?.name === "string" ? enText.name : null);
   const englishName = typeof englishNameCandidate === "string" && englishNameCandidate.trim()
     ? englishNameCandidate.trim()
     : null;
@@ -952,7 +1007,7 @@ export function describeSnapshotEntry(input, options = {}) {
   const chineseNameCandidate = identity?.chineseName
     ?? rec.chineseName
     ?? (typeof rec.name === "string" && hasCjk(rec.name) ? rec.name : null)
-    ?? (typeof chineseRaw?.name === "string" ? chineseRaw.name : null);
+    ?? (typeof zhText?.name === "string" ? zhText.name : null);
   const chineseName = typeof chineseNameCandidate === "string" && chineseNameCandidate.trim()
     ? chineseNameCandidate.trim()
     : null;
@@ -966,28 +1021,25 @@ export function describeSnapshotEntry(input, options = {}) {
 
   const itemTypeRaw = typeof rec.itemType === "string"
     ? rec.itemType
-    : (typeof structuralRaw?.type === "string"
-      ? structuralRaw.type
-      : (typeof inheritsRaw?.type === "string" ? inheritsRaw.type : null));
+    : (typeof uniStats?.typeCode === "string" ? uniStats.typeCode : null);
 
   const { categoryBucket, hasExplicitSubtype } = resolveSnapshotCategory(
     prop,
     itemTypeRaw,
-    structuralRaw,
+    uniStats,
     englishName,
   );
 
   // Owner context (`classIdentifier`, `subclassShortName`, `level`)
   const qualCtx = parseSnapshotQualifierContext(prop, qualifier);
   const owner = rec.featureOwner && typeof rec.featureOwner === "object" ? /** @type {Record<string,unknown>} */ (rec.featureOwner) : null;
-  const directClass = normalizeClassIdentifier(owner ? owner.className : rec.classIdentifier ?? rec.className ?? structuralRaw?.className);
-  // Old qualifiers can encode a translated slug. A single Chinese side or explicit owner is authoritative.
-  const allowQualifierName = !owner && rec.pairingStatus !== "zh-only" && !(chineseRaw && !englishRaw);
+  const directClass = normalizeClassIdentifier(owner ? owner.className : rec.classIdentifier ?? rec.className ?? uniOwner?.classSlug);
+  const allowQualifierName = !owner && rec.pairingStatus !== "zh-only" && !(zhText && !enText);
   const directSub = prop === "subclassFeature"
-    ? normalizeSubclassShortKey(rec.subclassShortName ?? structuralRaw?.subclassShortName)
+    ? normalizeSubclassShortKey(owner?.subclassName ?? rec.subclassShortName ?? uniOwner?.subclassSlug)
     : null;
   const rawFeatLevel = prop !== "spell"
-    ? (typeof rec.level === "number" ? rec.level : (typeof structuralRaw?.level === "number" ? structuralRaw.level : null))
+    ? (typeof rec.level === "number" ? rec.level : (typeof uniStats?.level === "number" ? uniStats.level : null))
     : null;
   const featLevel = typeof rawFeatLevel === "number" && Number.isInteger(rawFeatLevel) && rawFeatLevel >= 0
     ? rawFeatLevel
@@ -1001,17 +1053,17 @@ export function describeSnapshotEntry(input, options = {}) {
   };
 
   // Invariants for spell and monster references.
-  const rawSpellLevel = prop === "spell" && !rec.levelUnknown
+  const rawSpellLevel = prop === "spell"
     ? (typeof rec.spellLevel === "number"
       ? rec.spellLevel
-      : (typeof rec.level === "number" ? rec.level : (typeof structuralRaw?.level === "number" ? structuralRaw.level : null)))
+      : (typeof rec.level === "number" ? rec.level : (typeof uniStats?.level === "number" ? uniStats.level : null)))
     : null;
   const spellLevel = typeof rawSpellLevel === "number" && Number.isInteger(rawSpellLevel) && rawSpellLevel >= 0 ? rawSpellLevel : null;
 
   const crNumeric = prop === "monster"
     ? (typeof rec.crNumeric === "number" && Number.isFinite(rec.crNumeric)
       ? rec.crNumeric
-      : parseNumericCr(rec.cr ?? structuralRaw?.cr))
+      : parseNumericCr(rec.cr ?? uniStats?.cr))
     : null;
 
   /** @type {EntryInvariants} */

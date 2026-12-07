@@ -1,17 +1,35 @@
 // @ts-check
 
-import { compareCodePoints, normalizeKeyPart } from "./identity.mjs";
+import { compareCodePoints, mapUniOriginToLibrary, normalizeKeyPart } from "./identity.mjs";
 import { OFFICIAL_SOURCE_ENTRIES } from "./official-sources.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').LibraryKind} LibraryKind */
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsBookMeta} Raw5etoolsBookMeta */
-/** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSourceMeta} Raw5etoolsSourceMeta */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniCatalogSource} UniCatalogSource */
+/** @typedef {import('../../../types/fiveetools.d.ts').UniVocabularies} UniVocabularies */
+/** @typedef {import('../../../types/snapshot.d.ts').BrewSpellSchools} BrewSpellSchools */
 /** @typedef {import('../../../types/snapshot.d.ts').ResolvedSourceDisplay} ResolvedSourceDisplay */
 /** @typedef {import('../../../types/snapshot.d.ts').SourceCatalogEntry} SourceCatalogEntry */
-/** @typedef {import('../../../types/snapshot.d.ts').BrewSpellSchools} BrewSpellSchools */
 
-const HAN_SCRIPT_RE = /\p{Script=Han}/u;
 const ZH_LOCALE_RE = /^(?:zh|cn)(?:$|[-_])/i;
+
+const STANDARD_SCHOOL_IDS = new Set([
+  "abjuration",
+  "conjuration",
+  "divination",
+  "enchantment",
+  "evocation",
+  "illusion",
+  "necromancy",
+  "transmutation",
+  "a",
+  "c",
+  "d",
+  "e",
+  "v",
+  "i",
+  "n",
+  "t",
+]);
 
 /**
  * Pick a deterministic non-empty string when two values collide across input ordering.
@@ -28,8 +46,8 @@ function pickDeterministicText(current, candidate) {
 }
 
 /**
- * Normalize a brew `_meta.spellSchools` map (`{ TP: { full, short, color } }`) to its named codes, sorted by code.
- * Entries without a code or a full name are dropped; `null` when nothing remains.
+ * Normalize a brew `spellSchools` map (`{ key: { full, short } }`) to its named entries, sorted by key.
+ * Entries without a key or a full name are dropped; `null` when nothing remains.
  * @param {unknown} raw
  * @returns {BrewSpellSchools | null}
  */
@@ -52,7 +70,7 @@ export function normalizeBrewSpellSchools(raw) {
 }
 
 /**
- * Name a homebrew spell school as declared by the brew file of `source`, or `null` when it declares none.
+ * Name a homebrew spell school declared for `source`, or `null` when absent.
  * @param {ReadonlyMap<string, SourceCatalogEntry> | null | undefined} lookup
  * @param {string | null | undefined} source
  * @param {string} code
@@ -61,25 +79,9 @@ export function normalizeBrewSpellSchools(raw) {
 export function lookupBrewSpellSchoolName(lookup, source, code) {
   const key = normalizeKeyPart(source);
   if (!lookup || !key || !code) return null;
-  return lookup.get(key)?.spellSchools?.[code]?.full ?? null;
-}
-
-/**
- * Merge brew spell school maps, keeping the code-point-first full name per code so builds are deterministic.
- * @param {BrewSpellSchools | null | undefined} current
- * @param {BrewSpellSchools | null | undefined} candidate
- * @returns {BrewSpellSchools | null}
- */
-function mergeBrewSpellSchools(current, candidate) {
-  if (!current) return candidate ?? null;
-  if (!candidate) return current;
-  /** @type {Record<string, { full: string, short: string | null }>} */
-  const merged = { ...current };
-  for (const [code, def] of Object.entries(candidate)) {
-    const prev = merged[code];
-    if (!prev || compareCodePoints(def.full, prev.full) < 0) merged[code] = def;
-  }
-  return normalizeBrewSpellSchools(merged);
+  const schools = lookup.get(key)?.spellSchools;
+  if (!schools) return null;
+  return schools[code]?.full ?? schools[code.toLowerCase()]?.full ?? null;
 }
 
 /**
@@ -268,21 +270,21 @@ export function sourceSearchTokens(rawSource, lookup) {
 }
 
 /**
- * Build a deterministic, snapshot-scoped `index/sources.json` catalog covering all sources
- * referenced by the snapshot's spell and monster indexes.
+ * Build a deterministic, snapshot-scoped `index/sources.json` directly from `5etools-uni`'s
+ * `catalog/sources.json` and `catalog/vocabularies.json`.
  * @param {{
  *   usedSources: Iterable<{ source: string, library?: LibraryKind }>,
- *   englishBooks?: readonly Raw5etoolsBookMeta[],
- *   chineseBooks?: readonly Raw5etoolsBookMeta[],
- *   sourceMetas?: readonly { sourceMeta: Raw5etoolsSourceMeta, library?: LibraryKind, spellSchools?: BrewSpellSchools | null }[],
+ *   catalogSources?: readonly UniCatalogSource[],
+ *   vocabularies?: UniVocabularies | null,
+ *   customSchoolsBySource?: ReadonlyMap<string, ReadonlySet<string>> | null,
  * }} params
  * @returns {SourceCatalogEntry[]}
  */
 export function buildSnapshotSourceCatalog({
   usedSources,
-  englishBooks = [],
-  chineseBooks = [],
-  sourceMetas = [],
+  catalogSources = [],
+  vocabularies = null,
+  customSchoolsBySource = null,
 }) {
   /** @type {Map<string, SourceCatalogEntry>} */
   const officialMap = new Map();
@@ -291,44 +293,36 @@ export function buildSnapshotSourceCatalog({
     if (key) officialMap.set(key, entry);
   }
 
-  /** @type {Map<string, { name: string | null, engName: string | null }>} */
-  const enBookMap = new Map();
-  for (const book of englishBooks) {
-    const key = normalizeKeyPart(book?.source);
-    if (!key) continue;
-    const prev = enBookMap.get(key);
-    enBookMap.set(key, {
-      name: pickDeterministicText(prev?.name, book?.name),
-      engName: pickDeterministicText(prev?.engName, book?.ENG_name),
-    });
+  /** @type {Map<string, UniCatalogSource>} */
+  const uniSourceMap = new Map();
+  for (const entry of catalogSources) {
+    const key = normalizeKeyPart(entry?.id);
+    if (key && !uniSourceMap.has(key)) {
+      uniSourceMap.set(key, entry);
+    }
   }
 
-  /** @type {Map<string, { name: string | null, engName: string | null }>} */
-  const zhBookMap = new Map();
-  for (const book of chineseBooks) {
-    const key = normalizeKeyPart(book?.source);
-    if (!key) continue;
-    const prev = zhBookMap.get(key);
-    zhBookMap.set(key, {
-      name: pickDeterministicText(prev?.name, book?.name),
-      engName: pickDeterministicText(prev?.engName, book?.ENG_name),
-    });
-  }
-
-  /** @type {Map<string, { abbreviation: string | null, full: string | null, library?: LibraryKind, spellSchools: BrewSpellSchools | null }>} */
-  const metaMap = new Map();
-  for (const item of sourceMetas) {
-    const meta = item?.sourceMeta;
-    const key = normalizeKeyPart(meta?.json);
-    if (!key) continue;
-    const prev = metaMap.get(key);
-    const lib = normalizeLibraryKind(item?.library);
-    metaMap.set(key, {
-      abbreviation: pickDeterministicText(prev?.abbreviation, meta?.abbreviation),
-      full: pickDeterministicText(prev?.full, meta?.full),
-      library: normalizeLibraryKind(pickDeterministicText(prev?.library, lib)),
-      spellSchools: mergeBrewSpellSchools(prev?.spellSchools, item?.spellSchools),
-    });
+  /** @type {Map<string, { full: string, short: string | null }>} */
+  const customSchoolDefs = new Map();
+  const rawSchools = vocabularies?.spellSchools;
+  if (rawSchools && typeof rawSchools === "object") {
+    for (const [schoolId, def] of Object.entries(rawSchools)) {
+      if (!def || typeof def !== "object") continue;
+      if (STANDARD_SCHOOL_IDS.has(schoolId.toLowerCase())) continue;
+      const full = (typeof def.zh === "string" && def.zh.trim())
+        || (typeof def.en === "string" && def.en.trim())
+        || schoolId.trim();
+      if (!full) continue;
+      const short = (typeof def.short_zh === "string" && def.short_zh.trim())
+        || (typeof def.short_en === "string" && def.short_en.trim())
+        || (typeof def.code === "string" && def.code.trim())
+        || null;
+      customSchoolDefs.set(schoolId, { full, short });
+      customSchoolDefs.set(schoolId.toLowerCase(), { full, short });
+      if (typeof def.code === "string" && def.code.trim()) {
+        customSchoolDefs.set(def.code.trim(), { full, short });
+      }
+    }
   }
 
   /** @type {Map<string, { source: string, library?: LibraryKind }>} */
@@ -353,36 +347,41 @@ export function buildSnapshotSourceCatalog({
   /** @type {SourceCatalogEntry[]} */
   const catalog = [];
   for (const [key, used] of uniqueUsed.entries()) {
+    const uniSource = uniSourceMap.get(key);
     const official = officialMap.get(key);
-    const enBook = enBookMap.get(key);
-    const zhBook = zhBookMap.get(key);
-    const meta = metaMap.get(key);
 
-    const metaFull = meta?.full?.trim() || "";
-    const brewChineseName = metaFull && HAN_SCRIPT_RE.test(metaFull) ? metaFull : null;
-    const brewEnglishName = metaFull && !HAN_SCRIPT_RE.test(metaFull) ? metaFull : null;
-
-    const abbreviation = meta?.abbreviation?.trim()
+    const source = uniSource?.id?.trim() || used.source;
+    const abbreviation = uniSource?.abbreviation?.trim()
       || official?.abbreviation
-      || used.source;
-    const chineseName = brewChineseName
-      || zhBook?.name
+      || source;
+    const chineseName = (typeof uniSource?.title?.zh === "string" && uniSource.title.zh.trim())
       || official?.chineseName
       || null;
-    const englishName = enBook?.name
-      || zhBook?.engName
-      || brewEnglishName
+    const englishName = (typeof uniSource?.title?.en === "string" && uniSource.title.en.trim())
       || official?.englishName
       || null;
-    const library = used.library ?? meta?.library ?? official?.library;
+    const library = used.library
+      ?? (uniSource ? mapUniOriginToLibrary(null, uniSource) : undefined)
+      ?? official?.library;
+
+    /** @type {Record<string, { full: string, short: string | null }>} */
+    const sourceSchools = {};
+    const usedSchoolCodes = customSchoolsBySource?.get(key);
+    if (usedSchoolCodes) {
+      for (const code of usedSchoolCodes) {
+        const def = customSchoolDefs.get(code) ?? customSchoolDefs.get(code.toLowerCase());
+        if (def) sourceSchools[code] = def;
+      }
+    }
+    const normalizedSchools = normalizeBrewSpellSchools(sourceSchools);
 
     catalog.push({
-      source: used.source,
+      source,
       abbreviation,
       chineseName,
       englishName,
       ...(library ? { library } : {}),
-      ...(meta?.spellSchools ? { spellSchools: meta.spellSchools } : {}),
+      ...(normalizedSchools ? { spellSchools: normalizedSchools } : {}),
     });
   }
 

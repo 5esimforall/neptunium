@@ -20,7 +20,6 @@ import type {
   GenericEntityShardRecord,
   MonsterIndexEntry,
   MonsterShardRecord,
-  PairingAuditRow,
   SnapshotBuildProgress,
   SnapshotManifest,
   SnapshotStoreRegistry,
@@ -961,6 +960,7 @@ export interface Dnd5eNpcDocumentData {
 export interface MonsterSpellReference {
   englishName: string;
   source: string | null;
+  spellKey?: string | null;
   method: "spell" | "innate" | "atwill";
   prepared: number;
   usesMax: string;
@@ -1056,7 +1056,6 @@ export interface SnapshotClient {
     key: string,
     bucket: string,
   ): Promise<GenericEntityShardRecord | null>;
-  fetchAuditCsv?(storePath: string, snapshotId: string): Promise<PairingAuditRow[]>;
   getShardCacheStats?(): LruCacheStats;
 }
 
@@ -1179,14 +1178,15 @@ export interface DirectoryHandleLike {
   }>;
 }
 
-export interface ChineseSourceSelectionSummary {
+export interface CorpusSourceSelectionSummary {
   valid: boolean;
   label: string;
   rootPrefix: string;
-  hasSiteZip: boolean;
-  hasBrewManifest: boolean;
-  brewFileCount: number;
-  oursFileCount: number;
+  hasSourcesCatalog: boolean;
+  hasVocabularies: boolean;
+  hasFoundryIntegrations: boolean;
+  entityFileCount: number;
+  recipeFileCount: number;
   totalFiles: number;
 }
 
@@ -1210,24 +1210,11 @@ export interface FoundryFilePickerLike {
   ): Promise<unknown>;
 }
 
-export interface SnapshotAuditSummary {
-  snapshotId: string;
-  manifest: SnapshotManifest;
-  rows: PairingAuditRow[];
-  byStatus: Record<string, number>;
-  byProp: Record<string, number>;
-  byReason: Record<string, number>;
-}
-
 export interface BrowserSnapshotBuildOptions {
   snapshotId: string;
   entityTypes?: readonly EntityType[] | "all";
-  chineseFiles?: Iterable<BrowserFileLike> | null;
-  chineseDirHandle?: DirectoryHandleLike | null;
-  englishMode?: "offline" | "local-zip" | "github";
-  englishZipFile?: BrowserFileLike | null;
-  englishRepo?: string;
-  englishRev?: string;
+  corpusFiles?: Iterable<BrowserFileLike> | null;
+  corpusDirHandle?: DirectoryHandleLike | null;
   activate?: boolean;
   onProgress?: (progress: SnapshotBuildProgress) => void;
 }
@@ -1238,7 +1225,6 @@ export interface BrowserSnapshotBuildResult {
   warnings: SourceWarning[];
   totalFiles: number;
   totalBytes: number;
-  auditCount: number;
 }
 
 export interface SnapshotManager {
@@ -1247,7 +1233,6 @@ export interface SnapshotManager {
   archiveSnapshot(snapshotId: string): Promise<SnapshotStoreRegistry>;
   unarchiveSnapshot(snapshotId: string): Promise<SnapshotStoreRegistry>;
   syncActiveInRegistry(snapshotId: string): Promise<boolean>;
-  inspectSnapshotAudit(snapshotId: string): Promise<SnapshotAuditSummary>;
 }
 
 export interface GenericItemConversionOptions {
@@ -1610,7 +1595,6 @@ export interface NeptuniumModuleApi {
   buildSnapshot?(options: BrowserSnapshotBuildOptions): Promise<BrowserSnapshotBuildResult>;
   archiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
   unarchiveSnapshot?(snapshotId: string): Promise<SnapshotStoreRegistry>;
-  inspectSnapshotAudit?(snapshotId: string): Promise<SnapshotAuditSummary>;
   searchSpells(filter?: SpellIndexFilter): Promise<SpellIndexEntry[]>;
   previewSpell(key: string, options?: Partial<SpellConversionOptions> & ItemPreparationOptions): Promise<SpellPreviewResult>;
   importSpell(key: string, targetId?: string, options?: Partial<SpellConversionOptions> & ItemAssemblyOptions): Promise<unknown>;

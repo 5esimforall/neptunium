@@ -720,25 +720,7 @@ export function createNeptuniumBrowserClass(deps) {
         panel.setAttribute("aria-labelledby", tabButtons[tab].id);
       }
 
-      const conflictNote = el("div", null, "np-conflict-note");
-      const conflictButton = /** @type {HTMLButtonElement} */ (el("button", t("Snapshot.InspectAuditButton"), "np-btn np-btn-secondary"));
-      conflictButton.type = "button";
-      createBusyControls(busy).bind(conflictButton);
-      conflictButton.onclick = () => {
-        if (!resolvedSnapshotId || busy.active) return;
-        showTopTab("snapshots");
-        void snapshotsTab.openAuditInspector(resolvedSnapshotId, "excluded");
-      };
-      const conflictCount = el("span");
-      conflictNote.append(conflictCount, conflictButton);
-      conflictNote.hidden = true;
-      /**
-       * Audit summary of the active snapshot (conflicting, skipped, or uncounted records), or `null` when its audit
-       * has nothing to report. It belongs to the management view: the note shows only with the management tabs.
-       * @type {string | null}
-       */
-      let auditNotice = null;
-      root.append(header, errorBanner, conflictNote, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
+      root.append(header, errorBanner, ...BROWSER_TOP_TABS.map(tab => tabPanels[tab]));
 
       const renderAll = () => {
         if (!isTabAvailable(this._activeTab)) this._activeTab = "spells";
@@ -750,9 +732,8 @@ export function createNeptuniumBrowserClass(deps) {
         managementGroup.hidden = !managementOpen;
         snapshotPill.hidden = !managementOpen;
         reloadBtn.hidden = !managementOpen;
-        conflictNote.hidden = !managementOpen || auditNotice === null;
-        // While the management tabs are closed, the More toggle marks snapshot state that needs attention.
-        const managementNotice = resolvedSnapshotId ? auditNotice : t("Snapshot.None");
+        // While the management tabs are closed, the More toggle marks when no snapshot is active.
+        const managementNotice = resolvedSnapshotId ? null : t("Snapshot.None");
         moreBtn.setAttribute("aria-expanded", String(managementOpen));
         moreBtn.dataset.tooltip = managementOpen ? t("Browser.MoreClose") : (managementNotice ?? t("Browser.More"));
         if (managementNotice && !managementOpen) moreBtn.dataset.attention = "true";
@@ -863,7 +844,6 @@ export function createNeptuniumBrowserClass(deps) {
 
           registryState = nextRegistry;
           resolvedSnapshotId = ctx.snapshotId;
-          auditNotice = null;
           sourceCatalog = createSourceCatalogLookup([]);
           /** @type {SpellIndexEntry[]} */
           let spellEntries = [];
@@ -874,18 +854,6 @@ export function createNeptuniumBrowserClass(deps) {
             try {
               const manifest = await snapshotClient.fetchManifest(ctx.storePath, resolvedSnapshotId);
               if (currentLoadSeq !== loadSeq) return;
-              const conflicts = manifest.counts?.conflicts ?? 0;
-              const skipped = manifest.counts?.skipped ?? 0;
-              const legacy = manifest.indexFactsVersion !== 1;
-              auditNotice = conflicts || skipped || (legacy && snapshotManager)
-                ? [
-                  conflicts ? tf("Snapshot.ConflictNotice", { count: conflicts }) : "",
-                  skipped ? tf("Snapshot.SkippedNotice", { count: skipped }) : "",
-                  legacy && !skipped ? t("Snapshot.LegacyAuditHint") : "",
-                ].filter(Boolean).join(" ")
-                : null;
-              conflictCount.textContent = auditNotice ?? "";
-              conflictButton.hidden = !snapshotManager;
               const targetId = manifest.id ?? resolvedSnapshotId;
               const [entries, mEntries, sourceEntries] = await Promise.allSettled([
                 snapshotClient.fetchSpellIndex(ctx.storePath, targetId),

@@ -14,6 +14,7 @@ import { preserveNeptuniumFlagsOnUpdate } from "../module/scripts/domain/metadat
 import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-app.mjs";
 import { createExternalHandover } from "../module/scripts/runtime/external-handover.mjs";
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
+import { makeGenericRecordFromShorthand, makeSpellRecordFromShorthand, makeV2Manifest } from "./helpers/uni-fixture.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");
@@ -30,16 +31,13 @@ function makeSpellRecord({
   damageFormula = null,
 } = {}) {
   const key = `spell|${source.toLowerCase()}|${englishName.toLowerCase()}`;
-  return {
-    identity: {
-      key,
-      prop: "spell",
-      source,
-      rulesEdition,
-      englishName,
-      chineseName,
-      library: "official",
-    },
+  return makeSpellRecordFromShorthand({
+    id: key,
+    source,
+    rulesEdition,
+    englishName,
+    chineseName,
+    library: "official",
     pairingStatus: "bilingual",
     english: {
       name: englishName,
@@ -61,7 +59,7 @@ function makeSpellRecord({
       school,
       entries: ["法术中文说明。"],
     },
-  };
+  });
 }
 
 function createRecipeFixtureSnapshotClient() {
@@ -103,17 +101,17 @@ function createRecipeFixtureSnapshotClient() {
     pairingStatus: r.pairingStatus,
     englishName: r.identity.englishName,
     chineseName: r.identity.chineseName,
-    level: r.english.level,
-    school: r.english.school,
+    level: r.uni.stats.level,
+    school: r.uni.stats.school,
   }));
 
   return {
     clearCache() {},
     async fetchRegistry() {
-      return { ok: true, storePath: "neptunium-snapshots", registry: { activeSnapshotId: "snap-1", snapshots: [] } };
+      return { ok: true, storePath: "neptunium-snapshots", registry: { schemaVersion: 2, activeSnapshotId: "snap-1", snapshots: [] } };
     },
     async fetchManifest() {
-      return { schemaVersion: 1, snapshotId: "snap-1", counts: { spells: spellIndex.length } };
+      return makeV2Manifest({ id: "snap-1", counts: { total: spellIndex.length, bilingual: spellIndex.length, enOnly: 0, zhOnly: 0, withSideData: 0 } });
     },
     async fetchSourceCatalog() {
       return [
@@ -740,34 +738,28 @@ test("managed dependency Items exclude external automation; a background binds t
     preferExternalAutomationOnImport: "player-and-standalone",
   };
 
-  const bgRecord = {
-    identity: {
-      key: "background|phb|acolyte",
-      prop: "background",
-      source: "PHB",
-      rulesEdition: "2014",
-      englishName: "Acolyte",
-      chineseName: "侍僧",
-      library: "official",
-    },
+  const bgRecord = makeGenericRecordFromShorthand("background", {
+    id: "background|phb|acolyte",
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Acolyte",
+    chineseName: "侍僧",
+    library: "official",
     pairingStatus: "bilingual",
     english: { name: "Acolyte", source: "PHB", feats: [{ "shelter of the faithful|phb": true }], entries: ["Temple servant."] },
     chinese: { name: "侍僧", source: "PHB", entries: ["神殿侍从。"] },
-  };
-  const featRecord = {
-    identity: {
-      key: "feat|phb|shelter of the faithful",
-      prop: "feat",
-      source: "PHB",
-      rulesEdition: "2014",
-      englishName: "Shelter of the Faithful",
-      chineseName: "信徒庇护所",
-      library: "official",
-    },
+  });
+  const featRecord = makeGenericRecordFromShorthand("feat", {
+    id: "feat|phb|shelter of the faithful",
+    source: "PHB",
+    rulesEdition: "2014",
+    englishName: "Shelter of the Faithful",
+    chineseName: "信徒庇护所",
+    library: "official",
     pairingStatus: "bilingual",
     english: { name: "Shelter of the Faithful", source: "PHB", entries: ["Free healing."] },
     chinese: { name: "信徒庇护所", source: "PHB", entries: ["免费治疗。"] },
-  };
+  });
 
   /** @type {Array<{ name: string, ctx: Record<string, unknown> }>} */
   const createdCalls = [];
@@ -780,15 +772,11 @@ test("managed dependency Items exclude external automation; a background binds t
       clearCache() {},
       async fetchRegistry() { return { ok: true, registry: { activeSnapshotId: "snap-deps", snapshots: [] } }; },
       async fetchManifest() {
-        return {
-          schemaVersion: 1,
+        return makeV2Manifest({
           id: "snap-deps",
-          createdAt: "2026-12-03T00:00:00.000Z",
           entityTypes: ["background", "feat"],
-          contentHash: "b".repeat(64),
-          sources: { english: { kind: "none" }, chinese: { kind: "local" } },
-          counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, conflicts: 0, withSideData: 0 },
-        };
+          counts: { total: 2, bilingual: 2, enOnly: 0, zhOnly: 0, withSideData: 0 },
+        });
       },
       async fetchSourceCatalog() { return []; },
       async fetchSpellIndex() { return []; },

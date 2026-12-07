@@ -18,25 +18,25 @@ import {
 import { ZH_SKILL_TO_CODE } from "../../module/scripts/domain/origin-converter.mjs";
 
 /**
- * @typedef {object} SiteTermEntry
+ * @typedef {object} UniTermEntry
  * @property {string} [phb]
  * @property {string} [xphb]
  * @property {string} preferred
  */
 
 /**
- * @typedef {object} SiteZipTerms
- * @property {Record<string, SiteTermEntry>} conditions
- * @property {Record<string, SiteTermEntry>} skills
- * @property {Record<string, SiteTermEntry>} actions
- * @property {Record<string, SiteTermEntry>} variantRules
+ * @typedef {object} UniCorpusTerms
+ * @property {Record<string, UniTermEntry>} conditions
+ * @property {Record<string, UniTermEntry>} skills
+ * @property {Record<string, UniTermEntry>} actions
+ * @property {Record<string, UniTermEntry>} variantRules
  */
 
 /**
  * @typedef {object} TerminologyMismatch
  * @property {string} category
  * @property {string} key
- * @property {"5e_chn" | "5etools-site.zip" | "internal"} source
+ * @property {"5e_chn" | "5etools-uni" | "internal"} source
  * @property {string} referenceKey
  * @property {string} expected
  * @property {string} actual
@@ -44,7 +44,7 @@ import { ZH_SKILL_TO_CODE } from "../../module/scripts/domain/origin-converter.m
 
 /**
  * @typedef {object} MissingReferenceKey
- * @property {"5e_chn" | "5etools-site.zip"} source
+ * @property {"5e_chn" | "5etools-uni"} source
  * @property {string} category
  * @property {string} key
  * @property {string} referenceKey
@@ -54,7 +54,7 @@ import { ZH_SKILL_TO_CODE } from "../../module/scripts/domain/origin-converter.m
  * @typedef {object} TerminologyAuditReport
  * @property {boolean} ok
  * @property {number} checkedCount
- * @property {{ dnd5eCn: boolean, siteZip: boolean, internal: boolean }} sourcesChecked
+ * @property {{ dnd5eCn: boolean, uniCorpus: boolean, internal: boolean }} sourcesChecked
  * @property {TerminologyMismatch[]} mismatches
  * @property {MissingReferenceKey[]} missingReferenceKeys
  */
@@ -199,20 +199,22 @@ export function flattenLocalizationTree(rawObj, prefix = "", out = {}) {
 }
 
 /**
- * Index 5etools PHB/XPHB rows by lowercased `ENG_name`.
- * @param {readonly Record<string, any>[] | undefined} rows
- * @returns {Record<string, SiteTermEntry>}
+ * Index `5etools-uni` PHB/XPHB records by lowercased English name (`text.en.name`).
+ * @param {readonly Record<string, any>[] | null | undefined} rows
+ * @param {string} [expectedKind]
+ * @returns {Record<string, UniTermEntry>}
  */
-function indexSiteEntries(rows) {
-  /** @type {Record<string, SiteTermEntry>} */
+function indexUniTermRecords(rows, expectedKind) {
+  /** @type {Record<string, UniTermEntry>} */
   const out = {};
   if (!Array.isArray(rows)) return out;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
-    const src = typeof row.source === "string" ? row.source.trim().toUpperCase() : "";
+    if (expectedKind && row.kind !== expectedKind) continue;
+    const src = typeof row.meta?.source === "string" ? row.meta.source.trim().toUpperCase() : "";
     if (src !== "PHB" && src !== "XPHB") continue;
-    const eng = typeof row.ENG_name === "string" ? row.ENG_name.trim().toLowerCase() : "";
-    const zh = typeof row.name === "string" ? row.name.trim() : "";
+    const eng = typeof row.text?.en?.name === "string" ? row.text.en.name.trim().toLowerCase() : "";
+    const zh = typeof row.text?.zh?.name === "string" ? row.text.zh.name.trim() : "";
     if (!eng || !zh) continue;
     const entry = (out[eng] ??= { preferred: zh });
     if (src === "PHB" && !entry.phb) entry.phb = zh;
@@ -223,26 +225,26 @@ function indexSiteEntries(rows) {
 }
 
 /**
- * Extract PHB/XPHB Chinese term indexes from parsed `site.zip` JSON payloads.
+ * Extract PHB/XPHB Chinese term indexes from `5etools-uni` entity record arrays.
  * @param {{
- *   conditionsJson?: { condition?: Record<string, any>[] } | null,
- *   skillsJson?: { skill?: Record<string, any>[] } | null,
- *   actionsJson?: { action?: Record<string, any>[] } | null,
- *   variantRulesJson?: { variantrule?: Record<string, any>[] } | null,
+ *   conditionsRecords?: readonly Record<string, any>[] | null,
+ *   skillsSensesRecords?: readonly Record<string, any>[] | null,
+ *   actionsRecords?: readonly Record<string, any>[] | null,
+ *   variantRulesRecords?: readonly Record<string, any>[] | null,
  * }} params
- * @returns {SiteZipTerms}
+ * @returns {UniCorpusTerms}
  */
-export function extractSiteZipTerms({
-  conditionsJson = null,
-  skillsJson = null,
-  actionsJson = null,
-  variantRulesJson = null,
+export function extractUniCorpusTerms({
+  conditionsRecords = null,
+  skillsSensesRecords = null,
+  actionsRecords = null,
+  variantRulesRecords = null,
 }) {
   return {
-    conditions: indexSiteEntries(conditionsJson?.condition),
-    skills: indexSiteEntries(skillsJson?.skill),
-    actions: indexSiteEntries(actionsJson?.action),
-    variantRules: indexSiteEntries(variantRulesJson?.variantrule),
+    conditions: indexUniTermRecords(conditionsRecords, "condition"),
+    skills: indexUniTermRecords(skillsSensesRecords, "skill"),
+    actions: indexUniTermRecords(actionsRecords, "action"),
+    variantRules: indexUniTermRecords(variantRulesRecords, "variant-rule"),
   };
 }
 
@@ -257,10 +259,10 @@ function toTitleWords(raw) {
 
 /**
  * Audit Neptunium Chinese automation label tables against Priority 1 (`5e_chn/cn.json`),
- * Priority 2 (`5etools site.zip`), and cross-module internal consistency invariants.
+ * Priority 2 (`5etools-uni` PHB / XPHB records), and cross-module internal consistency invariants.
  * @param {{
  *   dnd5eCnFlat?: Record<string, string> | null,
- *   siteTerms?: SiteZipTerms | null,
+ *   corpusTerms?: UniCorpusTerms | null,
  *   conditionZh?: Readonly<Record<string, string>>,
  *   damageTypeZh?: Readonly<Record<string, string>>,
  *   abilityZh?: Readonly<Record<string, string>>,
@@ -275,7 +277,7 @@ function toTitleWords(raw) {
 export function auditAutomationTerminology(options = {}) {
   const {
     dnd5eCnFlat = null,
-    siteTerms = null,
+    corpusTerms = null,
     conditionZh = DND5E_CONDITION_ZH,
     damageTypeZh = DND5E_DAMAGE_TYPE_ZH,
     abilityZh = DND5E_ABILITY_ZH,
@@ -294,7 +296,7 @@ export function auditAutomationTerminology(options = {}) {
 
   /**
    * Assert `actual === expected` and record mismatch details cleanly.
-   * @param {"5e_chn" | "5etools-site.zip" | "internal"} source
+   * @param {"5e_chn" | "5etools-uni" | "internal"} source
    * @param {string} category
    * @param {string} key
    * @param {string} referenceKey
@@ -343,13 +345,13 @@ export function auditAutomationTerminology(options = {}) {
     checkAgainst5eChn("coreTerm", CORE_TERM_TO_DND5E_KEY, coreTermZh);
   }
 
-  // Priority 2: Local 5etools Chinese `site.zip` (PHB / XPHB)
-  if (siteTerms) {
+  // Priority 2: Local `5etools-uni` corpus (PHB / XPHB)
+  if (corpusTerms) {
     for (const condKey of Object.keys(CONDITION_TO_DND5E_KEY)) {
-      const ref = siteTerms.conditions[condKey];
+      const ref = corpusTerms.conditions[condKey];
       if (!ref) {
         missingReferenceKeys.push({
-          source: "5etools-site.zip",
+          source: "5etools-uni",
           category: "condition",
           key: condKey,
           referenceKey: `conditions[${condKey}]`,
@@ -357,18 +359,18 @@ export function auditAutomationTerminology(options = {}) {
         continue;
       }
       if (ref.phb) {
-        checkEqual("5etools-site.zip", "condition", condKey, `conditions.phb:${condKey}`, ref.phb, conditionZh[condKey]);
+        checkEqual("5etools-uni", "condition", condKey, `conditions.phb:${condKey}`, ref.phb, conditionZh[condKey]);
       }
       if (ref.xphb) {
-        checkEqual("5etools-site.zip", "condition", condKey, `conditions.xphb:${condKey}`, ref.xphb, conditionZh[condKey]);
+        checkEqual("5etools-uni", "condition", condKey, `conditions.xphb:${condKey}`, ref.xphb, conditionZh[condKey]);
       }
     }
 
     for (const skillKey of Object.keys(SKILL_TO_DND5E_KEY)) {
-      const ref = siteTerms.skills[skillKey];
+      const ref = corpusTerms.skills[skillKey];
       if (!ref) {
         missingReferenceKeys.push({
-          source: "5etools-site.zip",
+          source: "5etools-uni",
           category: "skill",
           key: skillKey,
           referenceKey: `skills[${skillKey}]`,
@@ -376,19 +378,19 @@ export function auditAutomationTerminology(options = {}) {
         continue;
       }
       if (ref.phb) {
-        checkEqual("5etools-site.zip", "skill", skillKey, `skills.phb:${skillKey}`, ref.phb, skillZh[skillKey]);
+        checkEqual("5etools-uni", "skill", skillKey, `skills.phb:${skillKey}`, ref.phb, skillZh[skillKey]);
       }
       if (ref.xphb) {
-        checkEqual("5etools-site.zip", "skill", skillKey, `skills.xphb:${skillKey}`, ref.xphb, skillZh[skillKey]);
+        checkEqual("5etools-uni", "skill", skillKey, `skills.xphb:${skillKey}`, ref.xphb, skillZh[skillKey]);
       }
     }
 
     for (const spec of SITE_ACTION_SPEC) {
-      const ref = siteTerms.actions[spec.engName];
+      const ref = corpusTerms.actions[spec.engName];
       const expected = ref?.[spec.edition];
       if (!expected) {
         missingReferenceKeys.push({
-          source: "5etools-site.zip",
+          source: "5etools-uni",
           category: "ruleAction",
           key: spec.actionKey,
           referenceKey: `actions.${spec.edition}:${spec.engName}`,
@@ -396,7 +398,7 @@ export function auditAutomationTerminology(options = {}) {
         continue;
       }
       checkEqual(
-        "5etools-site.zip",
+        "5etools-uni",
         "ruleAction",
         spec.actionKey,
         `actions.${spec.edition}:${spec.engName}`,
@@ -418,10 +420,10 @@ export function auditAutomationTerminology(options = {}) {
       { variantKey: "immunity", mapKind: "core", targetKey: "immunity" },
     ];
     for (const check of directVariantChecks) {
-      const ref = siteTerms.variantRules[check.variantKey];
+      const ref = corpusTerms.variantRules[check.variantKey];
       if (!ref) {
         missingReferenceKeys.push({
-          source: "5etools-site.zip",
+          source: "5etools-uni",
           category: "variantRule",
           key: check.targetKey,
           referenceKey: `variantrules[${check.variantKey}]`,
@@ -430,7 +432,7 @@ export function auditAutomationTerminology(options = {}) {
       }
       const actual = check.mapKind === "damage" ? damageTypeZh[check.targetKey] : coreTermZh[check.targetKey];
       checkEqual(
-        "5etools-site.zip",
+        "5etools-uni",
         "variantRule",
         check.targetKey,
         `variantrules:${check.variantKey}`,
@@ -441,10 +443,10 @@ export function auditAutomationTerminology(options = {}) {
 
     for (const speedKey of Object.keys(SPEED_KIND_TO_DND5E_KEY)) {
       const variantKey = `${speedKey} speed`;
-      const ref = siteTerms.variantRules[variantKey];
+      const ref = corpusTerms.variantRules[variantKey];
       if (!ref) {
         missingReferenceKeys.push({
-          source: "5etools-site.zip",
+          source: "5etools-uni",
           category: "speedKind",
           key: speedKey,
           referenceKey: `variantrules[${variantKey}]`,
@@ -453,7 +455,7 @@ export function auditAutomationTerminology(options = {}) {
       }
       const actualVal = speedKindZh[speedKey] ? `${speedKindZh[speedKey]}速度` : undefined;
       checkEqual(
-        "5etools-site.zip",
+        "5etools-uni",
         "speedKind",
         speedKey,
         `variantrules:${variantKey}`,
@@ -462,10 +464,10 @@ export function auditAutomationTerminology(options = {}) {
       );
     }
 
-    const d20Ref = siteTerms.variantRules["d20 test"];
+    const d20Ref = corpusTerms.variantRules["d20 test"];
     if (!d20Ref) {
       missingReferenceKeys.push({
-        source: "5etools-site.zip",
+        source: "5etools-uni",
         category: "variantRule",
         key: "d20 test",
         referenceKey: "variantrules[d20 test]",
@@ -473,7 +475,7 @@ export function auditAutomationTerminology(options = {}) {
     } else {
       const expectedDisadv = `${d20Ref.preferred}${coreTermZh.disadvantage ?? ""}`;
       checkEqual(
-        "5etools-site.zip",
+        "5etools-uni",
         "compositional",
         "Disadv. D20 Tests",
         "variantrules:d20 test + coreTerm:disadvantage",
@@ -572,7 +574,7 @@ export function auditAutomationTerminology(options = {}) {
     checkedCount,
     sourcesChecked: {
       dnd5eCn: Boolean(dnd5eCnFlat),
-      siteZip: Boolean(siteTerms),
+      uniCorpus: Boolean(corpusTerms),
       internal: true,
     },
     mismatches,

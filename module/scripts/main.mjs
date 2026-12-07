@@ -353,14 +353,6 @@ export function unarchiveSnapshot(snapshotId) {
 }
 
 /**
- * Inspect pairing & skipped entries audit CSV for a snapshot.
- * @param {string} snapshotId
- */
-export function inspectSnapshotAudit(snapshotId) {
-  return snapshotManager.inspectSnapshotAudit(snapshotId);
-}
-
-/**
  * Open (or focus) the singleton Neptunium browser window.
  * @param {{ tab?: NeptuniumBrowserTabTarget, key?: string | null }} [options]
  * @returns {Promise<unknown>}
@@ -662,7 +654,6 @@ export const api = {
   buildSnapshot,
   archiveSnapshot,
   unarchiveSnapshot,
-  inspectSnapshotAudit,
   searchSpells,
   previewSpell,
   importSpell,

@@ -1,6 +1,10 @@
 // @ts-check
 
-import { flattenEntryStrings } from "../conversion-utils.mjs";
+import {
+  astBlocksToSemanticEntries,
+  astBlocksToSemanticStrings,
+  astInlineToSemanticString,
+} from "./ast-linearizer.mjs";
 import { VALID_DAMAGE_TYPES, normalizeDamageTypeToken } from "../dnd5e/dnd5e-rules.mjs";
 import {
   detectUnconditionalOnHitSave,
@@ -26,11 +30,14 @@ import {
 } from "./prose-sentences.mjs";
 import { extractSpellCantripScaling, extractSpellUpcastScaling } from "./scaling.mjs";
 
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsMonsterEntry} Raw5etoolsMonsterEntry */
-/** @typedef {import('../../../../types/fiveetools.d.ts').Raw5etoolsSpell} Raw5etoolsSpell */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniMonsterFeatureBlock} UniMonsterFeatureBlock */
+/** @typedef {import('../../../../types/fiveetools.d.ts').UniRecord} UniRecord */
 /** @typedef {import('../../../../types/rule-semantics.d.ts').RuleSemanticsIr} RuleSemanticsIr */
 
 export {
+  astBlocksToSemanticEntries,
+  astBlocksToSemanticStrings,
+  astInlineToSemanticString,
   detectSaveDamageMode,
   detectUnconditionalOnHitSave,
   extractAttackHeader,
@@ -92,18 +99,23 @@ export function createEmptySemantics(sourceKind) {
 }
 
 /**
- * Extract Stage-1 `RuleSemanticsIr` once from a structural 5etools spell object (English or Chinese).
- * @param {Raw5etoolsSpell} structuralSpell
- * @param {{ level: number | null, isEnglishAuthoritative?: boolean, chineseSpell?: Raw5etoolsSpell | null }} opts
+ * Extract Stage-1 `RuleSemanticsIr` once from a `5etools-uni` spell `UniRecord`.
+ * @param {UniRecord} uni
+ * @param {{ level: number | null, isEnglishAuthoritative?: boolean }} opts
  * @returns {RuleSemanticsIr}
  */
-export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthoritative = false }) {
+export function extractSpellSemantics(uni, { level, isEnglishAuthoritative = false }) {
+  const stats = uni?.stats ?? {};
+  const textSide = uni?.text?.en ?? uni?.text?.zh ?? null;
+  const semanticEntries = astBlocksToSemanticEntries(textSide?.entries);
+  const semanticHigher = astBlocksToSemanticEntries(textSide?.higherLevel);
+
   const { strsMain, strCantripScaling, embeddedHigherEntries } = partitionSpellEntryStrings(
-    structuralSpell.entries,
-    level === 0 ? structuralSpell.entriesHigherLevel : null,
+    semanticEntries,
+    level === 0 ? semanticHigher : null,
   );
-  const entityDamageTypes = Array.isArray(structuralSpell.damageInflict)
-    ? structuralSpell.damageInflict
+  const entityDamageTypes = Array.isArray(stats.damageInflict)
+    ? stats.damageInflict
         .map(t => normalizeDamageTypeToken(t))
         .filter(t => VALID_DAMAGE_TYPES.has(t))
     : [];
@@ -118,16 +130,14 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
   const cantripScaling = level === 0
     ? extractSpellCantripScaling({
         strCantripScaling,
-        scalingLevelDice: structuralSpell.scalingLevelDice,
-        entriesHigherLevel: structuralSpell.entriesHigherLevel,
+        scalingLevelDice: stats.scalingLevelDice,
+        entriesHigherLevel: semanticHigher,
       })
     : null;
 
   const combinedHigher = level !== null && level > 0
     ? [
-        ...(Array.isArray(structuralSpell.entriesHigherLevel)
-          ? structuralSpell.entriesHigherLevel
-          : (structuralSpell.entriesHigherLevel ? [structuralSpell.entriesHigherLevel] : [])),
+        ...semanticHigher,
         ...embeddedHigherEntries,
       ]
     : [];
@@ -135,7 +145,7 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     ? extractSpellUpcastScaling(combinedHigher)
     : [];
 
-  const attackTags = Array.isArray(structuralSpell.spellAttack) ? structuralSpell.spellAttack : [];
+  const attackTags = Array.isArray(stats.spellAttack) ? stats.spellAttack : [];
   const hasAttackTag = attackTags.length > 0;
   const attack = hasAttackTag
     ? {
@@ -153,19 +163,19 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
   const save = extractSavingThrow({
     entries: strsMain,
     isSpell: true,
-    fallbackSaveAbilities: Array.isArray(structuralSpell.savingThrow) ? structuralSpell.savingThrow : null,
+    fallbackSaveAbilities: Array.isArray(stats.savingThrows) ? stats.savingThrows : null,
   });
 
   const target = extractTargetArea({
-    entries: structuralSpell.entries,
+    entries: semanticEntries,
     isAttack: Boolean(attack),
-    areaTags: Array.isArray(structuralSpell.areaTags) ? structuralSpell.areaTags : null,
+    areaTags: Array.isArray(stats.areaTags) ? stats.areaTags : null,
   });
 
   const joinedMain = strsMain.join(" ");
   const hasAuthoritativeConditionMeta = Boolean(isEnglishAuthoritative)
-    || (Array.isArray(structuralSpell.conditionInflict) && structuralSpell.conditionInflict.length > 0);
-  const conditions = extractStandardConditions(joinedMain, structuralSpell.conditionInflict, {
+    || (Array.isArray(stats.conditionInflict) && stats.conditionInflict.length > 0);
+  const conditions = extractStandardConditions(joinedMain, stats.conditionInflict, {
     trustConditionInflictOnly: hasAuthoritativeConditionMeta,
   });
 
@@ -176,28 +186,35 @@ export function extractSpellSemantics(structuralSpell, { level, isEnglishAuthori
     clauses,
     cantripScaling,
     upcastScaling,
-    allowRelaxedUpcastClause: !structuralSpell.miscTags?.includes("HL"),
+    allowRelaxedUpcastClause: !stats.miscTags?.includes("HL"),
     defaultOnSave: detectSaveDamageMode(joinedMain),
     entityDamageTypes,
     target,
     conditions,
-    buffEffects: extractSpellBuffEffects(structuralSpell),
-    isSummon: Boolean(structuralSpell.miscTags?.includes("SMN")),
+    buffEffects: extractSpellBuffEffects({
+      duration: stats.duration,
+      miscTags: stats.miscTags,
+      entries: semanticEntries,
+    }),
+    isSummon: Boolean(stats.miscTags?.includes("SMN")),
     hasUnconditionalOnHitSave: Boolean(attack) && Boolean(save) && detectUnconditionalOnHitSave(strsMain),
   };
 }
 
 /**
- * Extract Stage-1 `RuleSemanticsIr` once from a 5etools creature trait/action entry
- * (English authoritative entry, or conservative tag-backed Chinese entry when `zh-only`).
- * @param {Raw5etoolsMonsterEntry} entry
+ * Extract Stage-1 `RuleSemanticsIr` once from a `5etools-uni` creature trait/action block.
+ * @param {{ name?: unknown, entries?: unknown }} entry
  * @returns {RuleSemanticsIr}
  */
 export function extractCreatureFeatureSemantics(entry) {
-  const entryStrs = flattenEntryStrings(entry.entries);
+  const semanticEntries = astBlocksToSemanticEntries(entry.entries);
+  const entryStrs = astBlocksToSemanticStrings(entry.entries);
+  const entryName = Array.isArray(entry.name)
+    ? astInlineToSemanticString(entry.name)
+    : (typeof entry.name === "string" ? entry.name : "");
   const attack = extractAttackHeader({
-    entryName: typeof entry.name === "string" ? entry.name : "",
-    entries: entry.entries,
+    entryName,
+    entries: semanticEntries,
   });
   const clauses = extractDamageClauses({
     strs: entryStrs,
@@ -209,7 +226,7 @@ export function extractCreatureFeatureSemantics(entry) {
     isSpell: false,
   });
   const target = extractTargetArea({
-    entries: entry.entries,
+    entries: semanticEntries,
     isAttack: Boolean(attack),
   });
   const joined = entryStrs.join(" ");
@@ -235,14 +252,18 @@ export function extractCreatureFeatureSemantics(entry) {
 
 /**
  * Extract Stage-1 `RuleSemanticsIr` from a player item/feat/classFeature entry (`mode: "player"`, `isSpell: false`).
- * @param {Record<string, unknown>} entry
+ * @param {{ name?: unknown, entries?: unknown }} entry
  * @returns {RuleSemanticsIr}
  */
 export function extractPlayerFeatureSemantics(entry) {
-  const entryStrs = flattenEntryStrings(entry.entries);
+  const semanticEntries = astBlocksToSemanticEntries(entry.entries);
+  const entryStrs = astBlocksToSemanticStrings(entry.entries);
+  const entryName = Array.isArray(entry.name)
+    ? astInlineToSemanticString(entry.name)
+    : (typeof entry.name === "string" ? entry.name : "");
   const attack = extractAttackHeader({
-    entryName: typeof entry.name === "string" ? entry.name : "",
-    entries: entry.entries,
+    entryName,
+    entries: semanticEntries,
   });
   const clauses = extractDamageClauses({
     strs: entryStrs,
@@ -254,7 +275,7 @@ export function extractPlayerFeatureSemantics(entry) {
     isSpell: false,
   });
   const target = extractTargetArea({
-    entries: entry.entries,
+    entries: semanticEntries,
     isAttack: Boolean(attack),
   });
   const joined = entryStrs.join(" ");

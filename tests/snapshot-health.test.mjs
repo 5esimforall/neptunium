@@ -27,101 +27,50 @@ const counts = (bilingual, enOnly, zhOnly) => ({
   bilingual,
   enOnly,
   zhOnly,
-  conflicts: 0,
   withSideData: 0,
 });
 
-test("snapshot health flags entity types without English entries and types whose pairing failed", () => {
-  // The live snap-2026-11-30 case: every spell is Chinese-only
-  assert.deepEqual(assessSnapshotHealth({ countsByType: { spell: counts(0, 0, 4021), monster: counts(300, 2, 5) } }), [
-    { code: "missing-english-source", entityTypes: ["spell"] },
-  ]);
+test("snapshot health flags empty snapshots and reports populated snapshots as healthy", () => {
+  assert.deepEqual(
+    assessSnapshotHealth({
+      counts: counts(10, 0, 5),
+      countsByType: { spell: counts(10, 0, 0), monster: counts(0, 0, 5) },
+    }),
+    [],
+  );
 
   assert.deepEqual(
     assessSnapshotHealth({
+      counts: counts(0, 0, 0),
       countsByType: {
-        table: counts(0, 0, 12),
-        homebrewThing: counts(0, 0, 3),
-        spell: counts(0, 0, 9),
-        monster: counts(0, 40, 50),
-        item: counts(0, 7, 1),
+        table: counts(0, 0, 0),
+        homebrewThing: counts(0, 0, 0),
+        spell: counts(0, 0, 0),
       },
     }),
-    [
-      { code: "missing-english-source", entityTypes: ["spell", "table", "homebrewThing"] },
-      { code: "pairing-failed", entityTypes: ["monster", "item"] },
-    ],
+    [{ code: "empty-snapshot", entityTypes: ["spell", "table", "homebrewThing"] }],
     "findings group types in snapshot entity order, unknown types last",
   );
-});
 
-test("snapshot health rules hold at their boundaries", () => {
-  const healthyCases = [
-    ["one bilingual entry among Chinese-only entries", counts(1, 0, 4000)],
-    ["one bilingual entry among both one-sided kinds", counts(1, 30, 40)],
-    ["English-only entries alone", counts(0, 5, 0)],
-    ["an empty entity type", counts(0, 0, 0)],
-    ["fully paired", counts(20, 0, 0)],
-  ];
-  for (const [label, typeCounts] of healthyCases) {
-    assert.deepEqual(assessSnapshotHealth({ countsByType: { spell: typeCounts } }), [], label);
-  }
-  assert.deepEqual(
-    assessSnapshotHealth({ countsByType: { spell: counts(0, 1, 0) } }),
-    [],
-    "a single English-only entry is neither rule",
-  );
-  assert.deepEqual(
-    assessSnapshotHealth({ countsByType: { spell: counts(0, 0, 1) } }),
-    [{ code: "missing-english-source", entityTypes: ["spell"] }],
-    "a single Chinese-only entry already lacks English",
-  );
-  assert.deepEqual(
-    assessSnapshotHealth({ countsByType: { spell: counts(0, 1, 1) } }),
-    [{ code: "pairing-failed", entityTypes: ["spell"] }],
-  );
-});
-
-test("snapshot health reads legacy spell-only counts and tolerates missing or malformed statistics", () => {
-  assert.deepEqual(
-    assessSnapshotHealth({ counts: counts(0, 0, 8) }),
-    [{ code: "missing-english-source", entityTypes: ["spell"] }],
-    "registry entries without per-type counts describe spells",
-  );
-  assert.deepEqual(
-    assessSnapshotHealth({ counts: counts(0, 0, 8), countsByType: { spell: counts(8, 0, 0) } }),
-    [],
-    "per-type counts win over the overall counts",
-  );
-  assert.deepEqual(assessSnapshotHealth({}), []);
-  assert.deepEqual(assessSnapshotHealth({ counts: null, countsByType: null }), []);
-  assert.deepEqual(
-    assessSnapshotHealth({ countsByType: { spell: { total: "12", bilingual: -1, zhOnly: 12 }, monster: null } }),
-    [],
-    "a non-numeric total counts as zero, so the type has no entries to judge",
-  );
-  assert.deepEqual(
-    assessSnapshotHealth({ countsByType: { spell: { total: 12, bilingual: Number.NaN, zhOnly: 12 } } }),
-    [{ code: "missing-english-source", entityTypes: ["spell"] }],
-    "missing and non-finite counts read as zero",
-  );
+  assert.deepEqual(assessSnapshotHealth({}), [{ code: "empty-snapshot", entityTypes: [] }]);
+  assert.deepEqual(assessSnapshotHealth({ counts: null, countsByType: null }), [{ code: "empty-snapshot", entityTypes: [] }]);
 });
 
 test("source warnings are coded and render through localized templates with an English fallback", () => {
-  const warning = sourceWarning("side-data-malformed", "ours/sidedata/坏侧载.json", new SyntaxError("Unexpected token i"));
+  const warning = sourceWarning("corpus-file-malformed", "entities/feats/records.json", new SyntaxError("Unexpected token i"));
   assert.deepEqual(warning, {
-    code: "side-data-malformed",
-    params: { path: "ours/sidedata/坏侧载.json", error: "Unexpected token i" },
+    code: "corpus-file-malformed",
+    params: { path: "entities/feats/records.json", error: "Unexpected token i" },
   });
-  assert.deepEqual(sourceWarning("recipe-invalid", "ours/recipes.json", "missing id").params.error, "missing id");
+  assert.deepEqual(sourceWarning("recipe-invalid", "custom/recipes.json", "missing id").params.error, "missing id");
 
   assert.equal(
     formatSourceWarning(warning, key => CN[key] ?? key),
-    "已跳过格式错误的中文侧载文件“ours/sidedata/坏侧载.json”：Unexpected token i",
+    "已跳过格式错误的语料文件“entities/feats/records.json”：Unexpected token i",
   );
   assert.equal(
     formatSourceWarning(warning, key => key),
-    "Skipped malformed Chinese sideData file \"ours/sidedata/坏侧载.json\": Unexpected token i",
+    "Skipped malformed 5etools-uni corpus file \"entities/feats/records.json\": Unexpected token i",
     "untranslated codes fall back to the English template",
   );
   assert.equal(formatSourceWarning({ code: "unknown-warning", params: { path: "x" } }), "unknown-warning {\"path\":\"x\"}");
@@ -140,7 +89,6 @@ test("source warnings are coded and render through localized templates with an E
 
 test("snapshot timestamps follow the interface language and keep unparsable values", () => {
   const iso = "2026-12-01T09:04:02.556Z";
-  // ICU versions differ in the space before AM / PM; compare with plain spaces.
   const plain = (/** @type {string} */ text) => text.replace(/\s/g, " ");
   assert.equal(plain(formatSnapshotTimestamp(iso, "cn", { timeZone: "UTC" })), "2026年12月1日 09:04");
   assert.equal(plain(formatSnapshotTimestamp(iso, "en", { timeZone: "UTC" })), "Dec 1, 2026, 9:04 AM");
@@ -155,11 +103,10 @@ test("snapshot timestamps follow the interface language and keep unparsable valu
 
 /**
  * Snapshots tab with a fake manager; `registry` entries become the cards.
- * @param {{ busy?: ReturnType<typeof createBusyState>, buildWarnings?: unknown[]}} [options]
+ * @param {{ busy?: ReturnType<typeof createBusyState>, buildWarnings?: unknown[] }} [options]
  */
 function createSnapshotsHarness(options = {}) {
   const busy = options.busy ?? createBusyState();
-  const auditGate = { release: () => {} };
   const ctrl = createSnapshotsTabController({
     el: (tag, text = null, cls = null) => {
       const node = document.createElement(tag);
@@ -202,9 +149,6 @@ function createSnapshotsHarness(options = {}) {
       },
       async archiveSnapshot() {},
       async unarchiveSnapshot() {},
-      inspectSnapshotAudit: () => new Promise(resolve => {
-        auditGate.release = () => resolve({ snapshotId: "snap-good", rows: [], byStatus: {}, byProp: {} });
-      }),
     },
     busy,
     feedback: { clear() {}, success() {}, warning() {}, failure() {} },
@@ -226,11 +170,11 @@ function createSnapshotsHarness(options = {}) {
             countsByType: { spell: counts(10, 0, 0) },
           },
           {
-            id: "snap-2026-11-30",
+            id: "snap-empty",
             createdAt: "2026-11-30T03:00:00.000Z",
             contentHash: "b".repeat(64),
-            counts: counts(0, 0, 4521),
-            countsByType: { spell: counts(0, 0, 4021), monster: counts(0, 0, 500) },
+            counts: counts(0, 0, 0),
+            countsByType: { spell: counts(0, 0, 0) },
           },
         ],
       },
@@ -238,19 +182,19 @@ function createSnapshotsHarness(options = {}) {
     resolvedSnapshotId: "snap-good",
   });
   ctrl.render();
-  return { ctrl, busy, auditGate };
+  return { ctrl, busy };
 }
 
 /** @param {unknown} root @param {string} id */
 const cardOf = (root, id) => findAll(root, n => hasClass(n, "np-snapshot-card"))
   .find(card => findAll(card, n => hasClass(n, "np-snapshot-id"))[0]?.textContent === id);
 
-test("snapshot cards show a localized time with the raw timestamp and warn about unhealthy snapshots", () => {
+test("snapshot cards show a localized time with the raw timestamp and warn about empty snapshots", () => {
   const restore = installDomStubs();
   try {
     const { ctrl } = createSnapshotsHarness();
     const good = cardOf(ctrl.element, "snap-good");
-    const bad = cardOf(ctrl.element, "snap-2026-11-30");
+    const empty = cardOf(ctrl.element, "snap-empty");
 
     const time = findAll(good, n => n.tagName === "TIME")[0];
     assert.equal(time.getAttribute("datetime"), "2026-12-01T09:04:02.556Z");
@@ -261,28 +205,25 @@ test("snapshot cards show a localized time with the raw timestamp and warn about
     assert.equal(hashLine.textContent, `sha256:${"a".repeat(12)} · 合计 10 项条目`);
 
     assert.equal(findAll(good, n => hasClass(n, "np-snapshot-health")).length, 0, "a healthy snapshot has no warning");
-    const notices = findAll(bad, n => hasClass(n, "np-snapshot-health"));
+    const notices = findAll(empty, n => hasClass(n, "np-snapshot-health"));
     assert.equal(notices.length, 1);
     const pill = findAll(notices[0], n => hasClass(n, "np-pill-warn"))[0];
-    assert.equal(pill.textContent, "缺少英文结构源");
-    const detail = findAll(notices[0], n => hasClass(n, "np-snapshot-health-detail"))[0];
-    assert.match(detail.textContent, /^法术、怪物没有双语或仅英文条目/);
+    assert.equal(pill.textContent, CN["NEPTUNIUM.Snapshot.Health.empty-snapshot.Pill"]);
   } finally {
     restore();
   }
 });
 
-test("snapshot card and builder controls follow the shared busy flag and audit loading", async () => {
+test("snapshot card and builder controls follow the shared busy flag", async () => {
   const restore = installDomStubs();
   try {
-    const { ctrl, busy, auditGate } = createSnapshotsHarness();
-    const buttons = () => findAll(ctrl.element, n => hasClass(n, "np-activate-btn") || hasClass(n, "np-archive-btn") || hasClass(n, "np-inspect-audit-btn"));
+    const { ctrl, busy } = createSnapshotsHarness();
+    const buttons = () => findAll(ctrl.element, n => hasClass(n, "np-activate-btn") || hasClass(n, "np-archive-btn"));
     const idInput = findAll(ctrl.element, n => hasClass(n, "np-builder-id-input"))[0];
-    assert.ok(buttons().length >= 3);
+    assert.ok(buttons().length >= 2);
     assert.ok(buttons().every(button => button.disabled === false));
     assert.equal(idInput.disabled, false);
 
-    // An action started elsewhere (an import on another tab) disables every card button at once, without a re-render
     busy.set(true);
     assert.ok(buttons().every(button => button.disabled === true));
     assert.equal(idInput.disabled, true);
@@ -290,20 +231,10 @@ test("snapshot card and builder controls follow the shared busy flag and audit l
     assert.ok(buttons().every(button => button.disabled === false));
     assert.equal(idInput.disabled, false);
 
-    // Build stays disabled until a Chinese source is chosen, even once the busy flag clears
+    // Build stays disabled until a 5etools-uni corpus folder is chosen
     const buildBtn = findAll(ctrl.element, n => hasClass(n, "np-build-btn"))[0];
     assert.equal(buildBtn.disabled, true);
 
-    // Opening an audit disables the audit buttons until it loads
-    const auditButtons = () => findAll(ctrl.element, n => hasClass(n, "np-inspect-audit-btn"));
-    const opening = auditButtons()[0].onclick();
-    assert.ok(auditButtons().every(button => button.disabled === true));
-    assert.ok(findAll(ctrl.element, n => hasClass(n, "np-activate-btn")).every(button => button.disabled === false));
-    auditGate.release();
-    await opening;
-    assert.ok(auditButtons().every(button => button.disabled === false));
-
-    // A re-render binds the new buttons only; detached buttons from the old list are left alone
     const detached = buttons()[0];
     ctrl.render();
     busy.set(true);
@@ -319,17 +250,20 @@ test("snapshot builder lists source warnings in the interface language", async (
   const restore = installDomStubs();
   try {
     const { ctrl } = createSnapshotsHarness({
-      buildWarnings: [sourceWarning("brew-fragment-malformed", "brew/feat/Broken.json", new Error("Unexpected end of JSON input"))],
+      buildWarnings: [sourceWarning("corpus-file-malformed", "entities/feats/records.json", new Error("Unexpected end of JSON input"))],
     });
-    const zhInput = findAll(ctrl.element, n => hasClass(n, "np-chinese-dir-input"))[0];
-    zhInput.files = [{ name: "site.zip", webkitRelativePath: "5etools/site.zip", size: 10 }];
-    zhInput.onchange();
+    const dirInput = findAll(ctrl.element, n => hasClass(n, "np-corpus-dir-input"))[0];
+    dirInput.files = [
+      { name: "sources.json", webkitRelativePath: "local-5etools/catalog/sources.json", size: 10 },
+      { name: "level-1.json", webkitRelativePath: "local-5etools/entities/spells/by-level/level-1.json", size: 10 },
+    ];
+    dirInput.onchange();
     const buildBtn = findAll(ctrl.element, n => hasClass(n, "np-build-btn"))[0];
     assert.equal(buildBtn.disabled, false);
     await buildBtn.onclick();
     ctrl.render();
     const items = findAll(findAll(ctrl.element, n => hasClass(n, "np-builder-warnings"))[0], n => n.tagName === "LI");
-    assert.deepEqual(items.map(li => li.textContent), ["已跳过格式错误的第三方扩展片段“brew/feat/Broken.json”：Unexpected end of JSON input"]);
+    assert.deepEqual(items.map(li => li.textContent), ["已跳过格式错误的语料文件“entities/feats/records.json”：Unexpected end of JSON input"]);
   } finally {
     restore();
   }

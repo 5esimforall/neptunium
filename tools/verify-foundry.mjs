@@ -17,7 +17,7 @@ import { normalizeKeyPart } from "../module/scripts/domain/identity.mjs";
 import { convertItemRecord } from "../module/scripts/domain/item-converter.mjs";
 import { convertMonsterRecord } from "../module/scripts/domain/monster-converter.mjs";
 import { convertSpellRecord } from "../module/scripts/domain/spell-converter.mjs";
-import { loadChineseAllSources, loadEnglishAllSources } from "./lib/sources.mjs";
+import { loadUniCorpus } from "./lib/sources.mjs";
 
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
 /** @typedef {import('../types/foundry-dnd5e.d.ts').Dnd5eNpcEmbeddedItem} Dnd5eNpcEmbeddedItem */
@@ -55,10 +55,6 @@ function parseCliArgs(argv) {
     }
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (key === "offline") {
-      flags[key] = true;
-      continue;
-    }
     const val = eq === -1 ? argv[++i] : arg.slice(eq + 1);
     if (!val) throw new Error(`Missing value for "--${key}".`);
     flags[key] = val;
@@ -75,7 +71,7 @@ function buildSyntheticChineseRiderActor(snapshotId) {
   const res = convertMonsterRecord(
     {
       identity: {
-        key: "monster|ours|zh:审判骑士",
+        key: "monster:oursliveverify:inquisitor-knight",
         prop: "monster",
         source: "OursLiveVerify",
         rulesEdition: "2024",
@@ -84,42 +80,80 @@ function buildSyntheticChineseRiderActor(snapshotId) {
         library: "ours",
       },
       pairingStatus: "zh-only",
-      english: null,
-      chinese: {
-        name: "审判骑士",
-        ENG_name: "Inquisitor Knight",
-        source: "OursLiveVerify",
-        size: ["M"],
-        type: "humanoid",
-        ac: [18],
-        hp: { average: 65, formula: "10d8 + 20" },
-        str: 16,
-        dex: 12,
-        con: 14,
-        int: 10,
-        wis: 14,
-        cha: 14,
-        cr: "4",
-        action: [
-          {
-            name: "圣焰长剑",
-            ENG_name: "Sunblade",
-            entries: [
-              "{@atk mw} 命中{@hit 5}，触及5尺，单一目标。{@h}7（{@damage 1d8 + 3}）点挥砍伤害，外加 4（{@damage 1d8}）点火焰伤害。如果目标是一个不死生物，则额外受到 9（{@damage 2d8}）点光耀伤害。",
+      uni: {
+        id: "monster:oursliveverify:inquisitor-knight",
+        kind: "monster",
+        meta: {
+          source: "OursLiveVerify",
+          origin: "custom",
+          edition: "2024",
+          languages: ["zh"],
+          status: "zh-only",
+        },
+        stats: {
+          sizes: ["medium"],
+          creatureType: { type: "humanoid" },
+          ac: [{ value: 18 }],
+          hp: { average: 65, formula: "10d8 + 20" },
+          abilities: { str: 16, dex: 12, con: 14, int: 10, wis: 14, cha: 14 },
+          cr: "4",
+        },
+        text: {
+          zh: {
+            name: "审判骑士",
+            action: [
+              {
+                name: ["圣焰长剑"],
+                entries: [
+                  {
+                    t: "p",
+                    c: [
+                      { t: "atk", codes: ["mw"] },
+                      " 命中",
+                      { t: "hit", bonus: 5 },
+                      "，触及5尺，单一目标。",
+                      { t: "hit-prefix" },
+                      "7（",
+                      { t: "roll", kind: "damage", formula: "1d8 + 3" },
+                      "）点挥砍伤害，外加 4（",
+                      { t: "roll", kind: "damage", formula: "1d8" },
+                      "）点火焰伤害。如果目标是一个不死生物，则额外受到 9（",
+                      { t: "roll", kind: "damage", formula: "2d8" },
+                      "）点光耀伤害。",
+                    ],
+                  },
+                ],
+              },
+              {
+                name: ["淬毒匕首"],
+                entries: [
+                  {
+                    t: "p",
+                    c: [
+                      { t: "atk", codes: ["mw"] },
+                      " 命中",
+                      { t: "hit", bonus: 5 },
+                      "，触及5尺，单一目标。",
+                      { t: "hit-prefix" },
+                      "5（",
+                      { t: "roll", kind: "damage", formula: "1d4 + 3" },
+                      "）点穿刺伤害，且目标必须进行一次 ",
+                      { t: "dc", value: 13 },
+                      " 的体质豁免，失败则受到 7（",
+                      { t: "roll", kind: "damage", formula: "2d6" },
+                      "）点毒素伤害并陷入",
+                      { t: "vocab", vocab: "condition", id: "poisoned", label: "中毒" },
+                      "状态。",
+                    ],
+                  },
+                ],
+              },
             ],
           },
-          {
-            name: "淬毒匕首",
-            ENG_name: "Venom Dagger",
-            entries: [
-              "{@atk mw} 命中{@hit 5}，触及5尺，单一目标。{@h}5（{@damage 1d4 + 3}）点穿刺伤害，且目标必须进行一次 {@dc 13} 的体质豁免，失败则受到 7（{@damage 2d6}）点毒素伤害并陷入{@condition 中毒}状态。",
-            ],
-          },
-        ],
+        },
       },
       legendaryGroup: null,
       sideData: null,
-      auditNotes: [],
     },
     { snapshotId },
   );
@@ -162,44 +196,46 @@ function buildProgressionBundleFromCorpus({
         && normalizeKeyPart(r.identity?.source ?? "") === normClassSrc,
     )
   );
+  if (!clsRec) return null;
+
   const subRec = /** @type {GenericEntityShardRecord | undefined} */ (
     (recordsByType.get("subclass") ?? []).find(r => {
-      const raw = r.english ?? r.chinese ?? {};
+      const owner = r.uni?.meta?.owner;
+      const matchesClass = owner?.parentId === clsRec.uni.id
+        || (normalizeKeyPart(owner?.classSlug ?? "") === normClass && normalizeKeyPart(owner?.classSource ?? "") === normClassSrc);
+      const shortName = r.uni?.text?.en?.shortName ?? r.uni?.text?.zh?.shortName ?? "";
       return (
-        normalizeKeyPart(raw.className ?? "") === normClass
-        && normalizeKeyPart(raw.classSource ?? "") === normClassSrc
+        matchesClass
         && normalizeKeyPart(r.identity?.source ?? "") === normSubSrc
-        && (normalizeKeyPart(raw.shortName ?? "") === normSubShort
+        && (normalizeKeyPart(shortName) === normSubShort
           || normalizeKeyPart(r.identity?.englishName ?? "").includes(normSubShort))
       );
     })
   );
-  if (!clsRec || !subRec) return null;
+  if (!subRec) return null;
 
   const classFeatures = (recordsByType.get("classFeature") ?? []).filter(r => {
-    const raw = r.english ?? r.chinese ?? {};
-    return (
-      normalizeKeyPart(raw.className ?? "") === normClass
-      && normalizeKeyPart(raw.classSource ?? "") === normClassSrc
-      && normalizeKeyPart(r.identity?.source ?? "") === normClassSrc
-    );
+    const owner = r.uni?.meta?.owner;
+    const matchesClass = owner?.parentId === clsRec.uni.id
+      || (normalizeKeyPart(owner?.classSlug ?? "") === normClass && normalizeKeyPart(owner?.classSource ?? "") === normClassSrc);
+    return matchesClass && normalizeKeyPart(r.identity?.source ?? "") === normClassSrc;
   });
 
-  const subRaw = subRec.english ?? subRec.chinese ?? {};
-  const actualSubShort = normalizeKeyPart(String(subRaw.shortName ?? subclassShortName));
+  const subSlug = subRec.uni?.id?.split(":")[4] ?? subRec.uni?.id?.split(":").pop() ?? "";
   const subclassFeatures = (recordsByType.get("subclassFeature") ?? []).filter(r => {
-    const raw = r.english ?? r.chinese ?? {};
+    const owner = r.uni?.meta?.owner;
+    if (owner?.parentId === subRec.uni.id) return true;
     return (
-      normalizeKeyPart(raw.className ?? "") === normClass
-      && normalizeKeyPart(raw.classSource ?? "") === normClassSrc
-      && normalizeKeyPart(raw.subclassShortName ?? "") === actualSubShort
-      && normalizeKeyPart(raw.subclassSource ?? "") === normSubSrc
+      normalizeKeyPart(owner?.classSlug ?? "") === normClass
+      && normalizeKeyPart(owner?.classSource ?? "") === normClassSrc
+      && normalizeKeyPart(owner?.subclassSource ?? "") === normSubSrc
+      && normalizeKeyPart(owner?.subclassSlug ?? "") === normalizeKeyPart(subSlug)
     );
   });
 
-  const clsRaw = clsRec.english ?? clsRec.chinese ?? {};
+  const clsStats = clsRec.uni?.stats ?? {};
   const subclassSlotLevels = new Set();
-  for (const ref of Array.isArray(clsRaw.classFeatures) ? clsRaw.classFeatures : []) {
+  for (const ref of Array.isArray(clsStats.classFeatures) ? clsStats.classFeatures : []) {
     if (ref && typeof ref === "object" && !Array.isArray(ref) && ref.gainSubclassFeature && typeof ref.classFeature === "string") {
       const lv = Number.parseInt(ref.classFeature.split("|")[3] ?? "", 10);
       if (Number.isFinite(lv)) subclassSlotLevels.add(lv);
@@ -210,8 +246,7 @@ function buildProgressionBundleFromCorpus({
   const features = [];
   for (const rawCf of classFeatures) {
     const cf = /** @type {GenericEntityShardRecord} */ (rawCf);
-    const raw = cf.english ?? cf.chinese ?? {};
-    const lv = typeof raw.level === "number" ? raw.level : 1;
+    const lv = typeof cf.uni?.stats?.level === "number" ? cf.uni.stats.level : 1;
     if (lv < 1 || lv > 20) continue;
     const enName = String(cf.identity.englishName ?? "").trim();
     if (/^(?:Ability Score Improvement|Epic Boon)$/i.test(enName)) continue;
@@ -230,13 +265,16 @@ function buildProgressionBundleFromCorpus({
   const normSubFullName = normalizeKeyPart(String(subRec.identity.englishName ?? ""));
   for (const rawSf of subclassFeatures) {
     const sf = /** @type {GenericEntityShardRecord} */ (rawSf);
-    const raw = sf.english ?? sf.chinese ?? {};
-    const lv = typeof raw.level === "number" ? raw.level : 3;
+    const lv = typeof sf.uni?.stats?.level === "number" ? sf.uni.stats.level : 3;
     if (lv < 1 || lv > 20) continue;
     // Skip container header subclassFeature that matches the subclass title and only holds `refSubclassFeature` pointers
     const sfEnNorm = normalizeKeyPart(String(sf.identity.englishName ?? ""));
-    const rawEntries = Array.isArray(raw.entries) ? raw.entries : [];
-    const hasChildRefs = rawEntries.some(e => e && typeof e === "object" && (/** @type {any} */ (e)).type === "refSubclassFeature");
+    const rawEntries = Array.isArray(sf.uni?.text?.en?.entries)
+      ? sf.uni.text.en.entries
+      : (Array.isArray(sf.uni?.text?.zh?.entries) ? sf.uni.text.zh.entries : []);
+    const hasChildRefs = rawEntries.some(
+      e => e && typeof e === "object" && (/** @type {any} */ (e)).t === "ref-feature" && (/** @type {any} */ (e)).kind === "refSubclassFeature",
+    );
     if (sfEnNorm === normSubFullName && hasChildRefs) continue;
     const conv = convertFeatureRecord(sf, { snapshotId });
     features.push({
@@ -262,28 +300,22 @@ function buildProgressionBundleFromCorpus({
 }
 
 /**
- * Build a comprehensive `LiveVerificationFixture` from local 5etools Chinese + English sources and verify 0 static lint errors.
+ * Build a comprehensive `LiveVerificationFixture` from a local `5etools-uni` corpus directory and verify 0 static lint errors.
  * @param {{
- *   chineseDir: string,
- *   englishZip?: string | null,
- *   offline?: boolean,
+ *   corpusDir: string,
  * }} params
  * @returns {Promise<{ fixture: LiveVerificationFixture, lintSummary: ReturnType<typeof lintConvertedCorpus> }>}
  */
-export async function buildLiveVerificationFixture({ chineseDir, englishZip = null, offline = false }) {
+export async function buildLiveVerificationFixture({ corpusDir }) {
   const snapshotId = "live-verify-snap";
   /** @type {readonly EntityType[]} */
   const wantTypes = ["spell", "monster", "item", "class", "subclass", "classFeature", "subclassFeature", "feat"];
-  const [chineseData, englishData] = await Promise.all([
-    loadChineseAllSources({ chineseDir, entityTypes: wantTypes }),
-    loadEnglishAllSources({ zipPath: englishZip, offline: offline || !englishZip, entityTypes: wantTypes }),
-  ]);
+  const corpusData = await loadUniCorpus({ corpusDir, entityTypes: wantTypes });
 
   const artifacts = await buildSnapshotArtifacts({
     snapshotId,
     entityTypes: wantTypes,
-    chineseData,
-    englishData,
+    corpusData,
   });
 
   /** @type {Map<EntityType, Record<string, any>[]>} */
@@ -539,7 +571,7 @@ export async function runVerifyFoundryCli(argv) {
   if (flags.help || (subcommand !== "stage" && subcommand !== "clean")) {
     console.log(
       "Usage:\n"
-        + "  node tools/verify-foundry.mjs stage --chinese-dir <dir> [--english-zip <zip> | --offline] [--out <file.json>]\n"
+        + "  node tools/verify-foundry.mjs stage --corpus-dir <dir> [--out <file.json>]\n"
         + "  node tools/verify-foundry.mjs clean [--out <file.json>]",
     );
     return flags.help ? 0 : 1;
@@ -551,14 +583,12 @@ export async function runVerifyFoundryCli(argv) {
     return 0;
   }
 
-  if (typeof flags["chinese-dir"] !== "string" || !flags["chinese-dir"].trim()) {
-    throw new Error('Missing required "--chinese-dir <dir>" for "stage".');
+  if (typeof flags["corpus-dir"] !== "string" || !flags["corpus-dir"].trim()) {
+    throw new Error('Missing required "--corpus-dir <dir>" for "stage".');
   }
 
   const { fixture, lintSummary } = await buildLiveVerificationFixture({
-    chineseDir: flags["chinese-dir"].trim(),
-    englishZip: typeof flags["english-zip"] === "string" ? flags["english-zip"].trim() : null,
-    offline: Boolean(flags.offline),
+    corpusDir: flags["corpus-dir"].trim(),
   });
 
   if (lintSummary.errorCount > 0) {

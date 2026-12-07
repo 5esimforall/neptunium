@@ -4,10 +4,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deflateRawSync } from "node:zlib";
 
 import { buildSnapshotArtifacts } from "../module/scripts/domain/builder/snapshot-builder.mjs";
-import { loadEnglishAllSources } from "../tools/lib/sources.mjs";
+import { loadUniCorpus } from "../tools/lib/sources.mjs";
 import {
   deleteSnapshot,
   inspectSnapshot,
@@ -17,234 +16,103 @@ import {
 } from "../tools/lib/snapshot-store.mjs";
 import { runSnapshotCli } from "../tools/snapshot.mjs";
 import { root } from "../tools/workspace.mjs";
+import { makeUniRecord } from "./helpers/uni-fixture.mjs";
 
-function buildFixtureZip(items) {
-  const localParts = [];
-  const cdParts = [];
-  let offset = 0;
+async function createUniCorpusDir(dir) {
+  await mkdir(join(dir, "catalog"), { recursive: true });
+  await mkdir(join(dir, "audit"), { recursive: true });
+  await mkdir(join(dir, "entities", "spells", "by-level"), { recursive: true });
 
-  for (const item of items) {
-    const nameBuf = Buffer.from(item.name, "utf8");
-    const raw = item.data;
-    const compressed = deflateRawSync(raw);
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(8, 8);
-    local.writeUInt32LE(compressed.length, 18);
-    local.writeUInt32LE(raw.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    localParts.push(local, nameBuf, compressed);
-
-    const cd = Buffer.alloc(46);
-    cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(20, 4);
-    cd.writeUInt16LE(20, 6);
-    cd.writeUInt16LE(0x0800, 8);
-    cd.writeUInt16LE(8, 10);
-    cd.writeUInt32LE(compressed.length, 20);
-    cd.writeUInt32LE(raw.length, 24);
-    cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE(offset, 42);
-    cdParts.push(cd, nameBuf);
-
-    offset += local.length + nameBuf.length + compressed.length;
-  }
-
-  const cdBuf = Buffer.concat(cdParts);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(items.length, 8);
-  eocd.writeUInt16LE(items.length, 10);
-  eocd.writeUInt32LE(cdBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...localParts, cdBuf, eocd]);
-}
-
-async function createChineseFixtureDir(dir) {
-  const siteZip = buildFixtureZip([
-    {
-      name: "data/books.json",
-      data: Buffer.from(JSON.stringify({
-        book: [
-          { source: "PHB", name: "玩家手册（2014）", published: "2014-08-19" },
-          { source: "XPHB", name: "玩家手册（2024）", published: "2024-09-17" },
-        ],
-      })),
-    },
-    {
-      name: "data/spells/index.json",
-      data: Buffer.from(JSON.stringify({ PHB: "spells-phb.json", XPHB: "spells-xphb.json" })),
-    },
-    {
-      name: "data/spells/spells-phb.json",
-      data: Buffer.from(JSON.stringify({
-        spell: [{ name: "神恩", ENG_name: "Divine Favor", source: "PHB", page: 234, level: 1, school: "V" }],
-      })),
-    },
-    {
-      name: "data/spells/spells-xphb.json",
-      data: Buffer.from(JSON.stringify({
-        spell: [{ name: "神恩", ENG_name: "Divine Favor", source: "XPHB", page: 265, level: 1, school: "T" }],
-      })),
-    },
-  ]);
-  await writeFile(join(dir, "site.zip"), siteZip);
-
-  await mkdir(join(dir, "brew", "spell"), { recursive: true });
   await writeFile(
-    join(dir, "brew", "manifest.json"),
-    JSON.stringify({
-      files: [
-        {
-          id: "ThirdParty; 秘法.json",
-          ours: false,
-          edition: "classic",
-          groups: ["spell"],
-          sources: [{ json: "TPB", full: "秘法", edition: "classic" }],
-        },
-        {
-          id: "Ours; 自家.json",
-          ours: true,
-          groups: ["spell"],
-        },
-      ],
-    }),
+    join(dir, "catalog", "sources.json"),
+    JSON.stringify([
+      { id: "PHB", abbreviation: "PHB'14", title: { en: "Player's Handbook", zh: "玩家手册（2014）" }, edition: "2014", origin: "official" },
+      { id: "XPHB", abbreviation: "PHB'24", title: { en: "Player's Handbook (2024)", zh: "玩家手册（2024）" }, edition: "2024", origin: "official" },
+      { id: "TPB", abbreviation: "TPB", title: { zh: "秘法" }, edition: "2014", origin: "homebrew" },
+      { id: "OursBook", abbreviation: "OursBook", title: { zh: "自家扩展" }, edition: "2024", origin: "custom" },
+    ]),
   );
-  await writeFile(
-    join(dir, "brew", "spell", "ThirdParty; 秘法.json"),
-    '"spell":[{"name":"秘法\\"飞弹\\"","ENG_name":"Arcane Bolt","source":"TPB","level":1,"school":"V"}]',
-  );
+  await writeFile(join(dir, "catalog", "source-aliases.json"), "[]");
+  await writeFile(join(dir, "catalog", "vocabularies.json"), "{}");
+  await writeFile(join(dir, "audit", "manifest.json"), JSON.stringify({ generatedAt: "2026-11-29T00:00:00.000Z" }));
 
-  await mkdir(join(dir, "ours", "brew"), { recursive: true });
-  await writeFile(
-    join(dir, "ours", "brew", "自家扩展.json"),
-    JSON.stringify({
-      _meta: { sources: [{ json: "OursBook", full: "自家扩展" }] },
-      spell: [{ name: "星界微光", source: "OursBook", level: 0, school: "V" }],
+  const spells = [
+    makeUniRecord({
+      id: "spell:phb:divine-favor",
+      kind: "spell",
+      source: "PHB",
+      edition: "2014",
+      page: 234,
+      srd: true,
+      stats: { level: 1, school: "evocation" },
+      en: { name: "Divine Favor" },
+      zh: { name: "神恩" },
     }),
-  );
+    makeUniRecord({
+      id: "spell:xphb:divine-favor",
+      kind: "spell",
+      source: "XPHB",
+      edition: "2024",
+      page: 265,
+      srd52: true,
+      stats: { level: 1, school: "transmutation" },
+      en: { name: "Divine Favor" },
+      zh: { name: "神恩" },
+    }),
+    makeUniRecord({
+      id: "spell:phb:fireball",
+      kind: "spell",
+      source: "PHB",
+      edition: "2014",
+      page: 241,
+      srd: true,
+      stats: { level: 3, school: "evocation" },
+      en: { name: "Fireball" },
+      zh: null,
+    }),
+    makeUniRecord({
+      id: "spell:tpb:arcane-bolt",
+      kind: "spell",
+      source: "TPB",
+      library: "third-party",
+      edition: "2014",
+      stats: { level: 1, school: "evocation" },
+      en: null,
+      zh: { name: '秘法"飞弹"' },
+    }),
+    makeUniRecord({
+      id: "spell:oursbook:astral-glimmer",
+      kind: "spell",
+      source: "OursBook",
+      library: "ours",
+      edition: "2024",
+      stats: { level: 0, school: "evocation" },
+      en: null,
+      zh: { name: "星界微光" },
+    }),
+  ];
+  await writeFile(join(dir, "entities", "spells", "by-level", "all.json"), JSON.stringify(spells));
 }
-
-function createMockEnglishFetch(overrides = {}) {
-  const routes = {
-    "data/books.json": {
-      status: 200,
-      body: JSON.stringify({
-        book: [
-          { source: "PHB", name: "Player's Handbook", published: "2014-08-19" },
-          { source: "XPHB", name: "Player's Handbook (2024)", published: "2024-09-17" },
-        ],
-      }),
-    },
-    "data/spells/index.json": {
-      status: 200,
-      body: JSON.stringify({ PHB: "spells-phb.json", XPHB: "spells-xphb.json" }),
-    },
-    "data/spells/spells-phb.json": {
-      status: 200,
-      body: JSON.stringify({
-        spell: [
-          { name: "Divine Favor", source: "PHB", page: 234, level: 1, school: "V", srd: true },
-          { name: "Fireball", source: "PHB", page: 241, level: 3, school: "V", srd: true },
-        ],
-      }),
-    },
-    "data/spells/spells-xphb.json": {
-      status: 200,
-      body: JSON.stringify({
-        spell: [{ name: "Divine Favor", source: "XPHB", page: 265, level: 1, school: "T", srd52: true }],
-      }),
-    },
-    "data/spells/foundry.json": { status: 404, body: "Not Found" },
-    ...overrides,
-  };
-
-  return async function mockFetch(url) {
-    const match = /raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.+)$/.exec(String(url));
-    const rel = match ? match[1] : String(url);
-    const hit = routes[rel];
-    if (!hit) {
-      return { ok: false, status: 404, async text() { return "Not Found"; } };
-    }
-    return {
-      ok: hit.status >= 200 && hit.status < 300,
-      status: hit.status,
-      async text() {
-        return hit.body;
-      },
-    };
-  };
-}
-
-test("loadEnglishAllSources fetches pinned GitHub files and rejects HTTP errors", async () => {
-  const ok = await loadEnglishAllSources({
-    repo: "owner/repo",
-    rev: "abc123",
-    entityTypes: ["spell"],
-    fetchImpl: createMockEnglishFetch(),
-  });
-  assert.equal(ok.spells.length, 3);
-  assert.equal(ok.spellSideData.length, 0);
-  assert.equal(ok.meta.kind, "github-pinned");
-
-  await assert.rejects(
-    () => loadEnglishAllSources({
-      repo: "owner/repo",
-      rev: "abc123",
-      entityTypes: ["spell"],
-      fetchImpl: createMockEnglishFetch({ "data/spells/index.json": { status: 500, body: "boom" } }),
-    }),
-    /HTTP 500/,
-  );
-});
 
 test("snapshot-store enforces immutability, activation switching, active-delete protection, and deterministic hashes", async () => {
-  const storeDir = await mkdtemp(join(tmpdir(), "nep-store-"));
+  const work = await mkdtemp(join(tmpdir(), "nep-store-"));
+  const corpusDir = join(work, "corpus");
+  const storeDir = join(work, "store");
   try {
-    const chineseData = {
-      spells: [
-        { raw: { name: "神恩", ENG_name: "Divine Favor", source: "PHB", level: 1, school: "V" }, library: "official" },
-        { raw: { name: '引号,"测试"', source: "OursBook", level: 0, school: "V" }, library: "ours" },
-      ],
-      monsters: [],
-      monsterTemplates: [],
-      legendaryGroups: [],
-      entitiesByType: {},
-      books: [],
-      sourceMetas: [],
-      warnings: [],
-      meta: { kind: "local-5etools-zh", dirPath: "/tmp/cn", inputSignature: "sig" },
-    };
-    const englishData = {
-      spells: [{ raw: { name: "Divine Favor", source: "PHB", level: 1, school: "V" }, library: "english" }],
-      spellSideData: [],
-      monsters: [],
-      monsterTemplates: [],
-      legendaryGroups: [],
-      monsterSideData: [],
-      entitiesByType: {},
-      books: [],
-      warnings: [],
-      meta: { kind: "github-pinned", repo: "o/r", rev: "123" },
-    };
+    await createUniCorpusDir(corpusDir);
+    const corpusData = await loadUniCorpus({ corpusDir, entityTypes: ["spell"] });
 
     const artifacts1 = await buildSnapshotArtifacts({
       snapshotId: "snap-1",
       createdAt: "2026-11-29T04:00:00.000Z",
       entityTypes: ["spell"],
-      chineseData,
-      englishData,
+      corpusData,
     });
     const artifacts2 = await buildSnapshotArtifacts({
       snapshotId: "snap-2",
       createdAt: "2026-11-29T04:10:00.000Z",
       entityTypes: ["spell"],
-      chineseData,
-      englishData,
+      corpusData,
     });
 
     const m1 = await writeImmutableSnapshot({
@@ -281,13 +149,10 @@ test("snapshot-store enforces immutability, activation switching, active-delete 
       /cannot delete active snapshot/i,
     );
 
-    // Inspect verifies CSV quoting for commas/quotes in skipped.csv
     const inspected = await inspectSnapshot(storeDir, "snap-1");
     assert.equal(inspected.active, true);
-    assert.equal(inspected.sampleAudit[0].chineseName, '引号,"测试"');
-    const csvText = await readFile(join(storeDir, "snap-1", "audit", "skipped.csv"), "utf8");
-    assert.ok(csvText.startsWith("\uFEFF"));
-    assert.ok(csvText.includes('"引号,""测试"""'));
+    assert.equal(inspected.manifest.counts.total, 5);
+    assert.ok(inspected.shardCount >= 1);
 
     // Switching active to snap-2 allows deleting snap-1
     await setActiveSnapshot(storeDir, "snap-2");
@@ -295,43 +160,40 @@ test("snapshot-store enforces immutability, activation switching, active-delete 
     listed = await listSnapshots(storeDir);
     assert.deepEqual(listed.snapshots.map(s => s.id), ["snap-2"]);
   } finally {
-    await rm(storeDir, { recursive: true, force: true });
+    await rm(work, { recursive: true, force: true });
   }
 });
 
-test("snapshot CLI runs end-to-end build/list/inspect/activate/delete with mock fetch and subprocess help", async () => {
+test("snapshot CLI runs end-to-end build/list/inspect/activate/delete and subprocess help", async () => {
   const work = await mkdtemp(join(tmpdir(), "nep-cli-"));
-  const chineseDir = join(work, "cn");
+  const corpusDir = join(work, "corpus");
   const storeDir = join(work, "store");
-  await mkdir(chineseDir, { recursive: true });
 
   try {
-    await createChineseFixtureDir(chineseDir);
+    await createUniCorpusDir(corpusDir);
 
     const out = [];
-    const fetchImpl = createMockEnglishFetch();
     assert.equal(
       await runSnapshotCli(
-        ["fetch", "--store", storeDir, "--id", "v1", "--chinese-dir", chineseDir, "--english-repo", "o/r", "--english-rev", "r1", "--json"],
-        { fetchImpl, stdout: m => out.push(m) },
+        ["build", "--store", storeDir, "--id", "v2", "--corpus-dir", corpusDir, "--entities", "spell", "--json"],
+        { stdout: m => out.push(m) },
       ),
       0,
     );
     const built = JSON.parse(out.pop());
     assert.deepEqual(built.counts, {
-      total: 5, // Divine Favor PHB + XPHB (bilingual), Fireball PHB (en-only), TPB (zh-only), OursBook (zh-only)
+      total: 5,
       bilingual: 2,
       enOnly: 1,
       zhOnly: 2,
-      conflicts: 0,
       withSideData: 0,
     });
 
     assert.equal(
-      await runSnapshotCli(["activate", "--store", storeDir, "--id", "v1"], { stdout: m => out.push(m) }),
+      await runSnapshotCli(["activate", "--store", storeDir, "--id", "v2"], { stdout: m => out.push(m) }),
       0,
     );
-    const sourcesCatalog = JSON.parse(await readFile(join(storeDir, "v1", "index", "sources.json"), "utf8"));
+    const sourcesCatalog = JSON.parse(await readFile(join(storeDir, "v2", "index", "sources.json"), "utf8"));
     assert.deepEqual(sourcesCatalog.map(s => s.source), ["OursBook", "PHB", "TPB", "XPHB"]);
     assert.deepEqual(sourcesCatalog.find(s => s.source === "PHB"), {
       source: "PHB",
@@ -354,8 +216,18 @@ test("snapshot CLI runs end-to-end build/list/inspect/activate/delete with mock 
       englishName: null,
       library: "ours",
     });
+
+    assert.equal(
+      await runSnapshotCli(["inspect", "--store", storeDir, "--id", "v2"], { stdout: m => out.push(m) }),
+      0,
+    );
+    assert.equal(
+      await runSnapshotCli(["list", "--store", storeDir], { stdout: m => out.push(m) }),
+      0,
+    );
+
     await assert.rejects(
-      () => runSnapshotCli(["delete", "--store", storeDir, "--id", "v1"], { stdout: m => out.push(m) }),
+      () => runSnapshotCli(["delete", "--store", storeDir, "--id", "v2"], { stdout: m => out.push(m) }),
       /cannot delete active snapshot/i,
     );
 
@@ -363,6 +235,7 @@ test("snapshot CLI runs end-to-end build/list/inspect/activate/delete with mock 
       encoding: "utf8",
     });
     assert.match(helpText, /Neptunium Snapshot CLI/);
+    assert.match(helpText, /--corpus-dir/);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

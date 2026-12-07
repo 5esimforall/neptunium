@@ -1,11 +1,12 @@
 // @ts-check
 
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').BrowserFileLike} BrowserFileLike */
-/** @typedef {import('../../../types/foundry-dnd5e.d.ts').ChineseSourceSelectionSummary} ChineseSourceSelectionSummary */
+/** @typedef {import('../../../types/foundry-dnd5e.d.ts').CorpusSourceSelectionSummary} CorpusSourceSelectionSummary */
 /** @typedef {import('../../../types/foundry-dnd5e.d.ts').DirectoryHandleLike} DirectoryHandleLike */
 /** @typedef {import('../../../types/snapshot.d.ts').VirtualSourceFS} VirtualSourceFS */
 
-const OURS_DIRECT_JSON_RE = /^ours\/(?:(?:brew|foundry|sidedata|side-data)\/[^/]+|(?:foundry|sidedata|side-data))\.json$/i;
+const CORPUS_RELEVANT_PATH_RE = /^(?:audit\/manifest\.json|catalog\/[^/]+\.json|entities\/.+\.json|integrations\/foundry\.json|custom\/recipes(?:\.json|\/[^/]+\.json))$/i;
+const CORPUS_RECIPE_PATH_RE = /^custom\/recipes(?:\.json|\/[^/]+\.json)$/i;
 
 /**
  * Normalize a browser-provided relative path into forward-slash canonical form without leading `./` or `/`.
@@ -21,20 +22,22 @@ export function normalizeBrowserPath(rawPath) {
 }
 
 /**
- * Detect common directory root prefix for a browser `FileList` selection containing `site.zip`
- * (supports choosing either `5etools-local/` directly or a parent folder wrapping it).
+ * Detect common directory root prefix for a browser `FileList` selection containing `catalog/sources.json`
+ * (supports choosing either `local-5etools/` directly or a parent folder wrapping it).
  * @param {readonly { path: string, file: BrowserFileLike }[]} normalizedEntries
  * @returns {string}
  */
 function resolveSelectionRootPrefix(normalizedEntries) {
-  const siteCandidates = normalizedEntries
+  const marker = "catalog/sources.json";
+  const markerSuffix = `/${marker}`;
+  const candidates = normalizedEntries
     .map(item => item.path)
-    .filter(path => path === "site.zip" || path.endsWith("/site.zip"))
+    .filter(path => path === marker || path.endsWith(markerSuffix))
     .sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
 
-  if (siteCandidates.length > 0) {
-    const best = siteCandidates[0];
-    return best === "site.zip" ? "" : best.slice(0, best.length - "site.zip".length);
+  if (candidates.length > 0) {
+    const best = candidates[0];
+    return best === marker ? "" : best.slice(0, best.length - marker.length);
   }
 
   const slashSegments = new Set();
@@ -55,7 +58,8 @@ function resolveSelectionRootPrefix(normalizedEntries) {
 }
 
 /**
- * Build normalized relative path map (`Map<relPath, BrowserFileLike>`) and human label from picked files.
+ * Build a whitelisted relative path map (`Map<relPath, BrowserFileLike>`) for `5etools-uni` files only,
+ * ignoring `.git/`, `.cache/`, `.site-data/`, `build/`, `site/`, `prose/`, `assets/`, and `curation/`.
  * @param {Iterable<BrowserFileLike> | null | undefined} files
  * @returns {{ label: string, rootPrefix: string, relMap: Map<string, BrowserFileLike> }}
  */
@@ -79,7 +83,8 @@ function indexSelectedFiles(files) {
   for (const { path, file } of normalizedEntries) {
     if (rootPrefix && !path.startsWith(rootPrefix)) continue;
     const relPath = rootPrefix ? path.slice(rootPrefix.length) : path;
-    if (relPath && !relMap.has(relPath)) {
+    if (!relPath || !CORPUS_RELEVANT_PATH_RE.test(relPath)) continue;
+    if (!relMap.has(relPath)) {
       relMap.set(relPath, file);
     }
   }
@@ -87,39 +92,41 @@ function indexSelectedFiles(files) {
   const cleanPrefix = rootPrefix.replace(/\/+$/, "");
   const label = cleanPrefix
     ? (cleanPrefix.split("/").pop() || cleanPrefix)
-    : "local-folder";
+    : "local-5etools";
 
   return { label, rootPrefix, relMap };
 }
 
 /**
- * Inspect a browser directory selection (`FileList` / `File[]`) synchronously without decoding ZIP bytes.
+ * Inspect a browser directory selection (`FileList` / `File[]`) synchronously for `5etools-uni` layout.
  * @param {Iterable<BrowserFileLike> | null | undefined} files
- * @returns {ChineseSourceSelectionSummary}
+ * @returns {CorpusSourceSelectionSummary}
  */
-export function inspectSelectedChineseFiles(files) {
+export function inspectSelectedCorpusFiles(files) {
   const { label, rootPrefix, relMap } = indexSelectedFiles(files);
-  const hasSiteZip = relMap.has("site.zip");
-  const hasBrewManifest = relMap.has("brew/manifest.json");
+  const hasSourcesCatalog = relMap.has("catalog/sources.json");
+  const hasVocabularies = relMap.has("catalog/vocabularies.json");
+  const hasFoundryIntegrations = relMap.has("integrations/foundry.json");
 
-  let brewFileCount = 0;
-  let oursFileCount = 0;
+  let entityFileCount = 0;
+  let recipeFileCount = 0;
   for (const relPath of relMap.keys()) {
-    if (relPath.startsWith("brew/") && relPath !== "brew/manifest.json") {
-      brewFileCount += 1;
-    } else if (OURS_DIRECT_JSON_RE.test(relPath)) {
-      oursFileCount += 1;
+    if (relPath.startsWith("entities/") && !relPath.endsWith("/index.json")) {
+      entityFileCount += 1;
+    } else if (CORPUS_RECIPE_PATH_RE.test(relPath)) {
+      recipeFileCount += 1;
     }
   }
 
   return {
-    valid: hasSiteZip,
+    valid: hasSourcesCatalog && entityFileCount > 0,
     label,
     rootPrefix,
-    hasSiteZip,
-    hasBrewManifest,
-    brewFileCount,
-    oursFileCount,
+    hasSourcesCatalog,
+    hasVocabularies,
+    hasFoundryIntegrations,
+    entityFileCount,
+    recipeFileCount,
     totalFiles: relMap.size,
   };
 }
@@ -137,7 +144,7 @@ export function createBrowserFileListFS(files) {
     const clean = normalizeBrowserPath(relPath);
     const file = relMap.get(clean);
     if (!file) {
-      throw new Error(`Missing selected source file "${clean}" in "${label}".`);
+      throw new Error(`Missing selected corpus file "${clean}" in "${label}".`);
     }
     return file;
   }
@@ -186,47 +193,59 @@ function isNotFoundHandleError(error) {
 }
 
 /**
+ * Test whether `dirHandle` contains `catalog/sources.json`.
+ * @param {DirectoryHandleLike | null | undefined} dirHandle
+ * @returns {Promise<boolean>}
+ */
+async function hasSourcesCatalogHandle(dirHandle) {
+  if (!dirHandle || typeof dirHandle.getDirectoryHandle !== "function") return false;
+  try {
+    const catalog = await dirHandle.getDirectoryHandle("catalog");
+    if (!catalog || typeof catalog.getFileHandle !== "function") return false;
+    await catalog.getFileHandle("sources.json");
+    return true;
+  } catch (error) {
+    if (isNotFoundHandleError(error)) return false;
+    throw error;
+  }
+}
+
+/**
  * Wrap a Chromium File System Access API `FileSystemDirectoryHandle` as a `VirtualSourceFS`.
- * Automatically drills into `5etools-local/` (or `local-5etools/5etools-local/`) if the user picked an outer wrapper folder.
+ * Automatically drills into `local-5etools/` or `KuroNeko/local-5etools/` if the user picked an outer folder.
  * @param {DirectoryHandleLike} dirHandle
  * @returns {VirtualSourceFS}
  */
 export function createDirectoryHandleFS(dirHandle) {
   let effectiveRoot = dirHandle;
   let rootChecked = false;
-  let effectiveLabel = dirHandle?.name || "local-folder";
+  let effectiveLabel = dirHandle?.name || "local-5etools";
 
   async function resolveRoot() {
     if (rootChecked) return effectiveRoot;
     rootChecked = true;
-    if (typeof dirHandle?.getFileHandle === "function") {
-      try {
-        await dirHandle.getFileHandle("site.zip");
-        return effectiveRoot;
-      } catch (error) {
-        if (!isNotFoundHandleError(error)) throw error;
-      }
-      if (typeof dirHandle.getDirectoryHandle === "function") {
-        for (const segments of [["5etools-local"], ["local-5etools", "5etools-local"]]) {
-          try {
-            /** @type {DirectoryHandleLike | null} */
-            let nested = dirHandle;
-            for (const seg of segments) {
-              if (!nested || typeof nested.getDirectoryHandle !== "function") {
-                nested = null;
-                break;
-              }
-              nested = await nested.getDirectoryHandle(seg);
+    if (await hasSourcesCatalogHandle(dirHandle)) {
+      return effectiveRoot;
+    }
+    if (typeof dirHandle?.getDirectoryHandle === "function") {
+      for (const segments of [["local-5etools"], ["KuroNeko", "local-5etools"]]) {
+        try {
+          /** @type {DirectoryHandleLike | null} */
+          let nested = dirHandle;
+          for (const seg of segments) {
+            if (!nested || typeof nested.getDirectoryHandle !== "function") {
+              nested = null;
+              break;
             }
-            if (nested && typeof nested.getFileHandle === "function") {
-              await nested.getFileHandle("site.zip");
-              effectiveRoot = nested;
-              effectiveLabel = nested.name || effectiveLabel;
-              return effectiveRoot;
-            }
-          } catch (error) {
-            if (!isNotFoundHandleError(error)) throw error;
+            nested = await nested.getDirectoryHandle(seg);
           }
+          if (nested && await hasSourcesCatalogHandle(nested)) {
+            effectiveRoot = nested;
+            effectiveLabel = nested.name || effectiveLabel;
+            return effectiveRoot;
+          }
+        } catch (error) {
+          if (!isNotFoundHandleError(error)) throw error;
         }
       }
     }
@@ -271,14 +290,14 @@ export function createDirectoryHandleFS(dirHandle) {
     async readText(relPath) {
       const file = await resolveFile(relPath);
       if (!file) {
-        throw new Error(`Missing source file "${relPath}" in "${effectiveLabel}".`);
+        throw new Error(`Missing corpus file "${relPath}" in "${effectiveLabel}".`);
       }
       return file.text();
     },
     async readBytes(relPath) {
       const file = await resolveFile(relPath);
       if (!file) {
-        throw new Error(`Missing source file "${relPath}" in "${effectiveLabel}".`);
+        throw new Error(`Missing corpus file "${relPath}" in "${effectiveLabel}".`);
       }
       return new Uint8Array(await file.arrayBuffer());
     },
@@ -305,22 +324,5 @@ export function createDirectoryHandleFS(dirHandle) {
       }
       return out.sort();
     },
-  };
-}
-
-/**
- * Read a browser-picked ZIP `File` into bytes + file metadata.
- * @param {BrowserFileLike} file
- * @returns {Promise<{ bytes: Uint8Array, name: string, size: number }>}
- */
-export async function readBrowserFileBytes(file) {
-  if (!file || typeof file.arrayBuffer !== "function") {
-    throw new Error("A valid ZIP file selection is required.");
-  }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  return {
-    bytes,
-    name: String(file.name || "archive.zip"),
-    size: typeof file.size === "number" ? file.size : bytes.byteLength,
   };
 }

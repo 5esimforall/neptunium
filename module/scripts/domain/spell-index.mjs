@@ -51,9 +51,9 @@ export function isSpellSortMode(value) {
 
 /** @type {Map<string, string>} */
 const SCHOOL_CODE_NORMALIZATION = new Map();
-for (const [shortCode, dndCode] of Object.entries(SPELL_SCHOOL_MAP)) {
-  SCHOOL_CODE_NORMALIZATION.set(shortCode.toLowerCase(), shortCode.toUpperCase());
-  SCHOOL_CODE_NORMALIZATION.set(dndCode.toLowerCase(), shortCode.toUpperCase());
+for (const [key, dndCode] of Object.entries(SPELL_SCHOOL_MAP)) {
+  SCHOOL_CODE_NORMALIZATION.set(key.toLowerCase(), dndCode.toLowerCase());
+  SCHOOL_CODE_NORMALIZATION.set(dndCode.toLowerCase(), dndCode.toLowerCase());
 }
 
 /**
@@ -88,7 +88,7 @@ export function normalizeStoreBasePath(rawPath = DEFAULT_SNAPSHOT_STORE_PATH) {
 }
 
 /**
- * Normalize a 5etools or dnd5e school code (`"V"` or `"evo"` -> `"V"`).
+ * Normalize a 5etools, `5etools-uni`, or dnd5e school code (`"V"`, `"evocation"`, or `"evo"` -> `"evo"`).
  * @param {unknown} rawSchool
  * @returns {string}
  */
@@ -164,7 +164,7 @@ export function collectBrewSpellSchoolNames(entries, sourceCatalog) {
   const names = new Map();
   for (const entry of entries) {
     const code = typeof entry.school === "string" ? entry.school.trim() : "";
-    if (!code || names.has(code) || SPELL_SCHOOL_MAP[code.toUpperCase()]) continue;
+    if (!code || names.has(code) || SPELL_SCHOOL_MAP[code.toUpperCase()] || SPELL_SCHOOL_MAP[code.toLowerCase()]) continue;
     const name = lookupBrewSpellSchoolName(sourceCatalog, entry.source, code);
     if (name) names.set(code, name);
   }

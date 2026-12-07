@@ -16,6 +16,7 @@ import { createNeptuniumBrowserClass } from "../module/scripts/runtime/browser-a
 import { createSpellImporter } from "../module/scripts/runtime/importer.mjs";
 import { createWorldRefreshService } from "../module/scripts/runtime/world-refresh-service.mjs";
 import { findAll, hasClass, installDomStubs } from "./helpers/dom-stub.mjs";
+import { makeSpellRecordFromShorthand } from "./helpers/uni-fixture.mjs";
 
 function makeSpellDoc(overrides = {}) {
   const base = {
@@ -759,17 +760,14 @@ test("world refresh service scans claimed, actor-owned, missing, and Truesight-i
   const spellRecords = new Map([
     [
       "spell|official|phb|fireball",
-      {
-        identity: {
-          key: "spell|official|phb|fireball",
-          prop: "spell",
-          source: "PHB",
-          rulesEdition: "2014",
-          library: "official",
-          pairingStatus: "matched",
-          englishName: "Fireball",
-          chineseName: "火球术",
-        },
+      makeSpellRecordFromShorthand({
+        id: "spell|official|phb|fireball",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "bilingual",
+        englishName: "Fireball",
+        chineseName: "火球术",
         english: {
           name: "Fireball",
           source: "PHB",
@@ -790,21 +788,18 @@ test("world refresh service scans claimed, actor-owned, missing, and Truesight-i
           school: "V",
           entries: ["修订版中文火球术正文，造成 {@damage 8d6} 火焰伤害。"],
         },
-      },
+      }),
     ],
     [
       "spell|official|phb|shield",
-      {
-        identity: {
-          key: "spell|official|phb|shield",
-          prop: "spell",
-          source: "PHB",
-          rulesEdition: "2014",
-          library: "official",
-          pairingStatus: "matched",
-          englishName: "Shield",
-          chineseName: "护盾术",
-        },
+      makeSpellRecordFromShorthand({
+        id: "spell|official|phb|shield",
+        source: "PHB",
+        rulesEdition: "2014",
+        library: "official",
+        pairingStatus: "bilingual",
+        englishName: "Shield",
+        chineseName: "护盾术",
         english: {
           name: "Shield",
           source: "PHB",
@@ -823,7 +818,7 @@ test("world refresh service scans claimed, actor-owned, missing, and Truesight-i
           school: "A",
           entries: ["一道无形的魔法力场屏障保护你。"],
         },
-      },
+      }),
     ],
   ]);
 
@@ -1869,9 +1864,17 @@ test("refresh recomposes from the same members as import: book replaces SRD, vis
   const snapshotId = "current";
   const identity = { key: "spell|xphb|signal", prop: "spell", source: "XPHB", rulesEdition: "2024",
     library: "official", englishName: "Signal", chineseName: "信号" };
-  const record = { identity, auditNotes: [], pairingStatus: "bilingual",
+  const record = makeSpellRecordFromShorthand({
+    id: identity.key,
+    source: identity.source,
+    rulesEdition: identity.rulesEdition,
+    library: identity.library,
+    englishName: identity.englishName,
+    chineseName: identity.chineseName,
+    pairingStatus: "bilingual",
     english: { name: "Signal", source: "XPHB", level: 1, school: "V", entries: ["Send a signal."] },
-    chinese: { name: "信号", source: "XPHB", entries: ["发出一道信号。"] } };
+    chinese: { name: "信号", source: "XPHB", entries: ["发出一道信号。"] },
+  });
   const snapshotClient = {
     async fetchSpellIndex() { return [{ ...identity, bucket: "00" }]; },
     async fetchSpellRecord() { return record; },
@@ -2064,9 +2067,17 @@ async function recoveryFixture() {
     defaultDescriptionLanguage: "zh", localMechanicsReuseMode: "all" };
   const identity = { key: "spell|phb|signal", prop: "spell", source: "PHB", rulesEdition: "2014",
     library: "official", englishName: "Signal", chineseName: "信号" };
-  const record = { identity, auditNotes: [], pairingStatus: "bilingual",
+  const record = makeSpellRecordFromShorthand({
+    id: identity.key,
+    source: identity.source,
+    rulesEdition: identity.rulesEdition,
+    library: identity.library,
+    englishName: identity.englishName,
+    chineseName: identity.chineseName,
+    pairingStatus: "bilingual",
     english: { name: "Signal", source: "PHB", level: 1, school: "V", entries: ["Send a signal."] },
-    chinese: { name: "信号", source: "PHB", entries: ["发出信号。"] } };
+    chinese: { name: "信号", source: "PHB", entries: ["发出信号。"] },
+  });
   const book = { collection: "dnd-players-handbook.spells", documentName: "Item", metadata: { label: "Book" },
     async getDocument() { return { type: "spell", img: "modules/book/signal.webp", system: { source: { rules: "2014" },
       activities: { use: { _id: "use", type: "utility", effects: [{_id: "glow"}] } } },

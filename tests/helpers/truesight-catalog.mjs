@@ -1,11 +1,57 @@
 import { buildVirtualCompendiumUuid } from "../../module/scripts/domain/ecosystem.mjs";
 
-/** Explicit v1 projection fixture, not an identity matcher. Scoped reads expand groups, not entries. */
+const UNI_PREFIX_TO_PROP = {
+  spell: "spell",
+  monster: "monster",
+  item: "item",
+  "base-item": "item",
+  "magic-variant": "item",
+  feat: "feat",
+  class: "class",
+  subclass: "subclass",
+  "class-feature": "classFeature",
+  "subclass-feature": "subclassFeature",
+  species: "race",
+  subspecies: "race",
+  background: "background",
+  "optional-feature": "optionalfeature",
+  optfeature: "optionalfeature",
+  action: "action",
+  condition: "condition",
+  disease: "condition",
+  status: "condition",
+  reward: "reward",
+  object: "object",
+  vehicle: "vehicle",
+  "vehicle-upgrade": "vehicle",
+  facility: "bastion",
+  deck: "deck",
+  card: "deck",
+  table: "table",
+};
+
+function seedToVirtualUuid(seed) {
+  if (typeof seed !== "string") return seed;
+  if (seed.startsWith("Compendium.") || seed.startsWith("Item.") || seed.startsWith("Actor.")) {
+    return seed;
+  }
+  if (seed.includes("|")) {
+    return buildVirtualCompendiumUuid(seed.split("|")[0], seed);
+  }
+  if (seed.includes(":")) {
+    const prefix = seed.split(":")[0];
+    const prop = UNI_PREFIX_TO_PROP[prefix] ?? prefix;
+    return buildVirtualCompendiumUuid(prop, seed);
+  }
+  return seed;
+}
+
+/** Explicit projection fixture, not an identity matcher. Scoped reads expand groups, not entries. */
 export function catalogFixture(groups, status = "ready") {
   const byUuid = new Map();
   const records = new Map();
   for (const [seed, rules, ...peers] of groups) {
-    const uuid = seed.includes("|") ? buildVirtualCompendiumUuid(seed.split("|")[0], seed) : seed;
+    const uuid = seedToVirtualUuid(seed);
     const key = `group:${uuid}`;
     const members = [uuid, ...peers];
     records.set(key, { key, rules, members });

@@ -21,7 +21,6 @@ import {
 } from "./side-data/activities.mjs";
 import { hydrateSideDataAdvancements, mergeAdvancements } from "./side-data/advancements.mjs";
 import { convertSideDataEffects, shortHashHex } from "./side-data/effects.mjs";
-import { renderEntries } from "./text-renderer.mjs";
 
 /** @typedef {import('../../../types/fiveetools.d.ts').Raw5etoolsSideDataMonster} Raw5etoolsSideDataMonster */
 /** @typedef {import('../../../types/fiveetools.d.ts').RulesEdition} RulesEdition */

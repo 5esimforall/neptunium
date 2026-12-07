@@ -17,6 +17,7 @@ import {
   parseExpressionToTerms,
   partitionSpellEntryStrings,
 } from "../module/scripts/domain/semantics/index.mjs";
+import { astP, makeUniRecord, testEntriesToAst } from "./helpers/uni-fixture.mjs";
 
 test("detectSaveDamageMode distinguishes Bone Devil/Wolf full rider from half and none", () => {
   assert.equal(
@@ -346,17 +347,22 @@ test("extractAttackHeader, extractSavingThrow, extractTargetArea, and composite 
   assert.equal(stormSphere.template.type, "sphere");
   assert.equal(stormSphere.template.size, "20");
 
-  const spellIr = extractSpellSemantics({
-    name: "Guiding Bolt",
+  const spellIr = extractSpellSemantics(makeUniRecord({
+    kind: "spell",
     source: "PHB",
-    level: 1,
-    school: "V",
-    spellAttack: ["R"],
-    damageInflict: ["radiant"],
-    miscTags: ["HL"],
-    entries: ["Make a ranged spell attack. On a hit, the target takes {@damage 4d6} radiant damage."],
-    entriesHigherLevel: ["The damage increases by {@scaledamage 4d6|1-9|1d6} for each slot level above 1st."],
-  }, { level: 1 });
+    stats: {
+      level: 1,
+      school: "V",
+      spellAttack: ["R"],
+      damageInflict: ["radiant"],
+      miscTags: ["HL"],
+    },
+    en: {
+      name: "Guiding Bolt",
+      entries: testEntriesToAst(["Make a ranged spell attack. On a hit, the target takes {@damage 4d6} radiant damage."]),
+      higherLevel: testEntriesToAst(["The damage increases by {@scaledamage 4d6|1-9|1d6} for each slot level above 1st."]),
+    },
+  }), { level: 1 });
   assert.equal(spellIr.sourceKind, "spell");
   assert.equal(JSON.stringify(spellIr).includes("@mod"), false);
   assert.equal(JSON.stringify(spellIr).includes("@prof"), false);
@@ -534,7 +540,15 @@ test("extractSpellBuffEffects handles compound buffs, choice modes, hover/senses
   assert.deepEqual(extractSpellBuffEffects(timed(["Whenever a creature hits you, roll a d6; on a roll of 6, you gain a +2 bonus to AC."])), []);
 
   // 8. extractSpellSemantics integrates buffEffects
-  const sem = extractSpellSemantics(timed(["You gain a +2 bonus to AC."]), { level: 4 });
+  const sem = extractSpellSemantics(makeUniRecord({
+    kind: "spell",
+    source: "PHB",
+    stats: {
+      level: 4,
+      duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+    },
+    en: { name: "Test Buff", entries: [astP("You gain a +2 bonus to AC.")] },
+  }), { level: 4 });
   assert.deepEqual(sem.buffEffects, [
     { slug: "buff", label: "", changes: [{ kind: "ac-bonus", value: "2" }] },
   ]);
