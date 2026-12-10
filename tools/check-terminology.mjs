@@ -1,6 +1,6 @@
 // @ts-check
 
-import { access, readdir, readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -80,28 +80,7 @@ export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) 
     ? candidateCorpusDir
     : null;
 
-  let dnd5eCn = null;
-  const dshDir = resolve(projectRoot, "../../.dsh");
-  if (await fileExists(dshDir)) {
-    try {
-      const entries = (await readdir(dshDir, { withFileTypes: true }))
-        .filter(d => d.isDirectory() && d.name.startsWith("fvtt-align-"))
-        .map(d => d.name)
-        .sort()
-        .reverse();
-      for (const dirName of entries) {
-        const candidate = join(dshDir, dirName, "ready", "5e_chn", "cn.json");
-        if (await fileExists(candidate)) {
-          dnd5eCn = candidate;
-          break;
-        }
-      }
-    } catch {
-      dnd5eCn = null;
-    }
-  }
-
-  return { corpusDir, dnd5eCn };
+  return { corpusDir, dnd5eCn: null };
 }
 
 /**
