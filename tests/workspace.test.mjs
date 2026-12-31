@@ -32,7 +32,7 @@ test("module manifest and i18n language files match workspace contract", async (
 
 test("workspace fvtt-dev launcher discovers neptunium module", async t => {
   const workspaceRoot = resolve(root, "../..");
-  const launcherPath = join(workspaceRoot, "tools/fvtt-dev.mjs");
+  const launcherPath = join(workspaceRoot, "fvtt/tools/fvtt-dev.mjs");
   if (!existsSync(launcherPath)) {
     t.skip("Standalone checkout without parent fvtt workspace");
     return;

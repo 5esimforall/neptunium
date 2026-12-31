@@ -170,7 +170,7 @@ export function createSnapshotsTabController(ctx) {
 
   builderBody.append(builderGrid, builderActions, progressBox, warningsBox);
 
-  // Builder inputs follow the shared busy flag; Build waits for a valid ID and a valid local-5etools selection.
+  // Builder inputs follow the shared busy flag; Build waits for a valid ID and a valid 5etools-uni selection.
   const builderBusy = createBusyControls(busy);
   for (const control of [idInput, scopeSelect, corpusPickBtn, activateCheckbox]) {
     builderBusy.bind(control);

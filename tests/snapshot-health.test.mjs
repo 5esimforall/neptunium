@@ -254,8 +254,8 @@ test("snapshot builder lists source warnings in the interface language", async (
     });
     const dirInput = findAll(ctrl.element, n => hasClass(n, "np-corpus-dir-input"))[0];
     dirInput.files = [
-      { name: "sources.json", webkitRelativePath: "local-5etools/catalog/sources.json", size: 10 },
-      { name: "level-1.json", webkitRelativePath: "local-5etools/entities/spells/by-level/level-1.json", size: 10 },
+      { name: "sources.json", webkitRelativePath: "5etools-uni/catalog/sources.json", size: 10 },
+      { name: "level-1.json", webkitRelativePath: "5etools-uni/entities/spells/by-level/level-1.json", size: 10 },
     ];
     dirInput.onchange();
     const buildBtn = findAll(ctrl.element, n => hasClass(n, "np-build-btn"))[0];

@@ -72,7 +72,7 @@ function printHelp() {
  * @returns {Promise<{ corpusDir: string | null, dnd5eCn: string | null }>}
  */
 export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) {
-  const candidateCorpusDir = resolve(projectRoot, "../../KuroNeko/local-5etools");
+  const candidateCorpusDir = resolve(projectRoot, "../../5etools-uni");
   const corpusDir = (
     await fileExists(join(candidateCorpusDir, "catalog", "vocabularies.json"))
     && await fileExists(join(candidateCorpusDir, "entities", "conditions", "records.json"))
@@ -84,7 +84,7 @@ export async function discoverDefaultReferencePaths(projectRoot = PROJECT_ROOT) 
 }
 
 /**
- * Load parsed `5e_chn/cn.json` and/or `5etools-uni` (`local-5etools`) terminology tables from resolved paths.
+ * Load parsed `5e_chn/cn.json` and/or `5etools-uni` terminology tables from resolved paths.
  * @param {{ corpusDir?: string | null, dnd5eCn?: string | null }} paths
  */
 export async function loadReferenceSources({ corpusDir = null, dnd5eCn = null }) {

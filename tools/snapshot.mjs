@@ -16,7 +16,7 @@ import {
 /** @typedef {import('../types/fiveetools.d.ts').EntityType} EntityType */
 
 const BOOLEAN_FLAGS = new Set(["json"]);
-const DEFAULT_CORPUS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../KuroNeko/local-5etools");
+const DEFAULT_CORPUS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../5etools-uni");
 
 const ENTITY_BY_LOWER = new Map(ALL_ENTITY_TYPES.map(t => [normalizeKeyPart(t), t]));
 

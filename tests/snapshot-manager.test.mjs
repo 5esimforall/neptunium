@@ -30,15 +30,15 @@ function makeSampleCorpusFiles() {
   return [
     makeFakeFile(
       "sources.json",
-      "local-5etools/catalog/sources.json",
+      "5etools-uni/catalog/sources.json",
       JSON.stringify([
         { id: "PHB", abbreviation: "PHB'14", title: { en: "Player's Handbook", zh: "玩家手册" }, edition: "2014", origin: "official" },
       ]),
     ),
-    makeFakeFile("vocabularies.json", "local-5etools/catalog/vocabularies.json", "{}"),
+    makeFakeFile("vocabularies.json", "5etools-uni/catalog/vocabularies.json", "{}"),
     makeFakeFile(
       "level-3.json",
-      "local-5etools/entities/spells/by-level/level-3.json",
+      "5etools-uni/entities/spells/by-level/level-3.json",
       JSON.stringify([
         makeUniRecord({
           id: "spell:phb:fireball",
@@ -52,7 +52,7 @@ function makeSampleCorpusFiles() {
     ),
     makeFakeFile(
       "records.json",
-      "local-5etools/entities/feats/records.json",
+      "5etools-uni/entities/feats/records.json",
       JSON.stringify([
         makeUniRecord({
           id: "feat:phb:alert",

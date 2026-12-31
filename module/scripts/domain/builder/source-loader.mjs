@@ -378,7 +378,7 @@ function extractRecordsArray(doc) {
 }
 
 /**
- * Load a unified `5etools-uni` corpus directory (`KuroNeko/local-5etools`) from any `VirtualSourceFS`
+ * Load a unified `5etools-uni` corpus directory (`5etools-uni`) from any `VirtualSourceFS`
  * (Node disk directory or browser `FileList` / `FileSystemDirectoryHandle`).
  * @param {{
  *   fs: VirtualSourceFS,

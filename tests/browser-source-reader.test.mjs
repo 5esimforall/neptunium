@@ -33,18 +33,18 @@ test("inspectSelectedCorpusFiles normalizes direct and wrapper folder selections
   assert.equal(normalizeBrowserPath(".\\foo//bar\\baz"), "foo/bar/baz");
 
   const direct = inspectSelectedCorpusFiles([
-    makeFakeFile("sources.json", "local-5etools/catalog/sources.json", "[]"),
-    makeFakeFile("vocabularies.json", "local-5etools/catalog/vocabularies.json", "{}"),
-    makeFakeFile("foundry.json", "local-5etools/integrations/foundry.json", "{}"),
-    makeFakeFile("index.json", "local-5etools/entities/spells/index.json", "[]"),
-    makeFakeFile("level-3.json", "local-5etools/entities/spells/by-level/level-3.json", "[]"),
-    makeFakeFile("recipes.json", "local-5etools/custom/recipes.json", "[]"),
-    makeFakeFile("ignored.png", "local-5etools/assets/ignored.png", "bin"),
+    makeFakeFile("sources.json", "5etools-uni/catalog/sources.json", "[]"),
+    makeFakeFile("vocabularies.json", "5etools-uni/catalog/vocabularies.json", "{}"),
+    makeFakeFile("foundry.json", "5etools-uni/integrations/foundry.json", "{}"),
+    makeFakeFile("index.json", "5etools-uni/entities/spells/index.json", "[]"),
+    makeFakeFile("level-3.json", "5etools-uni/entities/spells/by-level/level-3.json", "[]"),
+    makeFakeFile("recipes.json", "5etools-uni/custom/recipes.json", "[]"),
+    makeFakeFile("ignored.png", "5etools-uni/assets/ignored.png", "bin"),
   ]);
   assert.deepEqual(direct, {
     valid: true,
-    label: "local-5etools",
-    rootPrefix: "local-5etools/",
+    label: "5etools-uni",
+    rootPrefix: "5etools-uni/",
     hasSourcesCatalog: true,
     hasVocabularies: true,
     hasFoundryIntegrations: true,
@@ -54,13 +54,13 @@ test("inspectSelectedCorpusFiles normalizes direct and wrapper folder selections
   });
 
   const wrapped = inspectSelectedCorpusFiles([
-    makeFakeFile("README.md", "KuroNeko/local-5etools/README.md", "doc"),
-    makeFakeFile("sources.json", "KuroNeko/local-5etools/catalog/sources.json", "[]"),
-    makeFakeFile("records.json", "KuroNeko/local-5etools/entities/feats/records.json", "[]"),
+    makeFakeFile("README.md", "5esim/5etools-uni/README.md", "doc"),
+    makeFakeFile("sources.json", "5esim/5etools-uni/catalog/sources.json", "[]"),
+    makeFakeFile("records.json", "5esim/5etools-uni/entities/feats/records.json", "[]"),
   ]);
   assert.equal(wrapped.valid, true);
-  assert.equal(wrapped.label, "local-5etools");
-  assert.equal(wrapped.rootPrefix, "KuroNeko/local-5etools/");
+  assert.equal(wrapped.label, "5etools-uni");
+  assert.equal(wrapped.rootPrefix, "5esim/5etools-uni/");
   assert.equal(wrapped.entityFileCount, 1);
   assert.equal(wrapped.totalFiles, 2);
 
@@ -102,12 +102,12 @@ test("createBrowserFileListFS interoperates cleanly with loadUniCorpusFromFS", a
   ];
 
   const files = [
-    makeFakeFile("sources.json", "KuroNeko/local-5etools/catalog/sources.json", JSON.stringify([
+    makeFakeFile("sources.json", "5esim/5etools-uni/catalog/sources.json", JSON.stringify([
       { id: "PHB", name: { en: "Player's Handbook", zh: "玩家手册" }, group: "core", edition: "2014", origin: "official" },
       { id: "TP", name: { zh: "三方" }, group: "homebrew", edition: "2014", origin: "homebrew" },
       { id: "Ours", name: { zh: "自制" }, group: "homebrew-zh", edition: "2024", origin: "homebrew-zh" },
     ])),
-    makeFakeFile("level-3.json", "KuroNeko/local-5etools/entities/spells/by-level/level-3.json", JSON.stringify(spells)),
+    makeFakeFile("level-3.json", "5esim/5etools-uni/entities/spells/by-level/level-3.json", JSON.stringify(spells)),
   ];
 
   const fsA = createBrowserFileListFS(files);
@@ -117,7 +117,7 @@ test("createBrowserFileListFS interoperates cleanly with loadUniCorpusFromFS", a
 
   assert.equal(dataA.recordsByType.spell.length, 3);
   assert.equal(dataA.meta.inputSignature, dataB.meta.inputSignature);
-  assert.equal(fsA.label, "local-5etools");
+  assert.equal(fsA.label, "5etools-uni");
 });
 
 function createMockDirHandle(name, tree) {
@@ -166,9 +166,9 @@ function createMockDirHandle(name, tree) {
   };
 }
 
-test("createDirectoryHandleFS resolves direct and nested local-5etools corpus roots cleanly", async () => {
-  const rootHandle = createMockDirHandle("KuroNeko", {
-    "local-5etools": {
+test("createDirectoryHandleFS resolves direct and nested 5etools-uni corpus roots cleanly", async () => {
+  const rootHandle = createMockDirHandle("5esim", {
+    "5etools-uni": {
       catalog: {
         "sources.json": "[]",
       },
@@ -186,14 +186,14 @@ test("createDirectoryHandleFS resolves direct and nested local-5etools corpus ro
   assert.equal(await fs.hasFile("does-not-exist.json"), false);
   assert.equal(await fs.readText("catalog/sources.json"), "[]");
   assert.deepEqual(await fs.listJsonFiles("custom/recipes"), ["custom/recipes/a.json"]);
-  assert.equal(fs.label, "local-5etools");
+  assert.equal(fs.label, "5etools-uni");
 
-  const missingOuterHandle = createMockDirHandle("KuroNeko", {
-    "local-5etools": {
+  const missingOuterHandle = createMockDirHandle("5esim", {
+    "5etools-uni": {
       "README.md": "no catalog",
     },
   });
   const missingOuterFs = createDirectoryHandleFS(missingOuterHandle);
   assert.equal(await missingOuterFs.hasFile("catalog/sources.json"), false);
-  assert.equal(missingOuterFs.label, "KuroNeko");
+  assert.equal(missingOuterFs.label, "5esim");
 });

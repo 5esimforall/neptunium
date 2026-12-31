@@ -536,7 +536,7 @@ export function makeV2Manifest(overrides = {}) {
     sources: {
       corpus: {
         kind: "5etools-uni",
-        label: "local-5etools",
+        label: "5etools-uni",
         inputSignature: "b".repeat(64),
         corpusGeneratedAt: "2026-01-01T00:00:00.000Z",
         auditManifest: null,

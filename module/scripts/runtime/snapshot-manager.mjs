@@ -112,7 +112,7 @@ export function createSnapshotManager({
 
   /**
    * Build an immutable v2 snapshot directly inside Foundry from a single local `5etools-uni` directory
-   * (`KuroNeko/local-5etools`) and upload shards & indexes to Foundry Data via `SnapshotStoreWriter`.
+   * (`5etools-uni`) and upload shards & indexes to Foundry Data via `SnapshotStoreWriter`.
    * @param {BrowserSnapshotBuildOptions} options
    * @returns {Promise<BrowserSnapshotBuildResult>}
    */

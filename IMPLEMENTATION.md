@@ -25,7 +25,7 @@ Neptunium 将规则资料流划分为离线不可变快照准备、纯领域按�
 ```mermaid
 flowchart TD
     subgraph SG_SRC["1. 规则源与扩展输入"]
-        P_UNI["统一双语语料 5etools-uni (local-5etools: catalog + entities + integrations/foundry.json)"]
+        P_UNI["统一双语语料 5etools-uni (catalog + entities + integrations/foundry.json)"]
         P_CUSTOM["可选自定义配方 custom/recipes(.json)"]
         P_REC_RT["运行期配方: world customRecipesJson / API"]
     end
@@ -118,8 +118,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    S1_WEB["GM 浏览器单一 local-5etools 目录读取 (browser-source-reader)"] --> S1_VFS
-    S1_CLI["Node 本地 local-5etools 目录读取 (tools/lib/sources)"] --> S1_VFS
+    S1_WEB["GM 浏览器单一 5etools-uni 目录读取 (browser-source-reader)"] --> S1_VFS
+    S1_CLI["Node 本地 5etools-uni 目录读取 (tools/lib/sources)"] --> S1_VFS
     S1_VFS["统一 VirtualSourceFS + loadUniCorpusFromFS"] --> S1_LOAD
     S1_VFS --> S1_REC["加载与校验可选 custom/recipes(.json)"]
     S1_LOAD["读取 catalog/* · entities/* · integrations/foundry.json · audit/manifest.json"] --> S1_PACK
@@ -134,7 +134,7 @@ flowchart TD
     S1_CACHE --> S1_SYNC["ecosystem-bridge 原地原子替换虚拟合集"]
 ```
 
-- **单源直读（零拼接 / 零配对）**：[source-loader.mjs](module/scripts/domain/builder/source-loader.mjs) 直接读取 `5etools-uni` 规范库的 `catalog/{sources,source-aliases,vocabularies}.json`、`entities/{spells/by-level,monsters/by-type,items/by-kind,classes/by-class,*/records}.json`、`integrations/foundry.json` 与 `audit/manifest.json`，并按 `meta.origin` 映射库别（`official` / `third-party` / `ours`）；继承展开、双语对齐与 Rich-Text AST 转换均已在上游 `local-5etools` 完成，Neptunium 不再维护 `_copy`、`magicvariant` 笛卡尔展开或三轨配对代码。
+- **单源直读（零拼接 / 零配对）**：[source-loader.mjs](module/scripts/domain/builder/source-loader.mjs) 直接读取 `5etools-uni` 规范库的 `catalog/{sources,source-aliases,vocabularies}.json`、`entities/{spells/by-level,monsters/by-type,items/by-kind,classes/by-class,*/records}.json`、`integrations/foundry.json` 与 `audit/manifest.json`，并按 `meta.origin` 映射库别（`official` / `third-party` / `ours`）；继承展开、双语对齐与 Rich-Text AST 转换均已在上游 `5etools-uni` 完成，Neptunium 不再维护 `_copy`、`magicvariant` 笛卡尔展开或三轨配对代码。
 - **源文件警告**：加载器跳过格式错误的语料、Foundry 集成或配方文件时产出 `{ code, params }` 警告（[source-warning.mjs](module/scripts/domain/builder/source-warning.mjs)），构建器卡片按 `NEPTUNIUM.SourceWarning.<code>` 本地化显示，与转换说明共用 `formatCodedNotice`。
 - **来源目录与自制学派**：[source-catalog.mjs](module/scripts/domain/source-catalog.mjs) 的 `buildSnapshotSourceCatalog` 直接从 `catalog/sources.json` 与已索引来源汇总 `index/sources.json`（含 `catalog/vocabularies.json` 中的自定义学派标签）。浏览器的学派标签依次采用 `dnd5e` 学派、Neptunium 译名、法术自身来源声明的名称与任一索引来源为该代码声明的名称，最后回落代码。
 - **自适应分片与懒加载**：索引 `index/<prop>.json` 仅包含检索、过滤和身份判定所需的轻量元数据，完整 `UniRecord`、传奇组、侧载与匹配配方保留在 `shards/<prop>/<bucket>.json` 中，由 [snapshot-client.mjs](module/scripts/runtime/snapshot-client.mjs) 配合 [lru-cache.mjs](module/scripts/shared/lru-cache.mjs)（全实体共享单一 LRU，默认上限 64 桶 / 16 MB / 10 分钟空闲淘汰）按需拉取；切换快照或存储路径时，`importer.invalidateCache()` 清理快照侧查找缓存。组装按次读取有效组；Neptunium 不再构建或缓存已安装合集的对应索引。

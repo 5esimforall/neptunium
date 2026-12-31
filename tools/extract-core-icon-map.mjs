@@ -11,15 +11,15 @@ import { openZipArchive } from "./lib/zip-reader.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, "..");
-const DEFAULT_SRC_DIR = resolve(PROJECT_ROOT, "../../KuroNeko/fvtt-work/512-library/src");
-const DEFAULT_PLUTONIUM_ZIP = resolve(PROJECT_ROOT, "../../plutonium-next/plutonium-foundry13.zip");
+const DEFAULT_SRC_DIR = resolve(PROJECT_ROOT, "../../fvtt-work-KuroNeko/512-library/src");
+const DEFAULT_PLUTONIUM_ZIP = resolve(PROJECT_ROOT, "../../archive/artifact/plutonium-next/plutonium-foundry13.zip");
 const RELOCATED_ZH_SITE_ZIP = resolve(
   PROJECT_ROOT,
-  "../../KuroNeko/local-5etools/.cache/zh-upstream/5etools-local/site.zip",
+  "../../5etools-uni/.cache/zh-upstream/5etools-local/site.zip",
 );
 const DEFAULT_ZH_SITE_ZIP = existsSync(RELOCATED_ZH_SITE_ZIP)
   ? RELOCATED_ZH_SITE_ZIP
-  : resolve(PROJECT_ROOT, "../../KuroNeko/local-5etools/5etools-local/site.zip");
+  : resolve(PROJECT_ROOT, "../../5etools-uni/5etools-local/site.zip");
 const DEFAULT_OUT_FILE = resolve(PROJECT_ROOT, "module/scripts/domain/curated-core-icons.mjs");
 
 const SCAN_SUBDIRS = Object.freeze(["features", "items", "monsters", "options"]);

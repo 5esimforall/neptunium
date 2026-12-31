@@ -27,7 +27,7 @@ Neptunium 已具备完整的基础内容平台能力（离线双语快照、全�
 | **阶段 4：非 SRD 核心法术配方库与金标准回归** | **规划中** | 依据审计报告的 `officialNonSrd` 分诊队列，按书目与原型模板批量补充 `XGE`、`TCE`、`FTD`、`FRHoF` 与非 SRD `PHB`/`XPHB` 高频复杂法术纯数据配方；建立分层金标准对照测试集，并与同代际官方参考包执行批量字段差分回归。 |
 | **阶段 5：扩展语料分诊与实机联调** | **规划中** | 按需分诊并清理第三方与本地 `ours` 语料残留缺陷；在 Foundry V13 隔离实例中与 Midi-QOL、DAE、CPR 完成多阶段状态机边界实机联调；结合实际使用反馈评估是否在浏览器窗口内补充图形化配方编辑器。 |
 | **架构收敛：收集、认定与组装** | **已完成** | 身份认定交给 Truesight，Neptunium 按维度组装并以同一结果交付；各项差距的闭合情况见下节。 |
-| **数据源收敛：`5etools-uni` 直连与 Snapshot v2** | **已完成** | 废弃旧版双源（中文 `site.zip` + `brew/` + `ours/brew` + 独立英文源）与 `_copy`/`_mod`/笛卡尔 `magicvariant` 展开、三轨配对、`audit/skipped.csv` 及 `{@tag}` 词法 HTML 解析器；直接消费统一双语语料 `local-5etools`（`5etools-uni` `UniRecord` + Rich-Text AST），升级快照契约至 `schemaVersion: 2`，保留 `magic-variant` 为模板条目并改以单一语料目录入口构建快照。 |
+| **数据源收敛：`5etools-uni` 直连与 Snapshot v2** | **已完成** | 废弃旧版双源（中文 `site.zip` + `brew/` + `ours/brew` + 独立英文源）与 `_copy`/`_mod`/笛卡尔 `magicvariant` 展开、三轨配对、`audit/skipped.csv` 及 `{@tag}` 词法 HTML 解析器；直接消费统一双语语料 `5etools-uni`（`UniRecord` + Rich-Text AST），升级快照契约至 `schemaVersion: 2`，保留 `magic-variant` 为模板条目并改以单一语料目录入口构建快照。 |
 
 ### 架构收敛：收集、认定与组装
 

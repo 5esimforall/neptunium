@@ -23,7 +23,7 @@ export function normalizeBrowserPath(rawPath) {
 
 /**
  * Detect common directory root prefix for a browser `FileList` selection containing `catalog/sources.json`
- * (supports choosing either `local-5etools/` directly or a parent folder wrapping it).
+ * (supports choosing either `5etools-uni/` directly or a parent folder wrapping it).
  * @param {readonly { path: string, file: BrowserFileLike }[]} normalizedEntries
  * @returns {string}
  */
@@ -92,7 +92,7 @@ function indexSelectedFiles(files) {
   const cleanPrefix = rootPrefix.replace(/\/+$/, "");
   const label = cleanPrefix
     ? (cleanPrefix.split("/").pop() || cleanPrefix)
-    : "local-5etools";
+    : "5etools-uni";
 
   return { label, rootPrefix, relMap };
 }
@@ -212,14 +212,14 @@ async function hasSourcesCatalogHandle(dirHandle) {
 
 /**
  * Wrap a Chromium File System Access API `FileSystemDirectoryHandle` as a `VirtualSourceFS`.
- * Automatically drills into `local-5etools/` or `KuroNeko/local-5etools/` if the user picked an outer folder.
+ * Automatically drills into `5etools-uni/` if the user picked an outer folder.
  * @param {DirectoryHandleLike} dirHandle
  * @returns {VirtualSourceFS}
  */
 export function createDirectoryHandleFS(dirHandle) {
   let effectiveRoot = dirHandle;
   let rootChecked = false;
-  let effectiveLabel = dirHandle?.name || "local-5etools";
+  let effectiveLabel = dirHandle?.name || "5etools-uni";
 
   async function resolveRoot() {
     if (rootChecked) return effectiveRoot;
@@ -228,7 +228,7 @@ export function createDirectoryHandleFS(dirHandle) {
       return effectiveRoot;
     }
     if (typeof dirHandle?.getDirectoryHandle === "function") {
-      for (const segments of [["local-5etools"], ["KuroNeko", "local-5etools"]]) {
+      for (const segments of [["5etools-uni"]]) {
         try {
           /** @type {DirectoryHandleLike | null} */
           let nested = dirHandle;

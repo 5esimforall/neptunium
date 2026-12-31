@@ -9,7 +9,7 @@ import { createNodeSourceFS } from "./node-source-fs.mjs";
 /** @typedef {import('../../types/snapshot.d.ts').SnapshotBuildProgress} SnapshotBuildProgress */
 
 /**
- * Load all requested entity datasets from a `5etools-uni` corpus directory (`KuroNeko/local-5etools`).
+ * Load all requested entity datasets from a `5etools-uni` corpus directory (`5esim/5etools-uni`).
  * @param {{
  *   corpusDir: string,
  *   entityTypes?: readonly EntityType[] | "all",

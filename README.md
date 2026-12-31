@@ -30,18 +30,18 @@ pnpm run babele:gap -- --help
 
 快照存放在模组目录之外的 Foundry 持久化数据目录，默认相对于 Foundry `Data/` 的路径为 `neptunium-snapshots`（即 `Data/neptunium-snapshots/<snapshot-id>/`），使模组代码升级与规则资料快照生命周期完全分离。
 
-GM 可以在 Foundry 浏览器内打开 Neptunium 窗口（侧栏启动按钮，或物品、角色、日志与随机表目录顶部的 Neptunium 按钮），通过 **本地快照** 标签页直接选择单个本地 `5etools-uni`（`local-5etools`，包含 `catalog/` 与 `entities/`）目录构建全实体 Snapshot v2（`schemaVersion: 2`）快照、切换激活版本与归档旧快照，不再需要单独选择英文上游或执行双语配对与冲突审计；本地快照与世界刷新等管理页收在页眉右端的“快照与维护”按钮之后，展开后显示快照药丸与“重新载入”按钮（重新读取快照清单与索引）。条目通过拖放导入：把列表行、详情图片或详情底部的拖放手柄拖到侧栏目录、角色卡、合集或画布上，落点决定创建位置，拖放栏中的名称与描述语言选项随载荷生效。
+GM 可以在 Foundry 浏览器内打开 Neptunium 窗口（侧栏启动按钮，或物品、角色、日志与随机表目录顶部的 Neptunium 按钮），通过 **本地快照** 标签页直接选择单个本地 `5etools-uni`（包含 `catalog/` 与 `entities/`）目录构建全实体 Snapshot v2（`schemaVersion: 2`）快照、切换激活版本与归档旧快照，不再需要单独选择英文上游或执行双语配对与冲突审计；本地快照与世界刷新等管理页收在页眉右端的“快照与维护”按钮之后，展开后显示快照药丸与“重新载入”按钮（重新读取快照清单与索引）。条目通过拖放导入：把列表行、详情图片或详情底部的拖放手柄拖到侧栏目录、角色卡、合集或画布上，落点决定创建位置，拖放栏中的名称与描述语言选项随载荷生效。
 
 目录默认包含仅英文、仅中文和双语记录；名称、正文按实际可用语言交付，行、详情、Quick Insert 与交付摘要标明语言状态（`bilingual` / `en-only` / `zh-only`）。环阶缺失显示“未知”，可单独筛选，**不计入戏法**。怪物的 CR、类型、体型也区分未知。若之前保存了筛选，可展开“更多筛选”查看计数，或用“清除筛选”恢复全部。无专用转换器的类别可在综合条目查看渲染后的 AST 正文与结构化属性。某一索引或单条预览失败不会清空其他可读取的目录。
 
-Snapshot v2（`schemaVersion: 2`）直接存储 `5etools-uni` 的 `UniRecord`（含全局唯一 `UniRecord.id` 键、预归一 `stats` 与 `{ en, zh }` Rich-Text AST）以及按实录构建的轻量事实索引，读取器全程懒加载、无需回查分片，也不兼容旧版 v1 快照（请从 `local-5etools` 目录重新构建）。魔法变体保留为模板条目（`subprop: "magicvariant"`），不做笛卡尔展开。导入后 `dnd5e` 可以初始化原生字段，交付摘要单独指出来源缺失，不把系统默认说成原书规则。离线 Babele 只从可严格对应的真实双语快照或本合集已有的精确译文补缺，不翻译单语条目，也不从另一合集的同名文档猜译文。
+Snapshot v2（`schemaVersion: 2`）直接存储 `5etools-uni` 的 `UniRecord`（含全局唯一 `UniRecord.id` 键、预归一 `stats` 与 `{ en, zh }` Rich-Text AST）以及按实录构建的轻量事实索引，读取器全程懒加载、无需回查分片，也不兼容旧版 v1 快照（请从 `5etools-uni` 目录重新构建）。魔法变体保留为模板条目（`subprop: "magicvariant"`），不做笛卡尔展开。导入后 `dnd5e` 可以初始化原生字段，交付摘要单独指出来源缺失，不把系统默认说成原书规则。离线 Babele 只从可严格对应的真实双语快照或本合集已有的精确译文补缺，不翻译单语条目，也不从另一合集的同名文档猜译文。
 
 **导入和恢复是两次不同的选择。** 启用 CPR 时，是否把拖入的条目移交给 CPR / GPS 等外部自动化由世界设置 `preferExternalAutomationOnImport` 与落点决定（默认只移交独立世界物品与玩家角色上的物品），预览摘要提前标出将采用的来源；未命中同代际候选不移交。Neptunium 不再是 Medkit 中的一个来源。
 
 需要离线生成静态 Babele 补全翻译包或构建、查看、切换与清理快照时，可使用 `tools/` 下的命令行工具（Babele 补缺生成器支持从 GM 导出的 Foundry 合集 JSON、已有/精选 Babele 目录与激活快照按需产包，并自动保护 `chris-premades`、`gambits-premades`、`midi-item-showcase-community` 英文原名与清理粘连后缀；`snapshot.mjs` 支持全 19 类规则实体与自适应分片）：
 
 ```bash
-node tools/snapshot.mjs build --store "<Data>/neptunium-snapshots" --id "<snapshot-id>" --corpus-dir "<local-5etools>" --entities all --sharding adaptive
+node tools/snapshot.mjs build --store "<Data>/neptunium-snapshots" --id "<snapshot-id>" --corpus-dir "<5etools-uni>" --entities all --sharding adaptive
 node tools/snapshot.mjs list --store "<Data>/neptunium-snapshots"
 node tools/snapshot.mjs inspect --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
 node tools/snapshot.mjs activate --store "<Data>/neptunium-snapshots" --id "<snapshot-id>"
@@ -72,22 +72,22 @@ node tools/babele-gap-pack.mjs --packs "<exported-packs.json|dir>" --store "<Dat
 离线全量语料核对器独立于转换器语义解析，直接扫描转换产物的结构合法性、核心图标路径真实性与未闭合标签：
 
 ```bash
-node tools/lint-corpus.mjs --corpus-dir "<local-5etools>"
+node tools/lint-corpus.mjs --corpus-dir "<5etools-uni>"
 node tools/lint-corpus.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>"
 ```
 
 针对全量法术的分层语义准确率与交互安全审计（L0–L3 分级统计、缺陷分桶与分层抽样复核清单）独立运行，也可接入在 Foundry 浏览器控制台用 `tools/probes/export-reference-spells.mjs` 导出的官方参考集做字段差分比对：
 
 ```bash
-node tools/audit-spells.mjs --corpus-dir "<local-5etools>" --report output/spell-audit.json --markdown output/spell-audit.md
+node tools/audit-spells.mjs --corpus-dir "<5etools-uni>" --report output/spell-audit.json --markdown output/spell-audit.md
 node tools/audit-spells.mjs --snapshot "<Data>/neptunium-snapshots/<snapshot-id>" --reference-json "<foundry-reference-spells.json>"
 ```
 
 验证真实 Foundry V13 + `dnd5e` `5.3.x` 运行行为时，先生成临时实机验收夹具（默认输出到 `output/live-verify-fixture.json`，不写入可发行 `module/` 目录），再通过工作区隔离调试启动器软链本模块并在测试世界浏览器控制台中执行 `tools/probes/live-verification.mjs` 的 `runLiveVerificationSuite(fixture)`，一次性检验 `DataModel` 持久化字段保留、伤害骰/DC/扣费结算与 `AdvancementManager` 1→20→3→20 升降级一致性：
 
 ```bash
-node tools/verify-foundry.mjs stage --corpus-dir "<local-5etools>"
-node ../../tools/fvtt-dev.mjs --world <world> --link neptunium --fresh
+node tools/verify-foundry.mjs stage --corpus-dir "<5etools-uni>"
+node ../tools/fvtt-dev.mjs --world <world> --link neptunium --fresh
 node tools/verify-foundry.mjs clean
-node ../../tools/fvtt-dev.mjs --world <world> --clean
+node ../tools/fvtt-dev.mjs --world <world> --clean
 ```

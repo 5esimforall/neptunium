@@ -18,11 +18,11 @@
 ## 工作原则
 
 - 严格保持“离线快照 CLI / 纯领域规范语料投影与转换逻辑 / Foundry 运行壳层”三层分离；纯领域模块（`module/scripts/domain/` 等）不导入 Node 内置模块或访问 Foundry 全局状态。
-- 直接消费 `5etools-uni`（`local-5etools`）统一规范语料的 `UniRecord`（共享 `stats` + `{ en, zh }` Rich-Text AST）并投影为不可变 Snapshot v2（`schemaVersion: 2`）。双语条目的规范结构化字段决定规则数值与原生 `dnd5e` 结构，中文数据负责展示名称与说明文本；无英文上游的 `zh-only` 条目依据自身结构字段与保守规则语义直接转换，不因缺少英文而一刀切降级。不凭译名相似度猜测对应，不写入仅 Neptunium 可解析的私有假 UUID，不修改 Foundry 服务端程序。
+- 直接消费 `5etools-uni` 统一规范语料的 `UniRecord`（共享 `stats` + `{ en, zh }` Rich-Text AST）并投影为不可变 Snapshot v2（`schemaVersion: 2`）。双语条目的规范结构化字段决定规则数值与原生 `dnd5e` 结构，中文数据负责展示名称与说明文本；无英文上游的 `zh-only` 条目依据自身结构字段与保守规则语义直接转换，不因缺少英文而一刀切降级。不凭译名相似度猜测对应，不写入仅 Neptunium 可解析的私有假 UUID，不修改 Foundry 服务端程序。
 - 本地快照保持不可变，生命周期由用户显式触发；不得静默覆写既有快照或删除当前激活中的快照。
 - 实现变更若调整管线阶段、模块分工、裁决优先级、运行设置、Hook 或外部生态协同路径，须在同一变更中同步更新 [IMPLEMENTATION.md](IMPLEMENTATION.md)（含架构图、映射表与源码链接），保持与当前代码一致。
 
 ## 验证
 
 - 变更后运行 `pnpm test` 与 `pnpm run check`（含 `node tools/check.mjs` 与 `tsc --noEmit`）。
-- 界面或 Foundry 实机交互变更通过工作区隔离调试入口 `node ../../tools/fvtt-dev.mjs --world <world> --link neptunium` 在真实 Foundry V13 页面验证，并明确区分夹具测试与实机观察。
+- 界面或 Foundry 实机交互变更通过工作区隔离调试入口 `node ../tools/fvtt-dev.mjs --world <world> --link neptunium` 在真实 Foundry V13 页面验证，并明确区分夹具测试与实机观察。

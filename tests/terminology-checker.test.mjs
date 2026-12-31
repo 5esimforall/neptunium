@@ -125,7 +125,7 @@ test("auditAutomationTerminology passes internal cross-module checks offline", (
 test("auditAutomationTerminology passes cleanly against live local 5e_chn and 5etools-uni when present", async t => {
   const paths = await discoverDefaultReferencePaths();
   if (!paths.corpusDir && !paths.dnd5eCn) {
-    t.skip("Local authoritative 5e_chn/cn.json and KuroNeko/local-5etools are not present in this checkout.");
+    t.skip("Local authoritative 5e_chn/cn.json and 5esim/5etools-uni are not present in this checkout.");
     return;
   }
 
